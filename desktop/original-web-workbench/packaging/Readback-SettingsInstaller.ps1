@@ -1,0 +1,77 @@
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string]$MsiPath,
+    [Parameter(Mandatory)][string]$InputManifest,
+    [Parameter(Mandatory)][string]$EvidenceRoot,
+    [Parameter(Mandatory)][string]$WixPath
+)
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$candidateInput = Get-Content -LiteralPath $InputManifest -Raw | ConvertFrom-Json
+$EvidenceRoot = [IO.Path]::GetFullPath($EvidenceRoot)
+if (Test-Path -LiteralPath $EvidenceRoot) { throw 'Readback output already exists.' }
+New-Item -ItemType Directory -Path $EvidenceRoot | Out-Null
+$sourcePath = Join-Path $EvidenceRoot 'decompiled.wxs'
+$exportRoot = Join-Path $EvidenceRoot 'exported'
+# Decompiles/extracts an MSI database; it never invokes Windows Installer installation.
+& $WixPath msi decompile $MsiPath -x $exportRoot -o $sourcePath 2>&1 |
+    Tee-Object -FilePath (Join-Path $EvidenceRoot 'decompile.log')
+if ($LASTEXITCODE -ne 0) { throw 'MSI decompilation failed.' }
+[xml]$xml = Get-Content -LiteralPath $sourcePath -Raw
+$ns = [Xml.XmlNamespaceManager]::new($xml.NameTable)
+$ns.AddNamespace('w','http://wixtoolset.org/schemas/v4/wxs')
+$package = $xml.SelectSingleNode('/w:Wix/w:Package',$ns)
+if ($package.GetAttribute('Scope') -ne 'perUser' -or
+    $package.GetAttribute('ProductCode').Trim('{}') -ine $candidateInput.product_code -or
+    $package.GetAttribute('UpgradeCode').Trim('{}') -ine $candidateInput.upgrade_code -or
+    $package.GetAttribute('Name') -ne "好多鱼 设置入口候选 $($candidateInput.identity)") {
+    throw 'Compiled installer identity or scope differs.'
+}
+if ($xml.SelectNodes('//w:CustomAction|//w:RemoveFile|//w:MajorUpgrade|//w:Upgrade|//w:Environment|//w:ServiceInstall',$ns).Count -ne 0) {
+    throw 'Unexpected launch/removal/upgrade resources in MSI.'
+}
+$directories = $xml.SelectNodes('//w:Directory',$ns)
+if (@($directories | Where-Object { $_.GetAttribute('Name') -in @('v1','HaoduoyuTrial','HaoduoyuCandidate','HaoduoyuSettingsCandidate') }).Count -ne 0) {
+    throw 'Installer must not own a workspace directory.'
+}
+$registryKey = 'Software\Haoduoyu\SettingsCandidate\Installer\' + $candidateInput.identity
+foreach ($entry in $xml.SelectNodes('//w:RegistryValue',$ns)) {
+    if ($entry.GetAttribute('Root') -ne 'HKCU' -or $entry.GetAttribute('Key') -cne $registryKey) {
+        throw 'Installer registry write escaped its candidate identity.'
+    }
+}
+$shortcut = $xml.SelectNodes('//w:Shortcut',$ns)
+if ($shortcut.Count -ne 1 -or $shortcut[0].GetAttribute('Target') -ne '[CandidateInstallFolder]Open-Settings-Candidate.cmd') {
+    throw 'Unexpected installer launch shortcut.'
+}
+$files = $xml.SelectNodes('//w:File',$ns)
+if ($files.Count -ne $candidateInput.files.Count) { throw 'Embedded file count differs from input.' }
+$verified = 0
+foreach ($file in $candidateInput.files) {
+    $normalized = $file.path.Replace('\','/').ToLowerInvariant()
+    $id = 'F_' + [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($normalized))).ToLowerInvariant().Substring(0,32)
+    $node = $xml.SelectSingleNode("//w:File[@Id='$id']",$ns)
+    if ($null -eq $node) { throw "Missing compiled file: $($file.path)" }
+    $embedded = Join-Path $exportRoot ('File\' + $id)
+    if (!(Test-Path -LiteralPath $embedded -PathType Leaf) -or (Get-Item -LiteralPath $embedded).Length -ne $file.bytes -or
+        (Get-FileHash -LiteralPath $embedded).Hash -ine $file.sha256) { throw "Embedded bytes differ: $($file.path)" }
+    $names = [Collections.Generic.List[string]]::new()
+    $parent = $node.ParentNode.ParentNode
+    while ($parent.LocalName -eq 'Directory' -and $parent.GetAttribute('Id') -ne 'CandidateInstallFolder') {
+        $names.Insert(0,$parent.GetAttribute('Name')); $parent = $parent.ParentNode
+    }
+    if ($parent.GetAttribute('Id') -ne 'CandidateInstallFolder') { throw 'File escaped versioned installation directory.' }
+    $names.Add($node.GetAttribute('Name'))
+    if (($names -join '/') -cne $file.path.Replace('\','/')) { throw "Compiled destination differs: $($file.path)" }
+    if ($file.path.StartsWith('App/TrialFiles/')) {
+        if ($node.ParentNode.GetAttribute('Permanent') -ne 'yes' -or $node.ParentNode.GetAttribute('NeverOverwrite') -ne 'yes') {
+            throw 'TrialFiles retention is missing.'
+        }
+    }
+    $verified++
+}
+$summary = [ordered]@{schema='haoduoyu-settings-installer-readback-v1';passed=$true;verified_files=$verified;
+    scope='perUser';versioned_install=$true;profile_directory_owned=$false;trial_files_retained=$true;
+    custom_actions=0;wildcard_file_removals=0;automatic_upgrade_removals=0;application_launched=$false;installed=$false}
+$summary | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $EvidenceRoot 'result.json') -Encoding utf8NoBOM
+Write-Output "Read back $verified embedded payload files; no installation was executed."

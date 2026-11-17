@@ -1,0 +1,159 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace Haoduoyu.NativeSticky;
+
+/// <summary>
+/// An adapter must invoke the EXISTING createLocalApi transaction service for one bound host
+/// workspace. Never create a second database, fall back to memory, call the website, or resolve
+/// a write before its existing transaction has settled. The workspace token must also include
+/// the host/profile identity so two recovery profiles with the same owner cannot be confused.
+/// No real adapter is supplied by this prototype.
+/// </summary>
+public interface ILocalTodoTransport
+{
+    string WorkspaceToken { get; }
+    Task<JsonElement> CallAsync(string path, string method, JsonElement? body, CancellationToken cancellation);
+}
+
+public sealed class LocalTodoApiException(string code, bool localNotSaved) : Exception(code)
+{
+    public string Code { get; } = code;
+    public bool LocalNotSaved { get; } = localNotSaved;
+}
+
+public sealed record NativeTodo(string Id, DateOnly Date, string Text, bool Completed, long Version,
+    string? Note, JsonElement Original);
+public sealed record TodoDay(DateOnly Date, DateOnly Today, IReadOnlyList<NativeTodo> Items);
+
+public sealed class LocalTodoClient(ILocalTodoTransport transport)
+{
+    private readonly string workspace = string.IsNullOrWhiteSpace(transport.WorkspaceToken)
+        ? throw new ArgumentException("A bound workspace token is required.") : transport.WorkspaceToken;
+    private readonly SemaphoreSlim serial = new(1, 1);
+    public bool WriteOutcomeUnknown { get; private set; }
+    public string WorkspaceToken => workspace;
+
+    public async Task<TodoDay> ReadAsync(DateOnly date, CancellationToken cancellation = default)
+    {
+        await serial.WaitAsync(cancellation);
+        try
+        {
+            RequireWorkspace();
+            var json = await transport.CallAsync("/todos?date=" + Day(date), "GET", null, cancellation);
+            RequireWorkspace();
+            if (ParseDay(json.GetProperty("date").GetString()) != date ||
+                json.GetProperty("items").ValueKind != JsonValueKind.Array)
+                throw new InvalidDataException("Unexpected local todo response.");
+            var rows = json.GetProperty("items").EnumerateArray().Select(ParseRow).ToArray();
+            if (rows.Any(row => row.Date != date) || rows.Select(row => row.Id).Distinct(StringComparer.Ordinal).Count() != rows.Length)
+                throw new InvalidDataException("Mixed dates or duplicate todo identities.");
+            return new TodoDay(date, ParseDay(json.GetProperty("today").GetString()), rows);
+        }
+        finally { serial.Release(); }
+    }
+
+    public Task<NativeTodo> CreateAsync(DateOnly date, string text, CancellationToken cancellation = default)
+    {
+        text = ValidateText(text);
+        var id = Guid.NewGuid().ToString("D");
+        return WriteAsync("/todos", "POST", JsonSerializer.SerializeToElement(new { id, date = Day(date), text }),
+            row => row.Id == id && row.Date == date && row.Text == text && !row.Completed && row.Version == 1, cancellation);
+    }
+
+    public Task<NativeTodo> SetCompletedAsync(NativeTodo row, bool completed, CancellationToken cancellation = default)
+    {
+        ValidateId(row.Id); ValidateVersion(row.Version);
+        return WriteAsync("/todos/" + row.Id, "PATCH",
+            JsonSerializer.SerializeToElement(new { completed, version = row.Version }),
+            saved => saved.Id == row.Id && saved.Date == row.Date && saved.Completed == completed && saved.Version == row.Version + 1,
+            cancellation);
+    }
+
+    private async Task<NativeTodo> WriteAsync(string path, string method, JsonElement body,
+        Func<NativeTodo, bool> matches, CancellationToken cancellation)
+    {
+        await serial.WaitAsync(cancellation);
+        try
+        {
+            RequireWorkspace();
+            if (WriteOutcomeUnknown) throw new LocalTodoApiException("WRITE_OUTCOME_UNKNOWN", true);
+            cancellation.ThrowIfCancellationRequested();
+            try
+            {
+                var json = await transport.CallAsync(path, method, body, cancellation);
+                RequireWorkspace(mayHaveWritten: true);
+                var saved = ParseRow(json);
+                if (!matches(saved)) throw new InvalidDataException("The local write reply does not match its request.");
+                return saved;
+            }
+            catch (LocalTodoApiException error) when (error.LocalNotSaved) { throw; }
+            catch
+            {
+                // A timeout/cancel/malformed reply may follow an already committed transaction.
+                // Keep the draft and block retries; never invent a replacement ID or overwrite.
+                WriteOutcomeUnknown = true;
+                throw new LocalTodoApiException("WRITE_OUTCOME_UNKNOWN", false);
+            }
+        }
+        finally { serial.Release(); }
+    }
+
+    private void RequireWorkspace(bool mayHaveWritten = false)
+    {
+        if (!StringComparer.Ordinal.Equals(workspace, transport.WorkspaceToken))
+            throw new LocalTodoApiException("WORKSPACE_CHANGED", !mayHaveWritten);
+    }
+
+    private static NativeTodo ParseRow(JsonElement row)
+    {
+        var id = row.GetProperty("id").GetString()!; ValidateId(id);
+        var text = row.GetProperty("text").GetString()!; ValidateText(text);
+        var version = row.GetProperty("version").GetInt64(); ValidateVersion(version);
+        if (row.GetProperty("deleted_at").ValueKind != JsonValueKind.Null)
+            throw new InvalidDataException("A deleted row cannot be projected as an active todo.");
+        return new NativeTodo(id.ToLowerInvariant(), ParseDay(row.GetProperty("date").GetString()), text,
+            row.GetProperty("completed").GetBoolean(), version,
+            row.TryGetProperty("note", out var note) && note.ValueKind == JsonValueKind.String ? note.GetString() : null,
+            row.Clone());
+    }
+
+    private static string Day(DateOnly date) => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+    private static DateOnly ParseDay(string? value) => DateOnly.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture,
+        DateTimeStyles.None, out var date) ? date : throw new InvalidDataException("Invalid todo date.");
+    private static void ValidateId(string id)
+    {
+        if (id is null || !Regex.IsMatch(id, "\\A[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[1-8][a-fA-F0-9]{3}-[89abAB][a-fA-F0-9]{3}-[a-fA-F0-9]{12}\\z"))
+            throw new ArgumentException("Invalid todo UUID.");
+    }
+    private static void ValidateVersion(long version)
+    {
+        if (version is < 1 or >= 9007199254740991) throw new ArgumentOutOfRangeException(nameof(version));
+    }
+    public static string ValidateText(string text)
+    {
+        if (text is null || text.Length is 0 or > 500) throw new ArgumentException("待办须为 1–500 个字符。");
+        for (var index = 0; index < text.Length; index++)
+        {
+            var value = text[index];
+            if (value is <= '\u0008' or '\u000b' or '\u000c' or >= '\u000e' and <= '\u001f' or '\u007f')
+                throw new ArgumentException("待办包含无效控制字符。");
+            if (char.IsHighSurrogate(value))
+            {
+                if (index + 1 >= text.Length || !char.IsLowSurrogate(text[++index])) throw new ArgumentException("待办文字编码无效。");
+            }
+            else if (char.IsLowSurrogate(value)) throw new ArgumentException("待办文字编码无效。");
+        }
+        // ECMAScript trim agrees with the existing local API, including BOM but excluding NEL.
+        // .NET string.Trim has different Unicode whitespace semantics.
+        static bool TrimCharacter(char value) => value is '\u0009' or '\u000a' or '\u000b' or '\u000c' or '\u000d' or
+            '\u0020' or '\u00a0' or '\u1680' or >= '\u2000' and <= '\u200a' or '\u2028' or '\u2029' or
+            '\u202f' or '\u205f' or '\u3000' or '\ufeff';
+        var start = 0; var end = text.Length;
+        while (start < end && TrimCharacter(text[start])) start++;
+        while (end > start && TrimCharacter(text[end - 1])) end--;
+        if (start == end) throw new ArgumentException("待办须为 1–500 个字符。");
+        return text[start..end];
+    }
+}

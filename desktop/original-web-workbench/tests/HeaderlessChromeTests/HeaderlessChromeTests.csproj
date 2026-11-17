@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0-windows</TargetFramework><UseWPF>true</UseWPF><AssemblyName>Haoduoyu.HeaderlessChromeTests</AssemblyName></PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/HostPolicy/HostPolicy.csproj" />
+    <Compile Include="../../src/Host/HeaderlessWindowControls.cs" Link="HeaderlessWindowControls.cs" />
+    <Compile Include="../../src/Host/HeaderlessPageGeometry.cs" Link="HeaderlessPageGeometry.cs" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "dependencies": {
+    "net10.0-windows7.0": {
+      "Haoduoyu.NativeSticky.Core": {
+        "type": "Project"
+      },
+      "Haoduoyu.NativeSticky.Wpf": {
+        "type": "Project",
+        "dependencies": {
+          "Haoduoyu.NativeSticky.Core": "[1.0.0, )"
+        }
+      }
+    }
+  }
+}

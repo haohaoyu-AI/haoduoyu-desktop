@@ -1,0 +1,90 @@
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Shell;
+
+namespace Haoduoyu.NativeSticky;
+
+/// <summary>Unwired component only. Construction never calls Show or opens a database.</summary>
+public sealed class GlassTodoWindow : Window
+{
+    private readonly StickyViewModel model;
+    private readonly GlassTodoView view;
+    private HwndSource? source;
+    public bool AcrylicRequestAccepted { get; private set; }
+    public bool CanRefreshFromHost => !view.IsDraftFocused;
+    public bool AllowAcrylic { get; init; } = true;
+
+    public GlassTodoWindow(StickyViewModel model)
+    {
+        this.model = model;
+        Title = "好多鱼 · 桌面便签原型";
+        Width = 400; Height = 650; MinWidth = 300; MinHeight = 420;
+        WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.CanResize;
+        WindowState = WindowState.Normal; ShowInTaskbar = true; Topmost = false;
+        AllowsTransparency = false;
+        Background = Solid();
+        WindowChrome.SetWindowChrome(this, new WindowChrome {
+            CaptionHeight = 46, ResizeBorderThickness = new Thickness(6),
+            GlassFrameThickness = new Thickness(0), UseAeroCaptionButtons = false
+        });
+        view = new GlassTodoView(model);
+        view.CloseRequested += (_, _) => Close();
+        Content = view;
+        SourceInitialized += (_, _) =>
+        {
+            source = HwndSource.FromHwnd(new WindowInteropHelper(this).Handle);
+            source?.AddHook(WindowMessage);
+            SystemParameters.StaticPropertyChanged += SystemSettingsChanged;
+            ApplyBackdrop();
+        };
+        Closing += (_, e) => { if (!model.TryClose()) e.Cancel = true; };
+        Closed += (_, _) =>
+        {
+            SystemParameters.StaticPropertyChanged -= SystemSettingsChanged;
+            source?.RemoveHook(WindowMessage);
+            source = null;
+        };
+    }
+
+    private void SystemSettingsChanged(object? sender, PropertyChangedEventArgs e) => Dispatcher.InvokeAsync(ApplyBackdrop);
+    private nint WindowMessage(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
+    {
+        // WM_SETTINGCHANGE, WM_THEMECHANGED, WM_DWMCOMPOSITIONCHANGED. No settings are changed.
+        if (message is 0x001A or 0x031A or 0x031E) Dispatcher.InvokeAsync(ApplyBackdrop);
+        return 0;
+    }
+    private void ApplyBackdrop()
+    {
+        var highContrast = SystemParameters.HighContrast;
+        var enabled = false;
+        if (source is not null && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621))
+        {
+            try
+            {
+                var composition = DwmIsCompositionEnabled(out var available) >= 0 && available;
+                var request = BackdropPolicy.CanRequestAcrylic(true, highContrast, composition, AllowAcrylic);
+                var material = request ? 3 : 1; // DWMSBT_TRANSIENTWINDOW (Desktop Acrylic) or NONE.
+                enabled = DwmSetWindowAttribute(source.Handle, 38, ref material, sizeof(int)) >= 0 && request;
+                var margins = new Margins { Left = enabled ? -1 : 0, Right = enabled ? -1 : 0,
+                    Top = enabled ? -1 : 0, Bottom = enabled ? -1 : 0 };
+                if (DwmExtendFrameIntoClientArea(source.Handle, ref margins) < 0) enabled = false;
+                var corners = 2; // DWMWCP_ROUND; this affects only this explicitly opened window.
+                _ = DwmSetWindowAttribute(source.Handle, 33, ref corners, sizeof(int));
+            }
+            catch (Exception error) when (error is DllNotFoundException or EntryPointNotFoundException) { enabled = false; }
+        }
+        AcrylicRequestAccepted = enabled;
+        var fallback = highContrast ? SystemColors.WindowColor : Solid().Color;
+        if (source?.CompositionTarget is { } target) target.BackgroundColor = enabled ? Colors.Transparent : fallback;
+        Background = enabled ? Brushes.Transparent : new SolidColorBrush(fallback);
+        view.SetSurface(enabled, highContrast);
+    }
+    private static SolidColorBrush Solid() => new(Color.FromRgb(244, 242, 237));
+    [StructLayout(LayoutKind.Sequential)] private struct Margins { public int Left, Right, Top, Bottom; }
+    [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(nint hwnd, int attribute, ref int value, int size);
+    [DllImport("dwmapi.dll")] private static extern int DwmExtendFrameIntoClientArea(nint hwnd, ref Margins margins);
+    [DllImport("dwmapi.dll")] private static extern int DwmIsCompositionEnabled([MarshalAs(UnmanagedType.Bool)] out bool enabled);
+}

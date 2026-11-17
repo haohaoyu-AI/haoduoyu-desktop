@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>网站资料（只读下载）</title>
+  <style>
+    :root { color-scheme: light; font: 15px "Microsoft YaHei UI", sans-serif; color: #2b2623; background: #faf6f3; }
+    body { margin: 24px; }
+    h1 { margin: 0 0 8px; font-size: 22px; }
+    p { line-height: 1.65; }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-block: 12px; }
+    button, input { font: inherit; padding: 8px 12px; border: 1px solid #c8b6a9; border-radius: 6px; background: #fff; color: inherit; }
+    button[data-primary] { background: #974b34; color: #fff; border-color: #974b34; }
+    button:disabled { opacity: .55; }
+    #sync-status { padding: 10px 12px; background: #f3e9e2; border-radius: 6px; }
+    #sync-items { padding-inline-start: 24px; overflow-wrap: anywhere; white-space: pre-wrap; }
+    #sync-items li { margin-block: 8px; }
+  </style>
+  <script src="/sync.js" defer></script>
+</head>
+<body>
+  <main>
+    <h1>网站资料（只读下载）</h1>
+    <p>点击下载会读取网站公开资料，保存在此候选的独立缓存中。</p>
+    <div class="row"><button type="button" id="sync-recent" data-primary>下载最近 60 天</button></div>
+    <div class="row"><label for="sync-date">日期</label> <input id="sync-date" type="date" required></div>
+    <div class="row">
+      <button type="button" id="sync-history">下载指定日期</button>
+      <button type="button" id="sync-view">查看缓存待办</button>
+    </div>
+    <p id="sync-status" role="status" aria-live="polite">请选择下载或查看本机缓存。</p>
+    <ul id="sync-items" aria-label="所选日期的缓存待办"></ul>
+  </main>
+</body>
+</html>

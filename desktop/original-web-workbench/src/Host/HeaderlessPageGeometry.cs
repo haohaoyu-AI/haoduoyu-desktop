@@ -1,0 +1,44 @@
+namespace Haoduoyu.OriginalUi;
+
+internal static class HeaderlessPageGeometry
+{
+    // Read-only DOM measurement. No listeners, globals, storage, network or native bridge.
+    // Text contents never leave the page; only viewport geometry is returned.
+    internal const string Read = """
+        (hostWidth => {
+          const width = innerWidth, height = innerHeight, rects = [];
+          if (!(width > 0 && height > 0) || visualViewport &&
+              (visualViewport.offsetLeft !== 0 || visualViewport.offsetTop !== 0 || visualViewport.scale !== 1)) return null;
+          if (!(hostWidth > 0 && Number.isFinite(hostWidth))) return null;
+          const limit = Math.min(height, 40 * width / hostWidth);
+          const add = r => {
+            if (r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < limit && r.right > 0 && r.left < width)
+              rects.push([r.left, r.top, r.width, r.height]);
+          };
+          const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT);
+          let element, count = 0;
+          while (element = walker.nextNode()) {
+            if (++count > 12000 || rects.length > 2048) return null;
+            const bounds = element.getBoundingClientRect();
+            if (bounds.bottom <= 0 || bounds.top >= limit || bounds.right <= 0 || bounds.left >= width) continue;
+            const style = getComputedStyle(element);
+            if (style.display === 'none' || style.visibility !== 'visible' || Number(style.opacity) === 0) continue;
+            if (element.matches('a,button,input,select,textarea,summary,label,iframe,img,svg,canvas,video,audio,[tabindex],[contenteditable="true"],[role="button"],[role="dialog"],[aria-modal="true"]') ||
+                style.cursor === 'pointer' || style.backgroundImage !== 'none') {
+              add(bounds); continue;
+            }
+            for (const node of element.childNodes) {
+              if (node.nodeType !== Node.TEXT_NODE || !node.textContent.trim()) continue;
+              const range = document.createRange(); range.selectNodeContents(node);
+              for (const r of range.getClientRects()) add(r);
+              range.detach();
+            }
+            for (const pseudo of ['::before', '::after']) {
+              const p = getComputedStyle(element, pseudo);
+              if (p.content && p.content !== 'none' && p.content !== 'normal' && p.content !== '""') add(bounds);
+            }
+          }
+          return rects.length > 2048 ? null : { width, height, rects };
+        })
+        """;
+}
