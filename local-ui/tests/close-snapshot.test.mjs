@@ -9,6 +9,7 @@ import {installLocalLifecycle,localEditorPaintValue} from '../frontend/web/local
 import {draftTransforms} from '../scripts/draft-transforms.mjs';
 import {createMemoryDB} from '../frontend/web/offline/db.mjs';
 import {createStandaloneRuntime} from '../frontend/web/local/runtime.mjs';
+import {readPeriodWords} from '../frontend/shared/todo-period-words.mjs';
 
 const date='2026-11-08', id='11111111-1111-4111-8111-111111111111';
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -72,8 +73,11 @@ async function setup({mainText='旧值最后一字',floatingText=null,flushFailu
   vm.runInContext(inputSource+notifySource+';globalThis.inputTodo=inputTodo;',todoContext);
   const mainSource=await fs.readFile(new URL('../frontend/web/local/main.mjs',import.meta.url),'utf8');
   const mainCapture=between(mainSource,'  capture(detail) {','  reportError:').trim().replace(/^capture\(detail\)/,'function capture(detail)').replace(/,\s*$/,'');
-  const futureSource=between(await source('pages/unscheduled-todos.mjs'),'export function inputUnscheduledTodo(el) {','function moved(').replace('export function','function');
-  const futureContext=vm.createContext({current:()=>({set draft(text){void runtime.composerDrafts.set('future','',text);}})});
+  const futureSource=between(await source('pages/unscheduled-todos.mjs'),'function paintHeard(v) {','function moved(').replace('export function','function');
+  const futureState={set draft(text){void runtime.composerDrafts.set('future','',text);}};
+  const futurePeriod={value:'none'};
+  const futureContext=vm.createContext({current:()=>futureState,readPeriodWords,
+    $:selector=>selector==='#todo-future-period'?futurePeriod:null});
   vm.runInContext(futureSource+';globalThis.input=inputUnscheduledTodo;',futureContext);
   const collectorContext=vm.createContext({todoOwner:()=>owner,validTodoDate:value=>value===date,inputTodo:todoContext.inputTodo,inputUnscheduledTodo:futureContext.input});
   vm.runInContext(mainCapture+';globalThis.capture=capture;',collectorContext);

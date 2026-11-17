@@ -6,6 +6,13 @@ import {memosRoute} from './memos.mjs';
 import {reviewRoute} from './review.mjs';
 export {LOCAL_DATABASE_NAME, LOCAL_OWNER_ID, LOCAL_SCOPE};
 
+const websiteOnly = [
+  [/^\/daily-scores(?:\/|$)/, '每日打分'],
+  [/^\/body-summary(?:\/|$)/, '大小便周小结'],
+  [/^\/review\/(?:ai|rules)(?:\/|$)|^\/review\/articles\/[^/]+\/diagnosis$/, 'AI 内容复盘'],
+  [/^\/openai-review(?:\/|$)/, 'OpenAI 诊断与设置'],
+];
+
 /** No transport and no automatic fallback. A resolved write is a committed IDB transaction. */
 export function createLocalApi({db, now = Date.now, uuid = () => globalThis.crypto.randomUUID(), ownerId = LOCAL_OWNER_ID} = {}) {
   if (!db || typeof db.transaction !== 'function') throw new TypeError('A durable database adapter is required');
@@ -31,6 +38,8 @@ export function createLocalApi({db, now = Date.now, uuid = () => globalThis.cryp
       if (!body || Object.getPrototypeOf(body) !== Object.prototype) throw invalid('写入需要 JSON 对象。');
       try { assertOfflineData(body); body = clone(body); } catch { throw invalid(); }
     } else if (body !== undefined) throw invalid('读取不接受正文。');
+    const websiteFeature = websiteOnly.find(([pattern]) => pattern.test(url.pathname));
+    if (websiteFeature) throw fail(501, 'LOCAL_NOT_IMPLEMENTED', websiteFeature[1] + '需联网，请在网站使用。');
     const at = now();
     if (!Number.isFinite(at) || !Number.isFinite(new Date(at).getTime())) throw invalid('本机时间无效。');
     let value;

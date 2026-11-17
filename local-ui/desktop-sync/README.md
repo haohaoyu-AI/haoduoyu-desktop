@@ -6,8 +6,10 @@ that full requirement yet. It is not included in any desktop/web bundle,
 installer, launcher or existing profile. There is no production transport,
 credential, URL setting, production workspace selection or migration in this directory.
 
-`todo-prototype.mjs` composes the existing vendored `createOfflineRuntime`,
-snapshot validator and durable outbox. It does not copy or edit those engines.
+`todo-prototype.mjs` composes the desktop runtime and snapshot validator in
+`engine/`, and the shared durable outbox. The desktop runtime retains the
+workspace binding, read-only window mode and upgrade handling when the
+website frontend in `frontend/` is refreshed.
 The public call surface enforces dated-todo operations, and the injected
 transport allows only those routes plus identity and the selected snapshot
 version. The default selects v1; `snapshotVersion: 2` explicitly selects the

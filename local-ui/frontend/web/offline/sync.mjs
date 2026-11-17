@@ -6,7 +6,7 @@ const v2Collections=[...collections,'unscheduled_todos','note_labels'];
 const types=new Set(['todo','life_note','work_note','work_reminder','memo_group','memo_note']);
 const v2Types=new Set([...types,'unscheduled_todo','note_label']);
 const recordKeys=new Set(['entity_id','entity_type','source','source_id','date','category','version','change_seq',
-  'created_at','updated_at','deleted_at','content_hash','text','completed','summary','source_key','title','position','body','group_id','label','name']);
+  'created_at','updated_at','deleted_at','content_hash','text','completed','summary','source_key','title','position','body','group_id','label','name','note']);
 const hashPattern=/^[a-f0-9]{64}$/;
 const datePattern=/^(?!0000)\d{4}-\d{2}-\d{2}$/;
 const supportedId=/^(?:todo|legacy-life|legacy-work|note-entry|work-reminder|memo-group|memo-note):/;
@@ -116,9 +116,7 @@ export async function snapshotRecords(data,entities,readBudget,version=2) {
   for(const name of selected) {
     const rows=data[name];requireValue(Array.isArray(rows));let previous='';
     for(const row of rows) {
-      requireValue(object(row)&&Object.keys(row).every(key=>recordKeys.has(key)||key==='note'&&name==='todos'&&
-        row.entity_type==='todo'&&row.source==='todo'&&row.deleted_at===null&&
-        typeof row.note==='string'&&row.note.length<=4000)&&row.entity_id>previous&&
+      requireValue(object(row)&&Object.keys(row).every(key=>recordKeys.has(key))&&row.entity_id>previous&&
         expected.has(row.entity_id)&&equal(metadata(row),expected.get(row.entity_id))&&
         typeof row.source==='string'&&typeof row.source_id==='string'&&Number.isSafeInteger(row.version)&&row.version>=1);
       stamp(row.created_at,true);
@@ -137,19 +135,15 @@ async function applySnapshot({db,getScope,scope,key,index,initial,cached,records
   progressKey,otherKey,covered=[],pending=[],complete=true}) {
   await db.transaction(['entities','meta'],'readwrite',async tx=>{
     identity(scope,getScope);
-    const [current,currentProgress,currentOther,entities]=await Promise.all([
-      tx.get('meta',key),progressKey?tx.get('meta',progressKey):null,
-      otherKey?tx.get('meta',otherKey):null,tx.getAll('entities'),
-    ]);
+    const current=await tx.get('meta',key);
     if(!equal(current??null,initial.meta??null))fail('OFFLINE_SNAPSHOT_CHANGED','其他页面已更新本地快照，请重新核对。');
-    if(progressKey&&!equal(currentProgress??null,initial.progress??null))
+    if(progressKey&&!equal(await tx.get('meta',progressKey)??null,initial.progress??null))
       fail('OFFLINE_SNAPSHOT_CHANGED','其他页面已更新同步进度，请重新核对。');
-    if(otherKey&&!equal(currentOther??null,initial.otherMeta??null))
+    if(otherKey&&!equal(await tx.get('meta',otherKey)??null,initial.otherMeta??null))
       fail('OFFLINE_SNAPSHOT_CHANGED','其他版本页面已更新完整快照，请重新核对。');
-    const all=entities.filter(row=>row.scope===scope),manifest=new Set(index.entities.map(row=>row.entity_id));
-    const currentEntities=new Map(all.map(row=>[row.key,row])), updates=[];
+    const all=(await tx.getAll('entities')).filter(row=>row.scope===scope),manifest=new Set(index.entities.map(row=>row.entity_id));
     for(const record of records.values()) {
-      const storageKey=entityKey(scope,record.entity_id),old=currentEntities.get(storageKey);
+      const storageKey=entityKey(scope,record.entity_id),old=await tx.get('entities',storageKey);
       if(old?.server?.version>record.version)fail('OFFLINE_SNAPSHOT_CHANGED','本地已确认较新版本，未覆盖该版本。');
       const server={...record,id:record.source_id},sameVersion=old?.server?.version===record.version;
       let labelEvidence=old?.label_evidence;
@@ -167,7 +161,7 @@ async function applySnapshot({db,getScope,scope,key,index,initial,cached,records
           if(Object.hasOwn(old.server,field))server[field]=old.server[field];
         }
       }
-      updates.push({...old,key:storageKey,scope,entity_id:record.entity_id,
+      await tx.put('entities',{...old,key:storageKey,scope,entity_id:record.entity_id,
         server,...(labelEvidence ? {label_evidence:labelEvidence} : {}),
         snapshot_hash:record.content_hash,remote_missing:false,synced_at:now(),
         ...(record.entity_type==='todo'?{needs_api_refresh:!sameVersion||old?.needs_api_refresh===true}:{})});
@@ -175,21 +169,18 @@ async function applySnapshot({db,getScope,scope,key,index,initial,cached,records
     for(const row of all)if(complete&&row.server&&(version===2?supportedId2:supportedId).test(row.entity_id)&&!manifest.has(row.entity_id)) {
       if(!equal(row.server,cached.get(row.entity_id)?.server??null))
         fail('OFFLINE_SNAPSHOT_CHANGED','其他页面刚确认了记录，未把它判为线上缺失。');
-      updates.push({...row,server:null,snapshot_hash:null,remote_missing:true,synced_at:now()});
+      await tx.put('entities',{...row,server:null,snapshot_hash:null,remote_missing:true,synced_at:now()});
     }
     identity(scope,getScope);
-    const writes=updates.map(row=>tx.put('entities',row));
     if(complete) {
-      writes.push(tx.put('meta',{key,value:{index,verified_at:now()}}));
-      if(progressKey)writes.push(tx.delete('meta',progressKey));
+      await tx.put('meta',{key,value:{index,verified_at:now()}});
+      if(progressKey)await tx.delete('meta',progressKey);
     }else {
       // Older open tabs do not understand progress metadata. Remove only their
       // completeness evidence so they cannot certify the mixed entity cache.
-      writes.push(tx.delete('meta',key),tx.delete('meta',otherKey),
-        tx.put('meta',{key:progressKey,value:{index,verified_at:now(),covered_dates:covered,pending_dates:pending,partial:true}}));
+      await tx.delete('meta',key);await tx.delete('meta',otherKey);
+      await tx.put('meta',{key:progressKey,value:{index,verified_at:now(),covered_dates:covered,pending_dates:pending,partial:true}});
     }
-    await Promise.all(writes);
-    identity(scope,getScope);
   });
 }
 
@@ -215,13 +206,11 @@ async function pullSnapshotBatch({db,request,getScope,now,crypto,limits,version,
   const key=JSON.stringify([scope,version===2?'snapshot-v2':'snapshot']),progressKey=progressive?entityKey(scope,
     version===2?'snapshot-v2-progress':'snapshot-progress'):null,readBudget=budget(limits,crypto);
   const otherKey=progressive?entityKey(scope,version===2?'snapshot':'snapshot-v2'):null;
-  const initial=await db.transaction(['entities','meta'],'readonly',async tx=>{
-    const [meta,progress,otherMeta,entities]=await Promise.all([
-      tx.get('meta',key),progressKey?tx.get('meta',progressKey):null,
-      otherKey?tx.get('meta',otherKey):null,tx.getAll('entities'),
-    ]);
-    return {meta,progress,otherMeta,entities:entities.filter(row=>row.scope===scope)};
-  });
+  const initial=await db.transaction(['entities','meta'],'readonly',async tx=>({
+    meta:await tx.get('meta',key),progress:progressKey?await tx.get('meta',progressKey):null,
+    otherMeta:otherKey?await tx.get('meta',otherKey):null,
+    entities:(await tx.getAll('entities')).filter(row=>row.scope===scope),
+  }));
   identity(scope,getScope);
   async function get(path) {
     identity(scope,getScope);readBudget.request();const value=await request(path);

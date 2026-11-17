@@ -4,11 +4,20 @@ This is a separate, unshipped development branch. It preserves the website inter
 
 ## Provenance
 
-On 2026-11-08 UTC, read-only anonymous requests captured the public index, app.js, nine style sheets, favicon, manifest and service worker at https://haoduoyu.xyz. The index and 13 referenced/static resources match the preserved source exactly. Running the original frontend build parameters on the readable copied source reproduces the deployed app.js byte-for-byte (901,506 bytes, SHA256 `209767820e131e0e4315a2dca6afcbe74e7b2a3b4d0b632d8a279af04d1cc226`). Shell identifier: `9ee30aaf90e1117f092292da432619cecbc62abd63443b5bd4c8b06d92e9d59a`.
+The website release on 2026-11-17 deployed source commit
+`6e13a0a1587f87bd32c3cd0f791ee203f7c105f9` with public shell
+`b83c3ef483cfd6b9d44b8df648c6d7840685a95679bf39a85202b89a1c9a5bbd`.
+The readable frontend reproduces the deployed `app.js` byte for byte
+(1,118,018 bytes). Anonymous static requests also matched the versioned
+stylesheets, favicon and web manifest. The standalone build uses the pinned
+application HTML, before Cloudflare's edge injects its analytics beacon.
+[Production release](https://github.com/haohaoyu-AI/haoduoyu-web/actions/runs/43995746887)
 
-The user believes their previous app was 3.0.2. The 3.x shell loads the website dynamically, so its APK version cannot identify the particular cached frontend they last saw. These checks establish the currently served original website, not an unverifiable historical phone cache. The copied source is from the already isolated backend snapshot, not an arbitrary old default Git branch.
-
-`node local-ui/scripts/verify-provenance.mjs` reproduces the source and static checks. This never requests business API data.
+Run `node local-ui/scripts/verify-provenance.mjs` to check the 14 recorded
+public files and reproduce the website's JavaScript bundle with the pinned
+esbuild dependency. Append `--source <website-checkout>` to also verify a
+clean checkout against the recorded source commit, tree and assets.
+Both forms use local files.
 
 ## Architecture
 

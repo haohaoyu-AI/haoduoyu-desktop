@@ -25,11 +25,15 @@ const {createNoteEntriesStore} = await import('data:text/javascript;base64,' +
 const bundle = await fs.readFile(new URL('../build/site/app.js', import.meta.url), 'utf8');
 const dailyStart = bundle.indexOf('var DAILY_NOTES_MAX_BYTES =');
 const dailyEnd = bundle.indexOf('function checkedPage(');
-const storeStart = bundle.indexOf('// local-ui/frontend/web/offline/document.mjs');
-const storeEnd = bundle.indexOf('// local-ui/frontend/web/core/notes-month.mjs');
-assert.ok(dailyStart >= 0 && dailyEnd > dailyStart && storeStart >= 0 && storeEnd > storeStart);
+assert.ok(dailyStart >= 0 && dailyEnd > dailyStart);
+function bundledModule(path) {
+  const markers = [...bundle.matchAll(/^ *\/\/ (local-ui\/frontend\/[^\n]+)\n/gm)];
+  const index = markers.findIndex(marker => marker[1] === 'local-ui/frontend/web/' + path);
+  assert.ok(index >= 0 && markers[index + 1], path + ' must be present within the shipping bundle');
+  return bundle.slice(markers[index].index, markers[index + 1].index);
+}
 const bundledStore = new Function('crypto', 'setTimeout', 'clearTimeout',
-  bundle.slice(dailyStart, dailyEnd) + '\n' + bundle.slice(storeStart, storeEnd) +
+  [bundle.slice(dailyStart, dailyEnd), bundledModule('offline/document.mjs'), bundledModule('core/note-entries-state.mjs')].join('\n') +
   '\nreturn createNoteEntriesStore;')(globalThis.crypto, setTimeout, clearTimeout);
 const date = dailyNotesToday(), id = '30000000-0000-4000-8000-000000000001';
 const initial = 'SYNTHETIC 恢复草稿初始内容 最后几个字';
@@ -72,7 +76,7 @@ function fixture(factory = createNoteEntriesStore, options = {}) {
 test('note recovery adapter changes one authoritative acceptance statement and leaves original source/local-only acceptance intact', () => {
   assert.equal(patches.length, 1);
   assert.equal(createHash('sha256').update(original).digest('hex'),
-    'bbf9d2b9929a4a8d02e33006f3a8651cfa410a673babe5dbbc3b2db05ad2aff1');
+    'c96d9e24dfb57ef600eb7fb825d1ca43bb1b2bec67cd1931f3eea10a8e138d38');
   assert.equal(patched.replace(' delete item.recoveredBaseline;', ''), original);
   const localAcceptance = source => source.slice(source.indexOf('  function acceptedLocal('),
     source.indexOf('  async function send('));

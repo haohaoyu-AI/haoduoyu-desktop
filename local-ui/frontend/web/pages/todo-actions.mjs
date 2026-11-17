@@ -5,9 +5,11 @@ import { state } from "../core/state.mjs";
 import { mergeTodoTemplate, templateState } from "../core/todo-templates-state.mjs";
 import { mergeTodo, todoDate, todoDay, todoOwner, todoSessionActive, validTodoDate } from "../core/todos-state.mjs";
 import { popover } from "../ui/popover.mjs";
-import { openModal, closeModal } from "../ui/modal.mjs";
+import { closeModal, openModal } from "../ui/modal.mjs";
+import { TODO_COUNT_MAX, todoCount, todoCountChange } from "../core/todo-count.mjs";
 import { refreshOpenTodoTemplates } from "./todo-templates.mjs";
-import { loadTodos, paintTodos, setTodoNotice } from "./todos.mjs";
+import { futureRepainting, futureTodoView, paintUnscheduledTodos } from "./unscheduled-todos.mjs";
+import { loadTodos, paintTodos, setTodoNotice, todoRepainting } from "./todos.mjs";
 function todoBusy(day, id) {
   return day.updates.has(id) || day.removals.has(id) || day.templateWrites.has(id);
 }
@@ -30,18 +32,203 @@ function openTodoMenu({ target, id, date, anchor }) {
   const attributes = `data-id="${e(id)}" data-date="${e(date)}" data-owner="${e(owner)}" role="menuitem"`;
   const commonAction = item.template_active ? "todo-remove-template" : "todo-make-template";
   const commonLabel = item.template_active ? "取消常用待办" : "添加为常用待办";
-  popover(trigger, `<button data-action="todo-note" ${attributes}>${item.note ? '编辑备注' : '添加备注'}</button>
-<button data-action="${commonAction}" ${attributes}>${commonLabel}</button>
+  const count = todoCount(item.note);
+  const limit = count?.target === null ? "不限" : `${count?.target} 次`;
+  const counting = count ? `<button data-action="todo-count-set" ${attributes}>修改次数（${limit}）</button>
+${count.done ? `<button data-action="todo-count-undo" ${attributes}>撤回一次</button>` : ""}
+<button data-action="todo-count-clear" ${attributes}>取消计次</button>` : `<button data-action="todo-count-set" ${attributes}>设置次数</button>`;
+  popover(trigger, `${counting}<button data-action="${commonAction}" ${attributes}>${commonLabel}</button>
 <button data-action="todo-delete" ${attributes}>删除</button>`, { menu: true, label: "事项操作" });
 }
+// Counting writes through the ordinary note endpoint, one versioned save per tap.
+async function changeTodoCount(options, action, target = 0) {
+  const context = todoActionContext({ ...options, owner: options.owner || todoOwner() });
+  if (!context || todoBusy(context.day, context.item.id) || context.day.countWrites?.has(context.item.id)) return false;
+  const { day, item, owner } = context, note = todoCountChange(item.note, action, target);
+  if (note === null) return false;
+  (day.countWrites ||= new Set()).add(item.id);
+  try {
+    const saved = await api(`/todos/${encodeURIComponent(item.id)}/note`, { method: "PATCH", body: { note, version: item.version } });
+    if (!todoSessionActive(owner)) return false;
+    mergeTodo(day, saved); day.noteError = "";
+    return true;
+  } catch (error) {
+    if (isRequestAbort(error) || !todoSessionActive(owner)) return false;
+    setTodoNotice(day, error.status === 404 ? "这项待办可能仍在同步，请稍后再记。" : error.message || "没有记上，请重试");
+    return false;
+  } finally {
+    day.countWrites.delete(item.id);
+    if (todoSessionActive(owner)) paintTodos();
+  }
+}
+function openTodoCount({ id, date, owner }) {
+  const context = todoActionContext({ id, date, owner: owner || todoOwner() });
+  if (!context) return;
+  const count = todoCount(context.item.note);
+  openModal("设置次数", `<form id="todo-count-form" data-id="${e(id)}" data-date="${e(date)}" data-owner="${e(context.owner)}">
+<p class="muted">${e(context.item.text)}</p>
+<label class="todo-count-open"><input type="checkbox" name="open" value="1"${count && count.target === null ? " checked" : ""}>
+  不限次数，只记做了几次</label>
+<label for="todo-count-target">一共要做几次</label>
+<input class="input" id="todo-count-target" name="target" type="number" inputmode="numeric" min="1" max="${TODO_COUNT_MAX}" step="1"
+  value="${count?.target ?? ""}">
+<p class="muted">每做一次点“+1”，备注自动显示“2/5 次”；不限次数时显示“3/∞ 次”。完成仍由你点左边的圆圈。</p>
+<p class="form-message" role="alert"></p>
+<div class="form-actions"><button class="btn primary" type="submit">确定</button></div></form>`);
+}
+async function submitTodoCount({ form, data }) {
+  const target = data.open ? null : Number(data.target);
+  const message = form.querySelector(".form-message"), button = form.querySelector("button[type=submit]");
+  if (target !== null && (!Number.isInteger(target) || target < 1 || target > TODO_COUNT_MAX)) {
+    message.textContent = `请填 1 到 ${TODO_COUNT_MAX} 之间的整数，或勾选“不限次数”`; return;
+  }
+  if (button.disabled) return;
+  button.disabled = true; message.textContent = "";
+  const saved = await changeTodoCount({ id: form.dataset.id, date: form.dataset.date, owner: form.dataset.owner }, "set", target);
+  if (saved) closeModal(); else { button.disabled = false; message.textContent = "没有保存，请重试"; }
+}
+function readNote(node) {
+  const raw = node?.isContentEditable ? node.textContent : node?.value;
+  return String(raw ?? "").replace(/\r?\n/g, "").slice(0, 4000);
+}
+function placeNoteCaret(node) {
+  if (!node) return;
+  node.focus();
+  const selection = window.getSelection?.();
+  if (!selection || !node.isContentEditable) {
+    const end = node.value?.length || 0;
+    node.setSelectionRange?.(end, end);
+    return;
+  }
+  const range = document.createRange();
+  range.selectNodeContents(node);
+  range.collapse(false);
+  selection.removeAllRanges();
+  selection.addRange(range);
+}
+function rememberNote(node) {
+  const text = readNote(node);
+  const shown = node.isContentEditable ? node.textContent : node.value;
+  if (shown !== text) {
+    if (node.isContentEditable) node.textContent = text;
+    else node.value = text;
+    placeNoteCaret(node);
+  }
+  if (node.dataset.future === "1") {
+    const view = futureTodoView();
+    if (view.noteEdit?.id === node.dataset.id) view.noteEdit.text = text;
+    return;
+  }
+  const day = todoDay(node.dataset.date);
+  if (day.noteEdit?.id === node.dataset.id) day.noteEdit.text = text;
+}
+function watchTodoNotes() {
+  if (watchTodoNotes.ready || typeof document === "undefined") return;
+  watchTodoNotes.ready = true;
+  document.addEventListener("beforeinput", event => {
+    const node = event.target;
+    if (!node?.matches?.("[data-todo-note-input]")) return;
+    if (event.inputType === "insertParagraph" || event.inputType === "insertLineBreak") {
+      event.preventDefault();
+      node.blur();
+    }
+  });
+  document.addEventListener("paste", event => {
+    const node = event.target?.closest?.("[data-todo-note-input]");
+    if (!node) return;
+    event.preventDefault();
+    const text = (event.clipboardData?.getData("text/plain") || "").replace(/\r?\n/g, "");
+    const selection = window.getSelection();
+    if (!selection?.rangeCount) return;
+    const range = selection.getRangeAt(0);
+    range.deleteContents();
+    range.insertNode(document.createTextNode(text));
+    range.collapse(false);
+    node.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  document.addEventListener("input", event => {
+    if (event.target?.matches?.("[data-todo-note-input]")) rememberNote(event.target);
+  });
+  document.addEventListener("focusout", event => {
+    if (event.target?.matches?.("[data-todo-note-input]")) void commitTodoNote(event.target);
+  });
+  document.addEventListener("keydown", event => {
+    if (event.key === "Enter" && event.target?.matches?.("[data-todo-note-input]")) {
+      event.preventDefault();
+      event.target.blur();
+    }
+  });
+}
+function openFutureNote(options) {
+  const view=futureTodoView(),id=options.id || options.target?.dataset.id;
+  const item=view.items.find(row=>row.id===id&&!row.deleted_at&&!row.deleted);
+  if(!item||view.pending||view.uncertain[id])return;
+  view.noteEdit={id:item.id,text:item.note || ""};
+  view.noteError="";
+  paintUnscheduledTodos();
+  placeNoteCaret(document.querySelector(`#todo-future [data-todo-note-input][data-id="${CSS.escape(item.id)}"]`));
+}
 function openTodoNote(options) {
+  watchTodoNotes();
+  if(options.target?.dataset.future==="1")return openFutureNote(options);
   const context=todoActionContext({...options,date:options.date || options.target?.dataset.date,owner:options.owner || options.target?.dataset.owner});
   if(!context||todoBusy(context.day,context.item.id))return;
-  const {item,day,owner}=context;
-  openModal('待办备注', `<form id="todo-note-form" data-id="${e(item.id)}" data-date="${e(day.date)}"
-data-owner="${e(owner)}" data-version="${item.version}"><label for="todo-note-input">备注或未完成原因</label>
-<textarea id="todo-note-input" class="input" name="note" maxlength="4000" rows="5">${e(item.note || '')}</textarea>
-<p class="form-message" role="alert"></p><button class="btn primary" type="submit">保存</button></form>`);
+  const {item,day}=context;
+  day.noteEdit={id:item.id,text:item.note || ""};
+  day.noteError="";
+  paintTodos();
+  placeNoteCaret(document.querySelector(`[data-todo-note-input][data-id="${CSS.escape(item.id)}"]`));
+}
+async function commitFutureNote(input) {
+  if(futureRepainting())return;
+  const view=futureTodoView(),item=view.items.find(row=>row.id===input.dataset.id);
+  if(!item||view.noteEdit?.id!==item.id||view.noteEdit.committing)return;
+  const text=readNote(input);
+  if(text===(item.note || "")){view.noteEdit=null;view.noteError="";paintUnscheduledTodos();return;}
+  view.noteEdit.committing=true; view.noteEdit.text=text;
+  try {
+    const saved=await api(`/todos/${encodeURIComponent(item.id)}/note`,{method:"PATCH",body:{note:text,version:item.version}});
+    Object.assign(item,saved);
+    if(!saved.note)delete item.note;
+    if(view.noteEdit?.id===item.id)view.noteEdit=null;
+    view.noteError="";
+  } catch(error) {
+    if(isRequestAbort(error))return;
+    if(view.noteEdit?.id===item.id){
+      view.noteEdit.committing=false;
+      view.noteError=error.status===404?"这项待办可能仍在同步，请稍后重试；备注内容已保留。":error.message||"保存失败，请重试";
+    }
+  }
+  paintUnscheduledTodos();
+  if(view.noteEdit?.id===item.id)document.querySelector(`#todo-future [data-todo-note-input][data-id="${CSS.escape(item.id)}"]`)?.focus();
+}
+async function commitTodoNote(input) {
+  if(input?.dataset?.future==="1")return commitFutureNote(input);
+  if (todoRepainting()) return;
+  const context=todoActionContext({id:input.dataset.id,date:input.dataset.date});
+  if(!context)return;
+  const {day,item,owner}=context;
+  if(day.noteEdit?.id!==item.id||day.noteEdit.committing)return;
+  const text=readNote(input);
+  if(text===(item.note || "")){day.noteEdit=null;day.noteError="";paintTodos();return;}
+  day.noteEdit.committing=true; day.noteEdit.text=text;
+  try {
+    const saved=await api(`/todos/${encodeURIComponent(item.id)}/note`,{method:"PATCH",body:{note:text,version:item.version}});
+    if(!todoSessionActive(owner))return;
+    mergeTodo(day,saved);
+    if(day.noteEdit?.id===item.id)day.noteEdit=null;
+    day.noteError="";
+  } catch(error) {
+    if(!todoSessionActive(owner))return;
+    if(day.noteEdit?.id===item.id){
+      day.noteEdit.committing=false;
+      day.noteError=error.status===404?"这项待办可能仍在同步，请稍后重试；备注内容已保留。":error.message||"保存失败，请重试";
+    }
+  }
+  if(todoSessionActive(owner)){
+    paintTodos();
+    if(day.noteEdit?.id===item.id)document.querySelector(`[data-todo-note-input][data-id="${CSS.escape(item.id)}"]`)?.focus();
+  }
 }
 async function submitTodoNote({form,data}) {
   const context=todoActionContext({id:form.dataset.id,date:form.dataset.date,owner:form.dataset.owner});
@@ -194,4 +381,5 @@ async function changeTodoTemplate(options, remove = false) {
     }
   }
 }
-export { canOpenTodoMenu, changeTodoTemplate, deleteTodo, openTodoMenu, openTodoNote, submitTodoNote, renderTodoUndo, restoreTodo, todoBusy };
+export { changeTodoCount, openTodoCount, submitTodoCount, canOpenTodoMenu, changeTodoTemplate, deleteTodo, openTodoMenu, openTodoNote, submitTodoNote,
+  renderTodoUndo, restoreTodo, todoBusy };

@@ -69,7 +69,7 @@ function session(db, {adapters = true, beforePut, afterPut} = {}) {
   };
   const source = adapters ? transformedController : rawController;
   const controllerFunctions = source.slice(source.indexOf('function captureNotesDrafts('), source.indexOf('async function archivedDrafts('));
-  const archiveFunction = source.slice(source.indexOf('async function visibleArchive('), source.indexOf('async function showRetainedArchive('));
+  const archiveFunction = source.slice(source.indexOf('async function visibleArchive('), source.indexOf('let archiveConfirm ='));
   const controller = new Function('getOfflineRuntime', 'notesIdentityNow', 'entryIdentities', 'hydrationReady',
     'entryDraftRevision', 'entryRecoveryGuard', 'legacyRecoveryGuard', 'noteDraftNeedsAttention',
     'uniqueRetainedDrafts', 'matchesDeletedEntry', 'unchangedEntrySinceSnapshot', 'apiNetwork', 'showRetainedArchive', 'entryStores',
@@ -80,11 +80,15 @@ function session(db, {adapters = true, beforePut, afterPut} = {}) {
       () => runtime, () => alive ? identity : 'synthetic-replaced-identity', entryIdentities, hydrationReady,
       entryDraftRevision, createEntryRecoveryGuard(draftFields), createLegacyRecoveryGuard(), noteDraftNeedsAttention,
       uniqueRetainedDrafts, matchesDeletedEntry, unchangedEntrySinceSnapshot, call, async () => {}, entryStores);
-  const transportHelpers = source.slice(source.indexOf('    const noteRequest ='), source.indexOf('    const suffix ='));
-  const {noteRequest, noteRead, noteWrite} = new Function('active', 'category', 'dailyNotesRouteDate', 'apiNetwork', 'request', 'isLocalDocument',
-    transportHelpers + '\nreturn {noteRequest,noteRead,noteWrite};')(active, 'life', () => date, call, call, isLocalDocument);
-  const entriesConfiguration = source.slice(source.indexOf('    const entries = createNoteEntriesStore({'));
-  const putSource = entriesConfiguration.match(/      put: ([\s\S]+?),\n      remove:/)?.[1];
+  const transportStart = source.indexOf('function dailyNotesTransport(');
+  const transportEnd = source.indexOf('function publishNotesChange(');
+  assert.ok(transportStart >= 0 && transportEnd > transportStart);
+  const transport = new Function('dailyNotesRouteDate', 'apiNetwork', 'api', 'isLocalDocument',
+    source.slice(transportStart, transportEnd) + '\nreturn dailyNotesTransport;')(() => date, call, call, isLocalDocument);
+  const {noteRequest, noteRead, noteWrite} = transport('life', identity, active);
+  const entriesStart = source.indexOf('const entries = createNoteEntriesStore({');
+  assert.ok(entriesStart >= 0);
+  const putSource = source.slice(entriesStart).match(/^    put: ([\s\S]+?),\n    remove:/m)?.[1];
   assert.ok(putSource);
   let store;
   const put = new Function('noteWrite', 'getOfflineRuntime', 'entries', 'return (' + putSource + ');')(
@@ -162,7 +166,7 @@ if (process.argv.includes('--snapshot-reopen')) {
   } finally { third.dispose(); }
 } else {
   test('original controller remains byte-for-byte preserved; without its new adapters the complete journal path still reproduces stale reload', async () => {
-    assert.equal(createHash('sha256').update(rawController).digest('hex'), '14cf4c9c679be6df6a80a71907eb540cd7c6b5ad1cdde70a220bd520866a3a44');
+    assert.equal(createHash('sha256').update(rawController).digest('hex'), '3889c89b5c2ff7a17acd2563df31b13720577ed271164ee0df97e713c6d497d2');
     const db = createMemoryDB(), original = await seed(db, {adapters:false}), second = session(db, {adapters:false});
     let third;
     try {

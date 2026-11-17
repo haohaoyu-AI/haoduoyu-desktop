@@ -25,6 +25,16 @@ const next = (c, row, changes) => ({...row, ...changes, version: row.version + 1
 const initial = (c, value) => ({...value, version: 1, created_at: c.stamp, updated_at: c.stamp, deleted_at: null});
 async function save(c, kind, row) { await c.history(kind, c.get(kind, row.id)); await c.put(kind, row.id, row); return row; }
 const commit = (c, kind, id, body, work) => c.commit('todo', c.method + ':' + c.path + ':' + (body.version ?? 'create:' + id), {method: c.method, path: c.path, ...body}, work);
+const timingFields = ['period', 'recurrence', 'due_date'];
+
+function validateTiming(body) {
+  if (Object.hasOwn(body, 'period') && body.period !== null && !validPeriod(body.period))
+    throw invalid('时间段需要是 YYYY-Www 或 YYYY-MM。');
+  if (Object.hasOwn(body, 'due_date') && body.due_date !== null) dateOf(body.due_date);
+  if (Object.hasOwn(body, 'recurrence') && body.recurrence !== null &&
+      (!RECURRENCES.includes(body.recurrence) || !periodFits(body.period, body.recurrence)))
+    throw invalid('每周重复需要一周的时间段，每月重复需要一个月的时间段。');
+}
 
 export async function todosRoute(c) {
   const {path, method, body: b, url} = c, q = url.searchParams;
@@ -58,7 +68,22 @@ export async function todosRoute(c) {
   }
   const createKind = {'/todos': 'todo', '/todo-templates': 'template', '/unscheduled-todos': 'unscheduled_todo'}[path];
   if (createKind && method === 'POST') {
-    exact(b, createKind === 'todo' ? ['id', 'text', 'date', ...(Object.hasOwn(b, 'template_id') ? ['template_id'] : [])] : ['id', 'text']);
+    const fields = ['id', 'text'];
+    if (createKind === 'todo') {
+      fields.push('date');
+      if (Object.hasOwn(b, 'template_id')) fields.push('template_id');
+    }
+    const timing = {};
+    if (createKind === 'unscheduled_todo') {
+      for (const field of timingFields) {
+        if (Object.hasOwn(b, field)) {
+          fields.push(field);
+          timing[field] = b[field];
+        }
+      }
+      validateTiming(timing);
+    }
+    exact(b, fields);
     const id = idOf(b.id), text = textOf(b.text), date = createKind === 'todo' ? dateOf(b.date) : null;
     const templateId = b.template_id === undefined ? null : idOf(b.template_id);
     return commit(c, createKind, id, b, async () => {
@@ -67,7 +92,7 @@ export async function todosRoute(c) {
         const template = c.get('template', templateId);
         if (!template || template.deleted_at || template.archived_at) throw fail(409, 'TEMPLATE_UNAVAILABLE', '常用待办已删除或归档。');
       }
-      const row = initial(c, {id, text, ...(date ? {date} : {}), ...(createKind !== 'template' ? {completed: false} : {archived_at: null}),
+      const row = initial(c, {id, text, ...timing, ...(date ? {date} : {}), ...(createKind !== 'template' ? {completed: false} : {archived_at: null}),
         ...(templateId ? {template_id: templateId, created_template_id: templateId} : {})});
       await save(c, createKind, row);
       return {response: createKind === 'template' ? templateView(c, row) : linked(c, row), checks: [check(createKind, row)]};
@@ -150,10 +175,7 @@ export async function todosRoute(c) {
 // A repeat needs a fitting period; without one in the request the old repeat stays while it still fits.
 function periodRoute(c, kind, id, row, b) {
   exact(b, ['period', 'version', ...['recurrence', 'due_date'].filter(key => Object.hasOwn(b, key))]); versionOf(b.version);
-  if (b.period !== null && !validPeriod(b.period)) throw invalid('时间段需要是 YYYY-Www 或 YYYY-MM。');
-  if (Object.hasOwn(b, 'due_date') && b.due_date !== null) dateOf(b.due_date);
-  if (Object.hasOwn(b, 'recurrence') && b.recurrence !== null && (!RECURRENCES.includes(b.recurrence) || !periodFits(b.period, b.recurrence)))
-    throw invalid('每周重复需要一周的时间段，每月重复需要一个月的时间段。');
+  validateTiming(b);
   return commit(c, kind, id, b, async () => {
     currentVersion(row, b.version);
     const recurrence = Object.hasOwn(b, 'recurrence') ? b.recurrence : row.recurrence && periodFits(b.period, row.recurrence) ? row.recurrence : null;

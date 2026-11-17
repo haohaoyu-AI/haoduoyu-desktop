@@ -2,9 +2,12 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {draftTransforms} from './draft-transforms.mjs';
+import {recoveryDiscardTransforms} from './recovery-discard-transforms.mjs';
+import {reviewWeeklyTransforms} from './review-weekly-transforms.mjs';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const src = path.join(root,'frontend');
+const {sourceCommit, originalShell} = JSON.parse(await fs.readFile(path.join(src,'source-provenance.json'),'utf8'));
 const args = process.argv.slice(2);
 const stickyRefresh = args[0] === '--desktop-sticky-refresh';
 if (args.length && (!stickyRefresh || args.length !== 2 || !path.isAbsolute(args[1])))
@@ -38,13 +41,15 @@ const overrides = {
 };
 const transforms = [
   ...draftTransforms,
+  ...recoveryDiscardTransforms,
+  ...reviewWeeklyTransforms,
   // Both standalone hosts currently block downloads. Report that before creating a Blob;
   // never present a download attempt as a saved backup or clear retained drafts.
   ['daily-notes-controller.mjs', "import {api, apiNetwork} from './core/api.mjs';", "import {api, apiNetwork} from './core/api.mjs';\nimport {toast} from './ui/toast.mjs';"],
   ['daily-notes-controller.mjs', 'async function exportDraftArchive() {', 'async function exportDraftArchive() {\n  return toast("当前版本暂不支持文件导出，草稿仍保留。",true);'],
   ['daily-notes-controller.mjs', 'function exportLegacyDraft(item, category) {', 'function exportLegacyDraft(item, category) {\n  return toast("当前版本暂不支持文件导出，草稿仍保留。",true);'],
   ['memos-controller.mjs', 'durable: true,', 'durable: true, online: () => true,'],
-  ['pages/unscheduled-todos.mjs', '勾选完成后移至今日待办（需联网）；也可选择日期移动。', '勾选完成后移至今日待办；也可选择日期移动。'],
+  // The website's help text no longer says the move needs a network, so no wording patch is needed here.
   ['controller.mjs', '后台会自动同步；如有冲突，可在这里查看和处理。', '内容只保存在本机，不会上传网站。'],
   ['offline/ui.mjs', "const title = textNode(document, 'h2', '同步状态');", "const title = textNode(document, 'h2', '本机保存状态');"],
   ['offline/ui.mjs', "details.append(textNode(document, 'h3', '待提交队列'));", "details.append(textNode(document, 'p', '这是独立本机版本，没有线上同步或上传。'));"],
@@ -96,7 +101,7 @@ const bundle = await fs.readFile(path.join(output,'app.js'),'utf8');
 if (/\bfetch\s*\(|\bXMLHttpRequest\b|\bWebSocket\b|\bEventSource\b|\.register\(\s*["']\/sw/.test(bundle))
   throw new Error('Unexpected network transport in standalone bundle');
 await fs.writeFile(path.join(outputRoot,'manifest.json'),JSON.stringify({build:stickyRefresh ? 'desktop-sticky-refresh-candidate' : 'standalone-original-interface',
-  sourceBaseline:'b752bfe', originalShell:'9ee30aaf90e1117f092292da432619cecbc62abd63443b5bd4c8b06d92e9d59a',
+  sourceBaseline:sourceCommit, originalShell,
   unchangedAssets:hashes, scriptSha256:crypto.createHash('sha256').update(bundle).digest('hex'),
   sourceAliases:overrides, nonvisualSemanticPatches:applied,networkTransportIncluded:false},null,2));
 console.log('Built local-only original interface:',output);

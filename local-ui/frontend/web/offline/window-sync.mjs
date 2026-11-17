@@ -3,7 +3,6 @@ import {SNAPSHOT_PULL_LIMITS,snapshotIndex,snapshotReadBudget,snapshotRecords} f
 
 export const WINDOW_REFRESH_MS=15*60*1000;
 const RETRY_MS=5*60*1000,LEASE_MS=120000;
-const protocol='haoduoyu-workbench-window-v1';
 const legacy=['snapshot','snapshot-v2','snapshot-progress','snapshot-v2-progress'];
 const same=(a,b)=>JSON.stringify(a??null)===JSON.stringify(b??null);
 const error=(code,message)=>Object.assign(new Error(message),{code});
@@ -21,28 +20,23 @@ async function acquire(context,scope,generation,historyDate) {
   return context.db.transaction(['meta','entities'],'readwrite',async tx=>{
     active(context,scope,generation);
     const key=entityKey(scope,'snapshot-window-gate'),old=(await tx.get('meta',key))?.value||{},time=context.now();
-    if(old.upgrade_required===protocol)
-      throw Object.assign(error('SNAPSHOT_UPGRADE_REQUIRED','当前客户端的离线协议已停用，请更新后重试。'),{status:426});
     if(old.retry_at>time||old.lease_until>time||!historyDate&&old.next_auto_at>time)return null;
     const token=context.uuid(),gate={...old,lease_token:token,lease_until:time+LEASE_MS,
       ...(!historyDate?{next_auto_at:time+WINDOW_REFRESH_MS}:{})};
-    const [,entities,...proofs]=await Promise.all([
-      tx.put('meta',{key,value:gate}),tx.getAll('entities'),...legacy.map(name=>tx.get('meta',entityKey(scope,name))),
-    ]);
-    const rows=entities.filter(row=>row.scope===scope);
+    await tx.put('meta',{key,value:gate});
+    const rows=(await tx.getAll('entities')).filter(row=>row.scope===scope);
+    const proofs=await Promise.all(legacy.map(name=>tx.get('meta',entityKey(scope,name))));
     return {key,token,gate,rows,proofs};
   });
 }
 async function verifiedBatch(context,value,scope,historyDate) {
   const budget=snapshotReadBudget(SNAPSHOT_PULL_LIMITS,context.crypto);budget.request();budget.response(value);
-  check(value?.batch_format===protocol);
+  check(value?.batch_format==='haoduoyu-workbench-window-v1');
   const coverage=value.coverage;
   check(coverage&&Object.keys(coverage).sort().join(',')==='from,to'&&date(coverage.from)&&date(coverage.to));
   if(historyDate)check(coverage.from===historyDate&&coverage.to===historyDate);
   else {
-    const generatedAt=Date.parse(value.index?.generated_at);
-    check(Number.isFinite(generatedAt));
-    const today=new Date(generatedAt+8*3600000).toISOString().slice(0,10);
+    const today=new Date(Date.parse(value.index?.generated_at)+8*3600000).toISOString().slice(0,10);
     const from=new Date(Date.parse(today+'T00:00:00Z')-59*86400000).toISOString().slice(0,10);
     check(coverage.to===today&&coverage.from===from);
   }
@@ -71,46 +65,40 @@ function serverRow(old,record,time) {
     ...(record.entity_type==='todo'?{needs_api_refresh:!sameVersion||old?.needs_api_refresh===true}:{})};
 }
 async function archiveProofs(tx,scope,initial) {
-  return (await Promise.all(legacy.map(async (name,i)=>{
+  for(const [i,name]of legacy.entries()) {
     const key=entityKey(scope,name),current=await tx.get('meta',key);
     if(!same(current,initial.proofs[i]))throw error('OFFLINE_SNAPSHOT_CHANGED','其他页面已更新快照，请稍后重试。');
-    if(!current)return [];
-    const archive=entityKey(scope,name+'-archive'),previous=await tx.get('meta',archive);
-    return [{key,archive:(current.value?.verified_at||0)>=(previous?.value?.verified_at||0)?{...current,key:archive}:null}];
-  }))).flat();
+    if(current) {
+      const archive=entityKey(scope,name+'-archive'),previous=await tx.get('meta',archive);
+      if((current.value?.verified_at||0)>=(previous?.value?.verified_at||0))await tx.put('meta',{...current,key:archive});
+      await tx.delete('meta',key);
+    }
+  }
 }
 async function applyBatch(context,scope,generation,initial,batch,historyDate) {
   await context.db.transaction(['entities','meta'],'readwrite',async tx=>{
     active(context,scope,generation);
-    const [gate,entities,archives]=await Promise.all([
-      tx.get('meta',initial.key),tx.getAll('entities'),archiveProofs(tx,scope,initial),
-    ]);
+    const gate=await tx.get('meta',initial.key);
     if(gate?.value?.lease_token!==initial.token)throw error('OFFLINE_SNAPSHOT_CHANGED','另一个页面已接手同步，请稍后重试。');
     const {index,coverage,records}=batch,ids=new Set(index.entities.map(row=>row.entity_id));
     const cached=new Map(initial.rows.map(row=>[row.entity_id,row])),time=context.now();
-    const rows=entities.filter(row=>row.scope===scope), current=new Map(rows.map(row=>[row.key,row])), updates=[];
     for(const record of records) {
-      const key=entityKey(scope,record.entity_id);
-      updates.push({...serverRow(current.get(key),record,time),key,scope,entity_id:record.entity_id});
+      const key=entityKey(scope,record.entity_id),old=await tx.get('entities',key);
+      await tx.put('entities',{...serverRow(old,record,time),key,scope,entity_id:record.entity_id});
     }
+    const rows=(await tx.getAll('entities')).filter(row=>row.scope===scope);
     for(const row of rows)if(row.server&&inside(row.server.date,coverage)&&!ids.has(row.entity_id)) {
       if(!same(row.server,cached.get(row.entity_id)?.server))
         throw error('OFFLINE_SNAPSHOT_CHANGED','线上读取期间本机已收到更新，原内容已保留。');
       // Absence in a window may be a move to another date: preserve the record.
-      updates.push({...row,window_exclusion:{manifest_hash:index.manifest_hash,version:row.server.version,
+      await tx.put('entities',{...row,window_exclusion:{manifest_hash:index.manifest_hash,version:row.server.version,
         updated_at:row.server.updated_at,date:row.server.date,snapshot_hash:row.snapshot_hash??null}});
     }
+    await archiveProofs(tx,scope,initial);
     active(context,scope,generation);
     const key=entityKey(scope,historyDate?'snapshot-v2-date:'+historyDate:'snapshot-v2-window');
-    const writes=updates.map(row=>tx.put('entities',row));
-    for(const archived of archives) {
-      if(archived.archive)writes.push(tx.put('meta',archived.archive));
-      writes.push(tx.delete('meta',archived.key));
-    }
-    writes.push(tx.put('meta',{key,value:{index,coverage,verified_at:time,partial:true}}),
-      tx.put('meta',{key:initial.key,value:{...gate.value,lease_token:null,lease_until:0,retry_at:0,failures:0}}));
-    await Promise.all(writes);
-    active(context,scope,generation);
+    await tx.put('meta',{key,value:{index,coverage,verified_at:time,partial:true}});
+    await tx.put('meta',{key:initial.key,value:{...gate.value,lease_token:null,lease_until:0,retry_at:0,failures:0}});
   });
 }
 async function failedAttempt(context,scope,generation,initial,failure) {
@@ -119,11 +107,9 @@ async function failedAttempt(context,scope,generation,initial,failure) {
     active(context,scope,generation);
     const row=await tx.get('meta',initial.key);
     if(row?.value?.lease_token!==initial.token)return;
-    const failures=Math.min(5,(row.value.failures||0)+1);
-    const delay=Math.max(Math.min(RETRY_MS*2**(failures-1),3600000),failure.retryAfterMs||0);
+    const failures=Math.min(5,(row.value.failures||0)+1),delay=Math.max(RETRY_MS*2**(failures-1),failure.retryAfterMs||0);
     await tx.put('meta',{key:initial.key,value:{...row.value,lease_token:null,lease_until:0,failures,
-      ...(failure.status===426?{upgrade_required:protocol}:{}),
-      retry_at:Math.max(context.now()+delay,failure.rateLimitedUntil||0)}});
+      retry_at:Math.max(context.now()+Math.min(delay,3600000),failure.rateLimitedUntil||0)}});
   });
 }
 async function pullWindow(context,{historyDate}={}) {

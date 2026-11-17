@@ -1,7 +1,8 @@
 import {queryOnly, textOf, dateOf, fail, invalid, unsupported, digest, canonical} from './common.mjs';
+import {applicableScopes} from '../core/review-rule-scopes.mjs';
 
 // These are local collection names, not website caches or authenticated accounts.
-export const REVIEW_COLLECTIONS = Object.freeze(['articles', 'snapshots', 'reports', 'playbooks', 'benchmark-accounts', 'benchmark-articles', 'notes', 'account-health']);
+export const REVIEW_COLLECTIONS = Object.freeze(['articles', 'snapshots', 'reports', 'playbooks', 'benchmark-accounts', 'benchmark-articles', 'notes', 'account-health', 'prompts/current']);
 export const REVIEW_READ_LIMITS = Object.freeze({page: 100, totalRows: 20000, totalBytes: 16 * 1024 * 1024, remindersPerDay: 100});
 const kindOf = resource => 'review:' + resource;
 const active = row => !row.deleted_at && row.deleted !== true;
@@ -30,6 +31,8 @@ function page(rows, offset, extra = {}) {
   return {items: rows.slice(offset, offset + 100), has_more: rows.length > offset + 100, ...extra};
 }
 function ordered(resource, rows) {
+  if (resource === 'prompts/current') return rows.sort((a,b) => compare(a.scope,b.scope) ||
+    compare(a.prompt_key,b.prompt_key) || b.version - a.version || compare(a.id,b.id));
   const field = {articles:'published_at', snapshots:'snapshot_date', reports:'period_end', playbooks:'published_on',
     'benchmark-accounts':'created_at', 'benchmark-articles':'collected_on', notes:'note_date', 'account-health':'observed_on'}[resource];
   return rows.sort((a,b) => compare(b[field],a[field]) || compare(a.id,b.id));
@@ -53,23 +56,29 @@ export async function reviewRoute(ctx) {
     return {date, items:rows.map(({id,date,source_key,summary,version,change_seq,created_at,updated_at}) =>
       ({id,date,source_key,summary,version,change_seq,created_at,updated_at})), can_edit:false};
   }
-  const match = /^\/review\/([^/]+)$/.exec(ctx.path), resource = match?.[1];
+  const resource = ctx.path.slice('/review/'.length);
   if (!REVIEW_COLLECTIONS.includes(resource)) throw unsupported();
   queryOnly(q, ['account', 'offset', 'read_revision']);
-  const account = textOf(q.get('account'), 120), offset = offsetOf(q);
+  const allAccounts = !q.has('account') && ['playbooks', 'prompts/current'].includes(resource);
+  const account = allAccounts ? null : textOf(q.get('account'), 120), offset = offsetOf(q);
   const all = limited(Object.fromEntries(REVIEW_COLLECTIONS.map(name => [name, checkedRows(ctx,kindOf(name))])));
   // Hash the complete local review snapshot, not clock time or an invented count.
-  // The original loader treats revision as opaque and checks all eight collections.
+  // The website loader checks revisions across every collection and page.
   const revision = await digest({scope:ctx.scope, collections:Object.fromEntries(REVIEW_COLLECTIONS.map(name =>
     [name, [...all[name]].sort((a,b) => compare(a.id,b.id))]))});
   if (q.has('read_revision') && q.get('read_revision') !== revision)
     throw fail(409, 'READ_REVISION_CHANGED', '本机复盘资料已更新，请从第一页重新读取。');
   const articles = new Set(all.articles.filter(row => row.account === account).map(row => row.id));
   const parents = new Map(all['benchmark-accounts'].map(row => [row.id,row]));
+  if (resource === 'prompts/current') {
+    const scopes = allAccounts ? null : applicableScopes(account);
+    const prompts = all[resource].filter(row => row.status === 'active' && (!scopes || scopes.includes(row.scope)));
+    return page(ordered(resource,prompts), offset, {read_revision:revision});
+  }
   const rows = resource === 'snapshots' ? all.snapshots.filter(row => articles.has(row.article_id)) :
     resource === 'benchmark-articles' ? all[resource].filter(row => parents.get(row.benchmark_account_id)?.account === account).map(row =>
       ({...row, account:parents.get(row.benchmark_account_id).account,
         used_by_article_ids:all.articles.filter(article => article.reference_article_id === row.id).map(article => article.id).sort()})) :
-    all[resource].filter(row => row.account === account);
+    all[resource].filter(row => allAccounts || row.account === account);
   return page(ordered(resource,rows), offset, {read_revision:revision});
 }
