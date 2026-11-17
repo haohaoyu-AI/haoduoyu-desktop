@@ -1,3 +1,5 @@
+// 未来待办的时间段、重复和截止日（与网站 2026-11-16 起的 PATCH /unscheduled-todos/:id/period 一致）。
+import {RECURRENCES, nextPeriod, periodFits, validPeriod} from '../../shared/todo-period.mjs';
 import {exact, idOf, versionOf, dateOf, textOf, plain, currentVersion, queryOnly, fail, invalid, unsupported, byCreated} from './common.mjs';
 const check = (kind, row) => ({kind, id: row.id, version: row.version});
 const boolean = value => { if (typeof value !== 'boolean') throw invalid(); return value; };
@@ -6,6 +8,7 @@ function linked(c, row) {
   const value = {...row};
   delete value.created_template_id;
   if (!value.note) delete value.note;
+  for (const field of ['period', 'recurrence', 'due_date']) if (!value[field]) delete value[field];
   if (row.template_id) {
     const template = c.get('template', row.template_id);
     value.template_version = template?.version || 0;
@@ -70,7 +73,7 @@ export async function todosRoute(c) {
       return {response: createKind === 'template' ? templateView(c, row) : linked(c, row), checks: [check(createKind, row)]};
     });
   }
-  const match = /^\/(todos|todo-templates|unscheduled-todos)\/([^/]+)(?:\/(restore|archive|note|template|move|complete-today))?$/.exec(path);
+  const match = /^\/(todos|todo-templates|unscheduled-todos)\/([^/]+)(?:\/(restore|archive|note|template|move|complete-today|period))?$/.exec(path);
   if (!match) throw unsupported();
   const kind = {todos: 'todo', 'todo-templates': 'template', 'unscheduled-todos': 'unscheduled_todo'}[match[1]], id = idOf(match[2]), action = match[3] || '';
   const row = c.get(kind, id);
@@ -80,6 +83,8 @@ export async function todosRoute(c) {
   const moving = kind === 'unscheduled_todo' && method === 'POST' && ['move', 'complete-today'].includes(action);
   const archiving = kind === 'template' && method === 'POST' && action === 'archive';
   const patching = method === 'PATCH' && (!action || kind === 'todo' && action === 'note');
+  const timing = kind === 'unscheduled_todo' && method === 'PATCH' && action === 'period';
+  if (timing) return periodRoute(c, kind, id, row, b);
   if (!(deletion || restoring || settingTemplate || moving || archiving || patching)) throw unsupported();
   const fields = settingTemplate ? ['date', 'version', 'template_id', 'template_version'] : moving ? ['date', 'version'] :
     patching ? [kind === 'template' ? 'text' : action === 'note' ? 'note' : 'completed', 'version'] : kind === 'todo' ? ['date', 'version'] : ['version'];
@@ -101,7 +106,14 @@ export async function todosRoute(c) {
       const todo = initial(c, {id, date: b.date, text: row.text, completed: complete || row.completed});
       const source = next(c, row, {completed: todo.completed, deleted_at: c.stamp, moved_to_date: b.date});
       await save(c, 'todo', todo); await save(c, kind, source);
-      return {response: {todo: linked(c, todo), source}, checks: [check('todo', todo), check(kind, source)]};
+      const response = {todo: linked(c, todo), source}, checks = [check('todo', todo), check(kind, source)];
+      // A 每周 / 每月 item leaves its next one for the next week or month, in the same transaction.
+      if (RECURRENCES.includes(row.recurrence)) {
+        const following = initial(c, {id: c.uuid(), text: row.text, completed: false,
+          period: nextPeriod(row.period, row.recurrence, c.today), recurrence: row.recurrence});
+        await save(c, kind, following); response.next = linked(c, following); checks.push(check(kind, following));
+      }
+      return {response, checks};
     }
     if (settingTemplate) {
       const templateId = idOf(b.template_id), existing = c.get('template', templateId);
@@ -131,5 +143,22 @@ export async function todosRoute(c) {
     else changes = kind === 'template' ? {text: textOf(b.text)} : action === 'note' ? {note: b.note} : {completed: b.completed};
     const saved = await save(c, kind, next(c, row, changes));
     return {response: kind === 'template' ? deletion ? {id, deleted: true, version: saved.version} : templateView(c, saved) : linked(c, saved), checks: [check(kind, saved)]};
+  });
+}
+
+// PATCH /unscheduled-todos/:id/period {period, version, recurrence?, due_date?}: period null clears it (不定).
+// A repeat needs a fitting period; without one in the request the old repeat stays while it still fits.
+function periodRoute(c, kind, id, row, b) {
+  exact(b, ['period', 'version', ...['recurrence', 'due_date'].filter(key => Object.hasOwn(b, key))]); versionOf(b.version);
+  if (b.period !== null && !validPeriod(b.period)) throw invalid('时间段需要是 YYYY-Www 或 YYYY-MM。');
+  if (Object.hasOwn(b, 'due_date') && b.due_date !== null) dateOf(b.due_date);
+  if (Object.hasOwn(b, 'recurrence') && b.recurrence !== null && (!RECURRENCES.includes(b.recurrence) || !periodFits(b.period, b.recurrence)))
+    throw invalid('每周重复需要一周的时间段，每月重复需要一个月的时间段。');
+  return commit(c, kind, id, b, async () => {
+    currentVersion(row, b.version);
+    const recurrence = Object.hasOwn(b, 'recurrence') ? b.recurrence : row.recurrence && periodFits(b.period, row.recurrence) ? row.recurrence : null;
+    const due = Object.hasOwn(b, 'due_date') ? b.due_date : row.due_date ?? null;
+    const saved = await save(c, kind, next(c, row, {period: b.period, recurrence, due_date: due}));
+    return {response: linked(c, saved), checks: [check(kind, saved)]};
   });
 }
