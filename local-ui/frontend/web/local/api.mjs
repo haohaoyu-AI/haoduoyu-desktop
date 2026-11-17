@@ -78,6 +78,10 @@ export function createLocalApi({db, now = Date.now, uuid = () => globalThis.cryp
           if (url.searchParams.get('version') !== '2') throw invalid();
           result = {format: 'haoduoyu-workbench-snapshot-v2', complete: true, projection: 'current', scope_id: scope,
             entities: [...rows.values()].filter(row => !['history', 'label'].includes(row.kind)).map(row => ({entity_id: row.kind + ':' + row.id, version: row.value.version || 0}))};
+        } else if (method === 'POST' && ctx.path === '/todo-parse') {
+          // 一句话加待办 needs the website's AI. Offline the page adds the sentence as typed
+          // (未来待办 still reads 下周 / 每周 / 月底 with its local word list).
+          queryOnly(url.searchParams); result = {needs_model: false, off: true, local_only: true};
         } else if (/^\/(todos|unscheduled-todos|todo-templates|todo-preferences)(\/|$)/.test(ctx.path)) result = await todosRoute(ctx);
         else if (/^\/(note-entries|daily-notes)(\/|$)/.test(ctx.path)) result = await notesRoute(ctx, options.headers || {});
         else if (/^\/memos(\/|$)/.test(ctx.path)) result = await memosRoute(ctx);

@@ -10,6 +10,8 @@ Use `openOfflineDB({name: LOCAL_DATABASE_NAME})`. The name is `haoduoyu-standalo
 - GET `/workbench-snapshot/index?version=2` (current local metadata for the original move guard).
 - GET/POST `/todos`, GET/PATCH/DELETE `/todos/:id`, PATCH `/todos/:id/note`, POST `/todos/:id/restore` and `/todos/:id/template`.
 - GET/POST `/unscheduled-todos`, GET/PATCH/DELETE `/unscheduled-todos/:id`, POST `.../restore`, `.../move`, `.../complete-today`. Moving/completing inserts the dated target and tombstones the source in one transaction. Moved sources cannot also be restored as duplicate future items.
+- PATCH `/unscheduled-todos/:id/period` `{period, version, recurrence?, due_date?}`（Claude 2026-11-17，与网站一致）：period 为 ISO 周 `YYYY-Www`、月份 `YYYY-MM` 或 null；recurrence 为 `week`/`month`/null 且必须与 period 匹配；due_date 为 `YYYY-MM-DD` 或 null。未给 recurrence/due_date 时保留原值（重复在新时间段不匹配时自动去掉）。带重复的事项 move/complete-today 时在同一事务里生成下一条，并在回应里返回 `next`。读取结果只在有值时带这三个字段。
+- POST `/todo-parse` 返回 `{needs_model:false, off:true, local_only:true}`：AI 识别需要网站，本机版按原文添加（未来待办的本地词表仍可识别「下周」「每周」「月底」等）。
 - GET/POST `/todo-templates`, PATCH/DELETE `/todo-templates/:id`, POST `.../archive` and `.../restore`; GET/PATCH `/todo-preferences`.
 - GET `/note-entries`, `/note-entries/:id`, `/note-entries/dates`, `/note-entries/month`, `/note-entries/operations/:saveId`; PUT/DELETE `/note-entries/:id`; POST `.../restore`.
 - GET/POST `/note-entries/labels`, including create/archive/restore/delete. Honors the original `X-Note-Labels-Version` 1/2/3 response projections. Label deletion keeps a tombstone and prior associations in local history; it does not destroy historical text.
