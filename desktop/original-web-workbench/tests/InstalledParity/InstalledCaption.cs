@@ -5,7 +5,9 @@ using System.Windows.Automation;
 using System.Windows.Automation.Peers;
 using System.Windows.Automation.Provider;
 using System.Windows.Controls;
+using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using Haoduoyu.OriginalUi;
 using Microsoft.Web.WebView2.Wpf;
 
@@ -13,6 +15,50 @@ internal static class InstalledCaption
 {
     private sealed record Layout(double ClientWidth, double Top, double RightMargin, double FirstButtonX,
         double ButtonWidth, double ButtonHeight, double BrowserTop, double PixelsPerDip);
+
+    internal static async Task CheckDrawerAsync(OriginalUiWindow window, string evidence)
+    {
+        var root = (Grid)window.Content;
+        var browser = root.Children.OfType<DockPanel>().Single().Children.OfType<WebView2CompositionControl>().Single();
+        double BrowserTop() => browser.TranslatePoint(new Point(), root).Y;
+        await NativeTodoRestoreFlow.WaitUntil(() => BrowserTop() >= 24);
+        var handle = new WindowInteropHelper(window).Handle;
+        var deadline = System.Diagnostics.Stopwatch.StartNew();
+        while (true)
+        {
+            var (image, origin) = WindowControls.CaptureFrame(handle);
+            var frame = new FormatConvertedBitmap(image, PixelFormats.Bgra32, null, 0);
+            Color Sample(double x, double y)
+            {
+                var p = root.PointToScreen(new Point(x, y)) - origin;
+                var bytes = new byte[4];
+                frame.CopyPixels(new Int32Rect((int)Math.Round(p.X), (int)Math.Round(p.Y), 1, 1), bytes, 4, 0);
+                return Color.FromRgb(bytes[2], bytes[1], bytes[0]);
+            }
+            var surfaceTop = BrowserTop();
+            var samples = new[] { 0.1, 0.3, 0.6, 0.8 }.Select(fraction =>
+            {
+                var x = root.ActualWidth * fraction;
+                return (native: Sample(x, surfaceTop / 2), webpage: Sample(x, surfaceTop + 3));
+            }).ToArray();
+            // A drawer has two visibly different surfaces. A blank capture must never pass a seam check.
+            if (surfaceTop >= 24 && Difference(samples[0].webpage, samples[^1].webpage) >= 24 &&
+                samples.All(s => Difference(s.native, s.webpage) <= 16))
+            {
+                WindowControls.SaveFrame(image, Path.Combine(evidence, "installed-article-caption.png"));
+                Console.WriteLine("PASS the installed reserved caption continues the drawer and dimmed webpage across its top edge");
+                return;
+            }
+            if (deadline.Elapsed >= TimeSpan.FromSeconds(10))
+            {
+                WindowControls.SaveFrame(image, Path.Combine(evidence, $"caption-failure-{Guid.NewGuid():N}.png"));
+                throw new InvalidDataException("Caption does not continue both article drawer surfaces: " + string.Join(", ", samples));
+            }
+            await Task.Delay(200);
+        }
+        static int Difference(Color a, Color b) =>
+            Math.Max(Math.Abs(a.R - b.R), Math.Max(Math.Abs(a.G - b.G), Math.Abs(a.B - b.B)));
+    }
 
     internal static async Task CheckAsync(OriginalUiWindow window, string evidence)
     {

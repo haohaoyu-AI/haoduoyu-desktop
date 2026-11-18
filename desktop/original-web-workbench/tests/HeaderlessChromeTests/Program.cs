@@ -1,6 +1,7 @@
 using System.IO;
 using System.Text.Json;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -17,6 +18,16 @@ internal static class Program
         var checks = new List<string>();
         void Check(bool value, string name) { if (!value) throw new Exception(name); checks.Add(name); }
         var empty = Array.Empty<ChromeRect>();
+        var caption = new HeaderlessWindowControls();
+        var actions = caption.Children.OfType<StackPanel>().Single().Children.OfType<Button>().ToArray();
+        Check(actions.Length == 3 && actions.All(button => button.ToolTip is ToolTip hint &&
+            Equals(hint.Content, AutomationProperties.GetName(button)) && RoundedOutline(hint)),
+            "all three accessible controls use a matching rounded tooltip");
+        Check(actions.All(button => button.FocusVisualStyle is { } style && RoundedOutline(new Control { Style = style })),
+            "keyboard focus has a visible rounded outline");
+        caption.SetMaximized(true);
+        Check(AutomationProperties.GetName(actions[1]) == "还原" && Equals(((ToolTip)actions[1].ToolTip).Content, "还原"),
+            "the restore tooltip and accessible name follow the actual window state");
         var desktop = HeaderlessChromeLayout.Find(1280, 850, empty);
         Check(desktop.Controls is { Width: 132, Height: 28, Y: 5 } desktopButtons &&
             desktopButtons.X + desktopButtons.Width == 1280 - HeaderlessChromeLayout.RightInset && !desktop.ReserveCaption,
@@ -54,10 +65,14 @@ internal static class Program
         foreach (var dpi in new[] { 96.0, 120.0, 192.0 })
         {
             var controls = new HeaderlessWindowControls(); controls.Apply(layout);
-            var root = new Grid { Width = width, Height = 64, Background = Brushes.White };
+            var backdrop = new LinearGradientBrush(Color.FromRgb(244, 178, 139), Color.FromRgb(194, 208, 209), 0);
+            var root = new Grid { Width = width, Height = 64, Background = backdrop };
             var expectedInset = layout.ReserveCaption ? HeaderlessChromeLayout.CaptionHeight : 0;
-            var webpage = new Border { Background = Brushes.White, Margin = new Thickness(0, expectedInset, 0, 0) };
-            root.Children.Add(webpage); root.Children.Add(controls);
+            var webpage = new Border { Background = backdrop, Margin = new Thickness(0, expectedInset, 0, 0) };
+            root.Children.Add(webpage);
+            root.Measure(new Size(width, 64)); root.Arrange(new Rect(0, 0, width, 64)); root.UpdateLayout();
+            var background = Render(root, dpi);
+            root.Children.Add(controls);
             root.Measure(new Size(width, 64)); root.Arrange(new Rect(0, 0, width, 64)); root.UpdateLayout();
             Check(webpage.TranslatePoint(new Point(), root).Y == expectedInset && webpage.ActualHeight == 64 - expectedInset,
                 name + " uses the measured page inset at " + dpi + " DPI");
@@ -65,8 +80,15 @@ internal static class Program
             Check(buttonGroup.TranslatePoint(new Point(buttonGroup.ActualWidth, 0), root) == new Point(width - HeaderlessChromeLayout.RightInset,
                 HeaderlessChromeLayout.Edge), name + " anchors the rendered WPF group to the window right at " + dpi + " DPI");
             Check(controls.Background is null && controls.Children.Count == 2, name + " adds no caption/brand/status surface at " + dpi + " DPI");
-            var bitmap = new RenderTargetBitmap((int)Math.Ceiling(width * dpi / 96), (int)Math.Ceiling(64 * dpi / 96), dpi, dpi, PixelFormats.Pbgra32);
-            bitmap.Render(root);
+            var bitmap = Render(root, dpi);
+            foreach (var button in buttonGroup.Children.OfType<Button>())
+            {
+                var bounds = button.TransformToAncestor(root).TransformBounds(new Rect(button.RenderSize));
+                Check(button.Focusable && VisualTreeHelper.HitTest(controls, new Point(bounds.Left + 2, bounds.Top + 2))?.VisualHit is DependencyObject target &&
+                    (target == button || button.IsAncestorOf(target)), name + " keeps the full button hit area at " + dpi + " DPI");
+                if (!SystemParameters.HighContrast)
+                    Check(OnlyGlyphChanged(background, bitmap, bounds, dpi / 96), name + " draws only the idle glyph over the glass at " + dpi + " DPI");
+            }
             var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
             using var file = File.Create(Path.Combine(args[0], $"offscreen-controls-only-{name}-{dpi}.png")); encoder.Save(file);
         }
@@ -78,5 +100,43 @@ internal static class Program
         }, new JsonSerializerOptions { WriteIndented = true }));
         Console.WriteLine($"PASS {checks.Count} checks; actual controls rendered without Window/HWND/WebView creation.");
         return 0;
+    }
+
+    private static RenderTargetBitmap Render(FrameworkElement root, double dpi)
+    {
+        var bitmap = new RenderTargetBitmap((int)Math.Ceiling(root.ActualWidth * dpi / 96),
+            (int)Math.Ceiling(root.ActualHeight * dpi / 96), dpi, dpi, PixelFormats.Pbgra32);
+        bitmap.Render(root);
+        return bitmap;
+    }
+
+    private static bool RoundedOutline(Control control)
+    {
+        control.ApplyTemplate();
+        return VisualTreeHelper.GetChildrenCount(control) > 0 && VisualTreeHelper.GetChild(control, 0) is Border
+            { CornerRadius.TopLeft: > 0, BorderThickness.Left: > 0, BorderBrush: not null };
+    }
+
+    private static bool OnlyGlyphChanged(BitmapSource background, BitmapSource caption, Rect button, double scale)
+    {
+        var left = (int)Math.Ceiling(button.Left * scale);
+        var top = (int)Math.Ceiling(button.Top * scale);
+        var box = new Int32Rect(left, top, (int)Math.Floor(button.Right * scale) - left, (int)Math.Floor(button.Bottom * scale) - top);
+        var baseline = new int[box.Width * box.Height];
+        var rendered = new int[baseline.Length];
+        background.CopyPixels(box, baseline, box.Width * 4, 0);
+        caption.CopyPixels(box, rendered, box.Width * 4, 0);
+        var centerX = (button.Left + button.Width / 2) * scale;
+        var centerY = (button.Top + button.Height / 2) * scale;
+        var visibleGlyph = false;
+        for (var i = 0; i < rendered.Length; i++)
+        {
+            if (baseline[i] == rendered[i]) continue;
+            if (Math.Abs(left + i % box.Width + 0.5 - centerX) > 10 * scale ||
+                Math.Abs(top + i / box.Width + 0.5 - centerY) > 10 * scale) return false;
+            // The neutral glyph must have a visible stroke on the tinted background.
+            visibleGlyph |= Math.Abs((baseline[i] & 255) - (rendered[i] & 255)) >= 40;
+        }
+        return visibleGlyph;
     }
 }

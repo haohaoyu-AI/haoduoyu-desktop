@@ -96,6 +96,33 @@ internal static class WebsiteReviewScenario
         Check(true, "a partial failed refresh kept the previously downloaded article");
     }
 
+    internal static async Task CheckCaptionFromFixture(OriginalUiWindow daily, string evidence)
+    {
+        const string database = "haoduoyu-website-review-readonly-v1";
+        var core = daily.Core;
+        var probe = await core.CallDevToolsProtocolMethodAsync("Runtime.evaluate", JsonSerializer.Serialize(new {
+            expression = $"indexedDB.databases().then(dbs => dbs.some(d => d.name === '{database}'))",
+            awaitPromise = true, returnByValue = true
+        }));
+        using var result = JsonDocument.Parse(probe);
+        if (!result.RootElement.GetProperty("result").GetProperty("value").GetBoolean())
+        {
+            var timestamp = DateTimeOffset.UtcNow.ToString("O");
+            var rows = Resources.ToDictionary(key => key, _ => new List<JsonElement>());
+            rows["articles"].Add(JsonSerializer.SerializeToElement(new { id = ArticleId, account = "V字",
+                title = Title, platform = "头条", published_at = timestamp }));
+            rows["snapshots"].Add(JsonSerializer.SerializeToElement(new { id = "b1000000-0000-4000-8000-000000000001",
+                article_id = ArticleId, snapshot_date = timestamp[..10], reads = 128, impressions = 1024 }));
+            var address = core.Source;
+            var bridge = new TodoImportBridge(core, () => core.Source == address, allowSticky: true, allowWebsiteReview: true);
+            // Revision zero also prevents replacing any concurrently created cache via the normal write contract.
+            var receipt = await bridge.CacheWebsiteReviewAsync(new WebsiteReviewSnapshot("V字", new string('a', 64), "0", rows));
+            Check(receipt.Rows == 2 && receipt.Revision == "0", "seeded only the new independent review cache with an offline synthetic article");
+        }
+        await ShowCachedArticle(daily, evidence);
+        Check(Requests.IsEmpty, "the synthetic article and caption test made no website requests");
+    }
+
     internal static async Task CheckOffline(OriginalUiWindow daily)
     {
         Check(Requests.IsEmpty, "separate process started without contacting the website");
@@ -122,7 +149,7 @@ internal static class WebsiteReviewScenario
         finally { dialog.Close(); }
     }
 
-    private static async Task ShowCachedArticle(OriginalUiWindow daily)
+    private static async Task ShowCachedArticle(OriginalUiWindow daily, string? evidence = null)
     {
         var core = daily.Core;
         await Click(core, "[data-nav=review]");
@@ -132,6 +159,7 @@ internal static class WebsiteReviewScenario
         await Wait(core, $"document.querySelector({JsonSerializer.Serialize(button)})?.textContent.trim() === {title}");
         await Click(core, button);
         await Wait(core, $"document.querySelector('#review-detail-title')?.textContent.trim() === {title}");
+        if (evidence is not null) await InstalledCaption.CheckDrawerAsync(daily, evidence);
         await Click(core, "[role=dialog] button[data-review-action=close-article]");
         await Wait(core, "!document.querySelector('#review-detail-title')");
     }

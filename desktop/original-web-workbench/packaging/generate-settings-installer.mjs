@@ -78,7 +78,8 @@ export function generate({packageRoot, outputRoot}) {
     }
   }
   const family = manifest.profileProduct.slice('Haoduoyu'.length);
-  const title = readonly ? '好多鱼 Windows 只读同步候选' + (family.match(/R[23]$/)?.[0]?.replace('R', ' R') ?? '') : '好多鱼 设置入口候选';
+  const revision = family.slice('WindowsPreview20261118'.length);
+  const title = readonly ? `好多鱼 Windows 只读同步候选 ${revision}`.trimEnd() : '好多鱼 设置入口候选';
   const version = readonly ? '3.0.2' : '0.1.1';
   const identity = `${version}-${manifestHash.slice(0,12)}`;
   const registryKey = ['Software','Haoduoyu',family,'Installer',identity].join(String.fromCharCode(92));
