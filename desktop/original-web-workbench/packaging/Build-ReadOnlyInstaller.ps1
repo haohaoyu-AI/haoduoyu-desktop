@@ -133,14 +133,17 @@ try {
         [ordered]@{path=[IO.Path]::GetRelativePath($package,$_.FullName); bytes=$_.Length; sha256=(Hash $_.FullName).ToLowerInvariant()}
     })
     $source = (Get-Content (Join-Path $repo 'local-ui/frontend/source-provenance.json') -Raw | ConvertFrom-Json).sourceCommit
-    [ordered]@{profileProduct='HaoduoyuWindowsPreview20261118'; version='3.0.2'; websiteCommit=$source; uiManifestSha256=$pin;
+    $profileProduct = $assembly.GetType('Haoduoyu.OriginalUi.SyntheticTrial').GetField('WorkspaceDirectoryName', 'Static,NonPublic').GetRawConstantValue()
+    if ($profileProduct -cne 'HaoduoyuWindowsPreview20261118R2') { throw 'Compiled candidate profile does not match this installer.' }
+    [ordered]@{profileProduct=$profileProduct; version='3.0.2'; websiteCommit=$source; uiManifestSha256=$pin;
         explicitReadOnlySnapshotDownload=$true; automaticSync=$false; files=$files} |
         ConvertTo-Json -Depth 5 | Set-Content (Join-Path $package 'SHA256-manifest.json') -Encoding utf8NoBOM
     & node (Join-Path $PSScriptRoot 'generate-settings-installer.mjs') $package $msi
     RequireSuccess 'MSI generation'
     $inputManifest = Join-Path $msi 'installer-input.json'
     $identity = (Get-Content -Raw $inputManifest | ConvertFrom-Json).identity
-    $artifact = Join-Path $msi "Haoduoyu.WindowsPreview20261118-$identity-win-x64.msi"
+    $family = $profileProduct.Substring('Haoduoyu'.Length)
+    $artifact = Join-Path $msi "Haoduoyu.$family-$identity-win-x64.msi"
     & $WixPath build (Join-Path $msi 'SettingsCandidate.wxs') -arch x64 -pdbtype none -intermediateFolder (Join-Path $msi 'obj') -out $artifact
     RequireSuccess 'WiX compilation'
     & (Join-Path $PSScriptRoot 'Readback-SettingsInstaller.ps1') -MsiPath $artifact -InputManifest $inputManifest -EvidenceRoot (Join-Path $msi 'readback') -WixPath $WixPath

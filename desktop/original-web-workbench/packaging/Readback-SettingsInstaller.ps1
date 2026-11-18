@@ -13,6 +13,9 @@ $title = '好多鱼 设置入口候选'
 if ($candidateInput.data_directory -ceq '%LOCALAPPDATA%\HaoduoyuWindowsPreview20261118\v1') {
     $family = 'WindowsPreview20261118'
     $title = '好多鱼 Windows 只读同步候选'
+} elseif ($candidateInput.data_directory -ceq '%LOCALAPPDATA%\HaoduoyuWindowsPreview20261118R2\v1') {
+    $family = 'WindowsPreview20261118R2'
+    $title = '好多鱼 Windows 只读同步候选 R2'
 }
 $EvidenceRoot = [IO.Path]::GetFullPath($EvidenceRoot)
 if (Test-Path -LiteralPath $EvidenceRoot) { throw 'Readback output already exists.' }
