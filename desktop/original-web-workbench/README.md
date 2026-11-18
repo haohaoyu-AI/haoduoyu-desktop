@@ -6,6 +6,10 @@ The Windows app displays the shared interface bundled with the installer. Its WP
 
 The Windows candidate embeds the standalone interface from `local-ui/frontend/source-provenance.json`. The 2026-11-18 candidate uses website commit `6e13a0a1587f87bd32c3cd0f791ee203f7c105f9` and has its own user profile and installation directory. A new website release is adopted on explicit request.
 
+R2 places the minimize, maximize/restore and close controls at the top right. It has a separate Start menu entry and a separate Windows profile from the earlier 3.0.2 candidate.
+
+In Settings, open **导入、备份与恢复 → 网站资料（只读下载） → 下载「V字」复盘**. This command reads nine review collections for the selected account and its shared rules. The app checks the public workspace before and after download and pins all pages to one revision. On success, open **内容复盘** to see the downloaded articles and review data offline, including after restarting the app. Repeat the same command to refresh. The local logical backup covers the workbench data. The website review cache has its own database and can be downloaded again. Website review downloads and dated todo downloads are both manual.
+
 On Windows x64, use PowerShell 7, Node 22 or newer, Python 3, WiX 4.0.6, and .NET SDK 10.0.403 with its x64 .NET and Windows Desktop 10.0.14 runtimes. From the checked-out repository root, run:
 
 ```powershell
@@ -30,7 +34,7 @@ $evidence = Join-Path $env:TEMP ("haoduoyu-accept-" + [Guid]::NewGuid().ToString
 dotnet build tests/InstalledParity -p:AppDir="$appDir"
 if ($LASTEXITCODE -ne 0) { throw 'Test harness build failed.' }
 $runner = (Resolve-Path tests/InstalledParity/bin/Debug/net10.0-windows10.0.17763.0/win-x64/Haoduoyu.OriginalUi.IntegrationTests.dll).Path
-python tests/InstalledParity/run_private.py $manifest $runner $evidence launcher launcher-host seed reopen
+python tests/InstalledParity/run_private.py $manifest $runner $evidence launcher launcher-host seed reopen chrome
 if ($LASTEXITCODE -ne 0) { throw 'Installed candidate acceptance failed.' }
 ```
 

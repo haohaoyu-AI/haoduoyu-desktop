@@ -130,14 +130,14 @@ def main():
     parser.add_argument("manifest", type=Path, help="installer-input.json for the installed candidate")
     parser.add_argument("harness", type=Path, help="compiled Haoduoyu.OriginalUi.IntegrationTests.dll")
     parser.add_argument("evidence", type=Path, help="directory for synthetic test logs and captures")
-    parser.add_argument("phases", nargs="+", choices=("launcher", "launcher-host", "seed", "reopen"))
+    parser.add_argument("phases", nargs="+", choices=("launcher", "launcher-host", "chrome", "seed", "reopen"))
     args = parser.parse_args()
     meta = json.loads(args.manifest.read_text(encoding="utf-8-sig"))
     root = Path(os.environ["LOCALAPPDATA"]).resolve()
     install = Path(os.path.expandvars(meta["install_directory"])).resolve()
     profile = Path(os.path.expandvars(meta["data_directory"])).resolve()
-    if (install.parent != root / "Programs/Haoduoyu/WindowsPreview20261118" or
-            install.name != meta["identity"] or profile != root / "HaoduoyuWindowsPreview20261118/v1" or
+    if (install.parent != root / "Programs/Haoduoyu/WindowsPreview20261118R2" or
+            install.name != meta["identity"] or profile != root / "HaoduoyuWindowsPreview20261118R2/v1" or
             not meta["side_by_side"] or meta["automatic_sync"] or not args.harness.is_file()):
         raise ValueError("Expected the isolated candidate installation and a compiled test harness.")
     app = install / "App"
