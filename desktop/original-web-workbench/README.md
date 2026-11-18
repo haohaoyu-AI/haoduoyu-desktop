@@ -38,6 +38,14 @@ python tests/InstalledParity/run_private.py $manifest $runner $evidence launcher
 if ($LASTEXITCODE -ne 0) { throw 'Installed candidate acceptance failed.' }
 ```
 
+All phases share one private Windows desktop. The two launcher phases check the
+native window, request a normal close, and wait for the WebView2 processes owned
+by that host to exit before reusing the profile. The harness
+phases record when the WebView2 controller becomes available, when the local
+document loads and when the workbench navigation and save lifecycle are usable.
+Each phase writes its own log in the evidence directory. The 45-second deadline
+applies to document readiness in the test runner.
+
 For a visual check using an offline article, run the installed harness in an interactive Windows session. It opens a non-activating window outside the visible desktop, creates a fresh test profile in the temp directory and compares the native frame with the article rendered by WebView2.
 
 ```powershell

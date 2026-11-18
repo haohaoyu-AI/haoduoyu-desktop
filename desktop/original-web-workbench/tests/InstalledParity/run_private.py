@@ -1,6 +1,7 @@
 """Run the installed candidate on a Windows desktop separate from the user's screen."""
 
 import argparse
+from contextlib import ExitStack
 import ctypes
 from ctypes import wintypes
 import json
@@ -9,6 +10,7 @@ import os
 from pathlib import Path
 import subprocess
 import time
+import uuid
 import winreg
 
 
@@ -36,6 +38,13 @@ def bind(library, name, result, *arguments):
     return api
 
 
+class ProcessEntry(ctypes.Structure):
+    _fields_ = [("size", wintypes.DWORD), ("usage", wintypes.DWORD), ("pid", wintypes.DWORD),
+                ("heap", ctypes.c_size_t), ("module", wintypes.DWORD), ("threads", wintypes.DWORD),
+                ("parent", wintypes.DWORD), ("priority", wintypes.LONG), ("flags", wintypes.DWORD),
+                ("exe", wintypes.WCHAR * 260)]
+
+
 user = ctypes.WinDLL("user32", use_last_error=True)
 kernel = ctypes.WinDLL("kernel32", use_last_error=True)
 handle, text, pointer = wintypes.HANDLE, wintypes.LPCWSTR, ctypes.c_void_p
@@ -55,17 +64,50 @@ open_process = bind(kernel, "OpenProcess", handle, number, flag, number)
 process_image = bind(kernel, "QueryFullProcessImageNameW", flag, handle, number,
                      wintypes.LPWSTR, ctypes.POINTER(number))
 post = bind(user, "PostMessageW", flag, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+snapshot_processes = bind(kernel, "CreateToolhelp32Snapshot", handle, number, number)
+first_process = bind(kernel, "Process32FirstW", flag, handle, ctypes.POINTER(ProcessEntry))
+next_process = bind(kernel, "Process32NextW", flag, handle, ctypes.POINTER(ProcessEntry))
+
+
+def webviews_of_host(pid, handles):
+    """Keep waitable handles to only this test host's direct WebView2 children."""
+    snapshot = snapshot_processes(2, 0)  # TH32CS_SNAPPROCESS
+    if snapshot == ctypes.c_void_p(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    children = []
+    try:
+        entry = ProcessEntry()
+        entry.size = ctypes.sizeof(entry)
+        more = first_process(snapshot, ctypes.byref(entry))
+        while more:
+            if entry.parent == pid and entry.exe.lower() == "msedgewebview2.exe":
+                child = open_process(0x100000, False, entry.pid)  # SYNCHRONIZE
+                if child:
+                    handles.callback(close_handle, child)
+                    children.append((entry.pid, child))
+                elif ctypes.get_last_error() != 87:  # The child may already have exited.
+                    raise ctypes.WinError(ctypes.get_last_error())
+            more = next_process(snapshot, ctypes.byref(entry))
+        if ctypes.get_last_error() != 18:  # ERROR_NO_MORE_FILES
+            raise ctypes.WinError(ctypes.get_last_error())
+    finally:
+        close_handle(snapshot)
+    return children
+
+
+def check_exit(process, seconds):
+    if wait_process(process, seconds * 1000) != 0:
+        raise TimeoutError("Candidate process did not exit within its test deadline.")
+    code = number()
+    if not exit_code(process, ctypes.byref(code)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    if code.value:
+        raise RuntimeError(f"Candidate exited with code {code.value}. See the evidence directory.")
 
 
 def wait_for_exit(process, seconds):
     try:
-        if wait_process(process, seconds * 1000) != 0:
-            raise TimeoutError("Candidate process did not exit within its test deadline.")
-        code = number()
-        if not exit_code(process, ctypes.byref(code)):
-            raise ctypes.WinError(ctypes.get_last_error())
-        if code.value:
-            raise RuntimeError(f"Candidate exited with code {code.value}. See the evidence directory.")
+        check_exit(process, seconds)
     finally:
         close_handle(process)
 
@@ -105,7 +147,7 @@ def verify_launcher(desktop, app, evidence, phase):
                 length = number(len(path))
                 if (process_image(proc_handle, 0, path, ctypes.byref(length)) and
                         Path(path.value) == app / "Haoduoyu.OriginalUi.exe"):
-                    matches.append((hwnd, proc_handle, caption.value))
+                    matches.append((hwnd, proc_handle, caption.value, pid.value))
                 else:
                     close_handle(proc_handle)
         return True
@@ -115,13 +157,41 @@ def verify_launcher(desktop, app, evidence, phase):
         enumerate_windows(desktop, identify, 0)
         time.sleep(0.2)
     if len(matches) != 1:
+        for _, process, _, _ in matches:
+            close_handle(process)
         raise RuntimeError("Could not identify one main window owned by the installed candidate.")
-    hwnd, process, caption = matches[0]
-    time.sleep(5)
-    if not post(hwnd, 0x10, 0, 0):  # WM_CLOSE; the actual application flushes and exits.
-        raise ctypes.WinError(ctypes.get_last_error())
-    wait_for_exit(process, 35)
-    report = {"caption": caption, "exe": "App/Haoduoyu.OriginalUi.exe", "closed": True}
+    hwnd, process, caption, pid = matches[0]
+    with ExitStack() as handles:
+        handles.callback(close_handle, process)
+        time.sleep(5)
+        children = webviews_of_host(pid, handles)
+        until = time.monotonic() + 45
+        while not children and time.monotonic() < until:
+            time.sleep(0.2)
+            children = webviews_of_host(pid, handles)
+        if not children:
+            raise RuntimeError("The candidate window appeared without a WebView2 child process.")
+        owner = number()
+        if not window_pid(hwnd, ctypes.byref(owner)) or owner.value != pid or wait_process(process, 0) != 258:
+            raise RuntimeError("The candidate's original window exited before the close check.")
+        if not post(hwnd, 0x10, 0, 0):  # WM_CLOSE; the actual application flushes and exits.
+            raise ctypes.WinError(ctypes.get_last_error())
+        check_exit(process, 35)
+        # The host can exit before its browser releases the exclusive profile.
+        start_drain = time.monotonic()
+        for child_pid, child in children:
+            remaining_ms = max(0, int((start_drain + 90 - time.monotonic()) * 1000))
+            status = wait_process(child, remaining_ms)
+            if status == 258:
+                raise TimeoutError(f"WebView2 PID {child_pid} still active 90 seconds after host {pid} exited.")
+            if status != 0:
+                raise ctypes.WinError(ctypes.get_last_error())
+        drain_seconds = round(time.monotonic() - start_drain, 3)
+    # Only the native window and process exit are observable to this launcher check.
+    # The in-process harness times local navigation and verifies the usable workbench.
+    report = {"caption": caption, "exe": "App/Haoduoyu.OriginalUi.exe", "closed": True,
+              "native_window_observed": True, "workbench_checked": False, "pid": pid,
+              "webview_pids_exited": [child_pid for child_pid, _ in children], "drain_seconds": drain_seconds}
     (evidence / f"{phase}.json").write_text(json.dumps(report, ensure_ascii=False), encoding="utf-8")
 
 
@@ -145,12 +215,15 @@ def main():
     evidence.mkdir(parents=True, exist_ok=True)
     os.environ["DOTNET_ROOT"] = os.environ["DOTNET_ROOT_X64"] = str(install / "Runtime")
     inherited_modules = os.environ.get("PSModulePath", "")
-    for phase in args.phases:
-        name = f"HaoduoyuCandidateAcceptance18_{os.getpid()}_{phase}"
-        desktop = create_desktop(name, None, None, 0, 0x01FF, None)
-        if not desktop:
-            raise ctypes.WinError(ctypes.get_last_error())
-        try:
+    # Every launch in this run reopens the same WebView2 profile. Browser
+    # processes can outlive their native host. Keep the same private desktop
+    # available across that handoff, just as when reopening the app at home.
+    name = f"HaoduoyuCandidate_{uuid.uuid4().hex}"
+    desktop = create_desktop(name, None, None, 0, 0x01FF, None)
+    if not desktop:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        for phase in args.phases:
             if phase in ("launcher", "launcher-host"):
                 os.environ["PSModulePath"] = inherited_modules
                 if phase == "launcher":
@@ -167,8 +240,8 @@ def main():
                              name, app, evidence / "private-desktop.log")
                 wait_for_exit(proc.handle, 300)
             print(f"Passed {phase}", flush=True)
-        finally:
-            close_desktop(desktop)
+    finally:
+        close_desktop(desktop)
 
 
 if __name__ == "__main__":

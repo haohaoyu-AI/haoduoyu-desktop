@@ -88,7 +88,7 @@ internal static class InstalledScenario
             try {
                 await NativeTodoRestoreFlow.WaitUntil(() => app.MainWindow is OriginalUiWindow);
                 var daily = (OriginalUiWindow)app.MainWindow;
-                await daily.Ready.WaitAsync(TimeSpan.FromSeconds(45));
+                await InstalledStartup.WaitForPage(daily, Log);
                 WebsiteReviewScenario.InstallTransport(daily);
                 var actualProfile = daily.Core.Environment.UserDataFolder;
                 var expected = Path.Combine(profileBase, "HaoduoyuWindowsPreview20261118R3.1", "v1") + Path.DirectorySeparatorChar;
