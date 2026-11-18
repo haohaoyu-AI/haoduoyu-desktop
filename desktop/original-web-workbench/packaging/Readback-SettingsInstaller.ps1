@@ -8,6 +8,12 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $candidateInput = Get-Content -LiteralPath $InputManifest -Raw | ConvertFrom-Json
+$family = 'SettingsCandidate'
+$title = '好多鱼 设置入口候选'
+if ($candidateInput.data_directory -ceq '%LOCALAPPDATA%\HaoduoyuWindowsPreview20261118\v1') {
+    $family = 'WindowsPreview20261118'
+    $title = '好多鱼 Windows 只读同步候选'
+}
 $EvidenceRoot = [IO.Path]::GetFullPath($EvidenceRoot)
 if (Test-Path -LiteralPath $EvidenceRoot) { throw 'Readback output already exists.' }
 New-Item -ItemType Directory -Path $EvidenceRoot | Out-Null
@@ -24,7 +30,7 @@ $package = $xml.SelectSingleNode('/w:Wix/w:Package',$ns)
 if ($package.GetAttribute('Scope') -ne 'perUser' -or
     $package.GetAttribute('ProductCode').Trim('{}') -ine $candidateInput.product_code -or
     $package.GetAttribute('UpgradeCode').Trim('{}') -ine $candidateInput.upgrade_code -or
-    $package.GetAttribute('Name') -ne "好多鱼 设置入口候选 $($candidateInput.identity)") {
+    $package.GetAttribute('Name') -ne "$title $($candidateInput.identity)") {
     throw 'Compiled installer identity or scope differs.'
 }
 if ($xml.SelectNodes('//w:CustomAction|//w:RemoveFile|//w:MajorUpgrade|//w:Upgrade|//w:Environment|//w:ServiceInstall',$ns).Count -ne 0) {
@@ -34,7 +40,9 @@ $directories = $xml.SelectNodes('//w:Directory',$ns)
 if (@($directories | Where-Object { $_.GetAttribute('Name') -in @('v1','HaoduoyuTrial','HaoduoyuCandidate','HaoduoyuSettingsCandidate') }).Count -ne 0) {
     throw 'Installer must not own a workspace directory.'
 }
-$registryKey = 'Software\Haoduoyu\SettingsCandidate\Installer\' + $candidateInput.identity
+$familyNode = $xml.SelectSingleNode('//w:Directory[@Id="CandidateFamilyFolder"]',$ns)
+if ($familyNode.GetAttribute('Name') -cne $family) { throw 'Unexpected installation directory.' }
+$registryKey = "Software\Haoduoyu\$family\Installer\" + $candidateInput.identity
 foreach ($entry in $xml.SelectNodes('//w:RegistryValue',$ns)) {
     if ($entry.GetAttribute('Root') -ne 'HKCU' -or $entry.GetAttribute('Key') -cne $registryKey) {
         throw 'Installer registry write escaped its candidate identity.'

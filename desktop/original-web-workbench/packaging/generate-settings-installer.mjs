@@ -47,7 +47,8 @@ export function generate({packageRoot, outputRoot}) {
   if (existsSync(outputRoot)) throw Error('Installer output already exists');
   const manifestBytes = readFileSync(join(packageRoot,'SHA256-manifest.json'));
   const manifest = JSON.parse(manifestBytes.toString('utf8').replace(/^\uFEFF/,''));
-  if (manifest.profileProduct !== 'HaoduoyuSettingsCandidate' || !Array.isArray(manifest.files) || !manifest.files.length)
+  const readonly = manifest.profileProduct === 'HaoduoyuWindowsPreview20261118';
+  if ((!readonly && manifest.profileProduct !== 'HaoduoyuSettingsCandidate') || !Array.isArray(manifest.files) || !manifest.files.length)
     throw Error('Only the separate settings synthetic candidate may be packaged');
   const seen = new Set();
   const files = manifest.files.map(file => {
@@ -67,9 +68,20 @@ export function generate({packageRoot, outputRoot}) {
     if (bytes.length !== file.bytes || hash(bytes) !== file.sha256) throw Error('Package hash mismatch: ' + file.path);
   }
   const manifestHash = hash(manifestBytes);
-  const version = '0.1.1';
+  if (readonly) {
+    const deps = JSON.parse(readFileSync(join(packageRoot,'App/Haoduoyu.OriginalUi.deps.json'),'utf8'));
+    const runtime = Object.values(deps.targets[deps.runtimeTarget.name]).flatMap(component =>
+      Object.keys(component.runtime ?? {}).map(path => path.split('/').at(-1)));
+    for (const name of ['WinRT.Runtime.dll','Microsoft.Windows.SDK.NET.dll']) {
+      if (!seen.has('app/' + name.toLowerCase()) || !runtime.includes(name))
+        throw Error('Missing Windows runtime projection: ' + name);
+    }
+  }
+  const family = readonly ? 'WindowsPreview20261118' : 'SettingsCandidate';
+  const title = readonly ? '好多鱼 Windows 只读同步候选' : '好多鱼 设置入口候选';
+  const version = readonly ? '3.0.2' : '0.1.1';
   const identity = `${version}-${manifestHash.slice(0,12)}`;
-  const registryKey = ['Software','Haoduoyu','SettingsCandidate','Installer',identity].join(String.fromCharCode(92));
+  const registryKey = ['Software','Haoduoyu',family,'Installer',identity].join(String.fromCharCode(92));
   const productCode = guid('settings-candidate-product:' + manifestHash);
   const upgradeCode = guid('settings-candidate-side-by-side:' + manifestHash);
   files.push({path:'SHA256-manifest.json',bytes:manifestBytes.length,sha256:manifestHash});
@@ -81,9 +93,9 @@ export function generate({packageRoot, outputRoot}) {
   }
   const dirId = path => path ? identifier('D_',path) : 'CandidateInstallFolder';
   const lines = ['<?xml version="1.0" encoding="utf-8"?>','<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">',
-    `  <Package Name="好多鱼 设置入口候选 ${identity}" Manufacturer="Haoduoyu" Version="${version}" Language="2052" Scope="perUser" ProductCode="${productCode}" UpgradeCode="${upgradeCode}" InstallerVersion="500" Compressed="yes">`,
-    '    <SummaryInformation Description="Unsigned synthetic settings candidate; no online synchronization" />',
-    '    <MediaTemplate EmbedCab="yes" />',
+    `  <Package Name="${title} ${identity}" Manufacturer="Haoduoyu" Version="${version}" Language="2052" Scope="perUser" ProductCode="${productCode}" UpgradeCode="${upgradeCode}" InstallerVersion="500" Compressed="yes">`,
+    '    <SummaryInformation Description="Unsigned synthetic desktop candidate" />',
+    readonly ? '    <MediaTemplate EmbedCab="yes" CompressionLevel="none" />' : '    <MediaTemplate EmbedCab="yes" />',
     '    <Launch Condition="NOT ALLUSERS" Message="This candidate supports current-user installation only." />',
     '    <Launch Condition="VersionNT64" Message="64-bit Windows is required." />',
     '    <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />',
@@ -93,7 +105,7 @@ export function generate({packageRoot, outputRoot}) {
     '    <StandardDirectory Id="LocalAppDataFolder">',
     '      <Directory Id="CandidateProgramsFolder" Name="Programs">',
     '        <Directory Id="CandidateVendorFolder" Name="Haoduoyu">',
-    '          <Directory Id="CandidateFamilyFolder" Name="SettingsCandidate">',
+    `          <Directory Id="CandidateFamilyFolder" Name="${family}">`,
     `            <Directory Id="CandidateInstallFolder" Name="${identity}">`];
   function childDirs(parent,depth) {
     for (const dir of [...directories].filter(dir=>dir && (dir.includes('/') ? dir.slice(0,dir.lastIndexOf('/')) : '') === parent).sort()) {
@@ -104,9 +116,9 @@ export function generate({packageRoot, outputRoot}) {
   childDirs('',14);
   lines.push('            </Directory>','          </Directory>','        </Directory>','      </Directory>','    </StandardDirectory>',
     '    <StandardDirectory Id="ProgramMenuFolder">',
-    `      <Directory Id="CandidateMenuFolder" Name="好多鱼 设置入口候选 ${identity}">`,
+    `      <Directory Id="CandidateMenuFolder" Name="${title} ${identity}">`,
     `        <Component Id="CandidateShortcut" Guid="${guid('shortcut:'+identity)}" Bitness="always64">`,
-    '          <Shortcut Id="LaunchCandidate" Name="好多鱼 设置入口候选" Target="[CandidateInstallFolder]Open-Settings-Candidate.cmd" WorkingDirectory="CandidateInstallFolder" />',
+    `          <Shortcut Id="LaunchCandidate" Name="${title}" Target="[CandidateInstallFolder]Open-Settings-Candidate.cmd" WorkingDirectory="CandidateInstallFolder" />`,
     '          <RemoveFolder Id="RemoveCandidateMenu" On="uninstall" />',
     `          <RegistryValue Root="HKCU" Key="${xml(registryKey)}" Name="Shortcut" Type="integer" Value="1" KeyPath="yes" />`,
     '        </Component>','      </Directory>','    </StandardDirectory>',
@@ -132,8 +144,8 @@ export function generate({packageRoot, outputRoot}) {
   writeFileSync(join(outputRoot,'SettingsCandidate.wxs'),lines.join('\n')+'\n');
   const report = {schema:'haoduoyu-settings-installer-input-v1',delivery_kind:'unsigned_synthetic_candidate',version,identity,
     product_code:productCode,upgrade_code:upgradeCode,package_root:packageRoot,manifest_sha256:manifestHash,
-    install_directory:`%LOCALAPPDATA%\\Programs\\Haoduoyu\\SettingsCandidate\\${identity}`,
-    data_directory:'%LOCALAPPDATA%\\HaoduoyuSettingsCandidate\\v1',data_directory_owned:false,
+    install_directory:`%LOCALAPPDATA%\\Programs\\Haoduoyu\\${family}\\${identity}`,
+    data_directory:`%LOCALAPPDATA%\\${manifest.profileProduct}\\v1`,data_directory_owned:false,
     side_by_side:true,automatic_launch:false,automatic_sync:false,automatic_updates:false,
     retained_trial_files:files.filter(file=>file.path.startsWith('App/TrialFiles/')).map(file=>file.path),files};
   writeFileSync(join(outputRoot,'installer-input.json'),JSON.stringify(report,null,2)+'\n');

@@ -2,7 +2,21 @@
 
 This isolated project replaces the rejected WPF business-page redesign with a minimal WPF **window hosting the shared, bundled original website**. It does not modify the previous desktop repository, mobile source tree, production, old data, user computer, installer, or remote CI.
 
-## Current checkpoint
+## Windows 3.0.2 independent MSI
+
+The Windows candidate embeds the standalone interface from `local-ui/frontend/source-provenance.json`. The 2026-11-18 candidate uses website commit `6e13a0a1587f87bd32c3cd0f791ee203f7c105f9` and has its own user profile and installation directory. A new website release is adopted on explicit request.
+
+On Windows x64, use PowerShell 7, Node 22 or newer, Python 3, WiX 4.0.6, and .NET SDK 10.0.403 with its x64 .NET and Windows Desktop 10.0.14 runtimes. From the checked-out repository root, run:
+
+```powershell
+npm ci --prefix local-ui
+node local-ui/scripts/verify-provenance.mjs
+./desktop/original-web-workbench/packaging/Build-ReadOnlyInstaller.ps1 -OutputRoot C:\temp\haoduoyu-302-build
+```
+
+Choose a fresh output directory outside the checkout. The build accepts explicit `-DotnetPath`, `-WixPath`, and `-NugetConfig` paths for an existing toolchain or offline NuGet mirror. It builds the shared UI and both desktop add-ons, checks all 13 embedded site resources and the two Windows runtime projections, then generates the per-user MSI in the output's `msi` directory. The installed app uses the system WebView2 Runtime.
+
+## Historical Linux prototype checkpoint
 
 - Linux synthetic host-policy suite: 52 passing checks (see `policy-test-output.txt`), plus 16 static boundary assertions (`source-boundary-output.txt`). Neither is Windows UI execution.
 - Windows x64 cross-build: Host and shown-window test harness both succeeded with 0 warnings and 0 errors; PE32+ x64 executables verified. See `build-output.txt`.
