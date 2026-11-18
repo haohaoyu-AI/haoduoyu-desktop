@@ -48,7 +48,10 @@ internal sealed class HeaderlessWindowControls : Canvas
 
     internal void Apply(HeaderlessChromeLayout layout)
     {
-        Place(buttons, layout.Controls); Place(drag, layout.Drag);
+        buttons.Visibility = layout.Controls.HasValue ? Visibility.Visible : Visibility.Collapsed;
+        SetRight(buttons, HeaderlessChromeLayout.RightInset);
+        SetTop(buttons, HeaderlessChromeLayout.Edge);
+        Place(drag, layout.Drag);
     }
 
     private static void Place(FrameworkElement element, ChromeRect? rect)
@@ -90,9 +93,7 @@ internal sealed class HeaderlessWindowControls : Canvas
             new SolidColorBrush(close ? Color.FromRgb(248, 211, 210) : Color.FromRgb(224, 228, 231))));
         template.Triggers.Add(hover);
         button.Template = template;
-        // The host validates the observed blank region before a mouse action. Handling
-        // down here prevents a stale native overlay from executing a command on release.
-        button.PreviewMouseLeftButtonDown += (_, args) => { args.Handled = true; action(); };
+        // Keep WPF's press, capture, release, keyboard and UI Automation button semantics.
         button.Click += (_, _) => action();
         return button;
     }

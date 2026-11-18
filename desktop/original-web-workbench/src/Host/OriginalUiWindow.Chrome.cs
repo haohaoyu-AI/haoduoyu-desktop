@@ -17,6 +17,7 @@ internal sealed partial class OriginalUiWindow
     private readonly HeaderlessWindowControls windowControls = new();
     private readonly DispatcherTimer chromeTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
     private bool chromeReading, chromeClosed, chromeInputPending;
+    private bool mayRemoveCaptionInset = true;
     private HeaderlessChromeLayout chromeLayout;
     private int chromeEpoch;
     private HwndSource? chromeSource;
@@ -24,33 +25,34 @@ internal sealed partial class OriginalUiWindow
     private void InitializeHeaderlessChrome(UIElement content)
     {
         // WindowChrome extends the client into the old title area, retaining the native
-        // system menu, resize styles and Windows shortcuts. No layout row or top margin.
+        // system menu, resize styles and Windows shortcuts.
         WindowChrome.SetWindowChrome(this, new WindowChrome
         {
             CaptionHeight = 0, CornerRadius = new CornerRadius(0), GlassFrameThickness = new Thickness(0),
             ResizeBorderThickness = new Thickness(HeaderlessChromeLayout.Edge), UseAeroCaptionButtons = false
         });
         chromeRoot.Children.Add(content); chromeRoot.Children.Add(windowControls); Content = chromeRoot;
-        windowControls.MinimizeRequested += () => VerifyChromeButton(0, () => SystemCommands.MinimizeWindow(this));
-        windowControls.ToggleMaximizeRequested += () => VerifyChromeButton(1, ToggleChromeMaximize);
+        ApplyChromeLayout(HeaderlessChromeLayout.Find(Width, Height, null));
+        windowControls.MinimizeRequested += () => SystemCommands.MinimizeWindow(this);
+        windowControls.ToggleMaximizeRequested += ToggleChromeMaximize;
         // This follows the existing Closing/flush handshake without bypassing it.
-        windowControls.CloseRequested += () => VerifyChromeButton(2, () => SystemCommands.CloseWindow(this));
+        windowControls.CloseRequested += () => SystemCommands.CloseWindow(this);
         windowControls.DragRequested += args =>
         {
             args.Handled = true;
             var twice = args.ClickCount == 2;
-            _ = VerifyChromeActionAsync(chromeLayout.Drag, () =>
+            _ = VerifyDragRegionAsync(() =>
             {
-                if (Mouse.LeftButton != MouseButtonState.Pressed) return;
                 if (twice) ToggleChromeMaximize();
-                else try { DragMove(); } catch (InvalidOperationException) { /* Mouse released before dispatch. */ }
-            }, false);
+                else if (Mouse.LeftButton == MouseButtonState.Pressed)
+                    try { DragMove(); } catch (InvalidOperationException) { /* Mouse released before dispatch. */ }
+            });
         };
         windowControls.MenuRequested += args =>
         {
             args.Handled = true;
             var point = PointToScreen(args.GetPosition(this));
-            _ = VerifyChromeActionAsync(chromeLayout.Drag, () => SystemCommands.ShowSystemMenu(this, point), false);
+            _ = VerifyDragRegionAsync(() => SystemCommands.ShowSystemMenu(this, point));
         };
         PreviewKeyDown += (_, args) =>
         {
@@ -59,12 +61,12 @@ internal sealed partial class OriginalUiWindow
                 args.Handled = true; SystemCommands.ShowSystemMenu(this, PointToScreen(new Point(8, 8)));
             }
         };
-        // Hide measured surfaces before page input can scroll, zoom or change routes.
-        // Read again afterward, as well as polling for timer-driven DOM changes.
+        // Only the transparent drag region depends on the last measured page.
         browser.PreviewMouseDown += (_, _) => InvalidateChromeGeometry();
         browser.PreviewMouseWheel += (_, _) => InvalidateChromeGeometry();
         browser.PreviewKeyDown += (_, _) => InvalidateChromeGeometry();
         browser.ZoomFactorChanged += (_, _) => InvalidateChromeGeometry();
+        DpiChanged += (_, _) => InvalidateChromeGeometry();
         SizeChanged += (_, _) => InvalidateChromeGeometry();
         StateChanged += (_, _) => { windowControls.SetMaximized(WindowState == WindowState.Maximized); InvalidateChromeGeometry(); };
         chromeTimer.Tick += async (_, _) => await RefreshChromeGeometryAsync();
@@ -89,52 +91,33 @@ internal sealed partial class OriginalUiWindow
 
     private void InvalidateChromeGeometry()
     {
-        chromeEpoch++; ApplyChromeLayout(default);
+        chromeEpoch++;
+        mayRemoveCaptionInset = true;
+        if (!chromeLayout.ReserveCaption)
+            ApplyChromeLayout(chromeLayout with { Drag = null });
     }
 
     private void ApplyChromeLayout(HeaderlessChromeLayout layout)
     {
-        chromeLayout = layout; windowControls.Apply(layout);
+        if (chromeRoot.Children[0] is DockPanel page)
+            page.Margin = new Thickness(0, layout.ReserveCaption ? HeaderlessChromeLayout.CaptionHeight : 0, 0, 0);
+        chromeLayout = layout;
+        windowControls.Apply(layout);
     }
 
-    private void VerifyChromeButton(int index, Action action)
+    private async Task VerifyDragRegionAsync(Action action)
     {
-        var rect = chromeLayout.Controls is { } controls ? new ChromeRect(controls.X + index * HeaderlessChromeLayout.ButtonWidth,
-            controls.Y, HeaderlessChromeLayout.ButtonWidth, controls.Height) : (ChromeRect?)null;
-        _ = VerifyChromeActionAsync(rect, action, Mouse.LeftButton == MouseButtonState.Pressed);
-    }
-
-    private async Task VerifyChromeActionAsync(ChromeRect? region, Action action, bool waitForRelease)
-    {
-        if (chromeClosed || chromeInputPending || region is not { } rect) return;
+        if (chromeClosed || chromeInputPending || chromeLayout.Drag is not { } rect) return;
         chromeInputPending = true;
-        InvalidateChromeGeometry(); // Withdraw the stale hit target before asking the renderer.
         var epoch = chromeEpoch;
         try
         {
-            var width = browser.ActualWidth; var height = browser.ActualHeight;
-            async Task<bool> ClearAsync()
+            if (!chromeLayout.ReserveCaption && !failed)
             {
-                if (chromeClosed || epoch != chromeEpoch) return false;
-                if (failed) return true; // Known-margin error view, without a renderer.
+                var width = browser.ActualWidth; var height = browser.ActualHeight;
                 var occupied = await ReadChromeOccupiedAsync(width, height);
-                return !chromeClosed && epoch == chromeEpoch && width == browser.ActualWidth && height == browser.ActualHeight &&
-                    HeaderlessChromeLayout.IsRegionClear(rect, width, height, occupied);
-            }
-            if (!await ClearAsync()) return;
-            if (waitForRelease)
-            {
-                // Match normal button semantics: release in the same button, and do not
-                // turn a held press or a drag away into an irreversible window command.
-                for (var n = 0; Mouse.LeftButton == MouseButtonState.Pressed; n++)
-                {
-                    if (n >= 300 || chromeClosed || epoch != chromeEpoch) return;
-                    var pointer = Mouse.GetPosition(chromeRoot);
-                    if (pointer.X < rect.X || pointer.X > rect.X + rect.Width || pointer.Y < rect.Y || pointer.Y > rect.Y + rect.Height) return;
-                    await Task.Delay(10);
-                }
-                var release = Mouse.GetPosition(chromeRoot);
-                if (release.X < rect.X || release.X > rect.X + rect.Width || release.Y < rect.Y || release.Y > rect.Y + rect.Height || !await ClearAsync()) return;
+                if (chromeClosed || epoch != chromeEpoch || width != browser.ActualWidth || height != browser.ActualHeight ||
+                    !HeaderlessChromeLayout.IsRegionClear(rect, width, height, occupied)) return;
             }
             action();
         }
@@ -164,9 +147,7 @@ internal sealed partial class OriginalUiWindow
         if (chromeClosed || chromeInputPending || recoveryStaging || WindowState == WindowState.Minimized) return;
         if (failed)
         {
-            // The error view has a known 32 DIP margin; retain close access after renderer failure.
-            ApplyChromeLayout(HeaderlessChromeLayout.Find(ActualWidth, ActualHeight,
-                new[] { new ChromeRect(0, 34, ActualWidth, Math.Max(0, ActualHeight - 34)) }));
+            ApplyChromeLayout(HeaderlessChromeLayout.Find(chromeRoot.ActualWidth, chromeRoot.ActualHeight, null));
             return;
         }
         if (chromeReading) return;
@@ -178,15 +159,30 @@ internal sealed partial class OriginalUiWindow
         {
             var rects = await ReadChromeOccupiedAsync(width, height);
             if (chromeClosed || failed || epoch != chromeEpoch || width != browser.ActualWidth || height != browser.ActualHeight) return;
-            ApplyChromeLayout(rects is null ? default : HeaderlessChromeLayout.Find(width, height, rects));
+            var layout = HeaderlessChromeLayout.Find(width, height, rects);
+            if (chromeLayout.ReserveCaption && !layout.ReserveCaption)
+            {
+                // Shrinking the viewport can itself alter responsive content. Try removing
+                // an inset once per user, route or window change to avoid a feedback loop.
+                if (!mayRemoveCaptionInset) return;
+                mayRemoveCaptionInset = false;
+            }
+            ApplyChromeLayout(layout);
         }
-        catch (Exception) { if (!chromeClosed) ApplyChromeLayout(default); }
+        catch (Exception)
+        {
+            if (!chromeClosed && !failed && epoch == chromeEpoch)
+                ApplyChromeLayout(HeaderlessChromeLayout.Find(chromeRoot.ActualWidth, chromeRoot.ActualHeight, null));
+        }
         finally { chromeReading = false; }
     }
 
     private void ShowChromeFailureContent(UIElement content)
     {
         InvalidateChromeGeometry();
+        if (content is FrameworkElement error)
+            error.Margin = new Thickness(error.Margin.Left, HeaderlessChromeLayout.CaptionHeight + error.Margin.Top,
+                error.Margin.Right, error.Margin.Bottom);
         chromeRoot.Children.RemoveAt(0); chromeRoot.Children.Insert(0, content);
         _ = RefreshChromeGeometryAsync();
     }

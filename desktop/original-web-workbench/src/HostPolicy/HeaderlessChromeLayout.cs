@@ -8,11 +8,14 @@ public readonly record struct ChromeRect(double X, double Y, double Width, doubl
         X + Width > other.X - gap && Y < other.Y + other.Height + gap && Y + Height > other.Y - gap;
 }
 
-public readonly record struct HeaderlessChromeLayout(ChromeRect? Controls, ChromeRect? Drag)
+public readonly record struct HeaderlessChromeLayout(ChromeRect? Controls, ChromeRect? Drag, bool ReserveCaption = false)
 {
     public const double ButtonWidth = 44;
     public const double ButtonHeight = 28;
     public const double Edge = 5;
+    // Keep the WebView's vertical scrollbar and the native resizing edge reachable.
+    public const double RightInset = 22;
+    public const double CaptionHeight = Edge * 2 + ButtonHeight;
 
     public static bool IsRegionClear(ChromeRect region, double width, double height, IReadOnlyList<ChromeRect>? occupied) =>
         region.Valid && double.IsFinite(width) && double.IsFinite(height) && region.Width > 0 && region.Height > 0 &&
@@ -20,19 +23,16 @@ public readonly record struct HeaderlessChromeLayout(ChromeRect? Controls, Chrom
         region.Y + region.Height <= height - Edge && occupied is { Count: <= 2048 } &&
         occupied.All(rect => rect.Valid && !region.Overlaps(rect));
 
-    // Coordinates are viewport DIPs, not monitor pixels. Only measured blank regions
-    // may become native input surfaces; a narrow viewport must never imply blank space.
-    public static HeaderlessChromeLayout Find(double width, double height, IReadOnlyList<ChromeRect> occupied)
+    // Measure against the web viewport, even when it currently starts below the controls.
+    public static HeaderlessChromeLayout Find(double width, double height, IReadOnlyList<ChromeRect>? occupied)
     {
-        if (!double.IsFinite(width) || !double.IsFinite(height) || width < Edge * 2 ||
-            height < ButtonHeight + Edge * 2 || occupied.Count > 2048 || occupied.Any(r => !r.Valid))
+        if (!double.IsFinite(width) || !double.IsFinite(height) ||
+            width < Edge + ButtonWidth * 3 + RightInset || height <= 0)
             return default;
-        ChromeRect? controls = null;
-        for (var x = Math.Floor(width - Edge - ButtonWidth * 3); x >= Edge; x--)
-        {
-            var rect = new ChromeRect(x, Edge, ButtonWidth * 3, ButtonHeight);
-            if (!occupied.Any(r => rect.Overlaps(r))) { controls = rect; break; }
-        }
+        var controls = new ChromeRect(width - RightInset - ButtonWidth * 3, Edge, ButtonWidth * 3, ButtonHeight);
+        var captionDrag = new ChromeRect(Edge, Edge, Math.Max(0, controls.X - Edge - 2), ButtonHeight);
+        var reserved = new HeaderlessChromeLayout(controls, captionDrag.Width >= 48 ? captionDrag : null, true);
+        if (occupied is null || !IsRegionClear(controls, width, height, occupied)) return reserved;
         // Prefer a useful continuous drag target, while keeping native resize edges free.
         ChromeRect? drag = null;
         var start = Edge;
@@ -40,15 +40,14 @@ public readonly record struct HeaderlessChromeLayout(ChromeRect? Controls, Chrom
         for (var x = Edge; x <= end; x++)
         {
             var unit = new ChromeRect(x, Edge, 1, ButtonHeight);
-            var blocked = x == end || occupied.Any(r => unit.Overlaps(r)) ||
-                controls is { } c && unit.Overlaps(c);
+            var blocked = x == end || occupied.Any(r => unit.Overlaps(r)) || unit.Overlaps(controls);
             if (!blocked) continue;
             var length = x - start;
             if (length >= 48 && (drag is null || length > drag.Value.Width))
                 drag = new ChromeRect(start, Edge, length, ButtonHeight);
             start = x + 1;
         }
-        return new(controls, drag);
+        return drag is null ? reserved : new(controls, drag);
     }
 
     // WM_GETMINMAXINFO uses physical monitor coordinates (including negative origins).

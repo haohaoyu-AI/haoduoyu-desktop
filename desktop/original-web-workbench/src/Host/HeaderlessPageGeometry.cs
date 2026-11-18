@@ -15,6 +15,9 @@ internal static class HeaderlessPageGeometry
             if (r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < limit && r.right > 0 && r.left < width)
               rects.push([r.left, r.top, r.width, r.height]);
           };
+          // A non-overlay scrollbar is outside the DOM but accepts page input.
+          const contentWidth = document.documentElement.clientWidth;
+          if (contentWidth > 0 && contentWidth < width) rects.push([contentWidth, 0, width - contentWidth, limit]);
           const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT);
           let element, count = 0;
           while (element = walker.nextNode()) {
@@ -23,7 +26,9 @@ internal static class HeaderlessPageGeometry
             if (bounds.bottom <= 0 || bounds.top >= limit || bounds.right <= 0 || bounds.left >= width) continue;
             const style = getComputedStyle(element);
             if (style.display === 'none' || style.visibility !== 'visible' || Number(style.opacity) === 0) continue;
-            if (element.matches('a,button,input,select,textarea,summary,label,iframe,img,svg,canvas,video,audio,[tabindex],[contenteditable="true"],[role="button"],[role="dialog"],[aria-modal="true"]') ||
+            // The main landmark is a focus destination for the skip link. Its entire
+            // box is not a control; its descendants and text are still measured.
+            if (element.matches('a,button,input,select,textarea,summary,label,iframe,img,svg,canvas,video,audio,[tabindex]:not(main#main[tabindex="-1"]),[contenteditable="true"],[role="button"],[role="dialog"],[aria-modal="true"]') ||
                 style.cursor === 'pointer' || style.backgroundImage !== 'none') {
               add(bounds); continue;
             }
