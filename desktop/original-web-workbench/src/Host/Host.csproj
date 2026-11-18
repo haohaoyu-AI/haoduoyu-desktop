@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-<PropertyGroup><OutputType>WinExe</OutputType><TargetFramework>net10.0-windows</TargetFramework><UseWPF>true</UseWPF><EnableWindowsTargeting>true</EnableWindowsTargeting><AssemblyName>Haoduoyu.OriginalUi</AssemblyName><RootNamespace>Haoduoyu.OriginalUi</RootNamespace><Version>0.1.0</Version><ApplicationManifest>app.manifest</ApplicationManifest><PlatformTarget>x64</PlatformTarget><RuntimeIdentifier>win-x64</RuntimeIdentifier><SelfContained>false</SelfContained></PropertyGroup>
+<PropertyGroup><OutputType>WinExe</OutputType><TargetFramework>net10.0-windows10.0.17763.0</TargetFramework><UseWPF>true</UseWPF><EnableWindowsTargeting>true</EnableWindowsTargeting><AssemblyName>Haoduoyu.OriginalUi</AssemblyName><RootNamespace>Haoduoyu.OriginalUi</RootNamespace><Version>0.1.0</Version><ApplicationManifest>app.manifest</ApplicationManifest><PlatformTarget>x64</PlatformTarget><RuntimeIdentifier>win-x64</RuntimeIdentifier><SelfContained>false</SelfContained></PropertyGroup>
 <ItemGroup><ProjectReference Include="../HostPolicy/HostPolicy.csproj"/><PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4314.35"/><Content Include="../../bundle/site/**/*" Link="site/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/><EmbeddedResource Include="../../bundle/host-assets.manifest.json" LogicalName="HostAssetManifest" Condition="Exists('../../bundle/host-assets.manifest.json')"/></ItemGroup>
 <PropertyGroup><DesktopImportAddonPath Condition="'$(DesktopImportAddonPath)' == ''">../../bundle/desktop-import.js</DesktopImportAddonPath></PropertyGroup>
 <PropertyGroup Condition="'$(DesktopSyntheticTrial)' == 'true' Or '$(DesktopUpgradeCandidate)' == 'true' Or '$(DesktopSettingsCandidate)' == 'true'">
@@ -30,7 +30,6 @@
 </Target>
 <ItemGroup><EmbeddedResource Include="$(DesktopImportAddonPath)" LogicalName="DesktopImportAddon" Condition="Exists('$(DesktopImportAddonPath)')"/></ItemGroup>
 <PropertyGroup Condition="'$(DesktopPublicConnectionCandidate)' == 'true' And '$(DesktopReadOnlySyncCandidate)' == 'true'">
-  <TargetFramework>net10.0-windows10.0.17763.0</TargetFramework>
   <DefineConstants>$(DefineConstants);DESKTOP_READ_ONLY_SYNC_CANDIDATE</DefineConstants>
 </PropertyGroup>
 <ItemGroup Condition="'$(DesktopPublicConnectionCandidate)' == 'true' And '$(DesktopReadOnlySyncCandidate)' == 'true'">

@@ -32,18 +32,21 @@ internal sealed partial class OriginalUiWindow : Window
     private bool flushingClose;
     private int importDocumentEpoch;
     private TodoImportBridge? importBridge;
-    private readonly Border localDataTools = new() { Visibility = Visibility.Collapsed };
-    private readonly ContextMenu localDataMenu = new();
+    private readonly Border? localDataTools;
+    private readonly ContextMenu? localDataMenu;
     internal string? CloseFailure { get; private set; }
     // Observable to the integration harness; it does not authorize or trigger a close.
     internal bool CloseInProgress => flushingClose;
 
 
     internal OriginalUiWindow(AssetCatalog assets, string profileDirectory, string? recoveryRoot = null)
-        : this(assets, profileDirectory, recoveryRoot, null, false) { }
+        : this(assets, profileDirectory, recoveryRoot, SyntheticTrial.Enabled) { }
+
+    internal OriginalUiWindow(AssetCatalog assets, string profileDirectory, string? recoveryRoot, bool showLocalDataTools)
+        : this(assets, profileDirectory, recoveryRoot, null, false, showLocalDataTools) { }
 
     private OriginalUiWindow(AssetCatalog assets, string profileDirectory, string? recoveryRoot,
-        RecoveryWorkspace? recoveryWorkspace, bool staging)
+        RecoveryWorkspace? recoveryWorkspace, bool staging, bool showLocalDataTools)
     {
         this.assets = assets; this.profileDirectory = profileDirectory;
         this.recoveryRoot = recoveryRoot ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -65,9 +68,23 @@ internal sealed partial class OriginalUiWindow : Window
         MinWidth = bounds.MinWidth; MinHeight = bounds.MinHeight;
         Left = bounds.Left; Top = bounds.Top;
         WindowStartupLocation = WindowStartupLocation.Manual;
-        // Keep native data tools inside the settings route, without changing the shared site
-        // or exposing a web-to-native message channel.
-        var dataMenu = localDataMenu;
+        var layout = new DockPanel();
+        if (showLocalDataTools)
+        {
+            localDataMenu = new ContextMenu();
+            localDataTools = CreateLocalDataTools(localDataMenu);
+            DockPanel.SetDock(localDataTools, Dock.Bottom);
+            layout.Children.Add(localDataTools);
+        }
+        layout.Children.Add(browser);
+        InitializeHeaderlessChrome(layout);
+        Loaded += async (_, _) => await InitializeAsync();
+        Closing += OnClosing;
+        Closed += (_, _) => browser.Dispose();
+    }
+
+    private Border CreateLocalDataTools(ContextMenu dataMenu)
+    {
 #if DESKTOP_PUBLIC_CONNECTION_CANDIDATE
         if (!recoveryStaging && recoveryWorkspace is null) AddPublicConnectionCheck(dataMenu);
 #endif
@@ -105,15 +122,9 @@ internal sealed partial class OriginalUiWindow : Window
         dataButton.Click += (_, _) =>
         {
             UpdateLocalDataTools(Core.Source);
-            if (localDataTools.Visibility == Visibility.Visible) dataMenu.IsOpen = true;
+            if (localDataTools?.Visibility == Visibility.Visible) dataMenu.IsOpen = true;
         };
-        localDataTools.Child = dataButton;
-        localDataTools.Background = SystemColors.ControlBrush;
-        var layout = new DockPanel(); DockPanel.SetDock(localDataTools, Dock.Bottom);
-        layout.Children.Add(localDataTools); layout.Children.Add(browser); InitializeHeaderlessChrome(layout);
-        Loaded += async (_, _) => await InitializeAsync();
-        Closing += OnClosing;
-        Closed += (_, _) => browser.Dispose();
+        return new Border { Child = dataButton, Background = SystemColors.ControlBrush, Visibility = Visibility.Collapsed };
     }
     private bool SupportsNativeData => TodoImportBridge.IsAvailable &&
         assets.BundleId.StartsWith("original-ui-", StringComparison.Ordinal) &&
@@ -121,6 +132,7 @@ internal sealed partial class OriginalUiWindow : Window
 
     private void UpdateLocalDataTools(string? source)
     {
+        if (localDataTools is null || localDataMenu is null) return;
         var visible = !failed && !flushingClose && !recoveryStaging && ready.Task.IsCompletedSuccessfully &&
             RequestPolicy.IsSettingsDocument(source);
         localDataTools.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;

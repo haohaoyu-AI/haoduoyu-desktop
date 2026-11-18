@@ -2,13 +2,15 @@
 
 The Windows app displays the shared interface bundled with the installer. Its WPF host provides local workspaces, native file dialogs, and the desktop sticky note.
 
+The standard desktop build uses the bundled website layout throughout Settings. The independent synthetic candidate adds a Windows menu for exercising desktop import, backup and recovery.
+
 ## Windows 3.0.2 independent MSI
 
 The Windows candidate embeds the standalone interface from `local-ui/frontend/source-provenance.json`. The 2026-11-18 candidate uses website commit `6e13a0a1587f87bd32c3cd0f791ee203f7c105f9` and has its own user profile and installation directory. A new website release is adopted on explicit request.
 
 R3.1 keeps the window controls in the top-right corner. The icons sit directly on the glass background, with a rounded highlight on hover and a visible keyboard focus ring. When an article drawer or another page control occupies that corner, the host reserves room and continues the page background behind the buttons. The Start menu entry and local workspace are separate from R2.
 
-In Settings, open **导入、备份与恢复 → 网站资料（只读下载） → 下载「V字」复盘**. This command reads nine review collections for the selected account and its shared rules. The app checks the public workspace before and after download and pins all pages to one revision. On success, open **内容复盘** to see the downloaded articles and review data offline, including after restarting the app. Repeat the same command to refresh. The local logical backup covers the workbench data. The website review cache has its own database and can be downloaded again. Website review downloads and dated todo downloads are both manual.
+In the independent R3.1 candidate, open **设置 → 导入、备份与恢复 → 网站资料（只读下载） → 下载「V字」复盘**. This command reads nine review collections for the selected account and its shared rules. The app checks the public workspace before and after download and pins all pages to one revision. On success, open **内容复盘** to see the downloaded articles and review data offline, including after restarting the app. Repeat the same command to refresh. The local logical backup covers the workbench data. The website review cache has its own database and can be downloaded again. Website review downloads and dated todo downloads are both manual.
 
 On Windows x64, use PowerShell 7, Node 22 or newer, Python 3, WiX 4.0.6, and .NET SDK 10.0.403 with its x64 .NET and Windows Desktop 10.0.14 runtimes. From the checked-out repository root, run:
 

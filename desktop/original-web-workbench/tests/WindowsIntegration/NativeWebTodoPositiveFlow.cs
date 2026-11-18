@@ -84,7 +84,7 @@ internal static class NativeWebTodoPositiveFlow
         using var buffer = new MemoryStream();
         await manifest.CopyToAsync(buffer);
         var assets = AssetCatalog.Load(site, buffer.ToArray());
-        var daily = new OriginalUiWindow(assets, FileSystemTrust.PrepareProfile(root), Path.Combine(root, "recover"));
+        var daily = new OriginalUiWindow(assets, FileSystemTrust.PrepareProfile(root), Path.Combine(root, "recover"), showLocalDataTools: true);
         app.MainWindow = daily;
         daily.Show();
         await daily.Ready.WaitAsync(TimeSpan.FromSeconds(30));

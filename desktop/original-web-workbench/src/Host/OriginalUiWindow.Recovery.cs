@@ -97,7 +97,8 @@ internal sealed partial class OriginalUiWindow
         FileSystemTrust.RejectLinksInExistingPath(workspace.Profile);
         Directory.CreateDirectory(workspace.Profile);
         RecoveryWorkspace.ValidateProfile(workspace.Profile);
-        var target = new OriginalUiWindow(assets, workspace.Profile, recoveryRoot, workspace, staging);
+        var target = new OriginalUiWindow(assets, workspace.Profile, recoveryRoot, workspace, staging,
+            showLocalDataTools: localDataTools is not null);
         if (staging)
         {
             target.ShowActivated = false;

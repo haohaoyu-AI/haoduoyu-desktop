@@ -19,7 +19,7 @@ if (-not $SkipBuild) {
     dotnet build "$root/tests/WindowsIntegration/WindowsIntegration.csproj" -c Release -m:1 -p:RestoreLockedMode=true -p:UseSharedCompilation=false
     if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
 }
-$exe = "$root/tests/WindowsIntegration/bin/Release/net10.0-windows/win-x64/Haoduoyu.OriginalUi.IntegrationTests.exe"
+$exe = "$root/tests/WindowsIntegration/bin/Release/net10.0-windows10.0.17763.0/win-x64/Haoduoyu.OriginalUi.IntegrationTests.exe"
 $fixture = "$root/tests/fixtures"
 function Invoke-Phase([string]$phase, [string]$testRoot, [string]$site) {
     $stdout = Join-Path $testRoot "$phase-stdout.txt"
@@ -62,6 +62,7 @@ try {
         $sharedSite=(Resolve-Path $ReviewedSite).Path
         Invoke-Phase site (New-TestRoot) $sharedSite
         Invoke-Phase site-review (New-TestRoot) $sharedSite
+        Invoke-Phase site-settings-parity (New-TestRoot) $sharedSite
         Invoke-Phase site-storage-failed (New-TestRoot) $sharedSite
         foreach($family in @('todo','future','note')) {
             $draftRoot=New-TestRoot
