@@ -195,6 +195,8 @@ internal sealed class TodoRestoreWindow : Window
 
     private static string ErrorText(string code) => code switch
     {
+        "IMPORT_BUSY" => "本机数据正在处理其他操作，请稍后重新选择备份。",
+        "IMPORT_READ_UNAVAILABLE" => "这次未能读取备份预览，请重新选择备份。",
         "BACKUP_INVALID" => "备份未通过格式、内容或校验值检查。请选择可信的本机逻辑备份。",
         "BACKUP_TARGET_CONFLICT" => "此备份对应的工作区已有不同内容。已有工作区保留，请核对后重新选择备份。",
         "BACKUP_WORKSPACE_ACTIVE" => "此备份对应的工作区正在使用。关闭该工作区后，可重新选择备份。",

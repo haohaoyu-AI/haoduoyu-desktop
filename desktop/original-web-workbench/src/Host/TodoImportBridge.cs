@@ -24,51 +24,51 @@ internal sealed class TodoImportBridge(CoreWebView2 core, Func<bool> currentDocu
     private const string ResourceName = "DesktopImportAddon";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private int? contextId;
-    private bool busy;
+    private readonly SemaphoreSlim serial = new(1);
     private bool stateUnknown;
 
     internal static bool IsAvailable =>
         typeof(TodoImportBridge).Assembly.GetManifestResourceInfo(ResourceName) is not null;
 
     internal Task<TodoImportPreview> PreviewAsync(string sourceJson, string sourceOwnerId, string sourceNamespace) =>
-        InvokeAsync<TodoImportPreview>("preview", new { sourceJson, sourceOwnerId, sourceNamespace });
+        InvokeAsync<TodoImportPreview>("preview", new { sourceJson, sourceOwnerId, sourceNamespace }, mayWrite: false);
 
     internal Task<TodoImportBackup> CreateBackupAsync(string previewId) =>
-        InvokeAsync<TodoImportBackup>("backup", new { previewId });
+        InvokeAsync<TodoImportBackup>("backup", new { previewId }, mayWrite: false);
 
     internal Task<TodoImportBackup> ExportBackupAsync() =>
-        InvokeAsync<TodoImportBackup>("backupExport", new { });
+        InvokeAsync<TodoImportBackup>("backupExport", new { }, mayWrite: false);
 
     internal Task<JsonElement> CallStickyTodoAsync(string path, string method, JsonElement? body)
     {
         if (!allowSticky) throw new TodoImportException("IMPORT_BAD_REQUEST");
-        return InvokeAsync<JsonElement>("stickyTodo", new { path, method, body });
+        return InvokeAsync<JsonElement>("stickyTodo", new { path, method, body }, mayWrite: method != "GET");
     }
 
     internal async Task<string?> TryReadStickyDayTokenAsync(string date)
     {
-        if (!allowSticky || busy || stateUnknown || !currentDocument()) return null;
-        var value = await InvokeAsync<JsonElement>("stickyDayToken", new { date }, readProbe: true);
+        if (!allowSticky || serial.CurrentCount == 0 || stateUnknown || !currentDocument()) return null;
+        var value = await InvokeAsync<JsonElement>("stickyDayToken", new { date }, mayWrite: false);
         var token = value.GetString();
         return token is { Length: 64 } && token.All(char.IsAsciiHexDigitLower) ? token : null;
     }
 
     internal Task<TodoImportResult> CommitAsync(string previewId, string backupSha256) =>
-        InvokeAsync<TodoImportResult>("commit", new { previewId, backupSha256 });
+        InvokeAsync<TodoImportResult>("commit", new { previewId, backupSha256 }, mayWrite: true);
 
     internal Task<TodoRestorePreview> PreviewRestoreAsync(string backupJson) =>
-        InvokeAsync<TodoRestorePreview>("restorePreview", new { backupJson });
+        InvokeAsync<TodoRestorePreview>("restorePreview", new { backupJson }, mayWrite: false);
 
     internal Task<TodoRestoreApplied> RestoreAsync(string backupJson, string backupSha256, bool verifyOnly)
     {
         if (!allowRestore) throw new TodoImportException("RESTORE_DISABLED");
-        return InvokeAsync<TodoRestoreApplied>("restoreApply", new { backupJson, backupSha256, verifyOnly });
+        return InvokeAsync<TodoRestoreApplied>("restoreApply", new { backupJson, backupSha256, verifyOnly }, mayWrite: !verifyOnly);
     }
 
     internal async Task CancelAsync()
     {
         if (contextId is not null && !stateUnknown && currentDocument())
-            await InvokeAsync<JsonElement>("cancel", new { });
+            await InvokeAsync<JsonElement>("cancel", new { }, mayWrite: false);
     }
 
     private void RequireCurrentDocument()
@@ -124,19 +124,33 @@ internal sealed class TodoImportBridge(CoreWebView2 core, Func<bool> currentDocu
         return world;
     }
 
-    private async Task<T> InvokeAsync<T>(string operation, object args, bool readProbe = false)
+    private async Task<T> InvokeAsync<T>(string operation, object args, bool mayWrite)
     {
-        if (busy || stateUnknown) throw new TodoImportException("IMPORT_STATE_UNKNOWN");
-        busy = true;
+        if (!await serial.WaitAsync(TimeSpan.FromSeconds(25))) throw new TodoImportException("IMPORT_BUSY");
         var requested = false;
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(25));
         try
         {
+            if (stateUnknown) throw new TodoImportException("IMPORT_STATE_UNKNOWN");
+            RequireCurrentDocument();
             var world = await GetWorldAsync(deadline.Token);
             var id = JsonSerializer.Serialize(Guid.NewGuid().ToString("N"));
             var start = $"globalThis.haoduoyuDesktopImport.start({JsonSerializer.Serialize(operation)},{id},{JsonSerializer.Serialize(args, Json)})";
-            requested = true;
-            var reply = await EvaluateAsync(start, world, deadline.Token);
+            JsonElement reply;
+            while (true)
+            {
+                // A timed-out read may still occupy the page controller. Only retry
+                // start after an explicit refusal: it has not accepted this request.
+                if (deadline.IsCancellationRequested) throw new TodoImportException("IMPORT_BUSY");
+                RequireCurrentDocument();
+                requested = true;
+                reply = await EvaluateAsync(start, world, deadline.Token);
+                if (reply.GetProperty("state").GetString() != "error" ||
+                    reply.GetProperty("code").GetString() != "IMPORT_BUSY") break;
+                requested = false;
+                try { await Task.Delay(100, deadline.Token); }
+                catch (OperationCanceledException) { throw new TodoImportException("IMPORT_BUSY"); }
+            }
             while (true)
             {
                 switch (reply.GetProperty("state").GetString())
@@ -162,10 +176,10 @@ internal sealed class TodoImportBridge(CoreWebView2 core, Func<bool> currentDocu
         }
         catch when (requested)
         {
-            if (readProbe) throw new TodoImportException("IMPORT_DAY_TOKEN_UNAVAILABLE");
+            if (!mayWrite) throw new TodoImportException("IMPORT_READ_UNAVAILABLE");
             stateUnknown = true;
             throw new TodoImportException("IMPORT_STATE_UNKNOWN");
         }
-        finally { busy = false; }
+        finally { serial.Release(); }
     }
 }

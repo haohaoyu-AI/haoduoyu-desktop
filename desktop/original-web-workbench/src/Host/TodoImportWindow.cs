@@ -232,6 +232,11 @@ internal sealed class TodoImportWindow : Window
             status.Text = $"已提交：新增 {result.Inserted} 条，跳过 {result.ExactDuplicates} 条完全重复记录。\n收据：{result.ReceiptId}\n\n请妥善保管含本机内容的备份。关闭并重新打开本机工作台后，可查看新待办。";
             return result;
         }
+        catch (TodoImportException error) when (error.Code == "IMPORT_BUSY")
+        {
+            status.Text = ErrorText(error.Code);
+            return null;
+        }
         catch (TodoImportException error) when (error.Code is "IMPORT_STALE" or "IMPORT_BACKUP_STALE"
             or "IMPORT_CONFLICT" or "IMPORT_REVIEW_REQUIRED" or "IMPORT_BACKUP_REQUIRED" or "IMPORT_DOCUMENT_CHANGED")
         {
@@ -276,6 +281,8 @@ internal sealed class TodoImportWindow : Window
 
     private static string ErrorText(string code) => code switch
     {
+        "IMPORT_BUSY" => "本机数据正在处理其他操作，请稍后重试。",
+        "IMPORT_READ_UNAVAILABLE" => "这次未能完成读取，请重试。",
         "IMPORT_STATE_UNKNOWN" => "操作状态暂不可确认。请关闭并重新打开工作台核对后再操作。",
         "IMPORT_STALE" or "IMPORT_BACKUP_STALE" => "本机资料在预览或备份后已变化。请重新预览并保存备份。",
         "IMPORT_CONFLICT" => "本批存在冲突，现有本机记录保留。请核对来源与本机记录。",
