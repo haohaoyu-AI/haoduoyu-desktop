@@ -18,15 +18,32 @@ internal static class InstalledCaption
 
     internal static async Task CheckDrawerAsync(OriginalUiWindow window, string evidence)
     {
+        var split = JsonSerializer.Deserialize<double>(await window.Core.ExecuteScriptAsync(
+            "document.querySelector('.review-drawer[role=dialog]').getBoundingClientRect().left / innerWidth"));
+        if (split is <= 0.05 or >= 0.95) throw new InvalidDataException("The proof requires both drawer surfaces in view.");
+        await CheckDrawerFrame(window, Path.Combine(evidence, "installed-article-caption.png"), split);
+        var clippedLabel = JsonSerializer.Deserialize<double[]>(await window.Core.ExecuteScriptAsync("""
+            (() => {
+              const drawer = document.querySelector('.review-drawer[role=dialog]');
+              const label = drawer.querySelector('.review-drawer-header .review-note');
+              const before = label.getBoundingClientRect();
+              drawer.scrollTop += before.top + before.height / 2 - drawer.getBoundingClientRect().top;
+              const clipped = label.getBoundingClientRect();
+              return clipped.top < 0 && clipped.bottom > 0 ? [clipped.left / innerWidth, clipped.right / innerWidth] : [];
+            })()
+            """));
+        if (clippedLabel is not [_, _]) throw new InvalidDataException("The synthetic article label did not scroll across the viewport edge.");
+        await CheckDrawerFrame(window, Path.Combine(evidence, "installed-article-caption-scrolled.png"), split, clippedLabel);
+    }
+
+    private static async Task CheckDrawerFrame(OriginalUiWindow window, string file, double split, double[]? clippedLabel = null)
+    {
         var root = (Grid)window.Content;
         var browser = root.Children.OfType<DockPanel>().Single().Children.OfType<WebView2CompositionControl>().Single();
         double BrowserTop() => browser.TranslatePoint(new Point(), root).Y;
         await NativeTodoRestoreFlow.WaitUntil(() => BrowserTop() >= 24);
         var handle = new WindowInteropHelper(window).Handle;
         var deadline = System.Diagnostics.Stopwatch.StartNew();
-        var split = JsonSerializer.Deserialize<double>(await window.Core.ExecuteScriptAsync(
-            "document.querySelector('.review-drawer[role=dialog]').getBoundingClientRect().left / innerWidth"));
-        if (split is <= 0.05 or >= 0.95) throw new InvalidDataException("The proof requires both drawer surfaces in view.");
         var positions = new[] { split / 2, split - 0.02, split + 0.02, (1 + split) / 2 };
         while (true)
         {
@@ -52,27 +69,45 @@ internal static class InstalledCaption
             // Match the drawer's actual vertical edge in the renderer and in the composed HWND.
             // A blank surface or a stale frame of the gradient behind the closed drawer must fail.
             if (surfaceTop >= 24 && Difference(samples[1].reference, samples[2].reference) >= 30 &&
-                samples.All(s => Difference(s.webpage, s.reference) <= 12 && Difference(s.native, s.webpage) <= 16))
+                samples.All(s => Difference(s.webpage, s.reference) <= 12 && Difference(s.native, s.webpage) <= 16) &&
+                (clippedLabel is null || LabelInkStaysInPage(Sample, clippedLabel, root.ActualWidth, surfaceTop)))
             {
-                WindowControls.SaveFrame(image, Path.Combine(evidence, "installed-article-caption.png"));
-                Console.WriteLine("PASS the installed reserved caption continues the drawer and dimmed webpage across its top edge");
+                WindowControls.SaveFrame(image, file);
+                Console.WriteLine(clippedLabel is null ? "PASS the installed reserved caption continues the drawer and dimmed webpage across its top edge" :
+                    "PASS the half-clipped article label stays inside the scrolled page; the native caption only continues the panel surface");
                 return;
             }
             if (deadline.Elapsed >= TimeSpan.FromSeconds(10))
             {
-                WindowControls.SaveFrame(image, Path.Combine(evidence, $"caption-failure-{Guid.NewGuid():N}.png"));
-                throw new InvalidDataException("Caption does not continue both article drawer surfaces: " + string.Join(", ", samples));
+                WindowControls.SaveFrame(image, Path.Combine(Path.GetDirectoryName(file)!, $"caption-failure-{Guid.NewGuid():N}.png"));
+                throw new InvalidDataException($"Article caption did not settle for {Path.GetFileName(file)}: " + string.Join(", ", samples));
             }
             await Task.Delay(200);
         }
-        static int Difference(Color a, Color b) =>
-            Math.Max(Math.Abs(a.R - b.R), Math.Max(Math.Abs(a.G - b.G), Math.Abs(a.B - b.B)));
         static Color Pixel(BitmapSource bitmap, double x, double y)
         {
             var bytes = new byte[4];
             bitmap.CopyPixels(new Int32Rect((int)Math.Round(x), (int)Math.Round(y), 1, 1), bytes, 4, 0);
             return Color.FromRgb(bytes[2], bytes[1], bytes[0]);
         }
+    }
+
+    private static int Difference(Color a, Color b) =>
+        Math.Max(Math.Abs(a.R - b.R), Math.Max(Math.Abs(a.G - b.G), Math.Abs(a.B - b.B)));
+
+    private static bool LabelInkStaysInPage(Func<double, double, Color> sample, double[] label, double width, double pageTop)
+    {
+        var start = label[0] * width;
+        var end = label[1] * width;
+        var padding = sample(start - 6, pageTop + 1);
+        var inkColumns = 0;
+        for (var x = Math.Ceiling(start); x < end; x++)
+        {
+            if (Difference(sample(x, pageTop / 2), padding) > 16) return false;
+            if (Difference(sample(x, pageTop + 1), padding) > 40) inkColumns++;
+        }
+        // Confirm the actual HWND has painted the scroll, not just that the DOM reports it.
+        return inkColumns >= 3;
     }
 
     internal static async Task CheckAsync(OriginalUiWindow window, string evidence)
