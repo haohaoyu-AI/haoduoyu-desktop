@@ -1,5 +1,5 @@
 import {assertOfflineData, entityKey, offlineValue} from '../frontend/web/offline/db.mjs';
-import {createSnapshotSync} from '../frontend/web/offline/sync.mjs';
+import {createSnapshotSync} from './engine/sync.mjs';
 import {createConflictStore} from '../frontend/web/offline/conflict.mjs';
 import {RETRY_DELAYS} from '../frontend/web/offline/outbox.mjs';
 

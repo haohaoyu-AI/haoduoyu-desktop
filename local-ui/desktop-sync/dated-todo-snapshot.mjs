@@ -1,6 +1,6 @@
 import {entityKey, offlineValue} from '../frontend/web/offline/db.mjs';
 import {byCreated, digest} from '../frontend/web/local/common.mjs';
-import {SNAPSHOT_PULL_LIMITS} from '../frontend/web/offline/sync.mjs';
+import {SNAPSHOT_PULL_LIMITS} from './engine/sync.mjs';
 
 const identityKey = JSON.stringify(['haoduoyu-offline', 'last-verified-identity']);
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;

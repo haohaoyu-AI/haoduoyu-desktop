@@ -1,4 +1,4 @@
-import {createOfflineRuntime} from '../frontend/web/offline/runtime.mjs';
+import {createOfflineRuntime} from './engine/runtime.mjs';
 import {withReliableWake} from './lifecycle.mjs';
 
 // Development-only composition. No network transport, credentials, default DB,

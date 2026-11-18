@@ -734,7 +734,7 @@ body.floating-workbench {
 #todo-form-bottom + #todo-form { margin-top:var(--space-16); }
 @media (max-width:700px) {
   #todo-future .daily-todo-row { flex-wrap:wrap; padding-bottom:var(--space-12); }
-  #todo-future .daily-todo-row > label { flex-basis:calc(100% - 48px); }
+  #todo-future .daily-todo-main { flex:1 1 calc(100% - 88px); min-width:0; }
   #todo-future .todo-future-schedule { order:2; width:100%; }
   #todo-future .todo-future-schedule input[type=date] { flex:1; min-width:0; width:auto; }
 }
@@ -763,6 +763,15 @@ body.floating-workbench {
 .openai-review-heading h2,.openai-run-heading h3 { margin:0; }
 .openai-review-heading a,.openai-run-heading time { font-size:13px; }
 .openai-review-actions { display:flex; flex-wrap:wrap; align-items:center; gap:10px; }
+.openai-connectivity { margin-block:16px; padding:14px 18px; border:1px solid var(--line); border-radius:14px; background:rgba(255,255,255,.36); }
+.openai-connectivity p { margin:4px 0; }
+.openai-progress-log { list-style:none; margin:20px 0 4px; padding:0; max-width:760px; }
+.openai-progress-log li { position:relative; display:grid; grid-template-columns:12px minmax(0,1fr) auto; align-items:baseline; gap:12px; padding:10px 0; font-size:14px; line-height:1.6; }
+.openai-progress-log li:not(:last-child)::after { content:""; position:absolute; top:24px; bottom:-10px; left:4px; width:1px; background:var(--line); }
+.openai-progress-mark { z-index:1; width:9px; height:9px; border-radius:50%; background:var(--ink-2); }
+.openai-progress-log .is-current { font-weight:600; }
+.openai-progress-log .is-current .openai-progress-mark { background:#b65d40; box-shadow:0 0 0 4px rgba(182,93,64,.14); }
+.openai-progress-log time { color:var(--ink-2); font-size:12px; font-variant-numeric:tabular-nums; white-space:nowrap; }
 .openai-review-panel [role="status"]:empty { display:none; }
 .openai-review-panel p,.openai-run p { overflow-wrap:anywhere; }
 #openai-settings { max-width:960px; min-width:0; }
@@ -781,3 +790,332 @@ body.floating-workbench {
   .openai-review-heading { align-items:flex-start; }
   .ai-daily-tabs .btn { min-height:44px; white-space:nowrap; }
 }
+
+/* Weekly bowel/bladder summary, shown above the history list for its label. */
+.body-summary { margin:0 0 12px; padding:12px 14px; border:1px solid var(--line); border-radius:var(--r-md); background:var(--surface); }
+.body-summary-head { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:4px 12px; }
+.body-summary-head h3 { margin:0; font-size:var(--fs-md); }
+.body-summary-meta, .body-summary-foot, .body-summary-note { color:var(--ink-3); font-size:var(--fs-xs); }
+.body-summary-foot { margin:8px 0 0; }
+.body-summary-headline { margin:8px 0; font-weight:var(--font-weight-semibold); }
+.body-summary-stats { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 8px; }
+.body-summary-stat { display:inline-flex; align-items:baseline; gap:4px; padding:2px 8px; border-radius:var(--r-sm); background:var(--surface-2); font-size:var(--fs-sm); }
+.body-summary-stat small { color:var(--ink-3); font-size:var(--fs-xs); }
+.body-summary-section h4 { margin:8px 0 2px; font-size:var(--fs-sm); color:var(--ink-2); }
+.body-summary-section ul { margin:0; padding-left:1.2em; }
+.body-summary-section li { margin:2px 0; overflow-wrap:anywhere; }
+.body-summary-alert { margin:8px 0; padding:8px 10px; border-radius:var(--r-sm); background:var(--warn-bg); color:var(--ink); }
+.body-summary-alert p { margin:4px 0 0; }
+.body-summary-error { color:var(--danger); font-size:var(--fs-sm); }
+.body-summary-actions { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:8px; margin-top:8px; }
+.body-summary-context { margin-top:6px; font-size:var(--fs-sm); }
+.body-summary-context summary { cursor:pointer; color:var(--ink-2); }
+.body-summary-context textarea { display:block; width:100%; box-sizing:border-box; margin:6px 0; font-size:16px; }
+
+/* History view, tidied: month stepper in one row, calendar days show note counts, entries lead with the time. */
+#notes-history .notes-month-row { display:grid; grid-template-columns:40px minmax(0,1fr) 40px; align-items:center; gap:6px; }
+#notes-history .notes-month-row .notes-month-step { width:40px; height:40px; padding:0; border:1px solid var(--color-calendar-edge, var(--line));
+  border-radius:var(--radius-12, 12px); background:var(--color-white-a-88, #fff); color:var(--ink-2); font-size:1.1rem; }
+#notes-history .notes-month-field, #notes-history .notes-label-field { display:block; min-width:0; }
+#notes-history .notes-calendar-day { gap:2px; }
+#notes-history .notes-calendar-day:not(.has-notes):not([aria-pressed="true"]) { background:transparent; box-shadow:none; color:var(--ink-3); }
+#notes-history .notes-calendar-meta { font-size:11px; line-height:1.2; color:var(--accent); white-space:nowrap; }
+#notes-history .notes-calendar-summary { font-weight:600; }
+#notes-history #notes-history-status { color:var(--ink-3); font-size:var(--fs-sm); }
+#notes-history .notes-timeline-day { border-top:1px solid var(--line); margin-top:16px; padding-top:12px; }
+#notes-history .notes-timeline-date { margin:0 0 10px; font-size:var(--fs-sm); font-weight:600; color:var(--ink-2); }
+#notes-history .note-entry-head { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:flex-start; gap:4px 10px; }
+#notes-history .note-entry-time { font-weight:600; color:var(--ink-2); font-variant-numeric:tabular-nums; }
+#notes-history .note-entry-tags { color:var(--ink-3); font-size:var(--fs-xs); }
+@media (max-width:700px) {
+  #notes-history .notes-calendar-filters { grid-template-columns:minmax(0,1fr); gap:8px; padding:12px; }
+  #notes-history .notes-calendar-filters > .notes-month-row { grid-column:1 / -1; }
+  #notes-history .notes-calendar-day { min-height:48px; }
+}
+/* Filters sit in one bar above the calendar instead of a narrow side column, so the month is never cut off. */
+#notes-history .notes-calendar-layout { grid-template-columns:minmax(0,1fr); gap:12px; }
+#notes-history .notes-calendar-filters { display:grid; grid-template-columns:minmax(0,320px) minmax(0,220px); justify-content:start;
+  align-items:center; gap:10px; padding:12px; }
+@media (max-width:700px) { #notes-history .notes-calendar-filters { grid-template-columns:minmax(0,1fr); } }
+.body-summary-how { margin:4px 0 0; color:var(--ink-3); font-size:var(--fs-xs); }
+.body-summary-compare { margin:-2px 0 8px; color:var(--ink-3); font-size:var(--fs-xs); }
+
+/* Timeline as in a paper diary: one row per day (date, dotted line, first lines of the day), and a boxless reading view. */
+:is(#notes-history,#ai-reports,#review-article-library) .notes-tl, #notes-history #notes-history-list { max-width:720px; }
+:is(#notes-history,#ai-reports,#review-article-library) .notes-tl-day { display:grid; grid-template-columns:48px 20px minmax(0,1fr); width:100%; margin:0; padding:0 0 14px;
+  border:0; background:none; color:inherit; font:inherit; text-align:left; cursor:pointer; }
+:is(#notes-history,#ai-reports,#review-article-library) .notes-tl-date { display:flex; flex-direction:column; align-items:center; padding-top:10px; }
+:is(#notes-history,#ai-reports,#review-article-library) .notes-tl-num { font-family:Georgia,"Songti SC","Noto Serif SC",serif; font-size:26px; font-weight:600; line-height:1.1; color:var(--ink); }
+:is(#notes-history,#ai-reports,#review-article-library) .notes-tl-week { margin-top:4px; font-size:12px; color:var(--ink-3); }
+:is(#notes-history,#ai-reports,#review-article-library) .notes-tl-dot { position:relative; align-self:stretch; }
+:is(#notes-history,#ai-reports,#review-article-library) .notes-tl-dot::before { content:""; position:absolute; top:0; bottom:-14px; left:50%; border-left:2px dashed var(--color-calendar-edge, #d9c9b8); }
+:is(#notes-history,#ai-reports,#review-article-library) .notes-tl-day:last-child .notes-tl-dot::before { bottom:0; }
+:is(#notes-history,#ai-reports,#review-article-library) .notes-tl-dot::after { content:""; position:absolute; top:20px; left:50%; width:10px; height:10px; transform:translateX(-50%);
+  border:2px solid var(--color-calendar-edge, #cdb9a4); border-radius:50%; background:var(--surface, #fff); }
+:is(#notes-history,#ai-reports,#review-article-library) .notes-tl-card { display:block; min-width:0; padding:14px 16px; border:1px solid var(--line); border-radius:16px;
+  background:var(--color-white-a-88, rgba(255,255,255,.88)); }
+:is(#notes-history,#ai-reports,#review-article-library) .notes-tl-preview { display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden;
+  white-space:pre-line; overflow-wrap:anywhere; line-height:1.7; font-size:15px; }
+:is(#notes-history,#ai-reports,#review-article-library) .notes-tl-foot { display:block; margin-top:10px; font-size:var(--fs-xs); color:var(--ink-3); }
+@media (hover:hover) { :is(#notes-history,#ai-reports,#review-article-library) .notes-tl-day:hover .notes-tl-card { background:var(--color-white, #fff); } }
+:is(#notes-history,#ai-reports,#review-article-library) .notes-tl-day:focus-visible { outline:none; }
+:is(#notes-history,#ai-reports,#review-article-library) .notes-tl-day:focus-visible .notes-tl-card { outline:2px solid var(--accent); outline-offset:2px; }
+:is(#notes-history,#ai-reports) .notes-read-back { margin:0 0 8px; padding:8px 0; border:0; background:none; color:var(--accent); font:inherit; font-size:var(--fs-sm); cursor:pointer; }
+:is(#notes-history,#ai-reports) .notes-read-title { margin:4px 0 6px; font-size:var(--fs-sm); font-weight:600; color:var(--ink-2); }
+:is(#notes-history,#ai-reports) .notes-read-entry { padding:12px 0; border-bottom:1px solid var(--line); }
+:is(#notes-history,#ai-reports) .notes-read-entry:last-child { border-bottom:0; }
+:is(#notes-history,#ai-reports) .notes-read-head { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 10px; }
+:is(#notes-history,#ai-reports) .notes-read-time { font-size:13px; color:var(--ink-3); font-variant-numeric:tabular-nums; }
+:is(#notes-history,#ai-reports) .notes-read-tags { font-size:var(--fs-xs); color:var(--ink-3); }
+:is(#notes-history,#ai-reports) .notes-read-text { margin-top:4px; font-size:16px; line-height:1.9; white-space:pre-wrap; overflow-wrap:anywhere; }
+:is(#notes-history,#ai-reports) .notes-read-back { display:block; width:auto; margin-right:auto; text-align:left; }
+:is(#notes-history,#ai-reports,#review-article-library) .notes-tl-dot::before { border-left-color:rgba(120,90,60,.3); }
+:is(#notes-history,#ai-reports,#review-article-library) .notes-tl-dot::after { border-color:rgba(120,90,60,.45); }
+/* Timeline is the only history view: the sort toggle sits in the filter bar. */
+#notes-history .notes-calendar-filters { grid-template-columns:minmax(0,320px) minmax(0,220px) auto; }
+#notes-history .notes-calendar-filters .notes-timeline-order { margin:0; min-height:40px; padding:0 12px; border:1px solid var(--line);
+  border-radius:12px; background:var(--color-white-a-88, rgba(255,255,255,.88)); color:var(--ink-2); font:inherit; font-size:var(--fs-sm);
+  white-space:nowrap; cursor:pointer; }
+#notes-history .notes-calendar-filters .notes-timeline-order[hidden] { display:none; }
+#notes-history .notes-calendar-main { padding-top:14px; }
+@media (max-width:700px) {
+  #notes-history .notes-calendar-filters { grid-template-columns:minmax(0,1fr) auto; }
+  #notes-history .notes-calendar-filters > .notes-month-row { grid-column:1 / -1; }
+}
+
+/* AI reports in the same diary language: the month stepper stays, the day grid is for reminders only. */
+#ai-reports[data-ai-tab="reports"] #ai-report-calendar { display:none; }
+#ai-reports[data-ai-tab="reports"] #ai-report-date-title { margin:0 0 12px; font-size:var(--fs-md); }
+#ai-reports #ai-report-list, #ai-reports #ai-report-dayhead { max-width:720px; margin-left:auto; margin-right:auto; }
+#ai-reports.ai-report-day-open #ai-report-list article.card { margin:0; padding:14px 0; border:0; border-bottom:1px solid var(--line);
+  border-radius:0; background:none; box-shadow:none; }
+#ai-reports.ai-report-day-open #ai-report-list .ai-report-markdown { font-size:16px; line-height:1.9; }
+#ai-reports.ai-report-day-open #ai-report-list section > p { display:none; } /* "暂无汇报" for authors who did not write that day */
+
+/* To-do calendar in the same language as the timelines: filters in one bar on top, serif day numbers,
+   done/total counts, muted days without to-dos, and the selected day's title above its list. */
+#todo-history .daily-todo-calendar { grid-template-columns:minmax(0,1fr); gap:12px; }
+#todo-history .daily-todo-calendar .todo-calendar-sidebar { display:grid; grid-template-columns:repeat(3,minmax(0,220px)); justify-content:start;
+  align-items:end; gap:4px 12px; padding:12px; }
+#todo-history .daily-todo-calendar .todo-calendar-sidebar label { margin:0; font-size:12px; color:var(--ink-3); }
+#todo-history .daily-todo-calendar .todo-calendar-sidebar label:nth-of-type(1) { grid-column:1; grid-row:1; }
+#todo-history .daily-todo-calendar .todo-calendar-sidebar label:nth-of-type(2) { grid-column:2; grid-row:1; }
+#todo-history .daily-todo-calendar .todo-calendar-sidebar label:nth-of-type(3) { grid-column:3; grid-row:1; }
+#todo-history .daily-todo-calendar .todo-calendar-sidebar .input { grid-row:2; }
+#todo-history .daily-todo-calendar .todo-calendar-day-head strong { font-family:Georgia,"Songti SC","Noto Serif SC",serif; font-size:18px; font-weight:600; }
+#todo-history .daily-todo-calendar .todo-calendar-day-head small { color:var(--accent); font-variant-numeric:tabular-nums; }
+#todo-history .daily-todo-calendar .todo-calendar-day.is-all-done .todo-calendar-day-head small::before { content:"✓ "; }
+#todo-history .daily-todo-calendar .todo-calendar-day.is-blank:not(.is-selected) { background:transparent; box-shadow:none; color:var(--ink-3); }
+#todo-history .daily-todo-calendar .todo-calendar-day.is-today:not(.is-selected) { background:var(--color-white-a-88, #fff); }
+#todo-history .daily-todo-calendar .todo-calendar-day.is-selected small { color:inherit; }
+#todo-history .todo-day-title { max-width:720px; margin:4px 0 6px; font-size:var(--fs-sm); font-weight:600; color:var(--ink-2); }
+@media (max-width:767px) {
+  #todo-history .daily-todo-calendar .todo-calendar-sidebar { grid-template-columns:minmax(0,1fr) minmax(0,1fr); }
+  #todo-history .daily-todo-calendar .todo-calendar-sidebar label:nth-of-type(2),
+  #todo-history .daily-todo-calendar .todo-calendar-sidebar #todo-calendar-week { display:none; }
+  #todo-history .daily-todo-calendar .todo-calendar-sidebar label:nth-of-type(3) { grid-column:2; }
+  #todo-history .daily-todo-calendar .todo-calendar-sidebar #todo-calendar-month-input { grid-column:1; }
+  #todo-history .daily-todo-calendar .todo-calendar-sidebar #todo-calendar-status { grid-column:2; }
+  #todo-history .daily-todo-calendar .todo-calendar-day-head strong { font-size:16px; }
+}
+
+/* Publish timeline in the article list: rows hold several article links, so the row itself is not a button. */
+#review-article-library .review-tl { margin-top:12px; }
+#review-article-library .review-tl .notes-tl-day { cursor:default; }
+#review-article-library .review-tl-article { display:block; padding:4px 0; }
+#review-article-library .review-tl-article + .review-tl-article { border-top:1px dashed var(--line); }
+#review-article-library .review-tl-article .review-title-button { display:block; text-align:left; font-size:15px; line-height:1.6; }
+#review-article-library .review-tl-article small { color:var(--ink-3); font-size:var(--fs-xs); }
+#review-article-library .review-tl .notes-tl-week + .notes-tl-week { margin-top:0; }
+/* Article list: the way to view it is a visible switch, filters sit below it as a lighter row. */
+#review-article-library .review-view-row { display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; margin:0 0 10px; }
+#review-article-library .review-view-switch { display:flex; gap:6px; width:fit-content; max-width:100%; padding:5px; overflow-x:auto;
+  border:1px solid var(--glass-edge, var(--line)); border-radius:var(--radius-20, 20px); background:var(--color-white-a-38, rgba(255,255,255,.38)); }
+#review-article-library .review-view-switch > button { min-height:40px; flex:none; padding:0 16px; border:1px solid transparent; border-radius:var(--radius-18, 18px);
+  background:transparent; color:var(--ink-2); }
+#review-article-library .review-view-switch > button[aria-pressed="true"] { background:var(--color-white-a-88, #fff); border-color:var(--color-white, #fff);
+  color:var(--accent); font-weight:600; }
+#review-article-library .review-view-switch > button:disabled { opacity:.45; cursor:not-allowed; }
+#review-article-library .review-view-count { color:var(--ink-3); font-size:var(--fs-sm); }
+
+/* AI settings: one line under each feature saying what it does. */
+.ai-settings-table th .ai-feature-note{display:block;margin-top:2px;font-weight:400;font-size:12px;line-height:1.5;color:var(--muted,#6b7280);max-width:28em}
+.ai-default-model{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;margin:0 0 10px}
+.ai-default-model .muted{font-size:12px}
+
+/* 一句话加待办: the model's reading, shown under the input until it is confirmed. */
+#daily-todos .todo-smart{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:8px 0 4px;padding:10px 12px;border:1px solid var(--line,#e5e7eb);border-left:3px solid var(--accent,#2563eb);border-radius:10px;background:var(--surface,#fff)}
+#daily-todos .todo-smart p{margin:0}
+#daily-todos .todo-smart-line{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px;flex:1 1 220px;min-width:0}
+#daily-todos .todo-smart-day{font-weight:600;white-space:nowrap}
+#daily-todos .todo-smart-text{overflow-wrap:anywhere}
+#daily-todos .todo-smart-hint,#daily-todos .todo-smart-wait{flex-basis:100%;font-size:12px;color:var(--muted,#6b7280)}
+#daily-todos .todo-smart-wait{flex-basis:auto;flex:1}
+#daily-todos .todo-smart-error{flex-basis:100%;font-size:13px;color:var(--danger,#b91c1c)}
+#daily-todos .todo-smart-actions{display:flex;gap:6px;margin-left:auto}
+@media (max-width:560px){#daily-todos .todo-smart-actions{margin-left:0;width:100%}#daily-todos .todo-smart-actions .btn.primary{flex:1}}
+#daily-todos .todo-smart-count{font-size:12px;color:var(--accent);white-space:nowrap}
+:is(#notes-history,#ai-reports,#review-article-library) .notes-read-sub{margin:-4px 0 10px;font-size:13px;color:var(--muted)}
+/* Future to-dos: one tap moves an item to 今天, 明天 or 周末. */
+.todo-future-quick { flex-wrap:wrap; gap:var(--space-6, 6px); }
+.todo-future-quick .btn.small { min-height:34px; padding-inline:12px; }
+@media (max-width:700px) { #todo-future .todo-future-quick .btn.small { flex:1 1 auto; } }
+@media (max-width:700px) { #todo-future .daily-todo-main { flex:1 1 0; } }
+
+/* AI 日报: 待拍板 has no day calendar; it shows today's questions; AI汇报 opens today's reports above the timeline. */
+#ai-reports[data-ai-tab="reminders"] .ai-calendar-layout { display:none; }
+#ai-reports .ai-tab-count:not(:empty) { display:inline-block; min-width:18px; margin-left:6px; padding:0 6px; border-radius:999px;
+  background:var(--accent); color:#fff; font-size:12px; line-height:18px; text-align:center; }
+#ai-reports .ai-decision-head, #ai-reports .ai-today-title { margin:4px 0 2px; font-size:18px; }
+#ai-reports .ai-decision-head span { font-weight:400; color:var(--accent); font-size:15px; }
+#ai-reports .ai-decision-how { margin:0 0 10px; font-size:13px; color:var(--muted); }
+#ai-reports .ai-decision-list { margin:0; padding-left:1.4em; display:grid; gap:10px; }
+#ai-reports .ai-decision-list li { line-height:1.75; }
+#ai-reports .ai-decision-list li p { margin:0; }
+#ai-reports .ai-decision-full { margin-top:10px; font-size:13px; color:var(--muted); }
+#ai-reports .ai-decision-full summary { cursor:pointer; }
+#ai-reports .ai-decision-full .ai-report-markdown { color:var(--text); font-size:14px; margin-top:8px; }
+#ai-reports .ai-decision-more { margin-top:14px; }
+#ai-reports .ai-decision-day h4 { margin:16px 0 6px; font-size:15px; }
+#ai-reports .ai-today { margin-bottom:18px; }
+#ai-reports .ai-today-report { padding:12px 0; border-bottom:1px solid var(--line); }
+#ai-reports .ai-today-report .ai-report-markdown { font-size:16px; line-height:1.85; }
+#ai-reports .ai-today-more { margin:6px 0 4px; font-size:15px; color:var(--muted); font-weight:500; }
+#ai-reports .ai-decision-status { display:inline-block; margin-right:6px; padding:0 8px; border-radius:999px; font-size:12px; line-height:20px;
+  background:var(--line); color:var(--muted); vertical-align:1px; }
+#ai-reports .ai-decision-list li.is-yes .ai-decision-status { background:#e3f1e6; color:#2f6b3a; }
+#ai-reports .ai-decision-list li.is-no { color:var(--muted); }
+#ai-reports .ai-decision-list li.is-no .ai-decision-status { background:#f6e3e0; color:#9a3a2c; }
+#ai-reports .ai-decision-list li.is-wait .ai-decision-status { background:#f5edd9; color:#8a6418; }
+#ai-reports .ai-decision-list li > .ai-decision-status + p { display:inline; }
+#ai-reports .ai-decision-day .notes-tl-card { cursor:default; }
+#ai-reports .ai-decision-day .ai-decision-list { gap:6px; font-size:14px; }
+#ai-reports .ai-decision-day .notes-tl-card > p { margin:0; font-size:13px; }
+
+/* Article drawer: 备注 for special cases (a takedown, a report), written by Grok as linked review notes. */
+.review-remarks { margin:12px 0; padding:12px 14px; border-radius:12px; background:color-mix(in srgb, var(--accent) 7%, transparent);
+  border-left:3px solid var(--accent); }
+.review-remarks h3 { margin:0 0 6px; font-size:15px; }
+.review-remarks ul { margin:0; padding:0; list-style:none; display:grid; gap:8px; }
+.review-remark-head { margin:0; display:flex; flex-wrap:wrap; gap:4px 8px; align-items:baseline; }
+.review-remark-body { margin-top:2px; font-size:14px; line-height:1.7; overflow-wrap:anywhere; }
+.review-remark-body p { margin:0; }
+
+/* 复盘驾驶舱: 周复盘. The newest week is open at the top; earlier weeks are a timeline of foldable rows. */
+.review-weekly { margin:0 0 18px; }
+.review-weekly-latest { padding:14px 16px; border-radius:16px; background:var(--surface); border:1px solid var(--line); border-left:3px solid var(--accent); }
+.review-weekly summary { cursor:pointer; display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 10px; }
+.review-weekly-title { font-size:17px; font-weight:700; }
+.review-weekly-date { font-size:13px; color:var(--accent); font-weight:600; white-space:nowrap; }
+.review-weekly-body { margin-top:10px; font-size:15px; line-height:1.8; overflow-wrap:anywhere; }
+.review-weekly-body h1 { font-size:16px; margin:0 0 8px; }
+.review-weekly-body h2, .review-weekly-body h3 { font-size:15px; margin:14px 0 6px; }
+.review-weekly-more { margin:16px 0 8px; font-size:14px; font-weight:500; color:var(--muted); }
+.review-weekly-tl { border-left:2px solid var(--line); margin-left:6px; padding-left:16px; display:grid; gap:10px; }
+.review-weekly-week { position:relative; padding:10px 14px; border-radius:12px; background:var(--surface); border:1px solid var(--line); }
+.review-weekly-week::before { content:""; position:absolute; left:-23px; top:16px; width:10px; height:10px; border-radius:50%; background:var(--accent); }
+.review-weekly-preview { flex:1 1 200px; min-width:0; font-size:13px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.review-weekly-week[open] .review-weekly-preview { display:none; }
+.review-weekly .review-weekly-body.review-markdown { background:none; border:0; box-shadow:none; padding:0; border-radius:0; }
+.review-weekly-tl { grid-template-columns:minmax(0,1fr); margin-left:10px; }
+.review-weekly-week { min-width:0; }
+.review-weekly-week summary { min-width:0; }
+.review-weekly-latest > summary { min-width:0; }
+.review-weekly-latest[open] > summary .review-weekly-preview { display:none; }
+.review-weekly-latest:not([open]) { padding-block:10px; }
+
+/* UI pass 2: 待办. Less empty space above the list, 常用 as one row that scrolls sideways on phones, upright note text. */
+#daily-todos .daily-todo-toolbar { margin-bottom:14px; }
+#daily-todos .todo-page-tabs { margin-bottom:0; }
+#daily-todos .daily-todo-status:empty { display:none; }
+#daily-todos .daily-todo-status { margin-top:8px; }
+#daily-todos .todo-inline-templates { margin:10px 0 10px; }
+.todo-note-text, .todo-note-input { font-style:normal; font-size:.86em; }
+@media (max-width:767px) {
+  #daily-todos .todo-inline-templates {
+    flex-wrap:nowrap; overflow-x:auto; overscroll-behavior-x:contain; scrollbar-width:none;
+    margin-inline:calc(-1 * var(--space-16, 16px)); padding-inline:var(--space-16, 16px); scroll-padding-inline:var(--space-16, 16px);
+  }
+  #daily-todos .todo-inline-templates::-webkit-scrollbar { display:none; }
+  #daily-todos .todo-template-chip { flex:none; flex-wrap:nowrap; min-height:40px; max-width:70vw; }
+  #daily-todos .todo-template-chip-text { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+}
+/* A long note drops under the title as a whole instead of breaking into a narrow column beside it. */
+#daily-todos .daily-todo-main { flex-wrap:wrap; row-gap:2px; }
+#daily-todos .daily-todo-main > .daily-todo-text { max-width:100%; }
+#daily-todos .daily-todo-main > button.todo-note-hit:not(.is-empty) { flex:0 0 auto; max-width:100%; text-align:left; }
+
+/* UI pass 3: 碎碎念 and AI 日报. */
+#daily-notes > .segmented { margin-bottom:14px; }
+#daily-notes .notes-toolbar { margin-bottom:16px; }
+@media (max-width:760px) {
+  /* The date row and ＋ 写一条 share one line; on a very narrow phone the button wraps to its own line. */
+  #daily-notes .notes-toolbar { gap:10px 8px; }
+  #daily-notes .notes-date-controls { flex-wrap:nowrap; gap:6px; flex:0 1 auto; }
+  #daily-notes .notes-date-controls > .btn:not(.text) { width:32px; min-width:32px; padding-inline:0; }
+  #daily-notes .notes-date-controls > .btn.text { padding-inline:4px; min-width:0; }
+  #daily-notes .notes-date-label, #daily-notes .notes-date-controls .input { width:152px; min-width:0; padding-inline:8px 6px; }
+  #daily-notes #notes-date::-webkit-calendar-picker-indicator { margin-left:0; padding:0; }
+  #daily-notes .notes-entry-toolbar { margin-left:auto; }
+  #daily-notes .notes-add-entry { padding-inline:10px; white-space:nowrap; }
+}
+/* AI 汇报: today's reports sit in a card like every other page; calmer month row. */
+#ai-reports .ai-today { padding:16px 16px 6px; border-radius:18px; background:var(--surface); border:1px solid var(--line); }
+#ai-reports .ai-today-title { margin:0 0 4px; }
+#ai-reports .ai-today .notes-read-sub { margin:0 0 6px; }
+#ai-reports .ai-today-report:last-child { border-bottom:0; }
+#ai-reports .ai-today-report > p:first-child { margin:0 0 4px; }
+#ai-reports .ai-calendar-layout { margin-bottom:10px; }
+#ai-reports .ai-calendar-step { width:38px; min-width:38px; height:38px; min-height:38px; padding:0; }
+
+/* 未来待办 by rough time (Claude 修改 2026-11-16): one ▾ per row opens 定具体日子 / 大概什么时候 / 删除. */
+#todo-future .daily-todo-row { flex-wrap:wrap; }
+#todo-future .daily-todo-main { flex:1 1 0; min-width:0; }
+#todo-future .todo-future-group { list-style:none; display:flex; align-items:baseline; gap:6px; padding:var(--space-16) 0 var(--space-4);
+  font-size:var(--font-size-13, 13px); font-weight:600; color:var(--color-text-secondary); border-bottom:1px solid var(--line); }
+#todo-future .todo-future-group:first-child { padding-top:var(--space-4); }
+.todo-future-count { font-weight:400; font-variant-numeric:tabular-nums; opacity:.7; }
+.todo-future-more { width:36px; height:36px; flex-shrink:0; font-size:14px; color:var(--color-text-secondary); transition:transform .15s; }
+.is-open > .todo-future-more { transform:rotate(180deg); color:var(--accent); }
+.todo-future-late { display:inline-block; margin-left:8px; font-size:12px; color:var(--color-text-secondary); }
+.todo-future-period { width:auto; flex:0 0 auto; padding-inline:10px; }
+.todo-future-panel { flex:1 0 100%; margin:2px 0 var(--space-12) 32px; padding:10px 12px; border-radius:10px;
+  background:var(--color-white-a-86, rgba(127,127,127,.06)); border:1px solid var(--line); display:grid; gap:10px; }
+.todo-future-panel-row { display:grid; gap:6px; }
+.todo-future-panel-label { font-size:12px; color:var(--color-text-secondary); }
+.todo-future-chips { display:flex; flex-wrap:wrap; gap:6px; }
+.todo-future-chips .btn.small { min-height:34px; padding-inline:12px; }
+.todo-future-chips .btn.small.is-on { background:var(--accent); border-color:var(--accent); color:#fff; }
+.todo-future-day { opacity:.6; font-variant-numeric:tabular-nums; margin-left:2px; }
+.is-on .todo-future-day { opacity:.85; }
+.todo-future-panel .todo-future-schedule { width:100%; }
+.todo-future-panel-foot { display:flex; justify-content:flex-end; border-top:1px dashed var(--line); padding-top:6px; }
+.todo-future-panel-foot .btn.danger { color:#c2410c; }
+#todo-future > .daily-todo-items > .daily-todo-row > .todo-future-schedule { flex:1 0 100%; margin:0 0 var(--space-12) 32px; }
+@media (max-width:700px) {
+  .todo-future-panel { margin-left:0; }
+  #todo-future > .daily-todo-items > .daily-todo-row > .todo-future-schedule { margin-left:0; }
+  #todo-future .todo-future-quick .btn.small, .todo-future-chips .btn.small { flex:0 1 auto; }
+}
+#todo-future .todo-future-more { background:transparent; box-shadow:none; border-color:transparent; }
+#todo-future .todo-future-more:hover, #todo-future .is-open > .todo-future-more { background:var(--surface-2, rgba(127,127,127,.08)); }
+#todo-future .todo-future-period { max-width:92px; }
+#todo-future .todo-future-panel-foot .btn { border-color:transparent; background:transparent; box-shadow:none; }
+#todo-future .todo-future-panel { flex:0 0 calc(100% - 32px); max-width:calc(100% - 32px); box-sizing:border-box; }
+#todo-future > .daily-todo-items > .daily-todo-row > .todo-future-schedule { flex:0 0 calc(100% - 32px); max-width:calc(100% - 32px); }
+@media (max-width:700px) {
+  #todo-future .todo-future-panel, #todo-future > .daily-todo-items > .daily-todo-row > .todo-future-schedule { flex-basis:100%; max-width:100%; }
+}
+.todo-future-heard { margin:6px 0 0; font-size:12px; color:var(--accent); min-height:0; }
+.todo-future-heard:empty { display:none; }
+.todo-future-repeat { display:inline-block; margin-left:8px; padding:0 7px; border-radius:999px; font-size:11px; line-height:18px;
+  color:var(--accent); border:1px solid currentColor; vertical-align:2px; }
+/* 截止日 (Claude 修改 2026-11-16): a deadline badge on 未来待办; from three days before, the item also shows on 今日. */
+.todo-future-due { display:inline-block; margin-left:8px; font-size:12px; color:var(--color-text-secondary); font-variant-numeric:tabular-nums; }
+.todo-future-due.is-soon { color:#b45309; font-weight:600; }
+.todo-future-due.is-over { color:#b91c1c; }
+.todo-due-items { margin-bottom:var(--space-8, 8px); }
+.todo-due-items[hidden] { display:none; }
+.todo-due-row { background:rgba(245,158,11,.08); border-radius:10px; padding-inline:8px; }
+.todo-due-row.is-over { background:rgba(220,38,38,.07); }
+.todo-future-panel .todo-future-schedule .btn.text { border-color:transparent; background:transparent; box-shadow:none; }

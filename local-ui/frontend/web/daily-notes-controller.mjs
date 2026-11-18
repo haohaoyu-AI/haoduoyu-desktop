@@ -8,16 +8,20 @@ import {createNoteEntriesStore, validCustomNoteLabel} from './core/note-entries-
 import {checkedNoteMonth, coalesceNoteMonthFlight, noteMonthWeeks, shiftNoteMonth, validNoteMonth} from './core/notes-month.mjs';
 import {createNotesEditorView, noteDraftNeedsAttention} from './core/notes-editor-view.mjs';
 import {paintNoteEntries} from './pages/daily-notes.mjs';
+import {paintBodySummary} from './body-summary-controller.mjs';
 import {renderLogin} from './pages/login.mjs';
 import {getOfflineRuntime, onOfflineRuntime} from './offline/runtime.mjs';
 import {isLocalDocument} from './offline/document.mjs';
 import {registerConflictDraftGuard, createNoteConflictDraftGuard} from './offline/conflict-draft-guards.mjs';
-import {createDraftRevisionTracker, unchangedEntrySinceSnapshot, uniqueRetainedDrafts, matchesDeletedEntry, createLegacyRecoveryGuard, createEntryRecoveryGuard} from './offline/retained-drafts.mjs';
+import {createDraftRevisionTracker, unchangedEntrySinceSnapshot, uniqueRetainedDrafts, matchesDeletedEntry, createLegacyRecoveryGuard, 
+  createEntryRecoveryGuard} 
+  from './offline/retained-drafts.mjs';
 
 let notesStore, entryStore, notesIdentity = '', notesEventsRegistered = false,
   notesConfirmDate = '', notesConfirmEntry = '', notesActiveCategory = '', notesRefreshPaused = false,
   notesDraftError = '', notesDraftRevision = 0;
 let notesView = 'today', historyMonth = '', historyDate = '', historyDays = new Map(), historySequence = 0;
+let scoreByDate = new Map(), scoreRecord = {date:'', score:null, version:0, status:'', saveId:'', pending:null, canEdit:false};
 let historyActiveLoad = null;
 let notesSelectedLabel = '生活', notesLabels = [], notesArchivedLabels = [], notesLabelsVerified = false,
   notesLabelIntent = null, notesArchiveIntent = null, notesLabelBusy = false, notesLabelMessage = '', notesLabelSequence = 0;
@@ -144,6 +148,107 @@ async function visibleArchive() {
   visibleArchiveFlight = {identity, revision, promise};
   try { return await promise; } finally { if (visibleArchiveFlight?.promise === promise) visibleArchiveFlight = null; }
 }
+// Each page load keeps its own copy of an unresolved draft, so identical text piles up across visits.
+// The archive shows one row per text and deletes every copy of it. Confirmation stays in the page:
+// some browsers silently refuse window.confirm, which made the old delete button do nothing.
+let archiveConfirm = '', archiveMessage = '', archiveBusy = false;
+const archiveGroupKey = ({draft_kind: kind, data}) => JSON.stringify([kind, data?.kind, data?.category, data?.date, data?.draft]);
+function groupArchiveRecords(records) {
+  const groups = new Map();
+  for (const record of records) {
+    const key = archiveGroupKey(record);
+    if (!groups.has(key)) groups.set(key, {key, row: record.data, records: []});
+    groups.get(key).records.push(record);
+  }
+  return [...groups.values()];
+}
+function archiveButton(text, onClick, className = 'btn text') {
+  const button = document.createElement('button');
+  button.type = 'button'; button.className = className; button.textContent = text; button.disabled = archiveBusy;
+  button.addEventListener('click', onClick); return button;
+}
+function archiveConfirmRow(key, question, expected) {
+  const row = document.createElement('div'), text = document.createElement('span');
+  row.className = 'notes-retained-confirm'; row.setAttribute('role', 'group'); row.setAttribute('aria-label', question);
+  text.textContent = question;
+  const accept = archiveButton('确认删除', () => void deleteArchiveRecords(key, expected), 'btn text notes-retained-danger');
+  const cancel = archiveButton('取消', () => { archiveConfirm = ''; void showRetainedArchive(); });
+  row.append(text, accept, cancel); return row;
+}
+function askArchiveDelete(key) { archiveConfirm = key; archiveMessage = ''; void showRetainedArchive(); }
+// Opening the page restores every retained draft into its entry. That restored, untouched copy may be
+// deleted; an entry the user has typed into since, or one with a live save, still owns its text.
+function archiveRecordBusy(record) {
+  const row = record.data;
+  const item = row?.kind === 'note_entry' && entryStores.get(row.category)?.entry(row.id);
+  if (!item) return false;
+  if (item.composing || item.discarding || item.localQueued || item.pending && !item.pending.uncertain) return true;
+  if (item.recoveredBaseline) return !entryRecoveryGuard.proof(item);
+  return Boolean(item.pending || item.dirty && item.draft === row.draft);
+}
+async function restoreLegacyAfterDiscard(row, expected) {
+  if (row?.kind !== 'legacy' || expected !== notesIdentityNow()) return;
+  const remaining = await getOfflineRuntime().retainedDraftRecords('legacy');
+  const item = notesStores.get(row.category)?.pages.get(row.date);
+  const same = ({data}) => data?.category === row.category && data?.date === row.date && data?.draft === row.draft;
+  if (expected === notesIdentityNow() && !remaining.some(same) && item && legacyRecoveryGuard.unchanged(item) &&
+      item.draft === row.draft && !item.pending && !item.remote) {
+    item.draft = item.serverText; item.dirty = false; item.error = ''; item.phase = item.version ? 'saved' : 'empty';
+    legacyRecoveryGuard.forget(item); paintDailyNotesPage();
+  }
+}
+async function deleteArchiveRecords(key, expected) {
+  const offline = getOfflineRuntime();
+  if (!offline || archiveBusy || expected !== notesIdentityNow()) return;
+  archiveBusy = true; archiveConfirm = ''; archiveMessage = '正在删除…'; await showRetainedArchive();
+  let removed = 0, editing = 0, failed = 0;
+  try {
+    const records = [...await offline.retainedDraftRecords('legacy'), ...await offline.retainedDraftRecords('note_entry')];
+    for (const record of records.filter(record => key === 'all' || archiveGroupKey(record) === key)) {
+      if (expected !== notesIdentityNow()) return;
+      if (archiveRecordBusy(record)) { editing++; continue; }
+      try {
+        await offline.discardSelectedDraft(record); removed++;
+        const row = record.data;
+        if (row?.kind === 'note_entry') entryStores.get(row.category)?.dropRestoredDraft(row.id, row.draft);
+        await restoreLegacyAfterDiscard(row, expected);
+      }
+      catch { failed++; }
+    }
+    archiveMessage = [`已删除 ${removed} 份。`, editing && `${editing} 份正在编辑或等待确认，已保留。`,
+      failed && `${failed} 份刚刚发生变化，未删除，请再试一次。`].filter(Boolean).join('');
+  } finally {
+    archiveBusy = false;
+    if (expected === notesIdentityNow()) { notesDraftRevision++; await showRetainedArchive(); }
+  }
+}
+function archiveGroupSection(group, expected) {
+  const {row, records} = group, section = document.createElement('section'), pre = document.createElement('pre');
+  const copies = records.length > 1 ? `（相同内容 ${records.length} 份）` : '';
+  const kind = row?.kind === 'legacy' ? '原有记录' : '条目', category = row?.category === 'work' ? '工作' : '生活';
+  pre.textContent = row && `${kind} · ${category} · ${row.date}${copies}\n${row.draft}`;
+  section.append(pre);
+  const question = `永久删除这条草稿${records.length > 1 ? `的全部 ${records.length} 份本机副本` : ''}？删除后无法恢复。`;
+  if (archiveConfirm === group.key) section.append(archiveConfirmRow(group.key, question, expected));
+  else section.append(archiveButton(records.length > 1 ? `删除这条（${records.length} 份）` : '删除这份草稿', () => askArchiveDelete(group.key)));
+  return section;
+}
+function archiveBox(root, expected) {
+  let box = root.querySelector('#notes-retained-archive');
+  if (box) return box;
+  box = document.createElement('details'); box.id = 'notes-retained-archive'; box.className = 'notes-drafts';
+  const summary = document.createElement('summary'); box.append(summary);
+  const tools = document.createElement('div'); tools.className = 'notes-retained-tools'; box.append(tools);
+  const status = document.createElement('p'); status.className = 'notes-retained-status'; status.setAttribute('role', 'status');
+  box.append(status);
+  const body = document.createElement('div'); body.className = 'notes-retained-texts'; box.append(body);
+  box.addEventListener('toggle', async () => {
+    if (!box.open || expected !== notesIdentityNow()) return;
+    void showRetainedArchive();
+  });
+  root.querySelector('#notes-drafts').after(box);
+  return box;
+}
 async function showRetainedArchive() {
   const expected = notesIdentityNow(), revision = notesDraftRevision, sequence = ++visibleArchiveSequence;
   const offline = getOfflineRuntime();
@@ -151,53 +256,17 @@ async function showRetainedArchive() {
   const root = document.querySelector('#daily-notes');
   if (!root || !notesVisible() || expected !== notesIdentityNow() || sequence !== visibleArchiveSequence) return;
   if (revision !== notesDraftRevision) return scheduleArchiveRefresh(expected, true);
-  if (!records.length) { root.querySelector('#notes-retained-archive')?.remove(); return; }
-  let box = root.querySelector('#notes-retained-archive');
-  if (!box) {
-    box = document.createElement('details'); box.id = 'notes-retained-archive'; box.className = 'notes-drafts';
-    const summary = document.createElement('summary'); box.append(summary);
-    const button = document.createElement('button'); button.className = 'btn text'; button.type = 'button';
-    button.dataset.notesAction = 'export-drafts'; button.textContent = '导出本机保留草稿'; box.append(button);
-    const body = document.createElement('div'); body.className = 'notes-retained-texts'; box.append(body);
-    box.addEventListener('toggle', async () => {
-      if (!box.open || expected !== notesIdentityNow()) return;
-      void showRetainedArchive();
-    });
-    root.querySelector('#notes-drafts').after(box);
-  }
-  box.querySelector('summary').textContent = `本机保留草稿（${records.length} 份）`;
-  if (box.open) box.querySelector('.notes-retained-texts').replaceChildren(...records.map(record => {
-    const row = record.data, section = document.createElement('section'), pre = document.createElement('pre');
-    pre.textContent = row && `${row.kind === 'legacy' ? '原有记录' : '条目'} · ${row.category === 'work' ? '工作' : '生活'} · ${row.date}\n${row.draft}`;
-    const button = document.createElement('button'); button.type = 'button'; button.className = 'btn text'; button.textContent = '删除这份草稿';
-    button.addEventListener('click', async () => {
-      if (expected !== notesIdentityNow()) return;
-      const activeItem = row?.kind === 'note_entry' && entryStores.get(row.category)?.entry(row.id);
-      if (activeItem && (activeItem.pending || activeItem.composing || activeItem.dirty && activeItem.draft === row.draft)) {
-        notesDraftError = '这份草稿正在编辑或等待确认，请先处理当前编辑内容。'; paintDailyNotesPage(); return;
-      }
-      const preview = String(row?.draft || '').slice(0, 80);
-      if (!confirm(`永久删除这 1 份本机草稿？删除后无法恢复。\n${row?.category === 'work' ? '工作' : '生活'} · ${row?.date || ''}\n${preview}`)) return;
-      button.disabled = true;
-      try {
-        await offline.discardSelectedDraft(record);
-        if (row?.kind === 'legacy' && expected === notesIdentityNow()) {
-          const remaining = await offline.retainedDraftRecords('legacy');
-          const item = notesStores.get(row.category)?.pages.get(row.date);
-          const same = candidate => candidate.data?.category === row.category && candidate.data?.date === row.date && candidate.data?.draft === row.draft;
-          if (expected === notesIdentityNow() && !remaining.some(same) && item && legacyRecoveryGuard.unchanged(item) &&
-              item.draft === row.draft && !item.pending && !item.remote) {
-            item.draft = item.serverText; item.dirty = false; item.error = ''; item.phase = item.version ? 'saved' : 'empty';
-            legacyRecoveryGuard.forget(item); paintDailyNotesPage();
-          }
-        }
-        if (expected === notesIdentityNow()) { notesDraftRevision++; await showRetainedArchive(); }
-      } catch (error) {
-        if (expected === notesIdentityNow()) { notesDraftError = error.message || '草稿未能删除，请重试。'; paintDailyNotesPage(); await showRetainedArchive(); }
-      } finally { button.disabled = false; }
-    });
-    section.append(pre, button); return section;
-  }));
+  // With nothing left the whole box disappears, which is itself the confirmation.
+  if (!records.length) { root.querySelector('#notes-retained-archive')?.remove(); archiveConfirm = ''; archiveMessage = ''; return; }
+  const box = archiveBox(root, expected), groups = groupArchiveRecords(records);
+  const total = records.length > groups.length ? `，共 ${records.length} 份` : '';
+  box.querySelector('summary').textContent = `本机保留草稿（${groups.length} 条${total}）`;
+  box.querySelector('.notes-retained-status').textContent = archiveMessage;
+  box.querySelector('.notes-retained-tools').replaceChildren(
+    archiveButton('导出本机保留草稿', () => void exportDraftArchive()),
+    ...archiveConfirm === 'all' ? [archiveConfirmRow('all', `永久删除全部 ${records.length} 份本机保留草稿？删除后无法恢复。`, expected)]
+      : [archiveButton(`全部删除（${records.length} 份）`, () => askArchiveDelete('all'))]);
+  if (box.open) box.querySelector('.notes-retained-texts').replaceChildren(...groups.map(group => archiveGroupSection(group, expected)));
 }
 async function exportDraftArchive() {
   const expected = notesIdentityNow(), rows = await archivedDrafts();
@@ -214,6 +283,113 @@ function exportLegacyDraft(item, category) {
   const url = URL.createObjectURL(new Blob([text], {type: 'text/plain;charset=utf-8'}));
   const anchor = document.createElement('a'); anchor.href = url; anchor.download = '原有碎碎念草稿-' + category + '-' + item.date + '.txt';
   anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+function dailyNotesTransport(category, expected, active) {
+  const request = async (path, options) => { active(); const value = await api(path, options); active(); return value; };
+  const noteRequest = async (path, options = {}) => {
+    active();
+    if (options.method && options.method !== 'GET') {
+      const date = options.body?.date || dailyNotesRouteDate();
+      await noteRequest('/note-entries?category=' + category + '&date=' + encodeURIComponent(date));
+    }
+    const value = await apiNetwork(path, {...options, headers: {...options.headers, 'X-Note-Labels-Version':'3'}}); active();
+    if (value?.labels_version !== 3) throw Object.assign(new Error('服务器尚不支持多标签，草稿已保留。'),
+      {code:'NOTE_LABELS_VERSION', localNotSaved:!options.method || options.method === 'GET'});
+    return value; };
+  const noteRead = async path => {
+    const cached = await request(path, {headers: {'X-Note-Labels-Version':'1'}});
+    if (isLocalDocument(cached) || cached?.entries?.some(isLocalDocument)) return cached;
+    try { return await noteRequest(path); }
+    catch (error) { if (error.code === 'NETWORK_UNAVAILABLE') return cached; throw error; }
+  };
+  const noteWrite = async (path, options) => {
+    try { return await noteRequest(path, options); }
+    catch (error) {
+      if (error.code !== 'NETWORK_UNAVAILABLE') throw error;
+      const body = options.body || {}, labels = body.labels;
+      if (labels)
+        throw Object.assign(new Error('多标签修改需要联网，草稿已保留。'), {code:'OFFLINE_MULTI_LABEL', localNotSaved:true});
+      const {labels: ignored, ...legacyBody} = body;
+      return request(path, {...options, offlineUnknown:true, body:legacyBody, headers:{'X-Note-Labels-Version':'1'}});
+    }
+  };
+  return {request, noteRequest, noteRead, noteWrite};
+}
+function publishNotesChange(expected, category, stores) {
+  if (expected !== notesIdentityNow()) return;
+  const {legacy, entries} = stores;
+  for (const item of entries.entries.values()) entryDraftRevision(item);
+  scheduleSendFeedback(entries, expected);
+  const revision = ++notesDraftRevision, saved = captureNotesDrafts(legacy, entries, category);
+  if (!getOfflineRuntime()?.state.scope && [...entries.entries.values()].some(item => item.dirty)) {
+    notesDraftError = '本机草稿保存不可用，请保持页面打开或发送后再离开。';
+  }
+  if (saved) void saved.then(() => {
+    if (expected !== notesIdentityNow() || revision !== notesDraftRevision || !notesDraftError || !getOfflineRuntime()?.state.scope) return;
+    notesDraftError = ''; paintDailyNotesPage();
+  }).catch(() => {
+    if (expected !== notesIdentityNow() || revision !== notesDraftRevision) return;
+    notesDraftError = '草稿未能保存在本机，请保持页面打开并检查存储空间。'; paintDailyNotesPage();
+  });
+  paintDailyNotesPage();
+  scheduleArchiveRefresh(expected);
+  return saved;
+}
+function openCategoryNotes(category, expected) {
+  const stores = {};
+  const active = () => {
+    if (notesIdentityNow() !== expected) {
+      stores.legacy.dispose(); stores.entries.dispose(); throw new DOMException('请求已取消', 'AbortError');
+    }
+  };
+  const {request, noteRequest, noteRead, noteWrite} = dailyNotesTransport(category, expected, active);
+  const suffix = separator => category === 'work' ? separator + 'category=work' : '';
+  const changed = () => publishNotesChange(expected, category, stores);
+  const readOnly = async () => { throw Object.assign(new Error('原有逐日记录只读，草稿可导出。'), {code: 'LEGACY_READ_ONLY'}); };
+  const legacy = createDailyNotesStore({delay: 400,
+    load: async date => ({...await request('/daily-notes?date=' + encodeURIComponent(date) + suffix('&')), can_edit: false}),
+    put: readOnly, restore: readOnly, remove: readOnly,
+    onChange: changed, onSaved: changed
+  });
+  stores.legacy = legacy;
+  const entries = createNoteEntriesStore({category, manualSave: true, multiLabels: true,
+    load: date => noteRead('/note-entries?category=' + category + '&date=' + encodeURIComponent(date)),
+    loadVerified: date => noteRequest('/note-entries?category=' + category + '&date=' + encodeURIComponent(date)),
+    loadEntry: id => noteRead('/note-entries/' + encodeURIComponent(id)),
+    loadOperation: id => noteRequest('/note-entries/operations/' + encodeURIComponent(id)),
+    put: (id, body, options) => noteWrite('/note-entries/' + encodeURIComponent(id), {...options, method: 'PUT', body}),
+    remove: (id, body, options) => noteWrite('/note-entries/' + encodeURIComponent(id), {...options, method: 'DELETE', body}),
+    restore: (id, body, options) => noteRequest('/note-entries/' + encodeURIComponent(id) + '/restore', {...options, method: 'POST', body}),
+    prepareDelete: async item => {
+      const offline = getOfflineRuntime();
+      if (!offline?.state.scope || expected !== notesIdentityNow() || !hydrationReady.has(entries)) return null;
+      await offline.flushDrafts();
+      if (expected !== notesIdentityNow()) throw new Error('身份已变化');
+      const row = {kind:'note_entry', category, ...Object.fromEntries(
+        draftFields.filter(key => item[key] !== undefined).map(key => [key, structuredClone(item[key])]))};
+      return {row, snapshots:await offline.retainedDraftRecords('note_entry')};
+    },
+    finishDelete: async ({row, snapshots}, result) => {
+      const offline = getOfflineRuntime();
+      if (offline && expected === notesIdentityNow()) {
+        await offline.flushDrafts();
+        await offline.purgeUserDeletedNoteDrafts(row, snapshots, result, () => expected === notesIdentityNow());
+        scheduleArchiveRefresh(expected, true);
+      }
+    },
+    discardUnsent: async item => {
+      const offline = getOfflineRuntime();
+      if (!offline?.state.scope || expected !== notesIdentityNow() || !hydrationReady.has(entries))
+        throw new Error('本机草稿暂不可用');
+      await offline.flushDrafts();
+      if (expected !== notesIdentityNow()) throw new Error('身份已变化');
+      await offline.discardUnsentNoteDraft({kind:'note_entry', category, ...Object.fromEntries(
+        draftFields.filter(key => item[key] !== undefined).map(key => [key, item[key]]))});
+    },
+    onChange: changed, onSaved: () => { changed(); scheduleArchiveRefresh(expected, true); }
+  });
+  stores.entries = entries;
+  return stores;
 }
 function ensureDailyNotesStore(category = dailyNotesRouteCategory(), select = true) {
   const next = notesIdentityNow();
@@ -232,103 +408,8 @@ function ensureDailyNotesStore(category = dailyNotesRouteCategory(), select = tr
     notesActiveCategory = category; notesConfirmDate = ''; notesConfirmEntry = '';
   }
   if (!notesStores.has(category)) {
-    const expected = next;
-    const active = () => {
-      if (notesIdentityNow() !== expected) {
-        legacy.dispose(); entries.dispose(); throw new DOMException('请求已取消', 'AbortError');
-      }
-    };
-    const request = async (path, options) => { active(); const value = await api(path, options); active(); return value; };
-    const noteRequest = async (path, options = {}) => {
-      active();
-      if (options.method && options.method !== 'GET') {
-        const date = options.body?.date || dailyNotesRouteDate();
-        await noteRequest('/note-entries?category=' + category + '&date=' + encodeURIComponent(date));
-      }
-      const value = await apiNetwork(path, {...options, headers: {...options.headers, 'X-Note-Labels-Version':'3'}}); active();
-      if (value?.labels_version !== 3) throw Object.assign(new Error('服务器尚不支持多标签，草稿已保留。'),
-        {code:'NOTE_LABELS_VERSION', localNotSaved:!options.method || options.method === 'GET'});
-      return value; };
-    const noteRead = async path => {
-      const cached = await request(path, {headers: {'X-Note-Labels-Version':'1'}});
-      if (isLocalDocument(cached) || cached?.entries?.some(isLocalDocument)) return cached;
-      try { return await noteRequest(path); }
-      catch (error) { if (error.code === 'NETWORK_UNAVAILABLE') return cached; throw error; }
-    };
-    const noteWrite = async (path, options) => {
-      try { return await noteRequest(path, options); }
-      catch (error) {
-        if (error.code !== 'NETWORK_UNAVAILABLE') throw error;
-        const body = options.body || {}, labels = body.labels;
-        if (labels)
-          throw Object.assign(new Error('多标签修改需要联网，草稿已保留。'), {code:'OFFLINE_MULTI_LABEL', localNotSaved:true});
-        const {labels: ignored, ...legacyBody} = body;
-        return request(path, {...options, offlineUnknown:true, body:legacyBody, headers:{'X-Note-Labels-Version':'1'}});
-      }
-    };
-    const suffix = separator => category === 'work' ? separator + 'category=work' : '';
-    const changed = () => {
-      if (expected !== notesIdentityNow()) return;
-      for (const item of entries.entries.values()) entryDraftRevision(item);
-      scheduleSendFeedback(entries, expected);
-      const revision = ++notesDraftRevision, saved = captureNotesDrafts(legacy, entries, category);
-      if (!getOfflineRuntime()?.state.scope && [...entries.entries.values()].some(item => item.dirty)) {
-        notesDraftError = '本机草稿保存不可用，请保持页面打开或发送后再离开。';
-      }
-      if (saved) void saved.then(() => {
-        if (expected !== notesIdentityNow() || revision !== notesDraftRevision || !notesDraftError || !getOfflineRuntime()?.state.scope) return;
-        notesDraftError = ''; paintDailyNotesPage();
-      }).catch(() => {
-        if (expected !== notesIdentityNow() || revision !== notesDraftRevision) return;
-        notesDraftError = '草稿未能保存在本机，请保持页面打开并检查存储空间。'; paintDailyNotesPage();
-      });
-      paintDailyNotesPage();
-      scheduleArchiveRefresh(expected);
-      return saved;
-    };
-    const readOnly = async () => { throw Object.assign(new Error('原有逐日记录只读，草稿可导出。'), {code: 'LEGACY_READ_ONLY'}); };
-    const legacy = createDailyNotesStore({delay: 400,
-      load: async date => ({...await request('/daily-notes?date=' + encodeURIComponent(date) + suffix('&')), can_edit: false}),
-      put: readOnly, restore: readOnly, remove: readOnly,
-      onChange: changed, onSaved: changed
-    });
-    const entries = createNoteEntriesStore({category, manualSave: true, multiLabels: true,
-      load: date => noteRead('/note-entries?category=' + category + '&date=' + encodeURIComponent(date)),
-      loadVerified: date => noteRequest('/note-entries?category=' + category + '&date=' + encodeURIComponent(date)),
-      loadEntry: id => noteRead('/note-entries/' + encodeURIComponent(id)),
-      loadOperation: id => noteRequest('/note-entries/operations/' + encodeURIComponent(id)),
-      put: (id, body, options) => noteWrite('/note-entries/' + encodeURIComponent(id), {...options, method: 'PUT', body}),
-      remove: (id, body, options) => noteWrite('/note-entries/' + encodeURIComponent(id), {...options, method: 'DELETE', body}),
-      restore: (id, body, options) => noteRequest('/note-entries/' + encodeURIComponent(id) + '/restore', {...options, method: 'POST', body}),
-      prepareDelete: async item => {
-        const offline = getOfflineRuntime();
-        if (!offline?.state.scope || expected !== notesIdentityNow() || !hydrationReady.has(entries)) return null;
-        await offline.flushDrafts();
-        if (expected !== notesIdentityNow()) throw new Error('身份已变化');
-        const row = {kind:'note_entry', category, ...Object.fromEntries(
-          draftFields.filter(key => item[key] !== undefined).map(key => [key, structuredClone(item[key])]))};
-        return {row, snapshots:await offline.retainedDraftRecords('note_entry')};
-      },
-      finishDelete: async ({row, snapshots}, result) => {
-        const offline = getOfflineRuntime();
-        if (offline && expected === notesIdentityNow()) {
-          await offline.flushDrafts();
-          await offline.purgeUserDeletedNoteDrafts(row, snapshots, result, () => expected === notesIdentityNow());
-          scheduleArchiveRefresh(expected, true);
-        }
-      },
-      discardUnsent: async item => {
-        const offline = getOfflineRuntime();
-        if (!offline?.state.scope || expected !== notesIdentityNow() || !hydrationReady.has(entries))
-          throw new Error('本机草稿暂不可用');
-        await offline.flushDrafts();
-        if (expected !== notesIdentityNow()) throw new Error('身份已变化');
-        await offline.discardUnsentNoteDraft({kind:'note_entry', category, ...Object.fromEntries(
-          draftFields.filter(key => item[key] !== undefined).map(key => [key, item[key]]))});
-      },
-      onChange: changed, onSaved: () => { changed(); scheduleArchiveRefresh(expected, true); }
-    });
-    entryIdentities.set(entries, expected);
+    const {legacy, entries} = openCategoryNotes(category, next);
+    entryIdentities.set(entries, next);
     notesStores.set(category, legacy); entryStores.set(category, entries);
   }
   if (select) { notesStore = notesStores.get(category); entryStore = entryStores.get(category); }
@@ -339,7 +420,7 @@ async function readMixedNotes(date) {
   ensureDailyNotesStore();
   for (const category of ['life', 'work']) ensureDailyNotesStore(category, false);
   const pairs = ['life', 'work'].map(category => ({category, legacy: notesStores.get(category), entries: entryStores.get(category)}));
-  await Promise.all(pairs.flatMap(({legacy, entries}) => [legacy.read(date), entries.read(date)]));
+  await Promise.all([...pairs.flatMap(({legacy, entries}) => [legacy.read(date), entries.read(date)]), readDailyScore(date, expected)]);
   if (expected !== notesIdentityNow()) return;
   await Promise.all(pairs.map(({category, legacy, entries}) => hydrateNotesDrafts(legacy, entries, category)));
   if (expected === notesIdentityNow() && date === dailyNotesRouteDate()) paintDailyNotesPage();
@@ -362,6 +443,7 @@ export function joinNotesErrors(values) {
 }
 export function paintDailyNotesPage() {
   for (const callback of floatingNoteObservers) callback();
+  paintDailyScore();
   if (!notesVisible() || notesRefreshPaused) return;
   const root = document.querySelector('#daily-notes');
   if (!root || !notesStore || !entryStore) return;
@@ -400,14 +482,16 @@ export function paintDailyNotesPage() {
       !current.error && !otherPage?.error && !legacy.error && !otherLegacy?.error};
   mixed.ids.sort((a, b) => {
     const first = mixedStore.entry(a), second = mixedStore.entry(b);
-    return String(first?.createdAt || first?.localCreatedAt || '').localeCompare(String(second?.createdAt || second?.localCreatedAt || '')) || a.localeCompare(b);
+    return String(first?.createdAt || first?.localCreatedAt || '').localeCompare(String(second?.createdAt || second?.localCreatedAt || '')) || 
+      a.localeCompare(b);
   });
   const host = root.querySelector('#notes-composer'), view = editorViews.page(category, date), active = view.active;
   const field = active === 'legacy' ? root.querySelector('#notes-editor') : host.querySelector('[data-note-entry-editor="' + active + '"]');
   const selected = editorViews.sync(category, date, mixed.ids.map(id => mixedStore.entry(id)).filter(Boolean), legacy,
     {focused: host.contains(document.activeElement), composing: field?.dataset.composing === 'true'});
   paintNoteEntries(root, mixedStore, mixed, legacy,
-    {drafts: retainedDrafts(), confirmId: notesConfirmEntry, active: selected.active, otherLegacy, otherCategory, labels: activeLabels, labelsVerified: notesLabelsVerified});
+    {drafts: retainedDrafts(), confirmId: notesConfirmEntry, active: selected.active, otherLegacy, otherCategory, labels: activeLabels, labelsVerified: 
+      notesLabelsVerified});
   if (notesDraftError) {
     const message = root.querySelector('#notes-entry-message');
     message.textContent = notesDraftError; message.hidden = false;
@@ -480,7 +564,8 @@ async function createNoteLabel(root) {
   if (!validCustomNoteLabel(label)) { notesLabelMessage = '标签须为 1–32 个字符，且不能叫生活或工作。'; paintDailyNotesPage(); return; }
   if (notesArchivedLabels.some(row => row.name === label)) { notesLabelMessage = '该标签名称暂不可用。'; paintDailyNotesPage(); return; }
   if (!notesLabelIntent || notesLabelIntent.name !== label) notesLabelIntent = {name:label, save_id:crypto.randomUUID()};
-  const expected = notesIdentityNow(), intent = notesLabelIntent; ++notesLabelSequence; notesLabelBusy = true; notesLabelMessage = '正在添加标签…'; paintDailyNotesPage();
+  const expected = notesIdentityNow(), intent = notesLabelIntent; ++notesLabelSequence; notesLabelBusy = true; notesLabelMessage = '正在添加标签…'; 
+    paintDailyNotesPage();
   try {
     const saved = await apiNetwork('/note-entries/labels', {method:'POST', body:intent, headers:{'X-Note-Labels-Version':'2'}});
     if (expected !== notesIdentityNow()) return;
@@ -490,6 +575,92 @@ async function createNoteLabel(root) {
   } catch (error) {
     if (expected === notesIdentityNow()) notesLabelMessage = '添加失败，输入已保留，可重试：' + (error.message || '请联网后重试。');
   } finally { notesLabelBusy = false; if (expected === notesIdentityNow()) paintDailyNotesPage(); }
+}
+// The last seven days up to the viewed date, drawn as a wordless sparkline. Unscored days break the line.
+let scoreTrend = new Map(), scoreTrendMonths = new Set(), scoreOpen = false;
+const scoreDayBefore = (date, days) => new Date(Date.parse(date + 'T00:00:00Z') - days * 86400000).toISOString().slice(0, 10);
+function scoreTrendSvg(date) {
+  const days = Array.from({length:7}, (_, index) => scoreDayBefore(date, 6 - index));
+  const points = days.map((day, index) => scoreTrend.has(day) ? {x:6 + index * 12, y:21 - (scoreTrend.get(day) - 1) * 2, day} : null);
+  if (points.filter(Boolean).length < 2) return '';
+  let lines = '';
+  for (let index = 1; index < points.length; index++) {
+    const from = points[index - 1], to = points[index];
+    if (from && to) lines += '<line x1="' + from.x + '" y1="' + from.y + '" x2="' + to.x + '" y2="' + to.y + '"/>';
+  }
+  const dots = points.filter(Boolean).map(point => '<circle cx="' + point.x + '" cy="' + point.y + '" r="' + (point.day === date ? 3 : 2) + '"/>').join('');
+  const spoken = days.filter(day => scoreTrend.has(day)).map(day => day.slice(5) + ' ' + scoreTrend.get(day) + ' 分').join('，');
+  return '<svg width="84" height="24" viewBox="0 0 84 24" role="img" aria-label="近 7 天打分：' + spoken + '">' + lines + dots + '</svg>';
+}
+async function readScoreTrend(date, expected = notesIdentityNow()) {
+  const months = [...new Set([date.slice(0, 7), scoreDayBefore(date, 6).slice(0, 7)])].filter(month => !scoreTrendMonths.has(month));
+  try {
+    for (const month of months) {
+      const data = await api('/daily-scores?month=' + encodeURIComponent(month));
+      if (expected !== notesIdentityNow()) return;
+      for (const item of data.items || []) scoreTrend.set(item.date, item.score);
+      scoreTrendMonths.add(month);
+    }
+  } catch { /* The trend is decoration; scoring still works without it. */ }
+  if (expected === notesIdentityNow() && date === dailyNotesRouteDate()) paintDailyScore();
+}
+function paintDailyScore() {
+  const root = document.querySelector('#daily-score');
+  if (!root) return;
+  const date = scoreRecord.date || dailyNotesRouteDate();
+  const label = root.querySelector('#daily-score-label');
+  if (label) label.textContent = date === dailyNotesToday() ? '今日打分' : date + ' 打分';
+  const scored = scoreRecord.score != null, open = !scored || scoreOpen || scoreRecord.pending != null;
+  root.classList.toggle('is-open', open);
+  const chip = root.querySelector('#daily-score-chip');
+  if (chip) {
+    chip.hidden = !scored;
+    chip.textContent = (date === dailyNotesToday() ? '今日 ' : date.slice(5) + ' ') + scoreRecord.score + ' 分';
+    chip.setAttribute('aria-expanded', String(open));
+    chip.setAttribute('aria-label', chip.textContent + (scoreRecord.canEdit === false ? '' : '，点击修改'));
+    chip.disabled = scoreRecord.canEdit === false;
+  }
+  const trend = root.querySelector('#daily-score-trend');
+  if (trend) { if (scored) scoreTrend.set(date, scoreRecord.score); trend.innerHTML = scoreTrendSvg(date); }
+  for (const button of root.querySelectorAll('[data-daily-score]')) {
+    button.setAttribute('aria-pressed', String(Number(button.dataset.dailyScore) === scoreRecord.score));
+    button.disabled = scoreRecord.canEdit === false || scoreRecord.pending != null;
+  }
+  const status = root.querySelector('#daily-score-status');
+  if (status) status.textContent = scoreRecord.status === '已保存' ? '' : scoreRecord.status || '';
+}
+async function readDailyScore(date, expected = notesIdentityNow()) {
+  try {
+    const data = await api('/daily-scores?date=' + encodeURIComponent(date));
+    if (expected !== notesIdentityNow() || date !== dailyNotesRouteDate()) return;
+    scoreRecord = {date, score:data.score ?? null, version:data.version || 0, status:'', saveId:'', pending:null, canEdit:data.can_edit !== false};
+    scoreOpen = false;
+    if (data.score != null) scoreByDate.set(date, data.score); else scoreTrend.delete(date);
+    void readScoreTrend(date, expected);
+  } catch (error) {
+    if (expected === notesIdentityNow()) scoreRecord = {date, score:null, version:0, status:error.message || '打分读取失败', saveId:'', pending:null, canEdit:false};
+  }
+  paintDailyScore();
+}
+async function saveDailyScore(date, score) {
+  if (!Number.isInteger(score) || score < 1 || score > 10 || scoreRecord.canEdit === false) return;
+  const current = scoreRecord.date === date ? scoreRecord : {date, score:null, version:0, saveId:'', canEdit:true};
+  const saveId = current.pending === score && current.saveId ? current.saveId : crypto.randomUUID();
+  scoreRecord = {...current, date, status:'保存中…', saveId, pending:score};
+  paintDailyScore();
+  const expected = notesIdentityNow();
+  try {
+    const saved = await api('/daily-scores/' + date, {method:'PUT', body:{score, version:current.version || 0, save_id:saveId}});
+    if (expected !== notesIdentityNow()) return;
+    scoreRecord = {date, score:saved.score, version:saved.version, status:'已保存', saveId:'', pending:null, canEdit:saved.can_edit !== false};
+    scoreByDate.set(date, saved.score); scoreOpen = false;
+  } catch (error) {
+    if (expected !== notesIdentityNow()) return;
+    if (error.status === 409) await readDailyScore(date, expected);
+    if (expected !== notesIdentityNow()) return;
+    scoreRecord = {...scoreRecord, status:error.message || '保存失败，可再点一次', pending:null, saveId};
+  }
+  paintDailyScore();
 }
 function monthTime(value) {
   return value && Number.isFinite(Date.parse(value)) ?
@@ -501,65 +672,85 @@ function monthOptions(select, values, current, allLabel) {
   }));
   select.value = values.includes(current) ? current : '';
 }
-function makeMonthCard(date, items, selected) {
-  const button = document.createElement('button'); button.type = 'button'; button.className = 'notes-calendar-day';
-  if (!date) { button.disabled = true; button.classList.add('is-empty'); return button; }
-  button.dataset.notesHistoryDay = date; button.setAttribute('aria-pressed', String(date === selected));
-  button.setAttribute('aria-label', date + '，' + items.length + ' 条记录');
-  const heading = document.createElement('span'); heading.className = 'notes-calendar-day-heading';
-  heading.textContent = String(Number(date.slice(8))); button.append(heading);
-  return button;
+const WEEKDAYS = ['周日','周一','周二','周三','周四','周五','周六'];
+function dayTitle(date) {
+  return `${Number(date.slice(5,7))}月${Number(date.slice(8))}日 ${WEEKDAYS[new Date(date + 'T00:00:00Z').getUTCDay()]}`;
+}
+function dayLine(date, count) {
+  const score = scoreByDate.get(date);
+  return [dayTitle(date), count ? count + ' 条' : '', score ? '打分 ' + score : ''].filter(Boolean).join(' · ');
+}
+const node = (tag, className, text) => {
+  const value = document.createElement(tag);
+  if (className) value.className = className;
+  if (text !== undefined) value.textContent = text;
+  return value;
+};
+const rowLabels = row => (row.displayLabels || [row.displayLabel]).filter(Boolean);
+const byTime = direction => (a, b) => direction * String(a.updated_at || '').localeCompare(String(b.updated_at || ''));
+/** Reading view of one note: the time in small type above the text, no box (as in a paper diary). */
+function historyCard(row) {
+  const article = node('article', 'notes-read-entry');
+  const head = node('div', 'notes-read-head');
+  head.append(node('span', 'notes-read-time', monthTime(row.updated_at)), node('span', 'notes-read-tags', rowLabels(row).join(' · ')));
+  article.append(head, node('div', 'notes-read-text', row.text)); return article;
+}
+/** One timeline row per day: date on the left, a dotted line with a dot, and a card with the first lines of the day. */
+function timelineDay(date, items) {
+  const button = node('button', 'notes-tl-day'); button.type = 'button'; button.dataset.historyOpen = date;
+  button.setAttribute('aria-label', dayLine(date, items.length) + '，打开这一天');
+  const when = node('span', 'notes-tl-date');
+  when.append(node('span', 'notes-tl-num', String(Number(date.slice(8)))), node('span', 'notes-tl-week', dayTitle(date).split(' ')[1]));
+  const card = node('span', 'notes-tl-card');
+  card.append(node('span', 'notes-tl-preview', items.map(row => `${monthTime(row.updated_at)} ${row.text}`).join('\n')));
+  const score = scoreByDate.get(date), tags = [...new Set(items.flatMap(rowLabels))].join(' · ');
+  card.append(node('span', 'notes-tl-foot', [tags, items.length + ' 条', score ? score + '分' : ''].filter(Boolean).join(' · ')));
+  button.append(when, node('span', 'notes-tl-dot'), card); return button;
+}
+function paintTimeline(list, shown, order, open) {
+  const direction = order === 'asc' ? 1 : -1;
+  if (open) {
+    const rows = (historyDays.get(open) || []).filter(shown).sort(byTime(1));
+    const back = node('button', 'notes-read-back', '← 返回时间轴'); back.type = 'button'; back.dataset.historyBack = '1';
+    list.replaceChildren(back, node('h3', 'notes-read-title', dayLine(open, rows.length)), ...rows.map(historyCard));
+    return rows;
+  }
+  const groups = [...historyDays.entries()].sort(([a], [b]) => direction * a.localeCompare(b))
+    .map(([date, items]) => [date, items.filter(shown).sort(byTime(1))]).filter(([, items]) => items.length);
+  const wrap = node('div', 'notes-tl'); wrap.append(...groups.map(([date, items]) => timelineDay(date, items)));
+  list.replaceChildren(wrap);
+  return groups.flatMap(([, items]) => items);
 }
 function paintHistoryRows(root) {
-  const label = root.querySelector('#notes-history-label').value, weekValue = root.querySelector('#notes-history-week').value;
-  const weeks = noteMonthWeeks(historyMonth), selected = root.querySelector('#notes-history-date').value;
-  historyDate = selected;
-  const grid = root.querySelector('#notes-history-grid'), list = root.querySelector('#notes-history-list');
-  const shown = item => !label || (item.displayLabels || [item.displayLabel]).includes(label);
-  const visibleWeeks = weeks.filter((_, index) => !weekValue || Number(weekValue) === index + 1);
-  grid.replaceChildren(...visibleWeeks.flatMap(week => week.map(date =>
-    makeMonthCard(date, (historyDays.get(date) || []).filter(shown), selected))));
-  const timeline = root.dataset.historyDisplay === 'timeline';
-  root.querySelector('.notes-calendar-weekdays').hidden = timeline; grid.hidden = timeline;
-  const order = root.dataset.historyOrder === 'asc' ? 'asc' : 'desc';
+  const label = root.querySelector('#notes-history-label').value;
+  paintBodySummary(root, label);
+  historyDate = root.querySelector('#notes-history-date').value;
+  const list = root.querySelector('#notes-history-list');
+  const shown = item => !label || rowLabels(item).includes(label);
+  const order = root.dataset.historySort === 'asc' ? 'asc' : 'desc';
   const orderButton = root.querySelector('[data-history-order]');
-  orderButton.hidden = !timeline;
   orderButton.dataset.historyOrder = order;
-  orderButton.textContent = order === 'asc' ? '时间：从旧到新' : '时间：从新到旧';
-  const card = row => {
-    const article = document.createElement('article'); article.className = 'note-entry note-entry-saved';
-    const heading = document.createElement('div'); heading.className = 'note-entry-head';
-    heading.textContent = [row.displayLabel, monthTime(row.updated_at)].filter(Boolean).join(' · ');
-    const text = document.createElement('div'); text.className = 'note-entry-reader'; text.textContent = row.text;
-    article.append(heading, text); return article;
-  };
-  let rows;
-  if (timeline) {
-    const direction = order === 'asc' ? 1 : -1;
-    const groups = [...historyDays.entries()].sort(([a], [b]) => direction * a.localeCompare(b))
-      .map(([date, items]) => [date, items.filter(shown).sort((a, b) =>
-        direction * String(a.updated_at || '').localeCompare(String(b.updated_at || '')))])
-      .filter(([, items]) => items.length);
-    rows = groups.flatMap(([, items]) => items);
-    list.replaceChildren(...groups.map(([date, items]) => {
-      const section = document.createElement('section'); section.className = 'notes-timeline-day';
-      const heading = document.createElement('h3'); heading.className = 'notes-timeline-date'; heading.textContent = date;
-      section.append(heading, ...items.map(card)); return section;
-    }));
-  } else {
-    rows = (historyDays.get(selected) || []).filter(shown);
-    list.replaceChildren(...rows.map(card));
-  }
+  orderButton.textContent = order === 'asc' ? '↑ 旧到新' : '↓ 新到旧';
+  const open = historyDays.has(root.dataset.historyOpenDay) ? root.dataset.historyOpenDay : '';
+  orderButton.hidden = Boolean(open);
+  const rows = paintTimeline(list, shown, order, open);
   const total = [...historyDays.values()].flat().filter(shown).length;
-  root.querySelector('#notes-history-summary').textContent = historyMonth + ' · ' + total + ' 条已同步记录';
-  root.querySelector('#notes-history-status').textContent = rows.length ? '待同步内容请在原日期查看。' :
-    !total && !label ? '本月没有已同步记录。' : '所选日期没有符合条件的已同步记录。';
+  root.querySelector('#notes-history-summary').textContent =
+    `${Number(historyMonth.slice(5))}月${label ? `「${label}」` : ''}共 ${total} 条`;
+  // Notes not yet synced live on their own day's page, so an empty answer here says where else to look.
+  root.querySelector('#notes-history-status').textContent = rows.length ? '' :
+    label ? '这个月没有这个标签的记录。' : '这个月还没有记录（未同步的内容在当天页面查看）。';
 }
 function applyHistoryMonth(root, month, days, chosenDate) {
   const weeks = noteMonthWeeks(month), dates = weeks.flat().filter(Boolean);
   const dateSelect = root.querySelector('#notes-history-date'), labelSelect = root.querySelector('#notes-history-label');
   const oldLabel = labelSelect.value, oldDate = dateSelect.value;
-  const selected = dates.includes(chosenDate) ? chosenDate : dates.includes(oldDate) ? oldDate : dates[0];
+  const picked = dates.includes(chosenDate) ? chosenDate : dates.includes(oldDate) ? oldDate : dates[0];
+  // Opening a month on a day without notes would show an empty list; start on the latest day that has some instead.
+  const withNotes = dates.filter(date => (days.get(date) || []).length);
+  const selected = (days.get(picked) || []).length || !withNotes.length ? picked :
+    withNotes.filter(date => date <= picked).at(-1) || withNotes[0];
+  if (historyMonth !== month) root.dataset.historyOpenDay = '';
   historyMonth = month; historyDays = days;
   root.dataset.historyLoadedMonth = month;
   root.querySelector('#notes-history-month').value = month;
@@ -581,6 +772,12 @@ async function loadHistory(month = '', chosenDate = '') {
     const value = await apiNetwork('/note-entries/month?month=' + encodeURIComponent(target),
       {headers:{'X-Note-Labels-Version':'3'}});
     const days = checkedNoteMonth(value, target); if (!active()) return;
+    try {
+      const scored = await api('/daily-scores?month=' + encodeURIComponent(target));
+      if (active() && scored?.month === target && Array.isArray(scored.items))
+        scoreByDate = new Map(scored.items.map(item => [item.date, item.score]));
+    } catch { /* 月份分数缺失时仍显示碎碎念。 */ }
+    if (!active()) return;
     applyHistoryMonth(root, target, days, historyActiveLoad.chosenDate || historyDate || dailyNotesRouteDate());
   } catch (error) {
     if (!active()) return;
@@ -671,28 +868,31 @@ async function handleEntryAction(target, entries) {
   else if (action === 'use-server') entries.useServer(id);
   else if (action === 'use-draft') await entries.useDraft(id);
 }
+/** Timeline open/back and sort order. Returns whether the click was one of these. */
+// Page state lives in data-history-sort / data-history-open-day so the root never matches the button selectors below.
+function historyViewClick(root, target) {
+  const {historyOpen, historyBack, historyOrder} = target.dataset;
+  if (!historyOpen && !historyBack && !historyOrder) return false;
+  if (historyOpen || historyBack) root.dataset.historyOpenDay = historyOpen || '';
+  if (historyOrder) root.dataset.historySort = historyOrder === 'asc' ? 'desc' : 'asc';
+  if (historyMonth) paintHistoryRows(root);
+  if (historyOpen || historyBack) root.querySelector('#notes-history-list')?.scrollIntoView?.({block:'start'});
+  return true;
+}
 async function handleNotesClick(event) {
   if (!notesVisible() || notesRefreshPaused) return;
   const root = document.querySelector('#daily-notes');
   const target = event.target.closest('[data-notes-action],[data-notes-date],[data-notes-category],' +
-    '[data-note-entry-action],[data-notes-view],[data-notes-month],[data-notes-history-day],[data-history-display],[data-history-order]');
+    '[data-note-entry-action],[data-notes-view],[data-notes-month],' +
+    '[data-history-order],[data-history-open],[data-history-back],[data-daily-score],[data-daily-score-toggle]');
+  if (target?.matches('[data-daily-score-toggle]')) { scoreOpen = !scoreOpen; paintDailyScore(); return; }
   if (!target || !root?.contains(target)) return;
   event.preventDefault();
-  if (target.dataset.historyOrder) {
-    root.dataset.historyOrder = target.dataset.historyOrder === 'asc' ? 'desc' : 'asc';
-    if (historyMonth) paintHistoryRows(root); return;
-  }
-  if (target.dataset.historyDisplay) {
-    root.dataset.historyDisplay = target.dataset.historyDisplay;
-    for (const button of root.querySelectorAll('[data-history-display]')) button.setAttribute('aria-pressed', String(button === target));
-    if (historyMonth) paintHistoryRows(root); return;
-  }
+  if (target.dataset.dailyScore) { await saveDailyScore(dailyNotesRouteDate(), Number(target.dataset.dailyScore)); return; }
+  if (historyViewClick(root, target)) return;
   if (target.dataset.notesMonth) {
     const month = historyMonth || dailyNotesToday().slice(0, 7);
     await loadHistory(shiftNoteMonth(month, target.dataset.notesMonth === 'prev' ? -1 : 1)); return;
-  }
-  if (target.dataset.notesHistoryDay) {
-    root.querySelector('#notes-history-date').value = target.dataset.notesHistoryDay; paintHistoryRows(root); return;
   }
   if (target.dataset.notesView) {
     notesView = ['history', 'labels'].includes(target.dataset.notesView) ? target.dataset.notesView : 'today'; historySequence++;

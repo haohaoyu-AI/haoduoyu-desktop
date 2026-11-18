@@ -1,5 +1,6 @@
 import {openFloatingWorkbench} from "./floating-workbench.mjs";
-import {deleteUnscheduledTodo,scheduleUnscheduledTodo} from "./pages/unscheduled-todos.mjs";
+import {deleteUnscheduledTodo,pickUnscheduledTodoDate,quickScheduleUnscheduledTodo,scheduleUnscheduledTodo} from "./pages/unscheduled-todos.mjs";
+import {setUnscheduledTodoDue,setUnscheduledTodoPeriod,setUnscheduledTodoRepeat,toggleUnscheduledTodoPanel} from "./pages/unscheduled-todos.mjs";
 import { cancelModalRequests } from "./core/requests.mjs";
 import { navigate, publishedArticleLinks, reloadFilteredPage, renderPage, renderShell, renderMediaOverview } from "./controller.mjs";
 import { api } from "./core/api.mjs";
@@ -19,7 +20,7 @@ import { reviewModal, reviewRecordsModal } from "./pages/reviews.mjs";
 import { keyModal } from "./pages/settings.mjs";
 import { moveTodoDate, moveTodoMonth, refreshTodos, selectTodoDate, setTodoPanel, retryTodoCreate } from "./pages/todos.mjs";
 import { cancelTodoTemplateEdit, editTodoTemplate, useTodoTemplate, writeTodoTemplate, archiveTodoTemplate } from "./pages/todo-templates.mjs";
-import { changeTodoTemplate, deleteTodo, openTodoMenu, openTodoNote, restoreTodo } from "./pages/todo-actions.mjs";
+import { changeTodoCount, changeTodoTemplate, deleteTodo, openTodoCount, openTodoMenu, openTodoNote, restoreTodo } from "./pages/todo-actions.mjs";
 import { field, formEnd, renderSnapshot } from "./ui/components.mjs";
 import { replacePageContent } from "./ui/entry.mjs";
 import { setMenu } from "./ui/menu.mjs";
@@ -292,6 +293,10 @@ const actions = {
   "todo-floating": openFloatingWorkbench,
   "todo-menu": openTodoMenu,
   "todo-note": openTodoNote,
+  "todo-count-set": ({ target }) => openTodoCount(target.dataset),
+  "todo-count-add": ({ target }) => void changeTodoCount(target.dataset, "add"),
+  "todo-count-undo": ({ target }) => void changeTodoCount(target.dataset, "undo"),
+  "todo-count-clear": ({ target }) => void changeTodoCount(target.dataset, "clear"),
   "todo-delete": ({ target }) => deleteTodo(target.dataset),
   "todo-restore": ({ target }) => restoreTodo(target.dataset),
   "todo-make-template": ({ target }) => changeTodoTemplate(target.dataset),
@@ -308,6 +313,13 @@ const actions = {
   "todo-panel": ({target}) => setTodoPanel(target.dataset.panel),
   "todo-future-delete": ({id}) => deleteUnscheduledTodo(id),
   "todo-future-schedule": ({id}) => scheduleUnscheduledTodo(id),
+  "todo-future-quick": ({id, target}) => quickScheduleUnscheduledTodo(id, target.dataset.date),
+  "todo-future-pick": ({id}) => pickUnscheduledTodoDate(id),
+  "todo-future-menu": ({id}) => toggleUnscheduledTodoPanel(id),
+  "todo-future-period": ({id, target}) => setUnscheduledTodoPeriod(id, target.dataset.period),
+  "todo-future-repeat": ({id, target}) => setUnscheduledTodoRepeat(id, target.dataset.repeat),
+  "todo-future-due": ({id}) => setUnscheduledTodoDue(id),
+  "todo-future-due-clear": ({id}) => setUnscheduledTodoDue(id, true),
   "todo-retry-add": retryTodoCreate,
   "todo-panel-close": () => setTodoPanel(""),
   "todo-template-cancel": cancelTodoTemplateEdit,

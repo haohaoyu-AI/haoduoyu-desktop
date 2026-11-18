@@ -12,13 +12,20 @@ const row = (id, extra = {}) => ({id, account:'V字', ...extra});
 const seed = (db,kind,value,scope=LOCAL_SCOPE) => db.transaction(['entities'],'readwrite',tx => tx.put('entities',
   {key:JSON.stringify([scope,kind,value.id]),scope,kind,id:value.id,value}));
 const readPath = (resource,extra='') => '/review/' + resource + '?account=' + encodeURIComponent('V字') + extra;
-const vm = {account:'V字',view:'overview',secondary:'benchmarks',filters:{},metricColumns:['reads'],articlesExpanded:true,loading:false,error:''};
+const vm = {account:'V字',view:'articles',secondary:'articles',filters:{range:'all'},metricColumns:['reads'],
+  articlesExpanded:true,loading:false,error:'',now:'2026-11-08T04:00:00Z'};
 
-test('original eight-collection loader reads true empty local database and original template empty state', async () => {
+test('website nine-collection loader reads a true empty local database and renders the empty state', async () => {
   const {db,api} = fixture(), calls = [];
   const before = await db.transaction(['entities'],'readonly',tx => tx.getAll('entities'));
   const data = await readContentReviewData(path => {calls.push(path); return api(path);},'V字');
-  assert.equal(calls.length,8); for (const items of Object.values(data)) assert.deepEqual(items,[]);
+  assert.equal(calls.length,9);
+  assert.ok(calls.includes('/review/playbooks?offset=0'));
+  assert.ok(calls.includes(readPath('prompts/current','&offset=0')));
+  const {loadedAt, ...collections} = data;
+  assert.ok(Number.isFinite(Date.parse(loadedAt)));
+  assert.equal(Object.keys(collections).length,9);
+  for (const items of Object.values(collections)) assert.deepEqual(items,[]);
   const pages = await Promise.all(REVIEW_COLLECTIONS.map(name => api(readPath(name))));
   assert.equal(new Set(pages.map(p => p.read_revision)).size,1);
   assert.match(pages[0].read_revision,/^[a-f0-9]{64}$/);
@@ -41,13 +48,28 @@ test('original loader and renderer read populated isolated synthetic fixtures wi
   await seed(db,'review:benchmark-articles',{id:'sample-1',benchmark_account_id:'bench-1',title:'合成参考'});
   await seed(db,'review:articles',row('deleted',{deleted_at:'2026-11-08T01:00:00Z'}));
   await seed(db,'review:articles',row('remote'), 'remote:website');
+  await seed(db,'review:playbooks',row('global-playbook',{account:'整体',status:'active'}));
+  await seed(db,'review:playbooks',row('vzi-playbook',{status:'active'}));
+  await seed(db,'review:playbooks',row('foreign-playbook',{account:'整体',status:'active'}), 'remote:website');
+  const prompt = (id,scope,status='active') => ({id,scope,status,prompt_key:'longform_write',version:1,title:id,content_md:'SYNTHETIC'});
+  await seed(db,'review:prompts/current',prompt('global-prompt','global'));
+  await seed(db,'review:prompts/current',prompt('platform-prompt','toutiao'));
+  await seed(db,'review:prompts/current',prompt('vzi-prompt','vzi'));
+  await seed(db,'review:prompts/current',prompt('wechat-prompt','wechat'));
+  await seed(db,'review:prompts/current',prompt('draft-prompt','vzi','draft'));
+  await seed(db,'review:prompts/current',prompt('foreign-prompt','global'), 'remote:website');
   const data = await readContentReviewData(api,'V字');
   assert.deepEqual(data.articles.map(a => a.id),['article-1']);
   assert.deepEqual(data.snapshots.map(s => s.id),['snapshot-1']);
   assert.equal(data.snapshots[0].reads,0); assert.equal(data.snapshots[0].ctr,null);
   assert.equal(data.benchmarkArticles[0].account,'V字');
+  assert.deepEqual(data.playbooks.map(book => book.id).sort(),['global-playbook','vzi-playbook']);
+  assert.deepEqual((await api(readPath('playbooks'))).items.map(book => book.id),['vzi-playbook']);
+  assert.deepEqual(data.prompts.map(item => item.id),['global-prompt','platform-prompt','vzi-prompt']);
   const html = renderContentReviewContent(data,vm);
   assert.match(html,/合成测试文章/); assert.doesNotMatch(html,/暂无内容复盘数据|不显示/);
+  const promptHtml = renderContentReviewContent(data,{...vm,secondary:'prompts'});
+  assert.match(promptHtml,/vzi-prompt/); assert.doesNotMatch(promptHtml,/wechat-prompt|draft-prompt|foreign-prompt/);
   assert.deepEqual(await api('/accounts'),[]);
 });
 
@@ -60,9 +82,10 @@ test('100-item pagination reads all actual records with the original loader', as
   assert.equal((await readContentReviewData(api,'V字')).articles.length,101);
 });
 
-test('revision binds all eight collections, including a different collection between pages', async () => {
-  const {db,api} = fixture(), original = (await api(readPath('articles'))).read_revision;
+test('revision binds all nine collections, including a different collection between pages', async () => {
+  const {db,api} = fixture();
   for (const resource of REVIEW_COLLECTIONS) {
+    const original = (await api(readPath('articles'))).read_revision;
     await seed(db,'review:'+resource,row(resource,{article_id:'missing',benchmark_account_id:'missing'}));
     const next=(await api(readPath('articles'))).read_revision; assert.notEqual(next,original);
     await assert.rejects(api(readPath('articles','&offset=100&read_revision='+original)),e=>e.code==='READ_REVISION_CHANGED');
@@ -99,7 +122,7 @@ test('strict queries, unsupported mutations and analysis never fake success or a
       await assert.rejects(api(readPath('articles',suffix)),e=>e.code==='VALIDATION_ERROR');
     await assert.rejects(api('/review/articles'),e=>e.code==='VALIDATION_ERROR');
     await assert.rejects(api('/work-reminders?date=2026-02-30'),e=>e.code==='VALIDATION_ERROR');
-    for (const path of ['/review/articles','/ai-reports','/work-reminders','/openai-review/runs'])
+    for (const path of ['/review/articles','/review/prompts/current','/ai-reports','/work-reminders','/openai-review/runs'])
       await assert.rejects(api(path,{method:'POST',body:{}}),e=>e.code==='LOCAL_NOT_IMPLEMENTED');
     await assert.rejects(api('/review/overview?account=V字'),e=>e.code==='LOCAL_NOT_IMPLEMENTED');
     await readContentReviewData(api,'V字'); await readAllAiReports(api); assert.equal(network,0);
@@ -130,8 +153,16 @@ test('unmodified AI report/reminder paint functions show true empty states and s
     paintAiReports(await readAllAiReports(api),'',false,'2026-11-08');
     assert.match(node('#ai-report-list').innerHTML,/合成测试卡片/);
     assert.doesNotMatch(node('#ai-report-list').innerHTML,/<script>/);
-    await seed(db,'work-reminder',{id:'paint-reminder',date:'2026-11-08',summary:'合成提醒卡片',created_at:'2026-11-08T01:00:00Z'});
+    await seed(db,'work-reminder',{id:'old-reminder',date:'2026-11-08',summary:'合成旧版提醒',created_at:'2026-11-08T01:00:00Z'});
     paintAiDailyReminders(await api('/work-reminders?date=2026-11-08'));
+    assert.match(node('#ai-reminder-list').innerHTML,/没有单列「待你拍板」/);
+    assert.doesNotMatch(node('#ai-reminder-list').innerHTML,/合成旧版提醒/);
+    await seed(db,'work-reminder',{id:'paint-reminder',date:'2026-11-08',source_key:'grok.synthetic',
+      summary:'## 完整汇报\n合成背景资料\n\n## 待你拍板\n- 合成提醒卡片 <script>bad</script>\n\n## 已执行\n合成已执行资料',
+      created_at:'2026-11-08T02:00:00Z'});
+    paintAiDailyReminders(await api('/work-reminders?date=2026-11-08'));
+    assert.equal(node('#ai-decision-count').textContent,'1');
     assert.match(node('#ai-reminder-list').innerHTML,/合成提醒卡片/);
+    assert.doesNotMatch(node('#ai-reminder-list').innerHTML,/合成背景资料|合成已执行资料|<script>/);
   } finally {globalThis.document=previous;}
 });

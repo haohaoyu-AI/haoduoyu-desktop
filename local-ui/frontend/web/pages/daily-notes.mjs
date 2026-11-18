@@ -32,24 +32,26 @@ export function renderDailyNotes() {
   return '<section id="daily-notes" class="daily-notes" aria-label="碎碎念" data-category="' + category + '">' +
     '<div class="segmented" role="group" aria-label="碎碎念视图">' +
     '<button type="button" data-notes-view="today" aria-pressed="true">今日碎碎念</button>' +
-    '<button type="button" data-notes-view="history" aria-pressed="false">历史</button>' +
+    '<button type="button" data-notes-view="history" aria-pressed="false">时间轴</button>' +
     '<button type="button" data-notes-view="labels" aria-pressed="false">标签</button></div>' +
-    '<section id="notes-history" hidden aria-label="碎碎念历史">' +
+    '<section id="notes-history" hidden aria-label="碎碎念时间轴">' +
     '<div class="notes-calendar-layout"><aside class="notes-calendar-filters">' +
-    '<label>月份 <input type="month" id="notes-history-month" class="input"></label>' +
-    '<div class="notes-calendar-month-actions"><button type="button" class="notes-month-step" data-notes-month="prev" aria-label="上个月" title="上个月">‹</button>' +
+    '<div class="notes-month-row"><button type="button" class="notes-month-step" data-notes-month="prev" aria-label="上个月" title="上个月">‹</button>' +
+    '<label class="notes-month-field"><span class="sr-only">月份</span><input type="month" id="notes-history-month" class="input"></label>' +
     '<button type="button" class="notes-month-step" data-notes-month="next" aria-label="下个月" title="下个月">›</button></div>' +
     '<label hidden>周次 <select id="notes-history-week" class="input"><option value="">全部周次</option></select></label>' +
-    '<label>标签 <select id="notes-history-label" class="input"><option value="">全部标签</option></select></label>' +
-    '<label hidden>日期 <select id="notes-history-date" class="input"></select></label></aside>' +
-    '<div class="notes-calendar-main"><div class="notes-history-views" role="group" aria-label="历史显示方式"><button type="button" data-history-display="calendar" aria-pressed="true">日历</button><button type="button" data-history-display="timeline" aria-pressed="false">时间轴</button><button type="button" class="notes-timeline-order" data-history-order="desc" aria-label="切换时间轴排序" hidden>时间：从新到旧</button></div><p id="notes-history-summary" class="notes-calendar-summary"></p>' +
+    '<label class="notes-label-field"><span class="sr-only">标签</span>' +
+    '<select id="notes-history-label" class="input"><option value="">全部标签</option></select></label>' +
+    '<label hidden>日期 <select id="notes-history-date" class="input"></select></label>' +
+    '<button type="button" class="notes-timeline-order" data-history-order="desc" aria-label="切换时间轴排序">↓ 新到旧</button></aside>' +
+    '<div class="notes-calendar-main">' +
+    '<section id="body-summary" class="body-summary" hidden aria-label="大小便周小结" aria-live="polite"></section><p id="notes-history-summary" ' +
+          'class="notes-calendar-summary"></p>' +
     '<p id="notes-history-status" role="status" aria-live="polite"></p>' +
-    '<div class="notes-calendar-weekdays" aria-hidden="true"><span>一</span><span>二</span><span>三</span>' +
-    '<span>四</span><span>五</span><span>六</span><span>日</span></div>' +
-    '<div id="notes-history-grid" class="notes-calendar-grid"></div>' +
     '<div id="notes-history-list" class="notes-entry-list"></div></div></div></section>' +
     '<section id="notes-labels" hidden aria-label="标签管理">' +
-    '<div class="notes-categories"><label><span class="sr-only">新标签名称</span><input id="notes-new-label" class="input" maxlength="64" placeholder="新标签"></label>' +
+    '<div class="notes-categories"><label><span class="sr-only">新标签名称</span><input id="notes-new-label" class="input" maxlength="64" ' +
+      'placeholder="新标签"></label>' +
     '<button class="btn text" type="button" data-notes-action="create-label">添加标签</button></div>' +
     '<p id="notes-label-status" role="status" aria-live="polite"></p><ul id="notes-label-list"></ul></section>' +
     '<div id="notes-today">' +
@@ -59,6 +61,16 @@ export function renderDailyNotes() {
     '<input id="notes-date" class="input" type="date" max="' + dailyNotesToday() + '"></label>' +
     '<button class="btn" type="button" data-notes-action="next" aria-label="后一天">›</button>' +
     '<button class="btn text" type="button" data-notes-action="today">今天</button></div>' +
+    // Scored days collapse to one chip beside the date; the 1–10 row shows only while choosing.
+    '<section id="daily-score" class="daily-score is-open" aria-label="今日打分">' +
+    '<button id="daily-score-chip" class="daily-score-chip" type="button" data-daily-score-toggle aria-expanded="false" hidden></button>' +
+    '<span id="daily-score-trend" class="daily-score-trend"></span>' +
+    '<div class="daily-score-picker"><span class="daily-score-label" id="daily-score-label">今日打分</span>' +
+    '<span class="daily-score-end" aria-hidden="true">很糟</span>' +
+    '<div class="daily-score-scale" role="group" aria-label="1 到 10 分，1 很糟，10 很好">' +
+    [1,2,3,4,5,6,7,8,9,10].map(score => '<button type="button" data-daily-score="' + score + '" aria-pressed="false">' + score + '</button>').join('') +
+    '</div><span class="daily-score-end" aria-hidden="true">很好</span></div>' +
+    '<span id="daily-score-status" class="notes-status" role="status" aria-live="polite"></span></section>' +
     '<div class="notes-entry-toolbar"><button class="btn notes-add-entry" type="button" data-notes-action="new" hidden>＋ 写一条</button>' +
     '<button class="btn text" type="button" data-notes-action="login" hidden>所有者登录</button></div>' +
     '<span id="notes-status" class="notes-status" role="status" aria-live="polite"></span></div>' +
@@ -154,7 +166,8 @@ function createEntryElement(item, editing) {
     '<span class="note-entry-status" role="status" aria-live="polite"></span></div>' + (editing ?
     '<label class="sr-only" for="entry-' + e(item.id) + '">碎碎念内容</label>' +
     '<textarea id="entry-' + e(item.id) + '" class="note-entry-editor" data-note-entry-editor="' + e(item.id) +
-    '" placeholder="写下一点想说的话…" rows="3"></textarea><fieldset class="note-entry-labels"><legend>标签（可多选）</legend><div class="note-entry-label-options"></div></fieldset><div class="note-entry-reader" hidden></div>' + entryControlsMarkup() :
+    '" placeholder="写下一点想说的话…" rows="3"></textarea><fieldset class="note-entry-labels"><legend>标签（可多选）</legend><div ' +
+      'class="note-entry-label-options"></div></fieldset><div class="note-entry-reader" hidden></div>' + entryControlsMarkup() :
     '<div class="note-entry-reader"></div><p class="note-entry-message" role="status" hidden></p>' +
     '<span class="note-entry-send-feedback" role="status" aria-live="polite"></span>' +
     '<button class="btn text note-entry-edit" type="button" data-note-entry-action="edit">编辑</button>');
@@ -293,7 +306,8 @@ function paintOtherLegacy(root, list, legacy, category) {
 }
 
 // Saved cards contain plain text; the single active field is kept intact across acknowledgements.
-export function paintNoteEntries(root, store, current, legacy, {drafts = [], confirmId = '', active = '', otherLegacy = null, otherCategory = '', labels = [], labelsVerified = true} = {}) {
+export function paintNoteEntries(root, store, current, legacy, {drafts = [], confirmId = '', active = '', otherLegacy = null, otherCategory = '', labels = [], 
+  labelsVerified = true} = {}) {
   const find = selector => root.querySelector(selector), list = find('#notes-entry-list');
   root.dataset.date = current.date;
   const dateInput = find('#notes-date'); if (dateInput.value !== current.date) dateInput.value = current.date;
@@ -305,7 +319,8 @@ export function paintNoteEntries(root, store, current, legacy, {drafts = [], con
   const items = current.ids.map(id => store.entry(id)).filter(Boolean);
   const saved = items.filter(item => !item.deleted && item.id !== active && (item.version > 0 || item.localVersion > 0 || noteDraftNeedsAttention(item)));
   const unpublished = find('#notes-unpublished');
-  const nodes = new Map([...list.children, ...unpublished.children].filter(node => node.dataset.noteEntry).map(node => [node.dataset.noteEntry, node])), wanted = new Set(saved.map(item => item.id));
+  const nodes = new Map([...list.children, ...unpublished.children].filter(node => node.dataset.noteEntry).map(node => [node.dataset.noteEntry, node])), wanted 
+    = new Set(saved.map(item => item.id));
   for (const [id, node] of nodes) if (!wanted.has(id)) node.remove();
   for (const item of saved) {
     const node = nodes.get(item.id) || createEntryElement(item, false);

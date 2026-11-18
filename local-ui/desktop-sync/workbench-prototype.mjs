@@ -1,4 +1,4 @@
-import {createOfflineRuntime} from '../frontend/web/offline/runtime.mjs';
+import {createOfflineRuntime} from './engine/runtime.mjs';
 import {offlineReadRoute} from '../frontend/web/offline/cache.mjs';
 import {withReliableWake} from './lifecycle.mjs';
 import {readDatedTodoSnapshot} from './dated-todo-snapshot.mjs';
@@ -61,7 +61,9 @@ export function createWorkbenchSyncPrototype(options) {
       missing = error;
     }
     const workspace = options.workspace;
-    if ((options.windowedSnapshot || missing || result?.offline_partial === true) &&
+    // The updated shared cache can now answer from snapshot evidence itself.
+    // Keep the desktop projection's stricter verification and coverage marker.
+    if ((options.windowedSnapshot || missing || result?.offline_partial === true || result?.snapshot_complete === true) &&
         runtime.state.online === false && runtime.state.scope === workspace.scopeId) {
       const projection = await readDatedTodoSnapshot({db: options.db, workspace, date,
         windowedSnapshot: options.windowedSnapshot, now: options.now ?? Date.now});

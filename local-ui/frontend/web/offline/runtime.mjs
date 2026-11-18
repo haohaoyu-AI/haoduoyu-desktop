@@ -1,8 +1,10 @@
 import {openOfflineDB, offlineValue, entityKey} from './db.mjs';
 import {createOfflineCache, identityFingerprint, offlineReadRoute, safeIdentity} from './cache.mjs';
-import {createOutbox} from './outbox.mjs';
+import {createOutbox,STORED_COOLDOWN_MAX_MS} from './outbox.mjs';
 import {createSnapshotSync} from './sync.mjs';
-import {createWindowSnapshotSync, WINDOW_REFRESH_MS} from './window-sync.mjs';
+import {createWindowSnapshotSync,WINDOW_REFRESH_MS} from './window-sync.mjs';
+/** Longest wait between background refreshes after repeated read failures. */
+export const READ_PAUSE_MAX_MS = 15 * 60000;
 import {createNoteMutations, noteMutationRoute} from './note-mutations.mjs';
 import {createDraftJournal} from './drafts.mjs';
 import {captureConflictDraftGuard} from './conflict-draft-guards.mjs';
@@ -16,8 +18,20 @@ const networkFailure = error => error?.code === 'NETWORK_UNAVAILABLE' || error?.
 const fail = (message, code) => Object.assign(new Error(message), {code});
 const today = now => new Date(now() + 8 * 3600000).toISOString().slice(0, 10);
 const offlineError = () => fail('当前离线，此操作需联网；输入内容已保留。', 'OFFLINE_NETWORK');
-const SCOPE_INDEX = '/workbench-snapshot/index';
-const SCOPE_ONLY = '/workbench-snapshot/scope';
+const SCOPE_INDEX = '/workbench-snapshot/index', SCOPE_ONLY = '/workbench-snapshot/scope';
+/* The page only needs the scope identity, so the production runtime asks the small scope endpoint instead of downloading
+ * the whole index (seconds on a slow link). A server without that endpoint answers 404 and the full index is used. */
+async function scopeProbe(context, options = {}) {
+  if (!context.scopeProbe) return identityProbe(context, SCOPE_INDEX, options);
+  try { return await identityProbe(context, SCOPE_ONLY, options); }
+  catch (error) { if (error?.status !== 404) throw error; return identityProbe(context, SCOPE_INDEX, options); }
+}
+// A check that succeeded moments ago still holds: identity changes go through invalidate(), which clears it at once.
+function recentScope({scopeReuseMs, scopeCheckedAt, now, state}) {
+  const age = now() - scopeCheckedAt;
+  return Boolean(scopeReuseMs && state.identity && state.verifiedScope && state.verifiedScope === state.scope &&
+    scopeCheckedAt && age >= 0 && age < scopeReuseMs);
+}
 async function identityProbe(context, path, options = {}) {
   const scope = context.state.scope, generation = context.generation;
   if (scope) {
@@ -77,22 +91,20 @@ function checkedBody(route, options, uuid) {
 }
 function runtimeContext(options) {
   const {db, request, now = Date.now, uuid = () => crypto.randomUUID(), online = () => globalThis.navigator?.onLine !== false,
-    onIdentity = () => {}, features = OFFLINE_FEATURES, windowedSnapshot = false, lightweightScope = windowedSnapshot,
-    progressiveSnapshot = false} = options;
+    onIdentity = () => {}, features = OFFLINE_FEATURES, scopeProbe = false, scopeReuseMs = 0,
+    progressiveSnapshot = false,windowedSnapshot=false} = options;
   const state = {scope: null, verifiedScope: null, identity: null, online: online(), phase: 'idle', pending: 0,
-    conflicts: 0, unsupported: 0, lastSuccess: null, cachedAt: null, error: null, errorStage: null, ready: true,
-    snapshotRemainingDates: null, historyIncomplete: windowedSnapshot, snapshotUpgradeRequired: false,
-    snapshotPullStatus: null, snapshotErrorCode: null};
+    conflicts: 0, unsupported: 0, lastSuccess: null, historyRemaining: 0,historyIncomplete:windowedSnapshot,
+    cachedAt: null, error: null, errorStage: null, ready: true};
   const listeners = new Set();
   const emit = () => { for (const callback of listeners) callback({...state}); };
   const cache = createOfflineCache({db, getScope: () => state.scope, getGeneration: () => context.generation, now,
     labelsV1: features.labelsV1 === true});
-  const context = {db, request, now, uuid, online, onIdentity, features, state, cache, emit, listeners, lightweightScope,
-    progressiveSnapshot, windowedSnapshot, syncNotBefore: 0,
-    generation: 0, authFlight: null, scopeFlight: null, syncFlight: null, timer: null, channel: null, stopped: false};
+  const context = {db, request, now, uuid, online, onIdentity, features, state, cache, emit, listeners,
+    generation: 0, authFlight: null, scopeFlight: null, syncFlight: null, timer: null, channel: null, stopped: false,
+    windowedSnapshot,syncNotBefore:0,
+    scopeProbe: scopeProbe === true, scopeReuseMs: Math.max(0, Math.min(Number(scopeReuseMs) || 0, 60000)), scopeCheckedAt: 0, pulledAt: 0};
   const send = async (path, opts) => {
-    if (windowedSnapshot && (path.startsWith('/workbench-snapshot/index') || path.startsWith('/workbench-snapshot?date=')))
-      throw fail('旧版核对接口已停用，原待提交操作仍保留。', 'OFFLINE_UPGRADE_REQUIRED');
     if (opts?.method && !['GET', 'HEAD'].includes(opts.method.toUpperCase()) &&
         !writableRoute(path, opts, features) && !noteMutationRoute(path, opts, features) &&
         !(features.memos && memoRoute(path) && opts.method.toUpperCase() === 'PUT'))
@@ -127,47 +139,47 @@ function runtimeContext(options) {
       ...(features.memos ? ['memo_note', 'memo_group'] : [])],
     supportedProtocols: features.memos ? [1, 2, 3, 4, 5] : [1, 3, 4, 5], supportedDependencies: features.memos === true,
     resolutionReceipts: true});
-  const snapshotOptions = {db, request: send, getScope: () => state.scope, now, progressive: progressiveSnapshot};
-  context.snapshot = createSnapshotSync(snapshotOptions);
-  context.snapshotV2 = windowedSnapshot ?
-    createWindowSnapshotSync({...snapshotOptions, getGeneration: () => context.generation, uuid}) :
-    features.snapshotV2 === true ? createSnapshotSync({...snapshotOptions, version: 2}) : null;
+  context.snapshot = createSnapshotSync({db, request: send, getScope: () => state.scope, now, progressive:progressiveSnapshot});
+  context.snapshotV2 = windowedSnapshot?createWindowSnapshotSync({db,request:send,getScope:()=>state.scope,
+    getGeneration:()=>context.generation,now,uuid}):features.snapshotV2 === true ?
+    createSnapshotSync({db, request: send, getScope: () => state.scope, now,version: 2, progressive:progressiveSnapshot}) : null;
   context.memos = createMemoOfflineAdapter({db, cache, outbox: context.outbox, getScope: () => state.scope,
     getGeneration: () => context.generation, now, uuid});
   return context;
 }
+async function adoptIdentity(context, me, index, generation, invalidate) {
+  const {cache, state, emit, onIdentity} = context;
+  const identity = safeIdentity(me);
+  if (generation !== context.generation) throw fail('身份读取已过期。', 'OFFLINE_SCOPE_CHANGED');
+  if (!scopePattern.test(index?.scope_id) || index.complete !== true || index.projection !== 'current')
+    throw fail('身份范围读取不完整，请联网重试。', 'OFFLINE_SCOPE_REQUIRED');
+  if (state.scope && (state.scope !== index.scope_id || identityFingerprint(state.identity) !== identityFingerprint(identity))) {
+    await invalidate({forget: true});
+    throw fail('当前身份范围已变化，原本机内容与队列已保留，请重新打开页面。', 'OFFLINE_SCOPE_CHANGED');
+  }
+  await cache.saveIdentity(identity, index.scope_id);
+  if (generation !== context.generation || state.scope && state.scope !== index.scope_id) {
+    await invalidate({forget: true}); throw fail('身份核实已过期，原本机数据已保留。', 'OFFLINE_SCOPE_CHANGED');
+  }
+  state.scope = index.scope_id; state.verifiedScope = index.scope_id; state.identity = identity;
+  context.scopeCheckedAt = context.now();
+  state.online = true; onIdentity(me); emit();
+  return me;
+}
 function identityActions(context) {
   const {cache, state, emit, request, onIdentity} = context;
-  const probeScope = options => identityProbe(context, context.lightweightScope ? SCOPE_ONLY : SCOPE_INDEX, options);
   async function invalidate({forget = false} = {}) {
-    context.generation++;
+    context.generation++; context.scopeCheckedAt = 0; context.pulledAt = 0;context.syncNotBefore=0;context.readFailures=0;context.readPauseUntil=0;
+    clearTimeout(context.historyTimer); context.historyRetry=false; state.historyRemaining = 0;
     context.authFlight = null;
     context.scopeFlight = null;
     context.cooldownUntil = 0;
     state.scope = null; state.verifiedScope = null; state.identity = null; state.pending = 0; state.conflicts = 0; state.unsupported = 0;
-    state.phase = 'paused'; state.snapshotRemainingDates = null; state.snapshotUpgradeRequired = false;
-    state.snapshotPullStatus = null; state.snapshotErrorCode = null;
-    context.syncNotBefore = 0;
+    state.phase = 'paused';
     if (forget) await cache.forgetIdentity();
     emit();
   }
-  async function adopt(me, index, generation) {
-    const identity = safeIdentity(me);
-    if (generation !== context.generation) throw fail('身份读取已过期。', 'OFFLINE_SCOPE_CHANGED');
-    if (!scopePattern.test(index?.scope_id) || index.complete !== true || index.projection !== 'current')
-      throw fail('身份范围读取不完整，请联网重试。', 'OFFLINE_SCOPE_REQUIRED');
-    if (state.scope && (state.scope !== index.scope_id || identityFingerprint(state.identity) !== identityFingerprint(identity))) {
-      await invalidate({forget: true});
-      throw fail('当前身份范围已变化，原本机内容与队列已保留，请重新打开页面。', 'OFFLINE_SCOPE_CHANGED');
-    }
-    await cache.saveIdentity(identity, index.scope_id);
-    if (generation !== context.generation || state.scope && state.scope !== index.scope_id) {
-      await invalidate({forget: true}); throw fail('身份核实已过期，原本机数据已保留。', 'OFFLINE_SCOPE_CHANGED');
-    }
-    state.scope = index.scope_id; state.verifiedScope = index.scope_id; state.identity = identity;
-    state.online = true; onIdentity(me); emit();
-    return me;
-  }
+  const adopt = (me, index, generation) => adoptIdentity(context, me, index, generation, invalidate);
   async function authenticate(options = {}) {
     const generation = context.generation;
     let liveIdentity = null;
@@ -176,7 +188,7 @@ function identityActions(context) {
       liveIdentity = safeIdentity(me);
       let index;
       try {
-        index = await probeScope({suppressAuthRedirect: true});
+        index = await scopeProbe(context, {suppressAuthRedirect: true});
       } catch (error) {
         // An index failure is not proof that /auth/me requires a password.
         // Still invalidate the verified scope below and require a fresh check.
@@ -210,11 +222,12 @@ function identityActions(context) {
     if (!state.identity || !state.verifiedScope) return verify();
     const generation = context.generation, owner = state.scope;
     try {
-      const index = await probeScope();
+      const index = await scopeProbe(context);
       if (generation !== context.generation || state.scope !== owner || index?.scope_id !== owner ||
           index.complete !== true || index.projection !== 'current') {
         await invalidate({forget: true}); throw fail('身份范围已变化，本机内容与队列已保留。', 'OFFLINE_SCOPE_CHANGED');
       }
+      context.scopeCheckedAt = context.now();
       return state.identity;
     } catch (error) {
       if (generation !== context.generation || state.scope !== owner) throw fail('数据范围已变化。', 'OFFLINE_SCOPE_CHANGED');
@@ -224,6 +237,7 @@ function identityActions(context) {
     }
   }
   function verifyScope() {
+    if (recentScope(context)) return Promise.resolve(state.identity);
     if (!context.scopeFlight) {
       const flight = verifyScopeOnce().finally(() => { if (context.scopeFlight === flight) context.scopeFlight = null; });
       context.scopeFlight = flight;
@@ -242,8 +256,8 @@ function stateActions(context) {
     if (sequence !== context.refreshSequence || owner !== state.scope || generation !== context.generation) return {...state};
     state.pending = pending.length; state.conflicts = conflicts.length; state.online = online() && state.online;
     state.unsupported = pending.filter(row => !outbox.canDispatch(row)).length;
-    if (state.phase !== 'syncing') state.phase = state.unsupported || state.snapshotUpgradeRequired ? 'upgrade-required' : conflicts.length ? 'conflict' : state.online ?
-      pending.length ? 'pending' : state.snapshotRemainingDates > 0 || state.historyIncomplete ? 'partial' : 'synced' : 'offline';
+    if (state.phase !== 'syncing') state.phase = state.unsupported ? 'upgrade-required' : conflicts.length ? 'conflict' : state.online ?
+      pending.length ? 'pending' : state.historyRemaining ? 'partial' : 'synced' : 'offline';
     emit(); return {...state};
   }
   async function queue() {
@@ -274,89 +288,120 @@ function stateActions(context) {
   }
   return {refresh, queue, resolve};
 }
+// A failed background read slows only the background refresh: what the person opens, reads or saves is never held
+// back by it, and nothing is stored, so reloading the page starts fresh.
+function pauseFailedRead(context,stage,error) {
+  if(!context.windowedSnapshot||!['identity','cache','snapshot'].includes(stage)||[401,403].includes(error.status))return;
+  context.readFailures=Math.min(5,(context.readFailures||0)+1);
+  const delay=Math.min(READ_PAUSE_MAX_MS,60000*2**(context.readFailures-1));
+  context.readPauseUntil=Math.max(context.readPauseUntil||0,context.now()+delay,error.rateLimitedUntil||0);
+}
+// A refused background read only pauses the background refresh; a refused sign-in check or save pauses requests,
+// stored for at most two minutes so a reload cannot stay locked.
+async function pauseRefused(context,stage,error,owner,active) {
+  const {now} = context;
+  if (error.status !== 429) return;
+  const deadline = Math.min(now() + STORED_COOLDOWN_MAX_MS,
+    Number.isSafeInteger(error.rateLimitedUntil) ? error.rateLimitedUntil : retryUntil(now(), error.retryAfterMs));
+  if (stage === 'snapshot') context.historyRetry = true;
+  if (['cache','snapshot'].includes(stage)) { context.readPauseUntil = Math.max(context.readPauseUntil || 0, deadline); return; }
+  context.cooldownUntil = Math.max(context.cooldownUntil || 0, deadline);
+  if (!owner) return;
+  const assertActive = () => { if (!active()) throw fail('数据范围已变化。', 'OFFLINE_SCOPE_CHANGED'); };
+  try { await context.outbox.setCooldown(owner, context.cooldownUntil, assertActive); }
+  catch { /* The in-memory deadline still protects this session. */ }
+}
+async function runSync(context) {
+  const {state, emit, outbox, snapshot, now, online} = context;
+  if (!online()) { state.verifiedScope = null; return context.refresh(); }
+  let stage = 'identity';
+  let owner = state.scope, generation = context.generation;
+  const active = () => generation === context.generation && owner === state.scope;
+  try {
+    if (state.scope) context.cooldownUntil = Math.max(context.cooldownUntil || 0, await outbox.cooldown(state.scope));
+    if (!active()) return {...state};
+    if (context.cooldownUntil > now() || (context.readPauseUntil || 0) > now()) {
+      context.scheduleRetry();
+      if(state.historyRemaining||context.historyRetry)context.scheduleHistory();
+      return context.refresh();
+    }
+    // The scope identity covers the signed-in account too, so a check from moments ago spares a second sign-in round trip.
+    if (!recentScope(context)) await context.verify();
+    if (generation !== context.generation || owner && owner !== state.scope) return {...state};
+    if (!state.verifiedScope) return context.refresh();
+    owner = state.scope; generation = context.generation;
+    state.phase = 'syncing'; emit();
+    stage = 'outbox';
+    await outbox.resume(state.scope);
+    if (!active()) return {...state};
+    const drained = await outbox.drain();
+    if (!active()) return {...state};
+    if (drained.rateLimitedUntil > now()) throw Object.assign(new Error('请求较多，请稍后重试。'),
+      {status: 429, rateLimitedUntil: drained.rateLimitedUntil});
+    stage = 'cache';
+    if (state.verifiedScope && !((context.readPauseUntil || 0) > now())) await context.cache.captureDocuments();
+    if (!active()) return {...state};
+    // Saves answer with the stored record, so a burst of quick edits needs one full refresh, not one per click.
+    const pulled = now() - context.pulledAt;
+    if (state.verifiedScope && !((context.readPauseUntil || 0) > now()) &&
+        !(state.historyRemaining===0&&context.scopeReuseMs && context.pulledAt && pulled >= 0 && pulled < context.scopeReuseMs)) {
+      stage = 'snapshot';
+      const result=await (context.snapshotV2 || snapshot).pull({date: today(now)});
+      if (!active()) return {...state};
+      state.historyRemaining=result.remaining_dates||0;
+      if(context.windowedSnapshot)state.historyIncomplete=true;
+      context.historyRetry=false;
+      if(!state.historyRemaining&&(!context.windowedSnapshot||result.status==='synced'))context.pulledAt = now();
+      if (context.lastTodoPath) {
+        stage = 'cache';
+        const date = offlineReadRoute(context.lastTodoPath).date;
+        if ((await context.cache.entities()).some(row => row.needs_api_refresh && row.server?.date === date))
+          await context.call(context.lastTodoPath);
+      }
+    }
+    if (!active()) return {...state};
+    if(!state.historyRemaining&&(!context.windowedSnapshot||context.pulledAt))
+      state.lastSuccess=context.windowedSnapshot?context.pulledAt:now();
+    state.error = null; state.errorStage = null;
+    context.readFailures=0;
+  } catch (error) {
+    if (!active()) return {...state};
+    pauseFailedRead(context,stage,error);
+    await pauseRefused(context,stage,error,owner,active);
+    if (!active()) return {...state};
+    state.error = error.message; state.errorStage = stage;
+    if (error.status) state.online = true;
+    else if (networkFailure(error)) state.online = false;
+  }
+  state.phase = 'idle';
+  await context.refresh();
+  if (!active()) return {...state};
+  context.broadcast();
+  if (state.pending && state.online && !context.stopped) context.scheduleRetry();
+  if((state.historyRemaining||context.historyRetry)&&state.online&&(!state.error||Math.max(context.cooldownUntil||0,context.readPauseUntil||0)>now()))
+    context.scheduleHistory();
+  return {...state};
+}
 function syncActions(context) {
   const {state, emit, outbox, snapshot, now, online} = context;
-  async function run() {
-    if (!online()) { state.verifiedScope = null; return context.refresh(); }
-    let stage = 'identity', snapshotStatus;
-    let owner = state.scope, generation = context.generation;
-    const active = () => generation === context.generation && owner === state.scope;
-    try {
-      if (state.scope) context.cooldownUntil = Math.max(context.cooldownUntil || 0, await outbox.cooldown(state.scope));
-      if (!active()) return {...state};
-      if (context.cooldownUntil > now()) { context.scheduleRetry(); return context.refresh(); }
-      await context.verify();
-      if (generation !== context.generation || owner && owner !== state.scope) return {...state};
-      if (!state.verifiedScope) return context.refresh();
-      owner = state.scope; generation = context.generation;
-      state.phase = 'syncing'; emit();
-      // This windowed desktop adapter has no server commit guard. Retain
-      // existing queue rows and receipts exactly, including ambiguous sends.
-      if (!context.windowedSnapshot) {
-        stage = 'outbox';
-        await outbox.resume(state.scope);
-        if (!active()) return {...state};
-        const drained = await outbox.drain();
-        if (!active()) return {...state};
-        if (drained.rateLimitedUntil > now()) throw Object.assign(new Error('请求较多，请稍后重试。'),
-          {status: 429, rateLimitedUntil: drained.rateLimitedUntil});
-      }
-      stage = 'cache';
-      if (state.verifiedScope) await context.cache.captureDocuments();
-      if (!active()) return {...state};
-      if (state.verifiedScope) {
-        stage = 'snapshot';
-        const snapshotDate = context.progressiveSnapshot && context.lastTodoPath ?
-          offlineReadRoute(context.lastTodoPath).date : today(now);
-        const result = await (context.snapshotV2 || snapshot).pull({date: snapshotDate});
-        if (!active()) return {...state};
-        snapshotStatus = result.status;
-        state.snapshotPullStatus = result.status;
-        state.snapshotRemainingDates = result.remaining_dates ?? 0;
-        if (!context.windowedSnapshot && context.lastTodoPath) {
-          stage = 'cache';
-          const date = offlineReadRoute(context.lastTodoPath).date;
-          if ((await context.cache.entities()).some(row => row.needs_api_refresh && row.server?.date === date))
-            await context.call(context.lastTodoPath);
-        }
-      }
-      if (!active()) return {...state};
-      if (!state.snapshotRemainingDates && (!context.windowedSnapshot || snapshotStatus === 'synced')) state.lastSuccess = now();
-      state.error = null; state.errorStage = null;
-      state.snapshotErrorCode = null;
-    } catch (error) {
-      if (!active()) return {...state};
-      if (error.status === 429) {
-        const deadline = Number.isSafeInteger(error.rateLimitedUntil) ? error.rateLimitedUntil : retryUntil(now(), error.retryAfterMs);
-        context.cooldownUntil = Math.max(context.cooldownUntil || 0, deadline);
-        if (owner) {
-          const assertActive = () => { if (!active()) throw fail('数据范围已变化。', 'OFFLINE_SCOPE_CHANGED'); };
-          try { await outbox.setCooldown(owner, context.cooldownUntil, assertActive); }
-          catch { /* The in-memory deadline still protects this session. */ }
-        }
-      }
-      if (!active()) return {...state};
-      state.error = error.message; state.errorStage = stage;
-      state.snapshotErrorCode = error.code ?? null;
-      if (stage === 'snapshot' && error.status === 426) state.snapshotUpgradeRequired = true;
-      if (error.status) state.online = true;
-      else if (networkFailure(error)) state.online = false;
-    }
-    state.phase = 'idle';
-    await context.refresh();
-    if (!active()) return {...state};
-    context.broadcast();
-    if (state.pending && state.online && !context.stopped) context.scheduleRetry();
-    return {...state};
+  const run = () => runSync(context);
+  function scheduleHistory() {
+    clearTimeout(context.historyTimer);
+    if(context.stopped||context.windowedSnapshot)return;
+    const owner=state.scope,generation=context.generation;
+    context.historyTimer=setTimeout(()=>{
+      if(!context.stopped&&owner===state.scope&&generation===context.generation&&online())void sync();
+    },Math.min(MAX_TIMER_DELAY,Math.max(500,(context.cooldownUntil||0)-now(),(context.readPauseUntil||0)-now())));
+    context.historyTimer?.unref?.();
   }
   function sync({rerun = false} = {}) {
-    if (context.windowedSnapshot && state.snapshotUpgradeRequired) return context.refresh();
     if (context.syncFlight) {
-      if (rerun) context.syncAgain = true;
+      // Overlapping sync() must survive in-flight failures, not only timer reruns.
+      if(!context.windowedSnapshot||rerun)context.syncAgain = true;
       return context.syncFlight;
     }
-    if (context.windowedSnapshot && !rerun && context.syncNotBefore > now()) return context.refresh();
-    if (context.windowedSnapshot && online()) context.syncNotBefore = now() + WINDOW_REFRESH_MS;
+    if(context.windowedSnapshot&&!rerun&&context.syncNotBefore>now())return context.refresh();
+    if(context.windowedSnapshot)context.syncNotBefore=now()+WINDOW_REFRESH_MS;
     context.syncFlight = run().finally(() => {
       context.syncFlight = null;
       const again = context.syncAgain; context.syncAgain = false;
@@ -366,14 +411,13 @@ function syncActions(context) {
   }
   function scheduleRetry() {
     clearTimeout(context.timer);
-    if (context.windowedSnapshot) return;
     const owner = state.scope, generation = context.generation;
     if (!owner) return;
     outbox.retryable(owner).then(async operations => {
       if (context.stopped || state.scope !== owner || context.generation !== generation) return;
       if (!operations.length) return;
       const next = Math.min(...operations.map(row => row.next_attempt_at || 0));
-      const deadline = Math.max(context.cooldownUntil || 0, await outbox.cooldown(owner));
+      const deadline = Math.max(context.cooldownUntil || 0, context.readPauseUntil || 0, await outbox.cooldown(owner));
       if (context.stopped || state.scope !== owner || context.generation !== generation) return;
       const delay = Math.min(MAX_TIMER_DELAY, Math.max(100, next - now(), deadline - now()));
       clearTimeout(context.timer);
@@ -381,7 +425,7 @@ function syncActions(context) {
       context.timer?.unref?.();
     }).catch(error => { if (!context.stopped && state.scope === owner && context.generation === generation) { state.error = error.message; emit(); } });
   }
-  return {sync, scheduleRetry};
+  return {sync, scheduleRetry, scheduleHistory};
 }
 async function unmanaged(context, path, options, guard) {
   try { guard(); return await context.request(path, options); }
@@ -407,6 +451,20 @@ async function rememberRead(context, path, value, baseline, memo) {
 function labelRequestOptions(path, options, features) {
   return features.labelsV1 && path.startsWith('/note-entries') ?
     {...options, headers: {...options.headers, 'X-Note-Labels-Version': '1'}} : options;
+}
+async function readCachedOffline(context, path, guard) {
+  const {state, cache, features} = context;
+  state.verifiedScope = null; state.online = false;
+  const memo = features.memos && memoRoute(path);
+  if (memo) { const value = await context.memos.project(path); guard(); await context.refresh(); return value; }
+  const cached = await cache.read(path);
+  const kind = offlineReadRoute(path).kind;
+  if (kind === 'overview') state.cachedAt = cached.saved_at;
+  if (kind === 'todo') state.partial = cached.data.offline_partial === true;
+  const data = ['legacy', ...(!features.notes ? ['note_entries', 'note_entry'] : []), 'memos', 'memo_note'].includes(kind) ?
+    {...cached.data, can_edit: false, ...(Array.isArray(cached.data.entries) ?
+      {entries: cached.data.entries.map(entry => ({...entry, can_edit: false}))} : {})} : cached.data;
+  await context.refresh(); return data;
 }
 function mutationActions(context) {
   const {state, cache, now, uuid, outbox, features} = context;
@@ -446,6 +504,8 @@ function mutationActions(context) {
       method, path, body, base, local, ...(route.type === 'unscheduled_todo' ? {protocol: 4} : {}), assertActive: active});
     active();
     await context.refresh(); context.broadcast();
+    // A save the person just made gets one attempt even while background reads are paused; another failure pauses again.
+    context.readPauseUntil = 0;
     if (context.online()) context.scheduleRetry();
     return structuredClone(entity.local);
   }
@@ -480,16 +540,7 @@ function mutationActions(context) {
       if ([401, 403].includes(error.status)) { await context.invalidate({forget: true}); throw error; }
       if (error.code === 'OFFLINE_CACHE_CHANGED' && !readRetried) return call(path, input, true);
       if (!networkFailure(error)) throw error;
-      state.verifiedScope = null; state.online = false;
-      if (memo) { const value = await context.memos.project(path); guard(); await context.refresh(); return value; }
-      const cached = await cache.read(path);
-      const kind = offlineReadRoute(path).kind;
-      if (kind === 'overview') state.cachedAt = cached.saved_at;
-      if (kind === 'todo') state.partial = cached.data.offline_partial === true;
-      const data = ['legacy', ...(!features.notes ? ['note_entries', 'note_entry'] : []), 'memos', 'memo_note'].includes(kind) ?
-        {...cached.data, can_edit: false, ...(Array.isArray(cached.data.entries) ?
-          {entries: cached.data.entries.map(entry => ({...entry, can_edit: false}))} : {})} : cached.data;
-      await context.refresh(); return data;
+      return readCachedOffline(context, path, guard);
     }
   }
   return {call, mutate};
@@ -504,7 +555,7 @@ function lifecycleActions(context) {
     window?.addEventListener('online', sync); window?.addEventListener('focus', sync);
     window?.addEventListener('haoduoyu:sync-request', sync); window?.addEventListener('offline', offline);
     document?.addEventListener('visibilitychange', sync);
-    const timer = setInterval(sync, context.windowedSnapshot ? WINDOW_REFRESH_MS : 300000); timer?.unref?.();
+    const timer = setInterval(sync,context.windowedSnapshot?WINDOW_REFRESH_MS:300000); timer?.unref?.();
     if (BroadcastChannel) {
       context.channel = new BroadcastChannel('haoduoyu-offline-status-v1');
       context.channel.onmessage = event => {
@@ -512,14 +563,94 @@ function lifecycleActions(context) {
       };
     }
     stop = () => {
-      context.stopped = true; clearTimeout(context.timer); clearInterval(timer); context.channel?.close(); context.channel = null;
+      context.stopped = true; clearTimeout(context.timer); clearTimeout(context.historyTimer);
+      clearInterval(timer); context.channel?.close(); context.channel = null;
       window?.removeEventListener('online', sync); window?.removeEventListener('focus', sync);
       window?.removeEventListener('haoduoyu:sync-request', sync); window?.removeEventListener('offline', offline);
       document?.removeEventListener('visibilitychange', sync);
     };
     sync(); return stop;
   }
-  return {start, stop: () => stop(), broadcast};
+  return {start, stop: () => {
+    context.stopped=true;clearTimeout(context.historyTimer);stop();
+  }, broadcast};
+}
+async function readTodoMonthSnapshot(context, month) {
+  if (!/^\d{4}-(?:0[1-9]|1[0-2])$/.test(month) || month.startsWith('0000')) return null;
+  if (context.syncFlight) {
+    let timer;
+    const completed = await Promise.race([context.syncFlight.then(() => true),
+      new Promise(resolve => { timer = setTimeout(() => resolve(false), 5000); })]);
+    clearTimeout(timer);
+    if (!completed) return null;
+  }
+  const owner = context.state.scope, generation = context.generation;
+  if (!owner || context.state.verifiedScope !== owner) return null;
+  const result = await context.db.transaction(['entities', 'meta'], 'readonly', async tx => {
+    let snapshot = await tx.get('meta', entityKey(owner, 'snapshot-v2'));
+    const progress=await tx.get('meta',entityKey(owner,'snapshot-v2-progress'));
+    if(progress?.value?.partial&&progress.value.index?.scope_id===owner&&
+      (progress.value.verified_at||0)>=(snapshot?.value?.verified_at||0)) {
+      if(!progress.value.index.dates.filter(row=>row.date.startsWith(month+'-')).every(row=>progress.value.covered_dates.includes(row.date)))return null;
+      snapshot=progress;
+    }
+    const index = snapshot?.value?.index, verified = snapshot?.value?.verified_at;
+    if (index?.complete !== true || index.scope_id !== owner || !Array.isArray(index.entities) ||
+        !Number.isFinite(verified) || verified > context.now() || context.now() - verified > 60000) return null;
+    const entities = (await tx.getAll('entities')).filter(row => row.scope === owner);
+    const byId = new Map(entities.map(row => [row.entity_id, row]));
+    const items = new Map();
+    for (const expected of index.entities.filter(row => row.entity_type === 'todo' &&
+        row.date?.startsWith(month + '-') && !row.deleted_at)) {
+      const entity = byId.get(expected.entity_id);
+      if (!entity?.server || entity.remote_missing || entity.snapshot_hash !== expected.content_hash ||
+          entity.server.date !== expected.date || entity.server.updated_at !== expected.updated_at || entity.server.deleted_at) return null;
+      items.set(expected.entity_id, {...entity.server, completed: Boolean(entity.server.completed)});
+    }
+    for (const entity of entities) {
+      const server = entity.server;
+      if (entity.entity_id.startsWith('todo:') && !entity.dirty && !entity.remote_missing && server &&
+          !server.deleted_at && server.date?.startsWith(month + '-') && !items.has(entity.entity_id)) return null;
+    }
+    for (const entity of entities.filter(row => row.entity_id.startsWith('todo:') && row.dirty)) {
+      items.delete(entity.entity_id);
+      const value = offlineValue(entity);
+      if (value && !value.deleted && !value.deleted_at && value.date?.startsWith(month + '-'))
+        items.set(entity.entity_id, {...value, completed: Boolean(value.completed)});
+    }
+    const days = {};
+    for (const item of items.values()) (days[item.date] ||= []).push(item);
+    return {days, verified_at: verified};
+  });
+  if (generation !== context.generation || owner !== context.state.scope || context.state.verifiedScope !== owner)
+    throw fail('数据范围已变化。', 'OFFLINE_SCOPE_CHANGED');
+  return result;
+}
+async function acceptMovedTodo(context, {source, todo}, token) {
+  const active = () => token && context.state.scope === token.scope &&
+    context.state.verifiedScope === token.scope && context.generation === token.generation;
+  if (!active() || !source?.id || source.id !== todo?.id) return 'refresh';
+  const ids = ['unscheduled_todo:' + source.id, 'todo:' + source.id];
+  return context.db.transaction(['entities', 'outbox', 'conflicts', 'meta'], 'readwrite', async tx => {
+    if (!active()) return 'refresh';
+    const [operations, conflicts] = await Promise.all([tx.getAll('outbox'), tx.getAll('conflicts')]);
+    if (operations.some(op => op.scope === token.scope && ids.includes(op.entity_id) && !['done', 'archived'].includes(op.status)) ||
+        conflicts.some(conflict => conflict.scope === token.scope && conflict.resolved_at === null &&
+          ids.includes(conflict.operation?.entity_id || conflict.entity_id))) return 'pending';
+    const keys = ids.map(id => entityKey(token.scope, id));
+    const old = await Promise.all(keys.map(key => tx.get('entities', key)));
+    if (!active()) return 'refresh';
+    if (old.some(entity => entity?.dirty)) return 'pending';
+    if (old.some((entity, i) => entity?.server?.version > [source, todo][i].version)) return 'refresh';
+    for (const [i, row] of [source, todo].entries()) {
+      await tx.put('entities', {...old[i], key: keys[i], scope: token.scope, entity_id: ids[i],
+        server: structuredClone(row), remote_missing: false, ...(i === 1 ? {needs_api_refresh: false} : {})});
+    }
+    if (!active()) throw fail('数据范围已变化。', 'OFFLINE_SCOPE_CHANGED');
+    const day = await tx.get('meta', entityKey(token.scope, 'get:/todos?date=' + encodeURIComponent(todo.date)));
+    if (!active()) throw fail('数据范围已变化。', 'OFFLINE_SCOPE_CHANGED');
+    return Array.isArray(day?.data?.items) ? 'saved' : 'refresh';
+  });
 }
 export function createOfflineRuntime(options) {
   const context = runtimeContext(options);
@@ -538,7 +669,7 @@ export function createOfflineRuntime(options) {
     };
     try {
       active();
-      const deadline = retryUntil(context.now(), delay);
+      const deadline = Math.min(context.now() + STORED_COOLDOWN_MAX_MS, retryUntil(context.now(), delay));
       context.cooldownUntil = Math.max(context.cooldownUntil || 0, deadline);
       await context.outbox.setCooldown(token.scope, context.cooldownUntil, active);
       active();
@@ -555,66 +686,14 @@ export function createOfflineRuntime(options) {
   }
   return {call: callWithRateLimit, sync: context.sync, start: context.start, stop: context.stop, refresh: context.refresh,
     async downloadDate(date) {
-      if (!context.windowedSnapshot) throw fail('历史下载需要新版离线协议。', 'OFFLINE_UPGRADE_REQUIRED');
-      try {
-        await context.verifyScope();
-        const result = await context.snapshotV2.pull({historyDate: date});
-        await context.refresh();
-        return result;
-      } catch (error) {
-        if (error.status === 426) {
-          context.state.snapshotUpgradeRequired = true;
-          await context.refresh();
-        }
-        throw error;
-      }
+      if(!context.windowedSnapshot)throw fail('请更新页面后下载历史日期。','OFFLINE_UPGRADE_REQUIRED');
+      await context.verifyScope();
+      const result=await context.snapshotV2.pull({historyDate:date});
+      await context.refresh();return result;
     },
     captureRateLimitContext, recordRateLimit,
     readMemo: path => context.memos.project(path),
-    async readTodoMonthSnapshot(month) {
-      if (!/^\d{4}-(?:0[1-9]|1[0-2])$/.test(month) || month.startsWith('0000')) return null;
-      if (context.syncFlight) {
-        let timer;
-        const completed = await Promise.race([context.syncFlight.then(() => true),
-          new Promise(resolve => { timer = setTimeout(() => resolve(false), 5000); })]);
-        clearTimeout(timer);
-        if (!completed) return null;
-      }
-      const owner = context.state.scope, generation = context.generation;
-      if (!owner || context.state.verifiedScope !== owner) return null;
-      const result = await context.db.transaction(['entities', 'meta'], 'readonly', async tx => {
-        const snapshot = await tx.get('meta', entityKey(owner, 'snapshot-v2'));
-        const index = snapshot?.value?.index, verified = snapshot?.value?.verified_at;
-        if (index?.complete !== true || index.scope_id !== owner || !Array.isArray(index.entities) ||
-            !Number.isFinite(verified) || verified > context.now() || context.now() - verified > 60000) return null;
-        const entities = (await tx.getAll('entities')).filter(row => row.scope === owner);
-        const byId = new Map(entities.map(row => [row.entity_id, row]));
-        const items = new Map();
-        for (const expected of index.entities.filter(row => row.entity_type === 'todo' && row.date?.startsWith(month + '-') && !row.deleted_at)) {
-          const entity = byId.get(expected.entity_id);
-          if (!entity?.server || entity.remote_missing || entity.snapshot_hash !== expected.content_hash ||
-              entity.server.date !== expected.date || entity.server.updated_at !== expected.updated_at || entity.server.deleted_at) return null;
-          items.set(expected.entity_id, {...entity.server, completed: Boolean(entity.server.completed)});
-        }
-        for (const entity of entities) {
-          const server = entity.server;
-          if (entity.entity_id.startsWith('todo:') && !entity.dirty && !entity.remote_missing && server &&
-              !server.deleted_at && server.date?.startsWith(month + '-') && !items.has(entity.entity_id)) return null;
-        }
-        for (const entity of entities.filter(row => row.entity_id.startsWith('todo:') && row.dirty)) {
-          items.delete(entity.entity_id);
-          const value = offlineValue(entity);
-          if (value && !value.deleted && !value.deleted_at && value.date?.startsWith(month + '-'))
-            items.set(entity.entity_id, {...value, completed: Boolean(value.completed)});
-        }
-        const days = {};
-        for (const item of items.values()) (days[item.date] ||= []).push(item);
-        return {days, verified_at: verified};
-      });
-      if (generation !== context.generation || owner !== context.state.scope || context.state.verifiedScope !== owner)
-        throw fail('数据范围已变化。', 'OFFLINE_SCOPE_CHANGED');
-      return result;
-    },
+    readTodoMonthSnapshot: month => readTodoMonthSnapshot(context, month),
     async findTodo(id) {
       const owner = context.state.scope, generation = context.generation;
       if (!owner) throw fail('请先读取工作台数据，原未来待办仍保留。', 'OFFLINE_SCOPE_REQUIRED');
@@ -623,36 +702,13 @@ export function createOfflineRuntime(options) {
       return structuredClone(offlineValue(entity) || null);
     },
     // Confirmed server moves are reflected without discarding local edits.
-    async acceptMovedTodo({source, todo}, token) {
-      const active = () => token && context.state.scope === token.scope &&
-        context.state.verifiedScope === token.scope && context.generation === token.generation;
-      if (!active() || !source?.id || source.id !== todo?.id) return 'refresh';
-      const ids = ['unscheduled_todo:' + source.id, 'todo:' + source.id];
-      return context.db.transaction(['entities', 'outbox', 'conflicts', 'meta'], 'readwrite', async tx => {
-        if (!active()) return 'refresh';
-        const [operations, conflicts] = await Promise.all([tx.getAll('outbox'), tx.getAll('conflicts')]);
-        if (operations.some(op => op.scope === token.scope && ids.includes(op.entity_id) && !['done', 'archived'].includes(op.status)) ||
-            conflicts.some(conflict => conflict.scope === token.scope && conflict.resolved_at === null &&
-              ids.includes(conflict.operation?.entity_id || conflict.entity_id))) return 'pending';
-        const keys = ids.map(id => entityKey(token.scope, id));
-        const old = await Promise.all(keys.map(key => tx.get('entities', key)));
-        if (!active()) return 'refresh';
-        if (old.some(entity => entity?.dirty)) return 'pending';
-        if (old.some((entity, i) => entity?.server?.version > [source, todo][i].version)) return 'refresh';
-        for (const [i, row] of [source, todo].entries()) {
-          await tx.put('entities', {...old[i], key: keys[i], scope: token.scope, entity_id: ids[i],
-            server: structuredClone(row), remote_missing: false, ...(i === 1 ? {needs_api_refresh: false} : {})});
-        }
-        if (!active()) throw fail('数据范围已变化。', 'OFFLINE_SCOPE_CHANGED');
-        // A clean entity alone cannot seed an uncached day for offline reads.
-        const day = await tx.get('meta', entityKey(token.scope, 'get:/todos?date=' + encodeURIComponent(todo.date)));
-        if (!active()) throw fail('数据范围已变化。', 'OFFLINE_SCOPE_CHANGED');
-        return Array.isArray(day?.data?.items) ? 'saved' : 'refresh';
-      });
-    },
+    acceptMovedTodo: (move, token) => acceptMovedTodo(context, move, token),
     queue: context.queue, resolve: context.resolve, invalidate: context.invalidate, state: context.state,
     localRead: async path => (await context.cache.read(path)).data,
-    retainDrafts: drafts.capture, retainedDrafts: drafts.list, retainedDraftRecords: drafts.records, purgeVerifiedNoteDrafts: drafts.purgeVerified, purgeUserDeletedNoteDrafts: drafts.purgeUserDeleted, discardUnsentNoteDraft: drafts.discardUnsent, discardSelectedDraft: drafts.discardSelected, flushDrafts: drafts.flush,
+    retainDrafts: drafts.capture, retainedDrafts: drafts.list, retainedDraftRecords: drafts.records,
+    purgeVerifiedNoteDrafts: drafts.purgeVerified, purgeUserDeletedNoteDrafts: drafts.purgeUserDeleted,
+    discardUnsentNoteDraft: drafts.discardUnsent, discardSelectedDraft: drafts.discardSelected,
+    flushDrafts: drafts.flush,
     subscribe(callback) { context.listeners.add(callback); callback({...context.state}); return () => context.listeners.delete(callback); }};
 }
 
@@ -672,7 +728,7 @@ export function onOfflineRuntime(callback) {
 }
 export async function offlineRequest(path, options, request, onIdentity, assertActive = () => {}) {
   if (!initialization) initialization = openOfflineDB().then(db => {
-    singleton = createOfflineRuntime({db, request, onIdentity});
+    singleton = createOfflineRuntime({db, request, onIdentity, scopeProbe: true, scopeReuseMs: 30000,windowedSnapshot:true});
     for (const callback of readyListeners) callback(singleton);
     return singleton;
   });

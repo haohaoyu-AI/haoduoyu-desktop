@@ -20,7 +20,8 @@ if not re.fullmatch('[a-f0-9]{64}', pin): raise SystemExit('Explicit reviewed ma
 manifest_bytes = read(source_manifest)
 if hashlib.sha256(manifest_bytes).hexdigest() != pin: raise SystemExit('Shared manifest hash mismatch')
 m = json.loads(manifest_bytes)
-if m.get('networkTransportIncluded') is not False or m.get('originalShell') != '9ee30aaf90e1117f092292da432619cecbc62abd63443b5bd4c8b06d92e9d59a':
+shell = m.get('originalShell')
+if m.get('networkTransportIncluded') is not False or not isinstance(shell, str) or not re.fullmatch('[a-f0-9]{64}', shell):
     raise SystemExit('Unexpected frontend contract/baseline')
 expected = dict(m['unchangedAssets']); expected['app.js'] = m['scriptSha256']
 if set(expected) != allowed: raise SystemExit('Asset allowlist mismatch')
@@ -30,6 +31,8 @@ data = {}
 for name, sha in expected.items():
     data[name] = read(site/name)
     if not data[name] or hashlib.sha256(data[name]).hexdigest() != sha: raise SystemExit('Shared asset digest mismatch: '+name)
+if f'<meta name="haoduoyu-shell-version" content="{shell}">'.encode() not in data['index.html']:
+    raise SystemExit('Shared index shell differs from reviewed manifest')
 if sum(map(len, data.values()))>50*1024*1024: raise SystemExit('Bundle too large')
 bundle = root/'bundle'
 if bundle.exists(): raise SystemExit('Refusing to overwrite an existing checkpoint. Review a new isolated copy instead.')
