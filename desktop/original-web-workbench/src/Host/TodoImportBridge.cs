@@ -40,11 +40,18 @@ internal sealed class TodoImportBridge(CoreWebView2 core, Func<bool> currentDocu
     internal Task<TodoImportBackup> ExportBackupAsync() =>
         InvokeAsync<TodoImportBackup>("backupExport", new { }, mayWrite: false);
 
-#if DESKTOP_READ_ONLY_SYNC_CANDIDATE
+#if DESKTOP_READ_ONLY_SYNC_CANDIDATE || DESKTOP_PRODUCTION
     internal Task<WebsiteReviewReceipt> CacheWebsiteReviewAsync(WebsiteReviewSnapshot snapshot)
     {
         if (!allowWebsiteReview || allowRestore) throw new TodoImportException("REVIEW_PRIMARY_ONLY");
         return InvokeAsync<WebsiteReviewReceipt>("cacheWebsiteReview", new { snapshot }, mayWrite: true);
+    }
+#endif
+#if DESKTOP_PRODUCTION
+    internal Task<WebsiteWorkbenchReceipt> ImportWebsiteWorkbenchAsync(string scope, JsonElement[] windows, List<JsonElement> aiReports)
+    {
+        if (!allowWebsiteReview || allowRestore) throw new TodoImportException("REVIEW_PRIMARY_ONLY");
+        return InvokeAsync<WebsiteWorkbenchReceipt>("importWebsiteWorkbench", new { scope, windows, aiReports }, mayWrite: true);
     }
 #endif
 

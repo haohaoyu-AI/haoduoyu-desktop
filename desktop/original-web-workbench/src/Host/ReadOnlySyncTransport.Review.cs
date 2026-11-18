@@ -1,4 +1,4 @@
-#if DESKTOP_READ_ONLY_SYNC_CANDIDATE
+#if DESKTOP_READ_ONLY_SYNC_CANDIDATE || DESKTOP_PRODUCTION
 using System.Globalization;
 using System.Text;
 using System.Text.Json;

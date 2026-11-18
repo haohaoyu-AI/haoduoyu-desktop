@@ -11,7 +11,16 @@ const guid = value => {
   const h = chars.join('').toUpperCase();
   return `${h.slice(0,8)}-${h.slice(8,12)}-${h.slice(12,16)}-${h.slice(16,20)}-${h.slice(20)}`;
 };
-const required = ['App/Haoduoyu.OriginalUi.exe','App/Haoduoyu.OriginalUi.dll','Runtime/dotnet.exe','Open-Settings-Candidate.cmd'];
+const required = ['App/Haoduoyu.OriginalUi.exe','App/Haoduoyu.OriginalUi.dll','Runtime/dotnet.exe'];
+const appFiles = new Set([
+  'Haoduoyu.OriginalUi.exe','Haoduoyu.OriginalUi.dll','Haoduoyu.OriginalUi.Policy.dll',
+  'Haoduoyu.OriginalUi.deps.json','Haoduoyu.OriginalUi.runtimeconfig.json',
+  'Haoduoyu.Core.dll','Haoduoyu.NativeSticky.Core.dll','Haoduoyu.NativeSticky.Wpf.dll',
+  'Microsoft.Windows.SDK.NET.dll','WinRT.Runtime.dll','WebView2Loader.dll','runtimes/win-x64/native/WebView2Loader.dll',
+  ...['Core','Wpf','WinForms'].flatMap(part => ['dll','xml'].map(ext => `Microsoft.Web.WebView2.${part}.${ext}`)),
+  ...['app.js','favicon.svg','glass.css','index.html','manifest.webmanifest','memos.css','mobile.css','offline.css',
+    'review.css','style.css','sw-update.css','tokens.css','workbench.css'].map(site => 'site/' + site)
+]);
 
 function safePath(value) {
   if (typeof value !== 'string') throw Error('Invalid payload path');
@@ -48,8 +57,9 @@ export function generate({packageRoot, outputRoot}) {
   const manifestBytes = readFileSync(join(packageRoot,'SHA256-manifest.json'));
   const manifest = JSON.parse(manifestBytes.toString('utf8').replace(/^\uFEFF/,''));
   const readonly = ['HaoduoyuWindowsPreview20261118', 'HaoduoyuWindowsPreview20261118R2', 'HaoduoyuWindowsPreview20261118R3', 'HaoduoyuWindowsPreview20261118R3.1'].includes(manifest.profileProduct);
-  if ((!readonly && manifest.profileProduct !== 'HaoduoyuSettingsCandidate') || !Array.isArray(manifest.files) || !manifest.files.length)
-    throw Error('Only the separate settings synthetic candidate may be packaged');
+  const production = manifest.profileProduct === 'HaoduoyuDesktop';
+  if ((!readonly && !production && manifest.profileProduct !== 'HaoduoyuSettingsCandidate') || !Array.isArray(manifest.files) || !manifest.files.length)
+    throw Error('Unknown desktop workspace or missing payload inventory');
   const seen = new Set();
   const files = manifest.files.map(file => {
     const path = safePath(file.path);
@@ -58,7 +68,12 @@ export function generate({packageRoot, outputRoot}) {
     if (!Number.isSafeInteger(file.bytes) || file.bytes < 0 || !/^[a-f0-9]{64}$/i.test(file.sha256)) throw Error('Invalid payload digest');
     return {path,bytes:file.bytes,sha256:file.sha256.toLowerCase()};
   });
-  if (required.some(path => !seen.has(path.toLowerCase())) || !files.some(file => file.path.startsWith('App/TrialFiles/') && file.path.endsWith('.json')))
+  const fixtures = files.filter(file => file.path.startsWith('App/TrialFiles/'));
+  if (production && files.some(file => !file.path.startsWith('Runtime/') &&
+      !(file.path.startsWith('App/') && appFiles.has(file.path.slice('App/'.length)))))
+    throw Error('Production payload contains test files or workspace data');
+  if (required.some(path => !seen.has(path.toLowerCase())) || (!production &&
+      (!seen.has('open-settings-candidate.cmd') || !fixtures.some(file => file.path.endsWith('.json')))))
     throw Error('Candidate executable, runtime, launcher, or synthetic fixtures missing');
   const disk = inventory(packageRoot).sort();
   if (JSON.stringify(disk) !== JSON.stringify([...files.map(file=>file.path),'SHA256-manifest.json'].sort()))
@@ -68,7 +83,7 @@ export function generate({packageRoot, outputRoot}) {
     if (bytes.length !== file.bytes || hash(bytes) !== file.sha256) throw Error('Package hash mismatch: ' + file.path);
   }
   const manifestHash = hash(manifestBytes);
-  if (readonly) {
+  if (readonly || production) {
     const deps = JSON.parse(readFileSync(join(packageRoot,'App/Haoduoyu.OriginalUi.deps.json'),'utf8'));
     const runtime = Object.values(deps.targets[deps.runtimeTarget.name]).flatMap(component =>
       Object.keys(component.runtime ?? {}).map(path => path.split('/').at(-1)));
@@ -79,12 +94,12 @@ export function generate({packageRoot, outputRoot}) {
   }
   const family = manifest.profileProduct.slice('Haoduoyu'.length);
   const revision = family.slice('WindowsPreview20261118'.length);
-  const title = readonly ? `好多鱼 Windows 只读同步候选 ${revision}`.trimEnd() : '好多鱼 设置入口候选';
-  const version = readonly ? '3.0.2' : '0.1.1';
+  const title = production ? '好多鱼工作台' : readonly ? `好多鱼 Windows 只读同步候选 ${revision}`.trimEnd() : '好多鱼 设置入口候选';
+  const version = readonly || production ? '3.0.2' : '0.1.1';
   const identity = `${version}-${manifestHash.slice(0,12)}`;
   const registryKey = ['Software','Haoduoyu',family,'Installer',identity].join(String.fromCharCode(92));
-  const productCode = guid('settings-candidate-product:' + manifestHash);
-  const upgradeCode = guid('settings-candidate-side-by-side:' + manifestHash);
+  const productCode = guid((production ? 'haoduoyu-desktop-product:' : 'settings-candidate-product:') + manifestHash);
+  const upgradeCode = guid(production ? 'haoduoyu-desktop-windows-per-user-x64' : 'settings-candidate-side-by-side:' + manifestHash);
   files.push({path:'SHA256-manifest.json',bytes:manifestBytes.length,sha256:manifestHash});
   files.sort((a,b)=>a.path.localeCompare(b.path,'en'));
   const directories = new Set(['']);
@@ -95,14 +110,15 @@ export function generate({packageRoot, outputRoot}) {
   const dirId = path => path ? identifier('D_',path) : 'CandidateInstallFolder';
   const lines = ['<?xml version="1.0" encoding="utf-8"?>','<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">',
     `  <Package Name="${title} ${identity}" Manufacturer="Haoduoyu" Version="${version}" Language="2052" Scope="perUser" ProductCode="${productCode}" UpgradeCode="${upgradeCode}" InstallerVersion="500" Compressed="yes">`,
-    '    <SummaryInformation Description="Unsigned synthetic desktop candidate" />',
-    readonly ? '    <MediaTemplate EmbedCab="yes" CompressionLevel="none" />' : '    <MediaTemplate EmbedCab="yes" />',
-    '    <Launch Condition="NOT ALLUSERS" Message="This candidate supports current-user installation only." />',
+    `    <SummaryInformation Description="${production ? 'Haoduoyu Windows desktop' : 'Unsigned synthetic desktop candidate'}" />`,
+    ...(production ? ['    <MajorUpgrade DowngradeErrorMessage="已安装较新版本的好多鱼工作台。" Schedule="afterInstallInitialize" />'] : []),
+    readonly || production ? '    <MediaTemplate EmbedCab="yes" CompressionLevel="none" />' : '    <MediaTemplate EmbedCab="yes" />',
+    '    <Launch Condition="NOT ALLUSERS" Message="This package supports current-user installation only." />',
     '    <Launch Condition="VersionNT64" Message="64-bit Windows is required." />',
     '    <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />',
     '    <Property Id="REBOOT" Value="ReallySuppress" />',
     '    <Property Id="ARPNOMODIFY" Value="1" />',
-    '    <Property Id="ARPCOMMENTS" Value="Unsigned synthetic candidate. No automatic launch, sync, migration, or updates. User data and TrialFiles are retained on uninstall." />',
+    `    <Property Id="ARPCOMMENTS" Value="${production ? '好多鱼工作台。网站资料保存在本机的独立工作区。' : 'Unsigned synthetic candidate. No automatic launch, sync, migration, or updates. User data and TrialFiles are retained on uninstall.'}" />`,
     '    <StandardDirectory Id="LocalAppDataFolder">',
     '      <Directory Id="CandidateProgramsFolder" Name="Programs">',
     '        <Directory Id="CandidateVendorFolder" Name="Haoduoyu">',
@@ -117,13 +133,14 @@ export function generate({packageRoot, outputRoot}) {
   childDirs('',14);
   lines.push('            </Directory>','          </Directory>','        </Directory>','      </Directory>','    </StandardDirectory>',
     '    <StandardDirectory Id="ProgramMenuFolder">',
-    `      <Directory Id="CandidateMenuFolder" Name="${title} ${identity}">`,
+    `      <Directory Id="CandidateMenuFolder" Name="${production ? title : title+' '+identity}">`,
     `        <Component Id="CandidateShortcut" Guid="${guid('shortcut:'+identity)}" Bitness="always64">`,
-    `          <Shortcut Id="LaunchCandidate" Name="${title}" Target="[CandidateInstallFolder]Open-Settings-Candidate.cmd" WorkingDirectory="CandidateInstallFolder" />`,
+    `          <Shortcut Id="LaunchCandidate" Name="${title}" Target="${production ? '[#'+identifier('F_','App/Haoduoyu.OriginalUi.exe')+']' : '[CandidateInstallFolder]Open-Settings-Candidate.cmd'}" WorkingDirectory="CandidateInstallFolder" />`,
+    ...(production ? [`          <Shortcut Id="DownloadWebsite" Name="下载网站资料" Target="[#${identifier('F_','App/Haoduoyu.OriginalUi.exe')}]" Arguments="--import-website" WorkingDirectory="CandidateInstallFolder" />`] : []),
     '          <RemoveFolder Id="RemoveCandidateMenu" On="uninstall" />',
     `          <RegistryValue Root="HKCU" Key="${xml(registryKey)}" Name="Shortcut" Type="integer" Value="1" KeyPath="yes" />`,
     '        </Component>','      </Directory>','    </StandardDirectory>',
-    '    <Feature Id="SettingsCandidate" Title="Synthetic settings candidate" Level="1">',
+    `    <Feature Id="SettingsCandidate" Title="${production ? title : 'Synthetic settings candidate'}" Level="1">`,
     '      <ComponentGroupRef Id="CandidatePayload" />','      <ComponentRef Id="CandidateShortcut" />','    </Feature>',
     '  </Package>','  <Fragment>','    <ComponentGroup Id="CandidatePayload">');
   for (const file of files) {
@@ -143,7 +160,7 @@ export function generate({packageRoot, outputRoot}) {
   lines.push('      </Component>','    </ComponentGroup>','  </Fragment>','</Wix>');
   mkdirSync(outputRoot,{recursive:true});
   writeFileSync(join(outputRoot,'SettingsCandidate.wxs'),lines.join('\n')+'\n');
-  const report = {schema:'haoduoyu-settings-installer-input-v1',delivery_kind:'unsigned_synthetic_candidate',version,identity,
+  const report = {schema:'haoduoyu-settings-installer-input-v1',delivery_kind:production ? 'windows_desktop' : 'unsigned_synthetic_candidate',version,identity,
     product_code:productCode,upgrade_code:upgradeCode,package_root:packageRoot,manifest_sha256:manifestHash,
     install_directory:`%LOCALAPPDATA%\\Programs\\Haoduoyu\\${family}\\${identity}`,
     data_directory:`%LOCALAPPDATA%\\${manifest.profileProduct}\\v1`,data_directory_owned:false,
@@ -156,5 +173,5 @@ export function generate({packageRoot, outputRoot}) {
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   if (process.argv.length !== 4) throw Error('Usage: node generate-settings-installer.mjs <package-root> <new-output-root>');
   const report = generate({packageRoot:process.argv[2],outputRoot:process.argv[3]});
-  console.log(`Validated ${report.files.length} files; generated unsigned synthetic installer source: ${report.identity}`);
+  console.log(`Validated ${report.files.length} files; generated ${report.delivery_kind} installer source: ${report.identity}`);
 }

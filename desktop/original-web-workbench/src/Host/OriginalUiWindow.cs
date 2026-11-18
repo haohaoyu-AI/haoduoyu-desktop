@@ -162,6 +162,8 @@ internal sealed partial class OriginalUiWindow : Window
 #endif
 #if DESKTOP_READ_ONLY_SYNC_CANDIDATE
             , allowWebsiteReview: SyntheticTrial.Enabled && recoveryWorkspace is null && !recoveryStaging
+#elif DESKTOP_PRODUCTION
+            , allowWebsiteReview: recoveryWorkspace is null && !recoveryStaging
 #endif
             );
     }

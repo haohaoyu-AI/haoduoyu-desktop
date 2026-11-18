@@ -7,6 +7,14 @@ namespace Haoduoyu.OriginalUi;
 
 public partial class App : Application
 {
+#if DESKTOP_PRODUCTION
+    private const string ProductionWorkspaceName = "HaoduoyuDesktop";
+    // Local names are scoped to the Windows logon session. Both Start menu entries share one WebView2 owner.
+    private Mutex? productionInstance;
+    private EventWaitHandle? showRequested, importRequested;
+    private RegisteredWaitHandle? showListener, importListener;
+    private bool importing;
+#endif
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
@@ -19,6 +27,41 @@ public partial class App : Application
             var assets = AssetCatalog.Load(Path.Combine(AppContext.BaseDirectory, "site"), buffer.ToArray());
             var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             OriginalUiWindow window;
+#if DESKTOP_PRODUCTION
+            var import = e.Args is ["--import-website"];
+            var root = Path.Combine(localAppData, ProductionWorkspaceName, "v1");
+            var rootKey = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(root.ToUpperInvariant()));
+            var sessionName = @"Local\HaoduoyuDesktop." + Convert.ToHexString(rootKey) + ".";
+            showRequested = new EventWaitHandle(false, EventResetMode.AutoReset, sessionName + "Show");
+            importRequested = new EventWaitHandle(false, EventResetMode.AutoReset, sessionName + "Import");
+            productionInstance = new Mutex(false, sessionName + "Instance", out var firstInstance);
+            if (!firstInstance)
+            {
+                (import ? importRequested : showRequested).Set();
+                Shutdown();
+                return;
+            }
+            FileSystemTrust.RejectLinksInExistingPath(root);
+            window = new OriginalUiWindow(assets, FileSystemTrust.PrepareProfile(root), Path.Combine(root, "Recovery"))
+                { Title = "好多鱼工作台" };
+            void ShowWindow()
+            {
+                if (window.WindowState == WindowState.Minimized) window.WindowState = WindowState.Normal;
+                window.Activate();
+            }
+            async Task ImportAsync()
+            {
+                if (importing) return;
+                importing = true;
+                try { ShowWindow(); await window.ImportWebsiteReviewAsync(); }
+                finally { importing = false; }
+            }
+            showListener = ThreadPool.RegisterWaitForSingleObject(showRequested,
+                (_, _) => Dispatcher.InvokeAsync(ShowWindow), null, Timeout.Infinite, false);
+            importListener = ThreadPool.RegisterWaitForSingleObject(importRequested,
+                (_, _) => Dispatcher.InvokeAsync(ImportAsync), null, Timeout.Infinite, false);
+            if (import) window.Loaded += async (_, _) => await ImportAsync();
+#else
             if (SyntheticTrial.Enabled)
             {
                 var (profile, recovery) = SyntheticTrial.PrepareWorkspace(localAppData);
@@ -28,6 +71,7 @@ public partial class App : Application
             {
                 window = new OriginalUiWindow(assets, FileSystemTrust.PrepareProfile(localAppData));
             }
+#endif
             MainWindow = window; window.Show();
         }
         catch (Exception ex)
@@ -37,4 +81,15 @@ public partial class App : Application
             Shutdown(1);
         }
     }
+#if DESKTOP_PRODUCTION
+    protected override void OnExit(ExitEventArgs e)
+    {
+        showListener?.Unregister(null);
+        importListener?.Unregister(null);
+        showRequested?.Dispose();
+        importRequested?.Dispose();
+        productionInstance?.Dispose();
+        base.OnExit(e);
+    }
+#endif
 }

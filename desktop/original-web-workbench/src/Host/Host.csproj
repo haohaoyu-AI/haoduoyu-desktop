@@ -5,6 +5,13 @@
   <EmbeddedResource Include="DesktopWorkbench.css" LogicalName="DesktopWorkbenchCss"/>
 </ItemGroup>
 <PropertyGroup><DesktopImportAddonPath Condition="'$(DesktopImportAddonPath)' == ''">../../bundle/desktop-import.js</DesktopImportAddonPath></PropertyGroup>
+<PropertyGroup Condition="'$(DesktopProduction)' == 'true'">
+  <DefineConstants>$(DefineConstants);DESKTOP_PRODUCTION</DefineConstants>
+  <AppHostRelativeDotNet>../Runtime</AppHostRelativeDotNet>
+</PropertyGroup>
+<Target Name="RequireDistinctProductionIdentity" BeforeTargets="PrepareForBuild" Condition="'$(DesktopProduction)' == 'true'">
+  <Error Condition="'$(DesktopPublicConnectionCandidate)' == 'true' Or '$(DesktopSettingsCandidate)' == 'true' Or '$(DesktopSyntheticTrial)' == 'true' Or '$(DesktopUpgradeCandidate)' == 'true' Or '$(DesktopReadOnlySyncCandidate)' == 'true'" Text="A production build cannot select a candidate workspace." />
+</Target>
 <PropertyGroup Condition="'$(DesktopSyntheticTrial)' == 'true' Or '$(DesktopUpgradeCandidate)' == 'true' Or '$(DesktopSettingsCandidate)' == 'true'">
   <DefineConstants>$(DefineConstants);DESKTOP_SYNTHETIC_TRIAL</DefineConstants>
 </PropertyGroup>
@@ -20,14 +27,14 @@
 <ItemGroup Condition="'$(DesktopPublicConnectionCandidate)' == 'true'">
   <ProjectReference Include="../../../windows/Haoduoyu.Api/Haoduoyu.Api.csproj"/>
 </ItemGroup>
-<PropertyGroup Condition="'$(DesktopPublicConnectionCandidate)' == 'true' And '$(DesktopNativeStickyCandidate)' == 'true'">
+<PropertyGroup Condition="('$(DesktopPublicConnectionCandidate)' == 'true' Or '$(DesktopProduction)' == 'true') And '$(DesktopNativeStickyCandidate)' == 'true'">
   <DefineConstants>$(DefineConstants);DESKTOP_NATIVE_STICKY_CANDIDATE</DefineConstants>
 </PropertyGroup>
-<ItemGroup Condition="'$(DesktopPublicConnectionCandidate)' == 'true' And '$(DesktopNativeStickyCandidate)' == 'true'">
+<ItemGroup Condition="('$(DesktopPublicConnectionCandidate)' == 'true' Or '$(DesktopProduction)' == 'true') And '$(DesktopNativeStickyCandidate)' == 'true'">
   <ProjectReference Include="../../../native-sticky-prototype/Wpf/Wpf.csproj"/>
 </ItemGroup>
 <Target Name="RequireStickyAddon" BeforeTargets="PrepareForBuild"
-    Condition="'$(DesktopPublicConnectionCandidate)' == 'true' And '$(DesktopNativeStickyCandidate)' == 'true'">
+    Condition="('$(DesktopPublicConnectionCandidate)' == 'true' Or '$(DesktopProduction)' == 'true') And '$(DesktopNativeStickyCandidate)' == 'true'">
   <Error Condition="'$(DesktopImportAddonPath)' == '../../bundle/desktop-import.js' Or !Exists('$(DesktopImportAddonPath)')"
     Text="The native sticky candidate requires an explicitly built DesktopImportAddonPath." />
 </Target>

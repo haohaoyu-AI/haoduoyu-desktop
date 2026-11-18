@@ -1,0 +1,24 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:bal="http://wixtoolset.org/schemas/v4/wxs/bal"
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+  <Bundle Name="好多鱼桌面版" Manufacturer="好多鱼" Version="$(var.ProductVersion)"
+          UpgradeCode="{ACC0EE31-C643-4AEF-BF2E-EDD13E3E10E1}" IconSourceFile="$(var.Artwork)\Application.ico">
+    <BootstrapperApplication>
+      <bal:WixStandardBootstrapperApplication Theme="hyperlinkLicense" LicenseUrl=""
+          LogoFile="$(var.Artwork)\Logo.png" LocalizationFile="$(var.Artwork)\Installer.zh-CN.wxl"
+          SuppressOptionsUI="yes" SuppressDowngradeFailure="no"/>
+    </BootstrapperApplication>
+    <bal:Condition Condition="VersionNT64 &gt;= v10.0" Message="此安装包适用于 64 位 Windows 10 或更新版本。"/>
+    <util:RegistrySearch Id="UserBrowser" Variable="UserBrowserVersion" Root="HKCU"
+        Key="Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" Value="pv" Result="value" Bitness="always32"/>
+    <util:RegistrySearch Id="MachineBrowser" Variable="MachineBrowserVersion" Root="HKLM"
+        Key="Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" Value="pv" Result="value" Bitness="always32"/>
+    <Chain>
+      <ExePackage Id="WebView2" SourceFile="$(var.BrowserInstaller)" Name="MicrosoftEdgeWebView2RuntimeInstallerX64.exe"
+          DisplayName="Microsoft Edge WebView2" Compressed="yes" PerMachine="no" Permanent="yes" Vital="yes"
+          InstallArguments="/silent /install"
+          DetectCondition="(UserBrowserVersion AND UserBrowserVersion &lt;&gt; &quot;0.0.0.0&quot;) OR (MachineBrowserVersion AND MachineBrowserVersion &lt;&gt; &quot;0.0.0.0&quot;)"/>
+      <MsiPackage Id="Desktop" Name="Haoduoyu.Desktop.msi" SourceFile="$(var.DesktopMsi)" Compressed="yes" Vital="yes"/>
+    </Chain>
+  </Bundle>
+</Wix>

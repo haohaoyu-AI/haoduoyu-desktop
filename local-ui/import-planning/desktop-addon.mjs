@@ -5,6 +5,7 @@ import {exportDesktopBackup, inspectDesktopBackupText, restoreDesktopBackupToRec
 import {ImportPlanningError, planTodoImport, TODO_TARGET_FORMAT} from './todos.mjs';
 import {createDesktopTodoImportSession} from './transaction.mjs';
 import {saveWebsiteReview} from '../frontend/web/local/website-review-cache.mjs';
+import {importWebsiteWorkbench} from '../desktop-sync/release-workbench-import.mjs';
 
 const ORIGIN = 'https://haoduoyu.original-ui.invalid';
 const SOURCE_LIMIT = 1024 * 1024;
@@ -94,6 +95,13 @@ export function createDesktopImportController({openDatabase = openDesktopDatabas
   }
 
   async function run(op, args) {
+    if (op === 'importWebsiteWorkbench') {
+      if (!allowWebsiteReview || !allowSticky || allowRestore) fail('IMPORT_BAD_REQUEST');
+      requireFields(args, ['scope','windows','aiReports']);
+      const db = await openDatabase();
+      try { return await importWebsiteWorkbench(args, {db}); }
+      finally { db.close(); }
+    }
     if (op === 'cacheWebsiteReview') {
       if (!allowWebsiteReview || !allowSticky || allowRestore) fail('IMPORT_BAD_REQUEST');
       requireFields(args, ['snapshot']);
@@ -185,7 +193,7 @@ export function createDesktopImportController({openDatabase = openDesktopDatabas
 
   function start(op, id, args = {}) {
     if (typeof id !== 'string' || !jobIdPattern.test(id) ||
-        !['preview', 'backup', 'backupExport', 'commit', 'cancel', 'restorePreview', 'restoreApply', 'stickyTodo', 'stickyDayToken', 'cacheWebsiteReview'].includes(op)) return errorResult('IMPORT_BAD_REQUEST');
+        !['preview', 'backup', 'backupExport', 'commit', 'cancel', 'restorePreview', 'restoreApply', 'stickyTodo', 'stickyDayToken', 'cacheWebsiteReview','importWebsiteWorkbench'].includes(op)) return errorResult('IMPORT_BAD_REQUEST');
     if (job?.result.state === 'pending') return errorResult('IMPORT_BUSY');
     job = {id, result: {state: 'pending'}};
     const current = job;

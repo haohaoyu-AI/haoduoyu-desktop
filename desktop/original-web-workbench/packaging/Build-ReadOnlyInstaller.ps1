@@ -4,7 +4,8 @@ param(
     [Parameter(Mandatory)][string]$OutputRoot,
     [string]$DotnetPath = 'dotnet',
     [string]$WixPath = 'wix',
-    [string]$NugetConfig
+    [string]$NugetConfig,
+    [switch]$Production
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -50,8 +51,10 @@ try {
     RequireSuccess 'Sticky frontend build'
     & node (Join-Path $repo 'local-ui/scripts/build-desktop-import-addon.mjs') $stickyAddon
     RequireSuccess 'Import and sticky bridge build'
-    & node (Join-Path $repo 'local-ui/scripts/build-desktop-import-addon.mjs') $syncAddon --readonly-sync
-    RequireSuccess 'Read-only sync bridge build'
+    if (!$Production) {
+        & node (Join-Path $repo 'local-ui/scripts/build-desktop-import-addon.mjs') $syncAddon --readonly-sync
+        RequireSuccess 'Read-only sync bridge build'
+    }
 
     # Stage only versioned native source; the candidate embeds the newly built shared UI.
     $inputs = & git -C $repo -c core.quotepath=false ls-files --eol -- desktop/original-web-workbench/src desktop/original-web-workbench/Directory.Build.props desktop/original-web-workbench/global.json desktop/windows/Haoduoyu.Api desktop/windows/Haoduoyu.Core desktop/native-sticky-prototype
@@ -81,17 +84,27 @@ try {
     RequireSuccess 'Shared frontend adoption'
     & python (Join-Path $toolsDir 'verify-shared-bundle.py') $pin
     RequireSuccess 'Host assets verification'
-    $flags = @('-p:DesktopPublicConnectionCandidate=true','-p:DesktopNativeStickyCandidate=true',
-        '-p:DesktopReadOnlySyncCandidate=true','-p:Version=3.0.2',
-        "-p:DesktopImportAddonPath=$stickyAddon","-p:DesktopReadOnlySyncAddonPath=$syncAddon",
-        "-p:PathMap=$native=/_/native")
-    & $DotnetPath build (Join-Path $stage 'src/Host/Host.csproj') -c Release --configfile $NugetConfig @flags |
+    $flags = @('-p:DesktopNativeStickyCandidate=true', '-p:Version=3.0.2',
+        "-p:DesktopImportAddonPath=$stickyAddon","-p:PathMap=$native=/_/native")
+    $verb = 'build'
+    if ($Production) {
+        $flags += @('-p:DesktopProduction=true','-p:DebugType=None','-p:DebugSymbols=false')
+        $verb = 'publish'
+    } else {
+        $flags += @('-p:DesktopPublicConnectionCandidate=true','-p:DesktopReadOnlySyncCandidate=true',"-p:DesktopReadOnlySyncAddonPath=$syncAddon")
+    }
+    & $DotnetPath $verb (Join-Path $stage 'src/Host/Host.csproj') -c Release --configfile $NugetConfig @flags |
         Tee-Object -FilePath (Join-Path $OutputRoot 'windows-host-build.log')
     RequireSuccess 'Windows host build'
     $bin = Join-Path $stage 'src/Host/bin/Release/net10.0-windows10.0.17763.0/win-x64'
+    if ($Production) { $bin = Join-Path $bin 'publish' }
     $assembly = [Reflection.Assembly]::LoadFile((Join-Path $bin 'Haoduoyu.OriginalUi.dll'))
-    $resources = @{ReadOnlySyncHtml=(Join-Path $stage 'src/Host/ReadOnlySync.html'); ReadOnlySyncJs=$syncAddon;
-        DesktopImportAddon=$stickyAddon; HostAssetManifest=(Join-Path $stage 'bundle/host-assets.manifest.json')}
+    $resources = @{DesktopImportAddon=$stickyAddon; HostAssetManifest=(Join-Path $stage 'bundle/host-assets.manifest.json');
+        DesktopWorkbenchCss=(Join-Path $stage 'src/Host/DesktopWorkbench.css')}
+    if (!$Production) {
+        $resources.ReadOnlySyncHtml = Join-Path $stage 'src/Host/ReadOnlySync.html'
+        $resources.ReadOnlySyncJs = $syncAddon
+    }
     foreach ($entry in $resources.GetEnumerator()) {
         $stream = $assembly.GetManifestResourceStream($entry.Key)
         if (!$stream) { throw "Missing embedded resource $($entry.Key)." }
@@ -116,7 +129,7 @@ try {
     [IO.Directory]::CreateDirectory($package) | Out-Null
     $app = Join-Path $package 'App'
     Copy-Item -LiteralPath $bin -Destination $app -Recurse
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'TrialFiles') -Destination $app -Recurse
+    if (!$Production) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'TrialFiles') -Destination $app -Recurse }
     $runtime = Join-Path $package 'Runtime'
     foreach ($relative in @('dotnet.exe','LICENSE.txt','ThirdPartyNotices.txt',"host/fxr/$runtimeVersion",
         "shared/Microsoft.NETCore.App/$runtimeVersion","shared/Microsoft.WindowsDesktop.App/$runtimeVersion")) {
@@ -124,17 +137,24 @@ try {
         [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target)) | Out-Null
         Copy-Item -LiteralPath (Join-Path $sdkRoot $relative) -Destination $target -Recurse
     }
-    $launcher = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'Open-Settings-Candidate.cmd.in')
-    $digests = @{HOST="$app/Haoduoyu.OriginalUi.exe";APP="$app/Haoduoyu.OriginalUi.dll";POLICY="$app/Haoduoyu.OriginalUi.Policy.dll";
-        FXR="$runtime/host/fxr/$runtimeVersion/hostfxr.dll";CLR="$runtime/shared/Microsoft.NETCore.App/$runtimeVersion/coreclr.dll"}
-    foreach ($entry in $digests.GetEnumerator()) { $launcher = $launcher.Replace("@$($entry.Key)@",(Hash $entry.Value)) }
-    [IO.File]::WriteAllText((Join-Path $package 'Open-Settings-Candidate.cmd'), $launcher.Replace("`r`n","`n").Replace("`n","`r`n"), [Text.Encoding]::ASCII)
+    if (!$Production) {
+        $launcher = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'Open-Settings-Candidate.cmd.in')
+        $digests = @{HOST="$app/Haoduoyu.OriginalUi.exe";APP="$app/Haoduoyu.OriginalUi.dll";POLICY="$app/Haoduoyu.OriginalUi.Policy.dll";
+            FXR="$runtime/host/fxr/$runtimeVersion/hostfxr.dll";CLR="$runtime/shared/Microsoft.NETCore.App/$runtimeVersion/coreclr.dll"}
+        foreach ($entry in $digests.GetEnumerator()) { $launcher = $launcher.Replace("@$($entry.Key)@",(Hash $entry.Value)) }
+        [IO.File]::WriteAllText((Join-Path $package 'Open-Settings-Candidate.cmd'), $launcher.Replace("`r`n","`n").Replace("`n","`r`n"), [Text.Encoding]::ASCII)
+    }
     $files = @(Get-ChildItem -LiteralPath $package -File -Recurse | Sort-Object FullName | ForEach-Object {
         [ordered]@{path=[IO.Path]::GetRelativePath($package,$_.FullName); bytes=$_.Length; sha256=(Hash $_.FullName).ToLowerInvariant()}
     })
     $source = (Get-Content (Join-Path $repo 'local-ui/frontend/source-provenance.json') -Raw | ConvertFrom-Json).sourceCommit
-    $profileProduct = $assembly.GetType('Haoduoyu.OriginalUi.SyntheticTrial').GetField('WorkspaceDirectoryName', 'Static,NonPublic').GetRawConstantValue()
-    if ($profileProduct -cne 'HaoduoyuWindowsPreview20261118R3.1') { throw 'Compiled candidate profile does not match this installer.' }
+    if ($Production) {
+        $profileProduct = $assembly.GetType('Haoduoyu.OriginalUi.App').GetField('ProductionWorkspaceName','Static,NonPublic').GetRawConstantValue()
+        if ($profileProduct -cne 'HaoduoyuDesktop') { throw 'Compiled production workspace does not match.' }
+    } else {
+        $profileProduct = $assembly.GetType('Haoduoyu.OriginalUi.SyntheticTrial').GetField('WorkspaceDirectoryName', 'Static,NonPublic').GetRawConstantValue()
+        if ($profileProduct -cne 'HaoduoyuWindowsPreview20261118R3.1') { throw 'Compiled candidate profile does not match this installer.' }
+    }
     [ordered]@{profileProduct=$profileProduct; version='3.0.2'; websiteCommit=$source; uiManifestSha256=$pin;
         explicitReadOnlySnapshotDownload=$true; automaticSync=$false; files=$files} |
         ConvertTo-Json -Depth 5 | Set-Content (Join-Path $package 'SHA256-manifest.json') -Encoding utf8NoBOM

@@ -8,9 +8,14 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $candidateInput = Get-Content -LiteralPath $InputManifest -Raw | ConvertFrom-Json
+$production = $candidateInput.delivery_kind -ceq 'windows_desktop'
 $family = 'SettingsCandidate'
 $title = '好多鱼 设置入口候选'
-if ($candidateInput.data_directory -ceq '%LOCALAPPDATA%\HaoduoyuWindowsPreview20261118\v1') {
+if ($production) {
+    $family = 'Desktop'
+    $title = '好多鱼工作台'
+    if ($candidateInput.data_directory -cne '%LOCALAPPDATA%\HaoduoyuDesktop\v1') { throw 'Unexpected production data directory.' }
+} elseif ($candidateInput.data_directory -ceq '%LOCALAPPDATA%\HaoduoyuWindowsPreview20261118\v1') {
     $family = 'WindowsPreview20261118'
     $title = '好多鱼 Windows 只读同步候选'
 } elseif ($candidateInput.data_directory -ceq '%LOCALAPPDATA%\HaoduoyuWindowsPreview20261118R2\v1') {
@@ -42,8 +47,16 @@ if ($package.GetAttribute('Scope') -ne 'perUser' -or
     $package.GetAttribute('Name') -ne "$title $($candidateInput.identity)") {
     throw 'Compiled installer identity or scope differs.'
 }
-if ($xml.SelectNodes('//w:CustomAction|//w:RemoveFile|//w:MajorUpgrade|//w:Upgrade|//w:Environment|//w:ServiceInstall',$ns).Count -ne 0) {
+if ($xml.SelectNodes('//w:CustomAction|//w:RemoveFile|//w:Environment|//w:ServiceInstall',$ns).Count -ne 0) {
     throw 'Unexpected launch/removal/upgrade resources in MSI.'
+}
+$upgrades = $xml.SelectNodes('//w:MajorUpgrade|//w:Upgrade',$ns)
+if (!$production -and $upgrades.Count) { throw 'Candidate MSI may not upgrade another program.' }
+if ($production) {
+    if (!$upgrades.Count) { throw 'Production update family is missing.' }
+    foreach ($rule in $xml.SelectNodes('//w:Upgrade',$ns)) {
+        if ($rule.GetAttribute('Id').Trim('{}') -ine $candidateInput.upgrade_code) { throw 'Unexpected upgrade family.' }
+    }
 }
 $directories = $xml.SelectNodes('//w:Directory',$ns)
 if (@($directories | Where-Object { $_.GetAttribute('Name') -in @('v1','HaoduoyuTrial','HaoduoyuCandidate','HaoduoyuSettingsCandidate') }).Count -ne 0) {
@@ -58,7 +71,16 @@ foreach ($entry in $xml.SelectNodes('//w:RegistryValue',$ns)) {
     }
 }
 $shortcut = $xml.SelectNodes('//w:Shortcut',$ns)
-if ($shortcut.Count -ne 1 -or $shortcut[0].GetAttribute('Target') -ne '[CandidateInstallFolder]Open-Settings-Candidate.cmd') {
+if ($production) {
+    $target = '[#F_' + [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes('app/haoduoyu.originalui.exe'))).ToLowerInvariant().Substring(0,32) + ']'
+    $normal = $xml.SelectSingleNode('//w:Shortcut[@Id="LaunchCandidate"]',$ns)
+    $import = $xml.SelectSingleNode('//w:Shortcut[@Id="DownloadWebsite"]',$ns)
+    if ($shortcut.Count -ne 2 -or !$normal -or !$import -or
+        $normal.GetAttribute('Target') -cne $target -or $normal.GetAttribute('Arguments') -or
+        $import.GetAttribute('Target') -cne $target -or $import.GetAttribute('Arguments') -cne '--import-website') {
+        throw 'Production launch shortcuts differ from the expected local and manual-download entries.'
+    }
+} elseif ($shortcut.Count -ne 1 -or $shortcut[0].GetAttribute('Target') -ne '[CandidateInstallFolder]Open-Settings-Candidate.cmd') {
     throw 'Unexpected installer launch shortcut.'
 }
 $files = $xml.SelectNodes('//w:File',$ns)
@@ -88,7 +110,8 @@ foreach ($file in $candidateInput.files) {
     $verified++
 }
 $summary = [ordered]@{schema='haoduoyu-settings-installer-readback-v1';passed=$true;verified_files=$verified;
-    scope='perUser';versioned_install=$true;profile_directory_owned=$false;trial_files_retained=$true;
-    custom_actions=0;wildcard_file_removals=0;automatic_upgrade_removals=0;application_launched=$false;installed=$false}
+    scope='perUser';versioned_install=$true;profile_directory_owned=$false;trial_files_retained=(!$production);
+    custom_actions=0;wildcard_file_removals=0;automatic_upgrade_removals=[int]$production;
+    upgrade_family_rules=$upgrades.Count;application_launched=$false;installed=$false}
 $summary | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $EvidenceRoot 'result.json') -Encoding utf8NoBOM
 Write-Output "Read back $verified embedded payload files; no installation was executed."
