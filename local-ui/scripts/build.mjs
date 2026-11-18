@@ -55,6 +55,10 @@ const transforms = [
   ['offline/ui.mjs', "details.append(textNode(document, 'h3', '待提交队列'));", "details.append(textNode(document, 'p', '这是独立本机版本，没有线上同步或上传。'));"],
 ];
 if (stickyRefresh) transforms.push(
+  ['review-controller.mjs', "import {currentPrompts} from './core/review-rule-scopes.mjs';",
+    "import {currentPrompts} from './core/review-rule-scopes.mjs';\nimport {websiteReviewReader} from './local/website-review-cache.mjs';"],
+  ['review-controller.mjs', 'const result = await readContentReviewDataWithRetry(read,requested.account,current);',
+    'const cached = await websiteReviewReader(requested.account);\n    if (!current()) return;\n    const result = await readContentReviewDataWithRetry(cached ?? read,requested.account,current);'],
   ['local/main.mjs', "import {inputTodo} from '../pages/todos.mjs';",
     "import {inputTodo, refreshTodosForNative} from '../pages/todos.mjs';\nimport {installStickyTodoRefresh} from './sticky-refresh.mjs';"],
   ['local/main.mjs', 'init();', 'installStickyTodoRefresh({window, document, refresh:refreshTodosForNative});\ninit();'],

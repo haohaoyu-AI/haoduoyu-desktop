@@ -147,6 +147,9 @@ internal sealed partial class OriginalUiWindow : Window
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
             , allowSticky: !recoveryStaging
 #endif
+#if DESKTOP_READ_ONLY_SYNC_CANDIDATE
+            , allowWebsiteReview: SyntheticTrial.Enabled && recoveryWorkspace is null && !recoveryStaging
+#endif
             );
     }
     private async Task InitializeAsync()

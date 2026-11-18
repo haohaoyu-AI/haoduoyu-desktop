@@ -6,7 +6,13 @@ using System.Text.Json;
 
 namespace Haoduoyu.OriginalUi;
 
-internal sealed class ReadOnlySyncTransport(HttpMessageHandler? handler = null) : IDisposable
+internal sealed class WebsiteReadException(string code, int? status = null, long retryAfterMs = 0) : Exception(code)
+{
+    internal int? Status { get; } = status;
+    internal long RetryAfterMs { get; } = retryAfterMs;
+}
+
+internal sealed partial class ReadOnlySyncTransport(HttpMessageHandler? handler = null) : IDisposable
 {
     private const string Origin = "https://haoduoyu.xyz";
     private const string Snapshot = "/workbench-snapshot?window=";
@@ -29,6 +35,12 @@ internal sealed class ReadOnlySyncTransport(HttpMessageHandler? handler = null) 
     internal async Task<object> ReadAsync(string path, CancellationToken token)
     {
         if (!Allows(path)) return Failure("DESKTOP_SYNC_ROUTE_DENIED", 400);
+        try { return new { value = await GetDataAsync(path, token) }; }
+        catch (WebsiteReadException e) { return Failure(e.Message, e.Status, e.RetryAfterMs); }
+    }
+
+    private async Task<JsonElement> GetDataAsync(string path, CancellationToken token)
+    {
         using var request = new HttpRequestMessage(HttpMethod.Get, Origin + "/api/v1" + path);
         request.Headers.Add("Accept", "application/json");
         request.Headers.Add("Origin", Origin);
@@ -40,31 +52,31 @@ internal sealed class ReadOnlySyncTransport(HttpMessageHandler? handler = null) 
             {
                 var retry = response.Headers.RetryAfter;
                 var delay = retry?.Delta ?? (retry?.Date is { } date ? date - DateTimeOffset.UtcNow : TimeSpan.Zero);
-                return Failure(status switch {
+                throw new WebsiteReadException(status switch {
                     426 => "SNAPSHOT_UPGRADE_REQUIRED", 429 => "SNAPSHOT_RATE_LIMIT", _ => "DESKTOP_SYNC_HTTP"
                 }, status, Math.Max(0, (long)delay.TotalMilliseconds));
             }
             if (response.Content.Headers.ContentType?.MediaType != "application/json" ||
                 response.Content.Headers.ContentLength > MaxBytes)
-                return Failure("OFFLINE_SNAPSHOT_INVALID", status);
+                throw new WebsiteReadException("OFFLINE_SNAPSHOT_INVALID", status);
             await using var stream = await response.Content.ReadAsStreamAsync(token);
             using var output = new MemoryStream();
             var buffer = new byte[16384];
             int count;
             while ((count = await stream.ReadAsync(buffer, token)) != 0)
             {
-                if (output.Length + count > MaxBytes) return Failure("OFFLINE_SNAPSHOT_INVALID", status);
+                if (output.Length + count > MaxBytes) throw new WebsiteReadException("OFFLINE_SNAPSHOT_INVALID", status);
                 output.Write(buffer, 0, count);
             }
             using var parsed = JsonDocument.Parse(output.GetBuffer().AsMemory(0, (int)output.Length));
             return parsed.RootElement.ValueKind == JsonValueKind.Object &&
                 parsed.RootElement.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Object
-                ? new { value = data.Clone() } : Failure("OFFLINE_SNAPSHOT_INVALID", status);
+                ? data.Clone() : throw new WebsiteReadException("OFFLINE_SNAPSHOT_INVALID", status);
         }
-        catch (OperationCanceledException) when (!token.IsCancellationRequested) { return Failure("NETWORK_UNAVAILABLE"); }
-        catch (HttpRequestException) { return Failure("NETWORK_UNAVAILABLE"); }
-        catch (IOException) { return Failure("NETWORK_UNAVAILABLE"); }
-        catch (JsonException) { return Failure("OFFLINE_SNAPSHOT_INVALID"); }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested) { throw new WebsiteReadException("NETWORK_UNAVAILABLE"); }
+        catch (HttpRequestException) { throw new WebsiteReadException("NETWORK_UNAVAILABLE"); }
+        catch (IOException) { throw new WebsiteReadException("NETWORK_UNAVAILABLE"); }
+        catch (JsonException) { throw new WebsiteReadException("OFFLINE_SNAPSHOT_INVALID"); }
     }
 
     private static object Failure(string code, int? status = null, long retryAfterMs = 0) => new {

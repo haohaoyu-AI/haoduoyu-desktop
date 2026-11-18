@@ -10,7 +10,8 @@ const items = document.querySelector('#sync-items');
 const recent = document.querySelector('#sync-recent');
 const history = document.querySelector('#sync-history');
 const view = document.querySelector('#sync-view');
-const controls = [date, recent, history, view];
+const review = document.querySelector('#sync-review');
+const controls = [date, recent, history, view, review];
 const db = openOfflineDB({name: 'haoduoyu-website-readonly-v1'});
 void db.catch(() => {});
 // This origin and database are exclusive to the read-only window. No local
@@ -40,7 +41,7 @@ function request(path, input = {}) {
       else resolve(response.value);
     };
     const abort = () => finish(null);
-    const timer = setTimeout(abort, 30000);
+    const timer = setTimeout(abort, path === '/desktop/download-v-review' ? 250000 : 30000);
     pending.set(id, finish);
     input.signal?.addEventListener('abort', abort, {once: true});
     try { bridge.postMessage({id, path}); } catch { abort(); }
@@ -73,6 +74,10 @@ async function showDay(workbench, day) {
 }
 
 function explain(error) {
+  if (error?.code === 'REVIEW_PRIMARY_ONLY') return '请从主工作区的设置下载复盘。';
+  if (error?.code === 'REVIEW_TOO_LARGE') return '网站复盘资料超过此版本的完整下载上限。';
+  if (error?.code === 'REVIEW_INVALID' || error?.code === 'REVIEW_CACHE_INVALID') return '网站复盘资料未通过完整性核对。';
+  if (error?.status === 409 || error?.code === 'REVIEW_CHANGED') return '网站复盘在下载期间更新了，请重试。';
   if (error?.status === 426 || error?.code === 'SNAPSHOT_UPGRADE_REQUIRED') return '网站已停用当前下载协议，请更新候选。';
   if (error?.status === 429 || error?.code === 'SNAPSHOT_RATE_LIMIT') return '网站暂时限流，请稍后再试。';
   if (error?.code === 'OFFLINE_SCOPE_CHANGED') return '网站工作区已变化。';
@@ -81,7 +86,7 @@ function explain(error) {
 }
 
 async function run(action) {
-  if (running || action !== 'recent' && !date.reportValidity()) return;
+  if (running || (action === 'view' || action === 'history') && !date.reportValidity()) return;
   running = true;
   const day = date.value;
   controls.forEach(control => {control.disabled = true;});
@@ -90,6 +95,12 @@ async function run(action) {
   items.replaceChildren();
   online = action !== 'view';
   try {
+    if (action === 'review') {
+      const result = await request('/desktop/download-v-review');
+      status.textContent = `「V字」复盘下载完成，共 ${result.rows} 条。关闭此窗口，在左侧打开「内容复盘」查看。`;
+      status.dataset.state = 'done';
+      return;
+    }
     const workbench = await openRuntime();
     if (action === 'view') {
       let identity;
@@ -113,7 +124,8 @@ async function run(action) {
     }
     status.dataset.state = 'done';
   } catch (error) {
-    status.textContent = action === 'view' && error?.code === 'NETWORK_UNAVAILABLE' ?
+    status.textContent = error?.code === 'IMPORT_STATE_UNKNOWN' ? '缓存保存结果待核对，请重新打开主工作区的「内容复盘」查看。' :
+      action === 'view' && error?.code === 'NETWORK_UNAVAILABLE' ?
       '所选日期尚无完整缓存。' : explain(error) + ' 已保存的缓存保留。';
     status.dataset.state = 'error';
   } finally {
@@ -126,3 +138,4 @@ async function run(action) {
 recent.addEventListener('click', () => void run('recent'));
 history.addEventListener('click', () => void run('history'));
 view.addEventListener('click', () => void run('view'));
+review.addEventListener('click', () => void run('review'));

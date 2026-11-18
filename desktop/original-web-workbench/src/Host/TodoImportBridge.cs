@@ -19,7 +19,8 @@ internal sealed class TodoImportException(string code) : InvalidOperationExcepti
 }
 
 /// <summary>Native caller only. The controller runs in a separate world of the pinned local document.</summary>
-internal sealed class TodoImportBridge(CoreWebView2 core, Func<bool> currentDocument, bool allowRestore = false, bool allowSticky = false)
+internal sealed class TodoImportBridge(CoreWebView2 core, Func<bool> currentDocument, bool allowRestore = false,
+    bool allowSticky = false, bool allowWebsiteReview = false)
 {
     private const string ResourceName = "DesktopImportAddon";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -38,6 +39,14 @@ internal sealed class TodoImportBridge(CoreWebView2 core, Func<bool> currentDocu
 
     internal Task<TodoImportBackup> ExportBackupAsync() =>
         InvokeAsync<TodoImportBackup>("backupExport", new { }, mayWrite: false);
+
+#if DESKTOP_READ_ONLY_SYNC_CANDIDATE
+    internal Task<WebsiteReviewReceipt> CacheWebsiteReviewAsync(WebsiteReviewSnapshot snapshot)
+    {
+        if (!allowWebsiteReview || allowRestore) throw new TodoImportException("REVIEW_PRIMARY_ONLY");
+        return InvokeAsync<WebsiteReviewReceipt>("cacheWebsiteReview", new { snapshot }, mayWrite: true);
+    }
+#endif
 
     internal Task<JsonElement> CallStickyTodoAsync(string path, string method, JsonElement? body)
     {
@@ -119,6 +128,8 @@ internal sealed class TodoImportBridge(CoreWebView2 core, Func<bool> currentDocu
             await EvaluateAsync("void Object.defineProperty(globalThis,'__haoduoyuNativeRecoveryTarget',{value:true});", world, cancellation);
         if (allowSticky)
             await EvaluateAsync("void Object.defineProperty(globalThis,'__haoduoyuNativeSticky',{value:true});", world, cancellation);
+        if (allowWebsiteReview && !allowRestore)
+            await EvaluateAsync("void Object.defineProperty(globalThis,'__haoduoyuWebsiteReviewCandidate',{value:true});", world, cancellation);
         await EvaluateAsync(script, world, cancellation);
         contextId = world;
         return world;

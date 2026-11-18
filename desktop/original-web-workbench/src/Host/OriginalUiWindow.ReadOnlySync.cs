@@ -10,6 +10,7 @@ namespace Haoduoyu.OriginalUi;
 
 internal sealed partial class OriginalUiWindow
 {
+    internal Func<ReadOnlySyncTransport> WebsiteTransportFactory { get; set; } = () => new ReadOnlySyncTransport();
     private void AddReadOnlySync(ContextMenu menu)
     {
         var item = new MenuItem { Header = "网站资料（只读下载）" };
@@ -23,7 +24,7 @@ internal sealed partial class OriginalUiWindow
                 RejectEnvironmentOverrides();
                 var cache = Path.Combine(profileDirectory, "WebsiteReadOnly", "v1");
                 FileSystemTrust.RejectLinksInExistingPath(cache);
-                using var transport = new ReadOnlySyncTransport();
+                using var transport = WebsiteTransportFactory();
                 var view = new WebView2CompositionControl { AllowExternalDrop = false, AllowDrop = false };
                 var dialog = new Window { Owner = this, Title = "网站资料（只读下载）", Content = view,
                     Width = 590, Height = 530, MinWidth = 360, MinHeight = 360, ShowInTaskbar = false,
@@ -42,7 +43,18 @@ internal sealed partial class OriginalUiWindow
                         if (!string.Equals(Path.TrimEndingDirectorySeparator(environment.UserDataFolder), cache, StringComparison.OrdinalIgnoreCase))
                             throw new InvalidOperationException("网站只读资料目录不匹配。");
                         await view.EnsureCoreWebView2Async(environment).WaitAsync(token);
-                        controller = new ReadOnlySyncBrowser(view.CoreWebView2, environment, transport);
+                        var epoch = importDocumentEpoch;
+                        async Task<WebsiteReviewReceipt> DownloadReview(CancellationToken cancellation)
+                        {
+                            if (recoveryWorkspace is not null || recoveryStaging)
+                                throw new WebsiteReadException("REVIEW_PRIMARY_ONLY");
+                            var snapshot = await transport.DownloadReviewAsync(cancellation);
+                            cancellation.ThrowIfCancellationRequested();
+                            if (failed || flushingClose || epoch != importDocumentEpoch || !RequestPolicy.IsSettingsDocument(Core.Source))
+                                throw new WebsiteReadException("REVIEW_WORKSPACE_CHANGED");
+                            return await GetDataBridge().CacheWebsiteReviewAsync(snapshot);
+                        }
+                        controller = new ReadOnlySyncBrowser(view.CoreWebView2, environment, transport, DownloadReview);
                         controller.Start();
                     }
                     catch (OperationCanceledException) when (token.IsCancellationRequested) { }

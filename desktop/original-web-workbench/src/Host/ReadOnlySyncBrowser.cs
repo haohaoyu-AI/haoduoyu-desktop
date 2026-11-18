@@ -6,7 +6,7 @@ using Microsoft.Web.WebView2.Core;
 namespace Haoduoyu.OriginalUi;
 
 internal sealed class ReadOnlySyncBrowser(CoreWebView2 core, CoreWebView2Environment environment,
-    ReadOnlySyncTransport transport) : IDisposable
+    ReadOnlySyncTransport transport, Func<CancellationToken, Task<WebsiteReviewReceipt>> downloadReview) : IDisposable
 {
     internal const string StartUrl = "https://haoduoyu.readonly-sync.invalid/";
     private const string SecurityHeaders = "Content-Security-Policy: default-src 'none'; script-src 'self'; " +
@@ -86,9 +86,20 @@ internal sealed class ReadOnlySyncBrowser(CoreWebView2 core, CoreWebView2Environ
         try
         {
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
-            deadline.CancelAfter(TimeSpan.FromSeconds(25));
-            Reply(id, await transport.ReadAsync(path, deadline.Token));
+            if (path == "/desktop/download-v-review")
+            {
+                deadline.CancelAfter(TimeSpan.FromMinutes(3));
+                var result = await downloadReview(deadline.Token);
+                Reply(id, new { value = new {rows = result.Rows, revision = result.Revision} });
+            }
+            else
+            {
+                deadline.CancelAfter(TimeSpan.FromSeconds(25));
+                Reply(id, await transport.ReadAsync(path, deadline.Token));
+            }
         }
+        catch (WebsiteReadException error) { Reply(id, new { error = new {code = error.Message, status = error.Status} }); }
+        catch (TodoImportException error) { Reply(id, new { error = new {code = error.Code} }); }
         catch (OperationCanceledException) { Reply(id, new { error = new { code = "NETWORK_UNAVAILABLE" } }); }
         catch (Exception) { Reply(id, new { error = new { code = "DESKTOP_SYNC_FAILED" } }); }
         finally { busy = false; }
