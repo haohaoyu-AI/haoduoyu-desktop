@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
+using System.Windows.Media;
 using System.Windows.Shell;
 using System.Windows.Threading;
 using Haoduoyu.OriginalUi.Policy;
@@ -14,6 +15,16 @@ namespace Haoduoyu.OriginalUi;
 internal sealed partial class OriginalUiWindow
 {
     private readonly Grid chromeRoot = new();
+    private readonly Border captionBackdrop = new()
+    {
+        Height = HeaderlessChromeLayout.CaptionHeight, VerticalAlignment = VerticalAlignment.Top,
+        IsHitTestVisible = false, Focusable = false, Visibility = Visibility.Collapsed
+    };
+    private readonly VisualBrush pageEdge = new()
+    {
+        AutoLayoutContent = false, ViewboxUnits = BrushMappingMode.Absolute,
+        ViewportUnits = BrushMappingMode.Absolute, Stretch = Stretch.Fill, TileMode = TileMode.FlipX
+    };
     private readonly HeaderlessWindowControls windowControls = new();
     private readonly DispatcherTimer chromeTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
     private bool chromeReading, chromeClosed, chromeInputPending;
@@ -31,7 +42,11 @@ internal sealed partial class OriginalUiWindow
             CaptionHeight = 0, CornerRadius = new CornerRadius(0), GlassFrameThickness = new Thickness(0),
             ResizeBorderThickness = new Thickness(HeaderlessChromeLayout.Edge), UseAeroCaptionButtons = false
         });
-        chromeRoot.Children.Add(content); chromeRoot.Children.Add(windowControls); Content = chromeRoot;
+        chromeRoot.Children.Add(content);
+        chromeRoot.Children.Add(captionBackdrop);
+        chromeRoot.Children.Add(windowControls);
+        Content = chromeRoot;
+        browser.SizeChanged += (_, _) => UpdateCaptionBackdrop();
         ApplyChromeLayout(HeaderlessChromeLayout.Find(Width, Height, null));
         windowControls.MinimizeRequested += () => SystemCommands.MinimizeWindow(this);
         windowControls.ToggleMaximizeRequested += ToggleChromeMaximize;
@@ -102,7 +117,33 @@ internal sealed partial class OriginalUiWindow
         if (chromeRoot.Children[0] is DockPanel page)
             page.Margin = new Thickness(0, layout.ReserveCaption ? HeaderlessChromeLayout.CaptionHeight : 0, 0, 0);
         chromeLayout = layout;
+        if ((layout.ReserveCaption && !failed) != (captionBackdrop.Visibility == Visibility.Visible))
+            UpdateCaptionBackdrop();
         windowControls.Apply(layout);
+    }
+
+    private void UpdateCaptionBackdrop()
+    {
+        // Extend the live top edge into the reserved inset, including a drawer and
+        // its dimmed backdrop. The web page itself still starts below the hit targets.
+        if (chromeLayout.ReserveCaption && !failed && browser.ActualWidth > HeaderlessChromeLayout.RightInset &&
+            browser.ActualHeight >= 2)
+        {
+            // Exclude the scrollbar gutter. Flip the last few DIPs of the page out
+            // to the frame edge without shifting the split where a drawer begins.
+            var surfaceWidth = browser.ActualWidth - HeaderlessChromeLayout.RightInset;
+            pageEdge.Viewbox = new Rect(0, 0.5, surfaceWidth, 1);
+            pageEdge.Viewport = new Rect(0, 0, surfaceWidth, HeaderlessChromeLayout.CaptionHeight);
+            pageEdge.Visual = browser;
+            captionBackdrop.Background = pageEdge;
+            captionBackdrop.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            captionBackdrop.Visibility = Visibility.Collapsed;
+            captionBackdrop.Background = null;
+            pageEdge.Visual = null;
+        }
     }
 
     private async Task VerifyDragRegionAsync(Action action)

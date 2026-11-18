@@ -6,7 +6,7 @@ The Windows app displays the shared interface bundled with the installer. Its WP
 
 The Windows candidate embeds the standalone interface from `local-ui/frontend/source-provenance.json`. The 2026-11-18 candidate uses website commit `6e13a0a1587f87bd32c3cd0f791ee203f7c105f9` and has its own user profile and installation directory. A new website release is adopted on explicit request.
 
-R2 places the minimize, maximize/restore and close controls at the top right. It has a separate Start menu entry and a separate Windows profile from the earlier 3.0.2 candidate.
+R3 keeps the window controls in the top-right corner. The icons sit directly on the glass background, with a rounded highlight on hover and a visible keyboard focus ring. When an article drawer or another page control occupies that corner, the host reserves room and continues the page background behind the buttons. The Start menu entry and local workspace are separate from R2.
 
 In Settings, open **导入、备份与恢复 → 网站资料（只读下载） → 下载「V字」复盘**. This command reads nine review collections for the selected account and its shared rules. The app checks the public workspace before and after download and pins all pages to one revision. On success, open **内容复盘** to see the downloaded articles and review data offline, including after restarting the app. Repeat the same command to refresh. The local logical backup covers the workbench data. The website review cache has its own database and can be downloaded again. Website review downloads and dated todo downloads are both manual.
 
