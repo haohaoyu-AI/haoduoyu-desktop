@@ -71,7 +71,7 @@ if (stickyRefresh) transforms.push(
   ['pages/todos.mjs', 'function refreshTodos() {',
     'export function refreshTodosForNative(canPaint) {\n  if (!todosVisible() || state.todoPanel === "future") return;\n  return loadTodos(undefined, canPaint);\n}\nfunction refreshTodos() {']
 );
-const applied = [];
+const adaptedFiles = new Set();
 await build({absWorkingDir:path.dirname(root),entryPoints:[path.join(src,'web/local/main.mjs')],outfile:path.join(output,'app.js'),bundle:true,
   format:'esm',platform:'browser',target:'chrome91',minify:false,metafile:true,
   plugins:[{name:'standalone-local-data-only',setup(builder) {
@@ -89,8 +89,9 @@ await build({absWorkingDir:path.dirname(root),entryPoints:[path.join(src,'web/lo
       for (const [file,before,after] of patches) {
         if (!contents.includes(before) || contents.indexOf(before) !== contents.lastIndexOf(before))
           throw new Error('Expected exactly one nonvisual adapter patch: '+file+' '+before);
-        contents = contents.replace(before,after); applied.push({file,before,after});
+        contents = contents.replace(before,after);
       }
+      adaptedFiles.add(relative);
       return {contents,loader:'js'};
     });
   }}]
@@ -98,6 +99,10 @@ await build({absWorkingDir:path.dirname(root),entryPoints:[path.join(src,'web/lo
   await fs.writeFile(path.join(outputRoot,'bundle-inputs.json'),JSON.stringify(result.metafile,null,2));
 });
 const bundle = await fs.readFile(path.join(output,'app.js'),'utf8');
+// Module loads run concurrently. Record patches in their declared order so
+// the same input produces the same embedded Windows asset manifest.
+const applied = transforms.filter(([file]) => adaptedFiles.has(file))
+  .map(([file,before,after]) => ({file,before,after}));
 if (/\bfetch\s*\(|\bXMLHttpRequest\b|\bWebSocket\b|\bEventSource\b|\.register\(\s*["']\/sw/.test(bundle))
   throw new Error('Unexpected network transport in standalone bundle');
 await fs.writeFile(path.join(outputRoot,'manifest.json'),JSON.stringify({build:stickyRefresh ? 'desktop-sticky-refresh-candidate' : 'standalone-original-interface',

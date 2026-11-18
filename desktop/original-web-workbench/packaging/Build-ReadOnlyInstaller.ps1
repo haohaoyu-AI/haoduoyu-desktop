@@ -54,12 +54,22 @@ try {
     RequireSuccess 'Read-only sync bridge build'
 
     # Stage only versioned native source; the candidate embeds the newly built shared UI.
-    $inputs = & git -C $repo ls-files -- desktop/original-web-workbench/src desktop/original-web-workbench/Directory.Build.props desktop/original-web-workbench/global.json desktop/windows/Haoduoyu.Api desktop/windows/Haoduoyu.Core desktop/native-sticky-prototype
+    $inputs = & git -C $repo -c core.quotepath=false ls-files --eol -- desktop/original-web-workbench/src desktop/original-web-workbench/Directory.Build.props desktop/original-web-workbench/global.json desktop/windows/Haoduoyu.Api desktop/windows/Haoduoyu.Core desktop/native-sticky-prototype
     RequireSuccess 'Native source inventory'
-    foreach ($relative in $inputs) {
+    $utf8 = [Text.UTF8Encoding]::new($false, $true)
+    foreach ($inputFile in $inputs) {
+        $lineEndings, $relative = $inputFile -split "`t", 2
+        $sourceFile = Join-Path $repo $relative
         $target = Join-Path $native $relative
         [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target)) | Out-Null
-        [IO.File]::Copy((Join-Path $repo $relative), $target)
+        # Stage the working source, including local edits, with the line endings
+        # recorded in Git. Byte decoding preserves a UTF-8 BOM when present.
+        if ($lineEndings -match '^i/lf\s+w/(?:crlf|mixed)\s+') {
+            $sourceText = $utf8.GetString([IO.File]::ReadAllBytes($sourceFile))
+            [IO.File]::WriteAllBytes($target, $utf8.GetBytes($sourceText.Replace("`r`n","`n")))
+        } else {
+            [IO.File]::Copy($sourceFile, $target)
+        }
     }
     $toolsDir = New-Item -ItemType Directory -Path (Join-Path $stage 'scripts')
     foreach ($script in 'adopt-shared-bundle.py','verify-shared-bundle.py') {
