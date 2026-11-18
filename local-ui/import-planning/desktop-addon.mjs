@@ -5,7 +5,8 @@ import {exportDesktopBackup, inspectDesktopBackupText, restoreDesktopBackupToRec
 import {ImportPlanningError, planTodoImport, TODO_TARGET_FORMAT} from './todos.mjs';
 import {createDesktopTodoImportSession} from './transaction.mjs';
 import {saveWebsiteReview} from '../frontend/web/local/website-review-cache.mjs';
-import {importWebsiteWorkbench} from '../desktop-sync/release-workbench-import.mjs';
+import {desktopWebsiteBootstrapState, importWebsiteWorkbench} from '../desktop-sync/release-workbench-import.mjs';
+import {prepareDesktopTodoSync, finishDesktopTodoSync} from '../desktop-sync/desktop-todo-sync.mjs';
 
 const ORIGIN = 'https://haoduoyu.original-ui.invalid';
 const SOURCE_LIMIT = 1024 * 1024;
@@ -79,7 +80,7 @@ const openDesktopDatabase = () => openOfflineDB({name: LOCAL_DATABASE_NAME});
 
 /** One caller at a time, with one staged review and at most one unread result. */
 export function createDesktopImportController({openDatabase = openDesktopDatabase, allowRestore = false, allowSticky = false,
-  allowWebsiteReview = false, openWebsiteReviewDatabase} = {}) {
+  allowWebsiteReview = false, allowTodoSync = false, openWebsiteReviewDatabase} = {}) {
   let job;
   let staged;
 
@@ -95,11 +96,37 @@ export function createDesktopImportController({openDatabase = openDesktopDatabas
   }
 
   async function run(op, args) {
+    if (op === 'prepareDesktopTodoSync' || op === 'finishDesktopTodoSync' || op === 'desktopWebsiteBootstrapState') {
+      if (!allowTodoSync || allowRestore) fail('IMPORT_BAD_REQUEST');
+      let handle;
+      if (op === 'prepareDesktopTodoSync') {
+        const fields = ['scope', 'window', 'canWrite'];
+        if (Object.hasOwn(args, 'requestedDate')) {
+          fields.push('requestedDate');
+          if (args.requestedDate !== null) dateOf(args.requestedDate);
+        }
+        requireFields(args, fields);
+        if (typeof args.canWrite !== 'boolean') fail('IMPORT_BAD_REQUEST');
+        handle = prepareDesktopTodoSync;
+      } else if (op === 'finishDesktopTodoSync') {
+        requireFields(args, ['scope', 'operationId', 'outcome']);
+        handle = finishDesktopTodoSync;
+      } else {
+        requireFields(args, []);
+        handle = desktopWebsiteBootstrapState;
+      }
+      const db = await openDatabase();
+      try {
+        const result = await handle(args, {db, openWebsiteReviewDatabase});
+        return op === 'finishDesktopTodoSync' ? {finished:true} : result;
+      }
+      finally { db.close(); }
+    }
     if (op === 'importWebsiteWorkbench') {
       if (!allowWebsiteReview || !allowSticky || allowRestore) fail('IMPORT_BAD_REQUEST');
       requireFields(args, ['scope','windows','aiReports']);
       const db = await openDatabase();
-      try { return await importWebsiteWorkbench(args, {db}); }
+      try { return await importWebsiteWorkbench(args, {db, initializeConnected:allowTodoSync}); }
       finally { db.close(); }
     }
     if (op === 'cacheWebsiteReview') {
@@ -193,7 +220,8 @@ export function createDesktopImportController({openDatabase = openDesktopDatabas
 
   function start(op, id, args = {}) {
     if (typeof id !== 'string' || !jobIdPattern.test(id) ||
-        !['preview', 'backup', 'backupExport', 'commit', 'cancel', 'restorePreview', 'restoreApply', 'stickyTodo', 'stickyDayToken', 'cacheWebsiteReview','importWebsiteWorkbench'].includes(op)) return errorResult('IMPORT_BAD_REQUEST');
+        !['preview', 'backup', 'backupExport', 'commit', 'cancel', 'restorePreview', 'restoreApply', 'stickyTodo', 'stickyDayToken', 'cacheWebsiteReview','importWebsiteWorkbench',
+          'prepareDesktopTodoSync', 'finishDesktopTodoSync', 'desktopWebsiteBootstrapState'].includes(op)) return errorResult('IMPORT_BAD_REQUEST');
     if (job?.result.state === 'pending') return errorResult('IMPORT_BUSY');
     job = {id, result: {state: 'pending'}};
     const current = job;
@@ -219,5 +247,6 @@ if (globalThis.location?.origin === ORIGIN && globalThis.top === globalThis) {
   const allowRestore = globalThis.__haoduoyuNativeRecoveryTarget === true;
   const allowSticky = globalThis.__haoduoyuNativeSticky === true;
   const allowWebsiteReview = globalThis.__haoduoyuWebsiteReviewCandidate === true;
-  Object.defineProperty(globalThis, 'haoduoyuDesktopImport', {value: createDesktopImportController({allowRestore, allowSticky, allowWebsiteReview})});
+  const allowTodoSync = globalThis.__haoduoyuDesktopTodoSync === true;
+  Object.defineProperty(globalThis, 'haoduoyuDesktopImport', {value: createDesktopImportController({allowRestore, allowSticky, allowWebsiteReview, allowTodoSync})});
 }

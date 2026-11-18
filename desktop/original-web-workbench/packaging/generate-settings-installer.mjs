@@ -95,7 +95,7 @@ export function generate({packageRoot, outputRoot}) {
   const family = manifest.profileProduct.slice('Haoduoyu'.length);
   const revision = family.slice('WindowsPreview20261118'.length);
   const title = production ? '好多鱼工作台' : readonly ? `好多鱼 Windows 只读同步候选 ${revision}`.trimEnd() : '好多鱼 设置入口候选';
-  const version = readonly || production ? '3.0.2' : '0.1.1';
+  const version = production ? '3.0.3' : readonly ? '3.0.2' : '0.1.1';
   const identity = `${version}-${manifestHash.slice(0,12)}`;
   const registryKey = ['Software','Haoduoyu',family,'Installer',identity].join(String.fromCharCode(92));
   const productCode = guid((production ? 'haoduoyu-desktop-product:' : 'settings-candidate-product:') + manifestHash);
@@ -136,12 +136,19 @@ export function generate({packageRoot, outputRoot}) {
     `      <Directory Id="CandidateMenuFolder" Name="${production ? title : title+' '+identity}">`,
     `        <Component Id="CandidateShortcut" Guid="${guid('shortcut:'+identity)}" Bitness="always64">`,
     `          <Shortcut Id="LaunchCandidate" Name="${title}" Target="${production ? '[#'+identifier('F_','App/Haoduoyu.OriginalUi.exe')+']' : '[CandidateInstallFolder]Open-Settings-Candidate.cmd'}" WorkingDirectory="CandidateInstallFolder" />`,
-    ...(production ? [`          <Shortcut Id="DownloadWebsite" Name="下载网站资料" Target="[#${identifier('F_','App/Haoduoyu.OriginalUi.exe')}]" Arguments="--import-website" WorkingDirectory="CandidateInstallFolder" />`] : []),
     '          <RemoveFolder Id="RemoveCandidateMenu" On="uninstall" />',
     `          <RegistryValue Root="HKCU" Key="${xml(registryKey)}" Name="Shortcut" Type="integer" Value="1" KeyPath="yes" />`,
     '        </Component>','      </Directory>','    </StandardDirectory>',
+    ...(production ? [
+      '    <StandardDirectory Id="DesktopFolder">',
+      `      <Component Id="DesktopShortcut" Guid="${guid('desktop-shortcut:'+identity)}" Bitness="always64">`,
+      `        <Shortcut Id="LaunchDesktop" Name="${title}" Target="[#${identifier('F_','App/Haoduoyu.OriginalUi.exe')}]" WorkingDirectory="CandidateInstallFolder" />`,
+      `        <RegistryValue Root="HKCU" Key="${xml(registryKey)}" Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />`,
+      '      </Component>','    </StandardDirectory>'
+    ] : []),
     `    <Feature Id="SettingsCandidate" Title="${production ? title : 'Synthetic settings candidate'}" Level="1">`,
-    '      <ComponentGroupRef Id="CandidatePayload" />','      <ComponentRef Id="CandidateShortcut" />','    </Feature>',
+    '      <ComponentGroupRef Id="CandidatePayload" />','      <ComponentRef Id="CandidateShortcut" />',
+    ...(production ? ['      <ComponentRef Id="DesktopShortcut" />'] : []),'    </Feature>',
     '  </Package>','  <Fragment>','    <ComponentGroup Id="CandidatePayload">');
   for (const file of files) {
     const dir = file.path.includes('/') ? file.path.slice(0,file.path.lastIndexOf('/')) : '';
@@ -164,7 +171,7 @@ export function generate({packageRoot, outputRoot}) {
     product_code:productCode,upgrade_code:upgradeCode,package_root:packageRoot,manifest_sha256:manifestHash,
     install_directory:`%LOCALAPPDATA%\\Programs\\Haoduoyu\\${family}\\${identity}`,
     data_directory:`%LOCALAPPDATA%\\${manifest.profileProduct}\\v1`,data_directory_owned:false,
-    side_by_side:true,automatic_launch:false,automatic_sync:false,automatic_updates:false,
+    side_by_side:!production,automatic_launch:false,automatic_sync:production,automatic_updates:false,
     retained_trial_files:files.filter(file=>file.path.startsWith('App/TrialFiles/')).map(file=>file.path),files};
   writeFileSync(join(outputRoot,'installer-input.json'),JSON.stringify(report,null,2)+'\n');
   return report;

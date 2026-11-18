@@ -69,6 +69,10 @@ internal sealed partial class OriginalUiWindow : Window
         Left = bounds.Left; Top = bounds.Top;
         WindowStartupLocation = WindowStartupLocation.Manual;
         var layout = new DockPanel();
+#if DESKTOP_PRODUCTION
+        DockPanel.SetDock(websiteSyncStatus, Dock.Bottom);
+        layout.Children.Add(websiteSyncStatus);
+#endif
         if (showLocalDataTools)
         {
             localDataMenu = new ContextMenu();
@@ -186,6 +190,17 @@ internal sealed partial class OriginalUiWindow : Window
             var core = Core;
             var settings = core.Settings;
             settings.AreHostObjectsAllowed = false; settings.IsWebMessageEnabled = false;
+#if DESKTOP_PRODUCTION
+            if (websiteSyncTransport is not null)
+            {
+                ConnectWebsiteSyncWake(core);
+                // A UI capability hint. All privileged operations remain in the isolated controller.
+                var origin = new Uri(RequestPolicy.StartUrl).GetLeftPart(UriPartial.Authority);
+                await core.AddScriptToExecuteOnDocumentCreatedAsync(
+                    $"if(self===top && location.origin==={JsonSerializer.Serialize(origin)}) " +
+                    "Object.defineProperty(globalThis,'__haoduoyuDesktopTodoSync',{value:true});");
+            }
+#endif
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
             if (SupportsNativeData && !recoveryStaging) EnableNativeStickyEntry(core);
 #endif
@@ -233,6 +248,9 @@ internal sealed partial class OriginalUiWindow : Window
                 {
                     ready.TrySetResult();
                     UpdateLocalDataTools(core.Source);
+#if DESKTOP_PRODUCTION
+                    WakeWebsiteSync();
+#endif
                 }
                 else if (!ready.Task.IsCompleted) Fail("离线页面加载失败。请保留此安装与本机数据目录，重新打开或使用完整离线构建包。此应用不会改为连接线上网站。");
                 else UpdateLocalDataTools(null);

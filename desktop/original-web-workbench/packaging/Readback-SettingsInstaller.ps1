@@ -74,11 +74,11 @@ $shortcut = $xml.SelectNodes('//w:Shortcut',$ns)
 if ($production) {
     $target = '[#F_' + [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes('app/haoduoyu.originalui.exe'))).ToLowerInvariant().Substring(0,32) + ']'
     $normal = $xml.SelectSingleNode('//w:Shortcut[@Id="LaunchCandidate"]',$ns)
-    $import = $xml.SelectSingleNode('//w:Shortcut[@Id="DownloadWebsite"]',$ns)
-    if ($shortcut.Count -ne 2 -or !$normal -or !$import -or
+    $desktop = $xml.SelectSingleNode('//w:StandardDirectory[@Id="DesktopFolder"]/w:Component/w:Shortcut[@Id="LaunchDesktop"]',$ns)
+    if ($shortcut.Count -ne 2 -or !$normal -or !$desktop -or
         $normal.GetAttribute('Target') -cne $target -or $normal.GetAttribute('Arguments') -or
-        $import.GetAttribute('Target') -cne $target -or $import.GetAttribute('Arguments') -cne '--import-website') {
-        throw 'Production launch shortcuts differ from the expected local and manual-download entries.'
+        $desktop.GetAttribute('Target') -cne $target -or $desktop.GetAttribute('Arguments')) {
+        throw 'Production shortcuts must launch the workbench from Start and the desktop.'
     }
 } elseif ($shortcut.Count -ne 1 -or $shortcut[0].GetAttribute('Target') -ne '[CandidateInstallFolder]Open-Settings-Candidate.cmd') {
     throw 'Unexpected installer launch shortcut.'

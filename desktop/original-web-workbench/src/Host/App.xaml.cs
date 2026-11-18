@@ -9,11 +9,10 @@ public partial class App : Application
 {
 #if DESKTOP_PRODUCTION
     private const string ProductionWorkspaceName = "HaoduoyuDesktop";
-    // Local names are scoped to the Windows logon session. Both Start menu entries share one WebView2 owner.
+    // A single owner opens the profile and runs its sync loop.
     private Mutex? productionInstance;
-    private EventWaitHandle? showRequested, importRequested;
-    private RegisteredWaitHandle? showListener, importListener;
-    private bool importing;
+    private EventWaitHandle? showRequested;
+    private RegisteredWaitHandle? showListener;
 #endif
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -28,16 +27,14 @@ public partial class App : Application
             var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             OriginalUiWindow window;
 #if DESKTOP_PRODUCTION
-            var import = e.Args is ["--import-website"];
             var root = Path.Combine(localAppData, ProductionWorkspaceName, "v1");
             var rootKey = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(root.ToUpperInvariant()));
             var sessionName = @"Local\HaoduoyuDesktop." + Convert.ToHexString(rootKey) + ".";
             showRequested = new EventWaitHandle(false, EventResetMode.AutoReset, sessionName + "Show");
-            importRequested = new EventWaitHandle(false, EventResetMode.AutoReset, sessionName + "Import");
             productionInstance = new Mutex(false, sessionName + "Instance", out var firstInstance);
             if (!firstInstance)
             {
-                (import ? importRequested : showRequested).Set();
+                showRequested.Set();
                 Shutdown();
                 return;
             }
@@ -49,18 +46,9 @@ public partial class App : Application
                 if (window.WindowState == WindowState.Minimized) window.WindowState = WindowState.Normal;
                 window.Activate();
             }
-            async Task ImportAsync()
-            {
-                if (importing) return;
-                importing = true;
-                try { ShowWindow(); await window.ImportWebsiteReviewAsync(); }
-                finally { importing = false; }
-            }
             showListener = ThreadPool.RegisterWaitForSingleObject(showRequested,
                 (_, _) => Dispatcher.InvokeAsync(ShowWindow), null, Timeout.Infinite, false);
-            importListener = ThreadPool.RegisterWaitForSingleObject(importRequested,
-                (_, _) => Dispatcher.InvokeAsync(ImportAsync), null, Timeout.Infinite, false);
-            if (import) window.Loaded += async (_, _) => await ImportAsync();
+            window.EnableWebsiteSync(new ReadOnlySyncTransport());
 #else
             if (SyntheticTrial.Enabled)
             {
@@ -85,9 +73,7 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         showListener?.Unregister(null);
-        importListener?.Unregister(null);
         showRequested?.Dispose();
-        importRequested?.Dispose();
         productionInstance?.Dispose();
         base.OnExit(e);
     }

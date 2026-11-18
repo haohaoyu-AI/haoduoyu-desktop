@@ -6,11 +6,13 @@ The standard desktop build uses the bundled website layout throughout Settings. 
 
 Windows-specific presentation lives in `src/Host/DesktopWorkbench.css`. The host loads this stylesheet alongside the verified website resources. It refines selection, list readability and pointer feedback for the desktop window. Keep the upstream frontend snapshot and its source hashes intact when changing these details.
 
-## Windows 3.0.2 desktop installer
+## Windows 3.0.3 desktop installer
 
-Distribute `Haoduoyu-win32-x64-user-3.0.2-setup.exe` for Windows 10/11 x64. It installs for the current Windows user and embeds the desktop MSI, the private .NET Desktop runtime and Microsoft's standalone x64 WebView2 installer. On another computer, open **好多鱼工作台** from Start. Choose **下载网站资料** in Start to initialize that computer's local workspace from the public website. An internet connection is needed for the download. Local records are separate from the installer.
+Distribute `Haoduoyu-win32-x64-user-3.0.3-setup.exe` for Windows 10/11 x64. It installs for the current Windows user and embeds the desktop MSI, the private .NET Desktop runtime and Microsoft's standalone x64 WebView2 installer. Start **好多鱼工作台** from the desktop or Start menu. Upgrade preserves the 3.0.2 workspace.
 
-The download reads the recent 60-day workbench snapshot, AI reports and the V字 review collections. The completion dialog shows the date range and counts of entries omitted because their fields could not be verified. A second import of the same snapshot preserves local changes. A changed snapshot requires a fresh workspace. The desktop does not send edits back to the website.
+The app automatically verifies and synchronizes dated todos while the workbench is running. Changes to a todo's completion state, notes, deletion and restoration use its server version and public workspace binding. New todos retain the same UUID across retries. An unavailable connection or unsupported website revision leaves updates on this computer. An unresolved concurrent change remains as a conflict. The desktop uses a recent 60-day snapshot and fetches individual dates when viewed or when there are pending operations for those dates.
+
+A new workspace also initializes the previously supported workbench records, AI reports and V字 review cache from the public website. Ongoing two-way sync covers dated todos. Existing windows and local records survive a disconnected restart.
 
 Build the production MSI with `packaging/Build-ReadOnlyInstaller.ps1 -Production -OutputRoot <fresh-directory>`. Run `packaging/Build-WindowsSetup.ps1` with its `msi` directory, Microsoft's signed `MicrosoftEdgeWebView2RuntimeInstallerX64.exe`, WiX 4.0.6 with its Bal and Util extensions, and a separate output directory. Test the resulting EXE itself for installation and restart before distribution.
 

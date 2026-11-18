@@ -110,6 +110,10 @@ export function createLocalApi({db, now = Date.now, uuid = () => globalThis.cryp
       throw Object.assign(new Error('本机存储失败，未确认保存。请保留草稿并核对已有记录。', {cause: error}), {code: 'LOCAL_STORAGE_FAILURE', localNotSaved: true});
     }
     // Abort after a committed transaction must not be represented as an uncommitted write.
+    if (writing && globalThis.__haoduoyuDesktopTodoSync === true && /^\/todos(?:\/|$)/.test(url.pathname)) {
+      try { globalThis.chrome?.webview?.postMessage('haoduoyu:todo-local-change'); }
+      catch { /* The native timer also picks up the durable receipt. */ }
+    }
     return options.envelope ? {data: value} : value;
   };
 }

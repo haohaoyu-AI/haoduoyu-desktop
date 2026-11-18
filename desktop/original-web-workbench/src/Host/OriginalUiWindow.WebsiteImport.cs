@@ -1,6 +1,5 @@
 #if DESKTOP_PRODUCTION
 using System.Text.Json;
-using System.Windows;
 using Haoduoyu.OriginalUi.Policy;
 
 namespace Haoduoyu.OriginalUi;
@@ -59,45 +58,6 @@ internal sealed partial class OriginalUiWindow
             // The business database and review cache have separate IndexedDB transactions.
             throw new ReviewImportException(workbench, error);
         }
-    }
-
-    internal async Task ImportWebsiteReviewAsync()
-    {
-        using var cancellation = new CancellationTokenSource(TimeSpan.FromMinutes(5));
-        void Cancel(object? sender, EventArgs args) => cancellation.Cancel();
-        Closed += Cancel;
-        try
-        {
-            using var transport = new ReadOnlySyncTransport();
-            var result = await DownloadIntoWorkspaceAsync(transport, cancellation.Token);
-            if (IsLoaded)
-            {
-                var work = result.Workbench;
-                var summary = $"工作台已核对 {work.Rows} 条，V字内容复盘已核对 {result.Review.Rows} 条。"
-                    + $"\n日期待办和笔记范围为 {work.CoverageFrom} 至 {work.CoverageTo}。";
-                if (work.SkippedNoteEntries + work.SkippedFutureTodos + work.SkippedLabels > 0)
-                    summary += $"\n当前投影未导入 {work.SkippedNoteEntries} 条笔记、{work.SkippedFutureTodos} 条未来待办和 {work.SkippedLabels} 个标签。";
-                MessageBox.Show(this, summary,
-                    "网站资料已导入", MessageBoxButton.OK, MessageBoxImage.Information);
-            }
-        }
-        catch (Exception error)
-        {
-            if (!IsLoaded) return;
-            var message = error switch
-            {
-                ReviewImportException e => $"工作台已核对 {e.Workbench.Rows} 条，V字复盘尚待核对。可重新运行导入。",
-                WebsiteReadException { Status: 429 } => "网站暂时限流，请稍后重新导入。",
-                WebsiteReadException { Message: "NETWORK_UNAVAILABLE" } => "暂时无法连接网站。请检查网络后重新导入。",
-                WebsiteReadException { Message: "OFFLINE_SCOPE_CHANGED" } => "下载前后的工作区归属不一致，已停止本次导入。",
-                TodoImportException { Code: "IMPORT_STATE_UNKNOWN" } => "本地保存结果尚待核对，请重开工作台后重试。",
-                TodoImportException { Code: "IMPORT_CONFLICT" } => "此工作区已有本地资料或不同的导入记录，本次导入已停止。",
-                OperationCanceledException => "读取超时，请稍后重新导入。",
-                _ => "本次导入未完成。请检查网站连接及本机工作区后重试。"
-            };
-            MessageBox.Show(this, message, "网站资料导入", MessageBoxButton.OK, MessageBoxImage.Warning);
-        }
-        finally { Closed -= Cancel; }
     }
 }
 #endif

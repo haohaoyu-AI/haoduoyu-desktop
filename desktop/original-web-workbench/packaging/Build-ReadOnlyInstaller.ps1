@@ -57,7 +57,7 @@ try {
     }
 
     # Stage only versioned native source; the candidate embeds the newly built shared UI.
-    $inputs = & git -C $repo -c core.quotepath=false ls-files --eol -- desktop/original-web-workbench/src desktop/original-web-workbench/Directory.Build.props desktop/original-web-workbench/global.json desktop/windows/Haoduoyu.Api desktop/windows/Haoduoyu.Core desktop/native-sticky-prototype
+    $inputs = & git -C $repo -c core.quotepath=false ls-files --eol -- desktop/original-web-workbench/src desktop/original-web-workbench/packaging/windows-setup/Application.ico desktop/original-web-workbench/Directory.Build.props desktop/original-web-workbench/global.json desktop/windows/Haoduoyu.Api desktop/windows/Haoduoyu.Core desktop/native-sticky-prototype
     RequireSuccess 'Native source inventory'
     $utf8 = [Text.UTF8Encoding]::new($false, $true)
     foreach ($inputFile in $inputs) {
@@ -84,7 +84,8 @@ try {
     RequireSuccess 'Shared frontend adoption'
     & python (Join-Path $toolsDir 'verify-shared-bundle.py') $pin
     RequireSuccess 'Host assets verification'
-    $flags = @('-p:DesktopNativeStickyCandidate=true', '-p:Version=3.0.2',
+    $productVersion = if ($Production) { '3.0.3' } else { '3.0.2' }
+    $flags = @('-p:DesktopNativeStickyCandidate=true', "-p:Version=$productVersion",
         "-p:DesktopImportAddonPath=$stickyAddon","-p:PathMap=$native=/_/native")
     $verb = 'build'
     if ($Production) {
@@ -155,8 +156,8 @@ try {
         $profileProduct = $assembly.GetType('Haoduoyu.OriginalUi.SyntheticTrial').GetField('WorkspaceDirectoryName', 'Static,NonPublic').GetRawConstantValue()
         if ($profileProduct -cne 'HaoduoyuWindowsPreview20261118R3.1') { throw 'Compiled candidate profile does not match this installer.' }
     }
-    [ordered]@{profileProduct=$profileProduct; version='3.0.2'; websiteCommit=$source; uiManifestSha256=$pin;
-        explicitReadOnlySnapshotDownload=$true; automaticSync=$false; files=$files} |
+    [ordered]@{profileProduct=$profileProduct; version=$productVersion; websiteCommit=$source; uiManifestSha256=$pin;
+        explicitReadOnlySnapshotDownload=(!$Production); automaticSync=[bool]$Production; files=$files} |
         ConvertTo-Json -Depth 5 | Set-Content (Join-Path $package 'SHA256-manifest.json') -Encoding utf8NoBOM
     & node (Join-Path $PSScriptRoot 'generate-settings-installer.mjs') $package $msi
     RequireSuccess 'MSI generation'

@@ -1,0 +1,255 @@
+import {LOCAL_SCOPE, canonical, plain} from '../frontend/web/local/common.mjs';
+import {OFFLINE_STORES} from '../frontend/web/offline/db.mjs';
+import {verifyWorkbenchWindow} from './engine/window-sync.mjs';
+
+const protocol = 'desktop-auto-todos-v1';
+const key = (...parts) => JSON.stringify([LOCAL_SCOPE, ...parts]);
+const bindingKey = key(protocol, 'binding');
+const bootstrapKey = key('website-bootstrap', 'v1');
+const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
+const same = (a, b) => canonical(a ?? null) === canonical(b ?? null);
+const inWindow = (date, coverage) => date >= coverage.from && date <= coverage.to;
+const stateKey = id => key(protocol, 'row', id);
+const queueKey = operationId => key(protocol, 'operation', operationId);
+const conflictKey = id => key(protocol, 'conflict', id);
+function requireValue(condition, code) {
+  if (!condition) throw Object.assign(new Error(code), {code});
+}
+
+// The snapshot omits template linkage. Never erase fields that it cannot attest.
+function project(row) {
+  const id = row.source_id;
+  requireValue(row.source === 'todo' && row.entity_type === 'todo' && uuid.test(id) &&
+    row.entity_id === 'todo:' + id && row.date !== null && Number.isSafeInteger(row.version) &&
+    row.version < Number.MAX_SAFE_INTEGER &&
+    (row.deleted_at !== null || row.created_at !== null && plain(row.text) && [0, 1].includes(row.completed)) &&
+    (row.note === undefined || plain(row.note)), 'OFFLINE_SNAPSHOT_INVALID');
+  return {id, date:row.date, text:row.text ?? '', completed:Boolean(row.completed),
+    note:row.note ?? '', version:row.version, created_at:row.created_at, updated_at:row.updated_at,
+    deleted_at:row.deleted_at};
+}
+function equivalent(a, b) {
+  if (!a || !b || a.id !== b.id || a.date !== b.date) return false;
+  // A verified tombstone intentionally has no text or completion value.
+  if (a.deleted_at || b.deleted_at) return !!a.deleted_at && !!b.deleted_at;
+  return a.text === b.text && a.completed === b.completed && (a.note ?? '') === (b.note ?? '');
+}
+
+// Standalone saves have committed these receipts in the same transaction as the visible row
+// since 3.0.2. Discover edits after a crash, including edits made before this adapter existed.
+function localIntents(meta) {
+  const result = new Map();
+  const prefix = JSON.stringify([LOCAL_SCOPE, 'receipt:todo']).slice(0, -1) + ',';
+  for (const receipt of meta) {
+    if (!receipt.key.startsWith(prefix)) continue;
+    const checks = receipt.checks?.filter(check => check.kind === 'todo') || [];
+    if (!checks.length) continue;
+    let request;
+    try { request = JSON.parse(receipt.fingerprint); } catch { /* retain as an unsupported change */ }
+    for (const {id, version} of checks) {
+      if (!uuid.test(id) || !Number.isSafeInteger(version) || version < 1) continue;
+      const operationId = id + ':' + version;
+      const response = receipt.response;
+      let kind = 'unsupported', body = null;
+      if (request && checks.length === 1 && response?.id === id && response.version === version &&
+          receipt.fingerprint === canonical(request) && receipt.key === key('receipt:todo',
+            request.method + ':' + request.path + ':' + (request.version ?? 'create:' + id))) {
+        if (request.method === 'POST' && request.path === '/todos' && request.id === id &&
+            version === 1 && !request.template_id && typeof request.text === 'string' && response.text === request.text.trim() &&
+            response.date === request.date) {
+          kind = 'create'; body = {id, text:response.text, date:response.date};
+        } else if (request.method === 'PATCH' && request.path === '/todos/' + id &&
+            request.version + 1 === version && typeof request.completed === 'boolean' &&
+            response.completed === request.completed) {
+          kind = 'complete'; body = {completed:request.completed};
+        } else if (request.version + 1 === version) {
+          if (request.method === 'PATCH' && request.path === '/todos/' + id + '/note' &&
+              plain(request.note) && request.note.length <= 4000 && (response.note ?? '') === request.note) {
+            kind = 'note'; body = {note:request.note};
+          } else if (request.date === response.date && request.method === 'DELETE' &&
+              request.path === '/todos/' + id && response.deleted_at) {
+            kind = 'delete'; body = {date:request.date};
+          } else if (request.date === response.date && request.method === 'POST' &&
+              request.path === '/todos/' + id + '/restore' && !response.deleted_at) {
+            kind = 'restore'; body = {date:request.date};
+          }
+        }
+      }
+      if (!result.has(id)) result.set(id, []);
+      result.get(id).push({id, version, operationId, kind, body, response});
+    }
+  }
+  for (const changes of result.values()) changes.sort((a, b) => a.version - b.version);
+  return result;
+}
+
+function publicOperation(intent, server) {
+  if (intent.kind === 'create') return {id:intent.id, operationId:intent.operationId,
+    method:'POST', path:'/todos', body:intent.body};
+  const method = {complete:'PATCH',note:'PATCH',delete:'DELETE',restore:'POST'}[intent.kind];
+  const suffix = {complete:'',note:'/note',delete:'',restore:'/restore'}[intent.kind];
+  return {id:intent.id, operationId:intent.operationId, method, path:'/todos/' + intent.id + suffix,
+    body:{...intent.body, version:server.version}};
+}
+function committed(queued, found, base, intent) {
+  if (!queued?.attempted || queued.status === 'conflict' || !found) return false;
+  const {body} = queued.operation;
+  if (intent.kind === 'create') return !found.deleted_at && found.version === 1 && found.date === body.date &&
+    found.text === body.text && !found.completed && !found.note;
+  if (found.version !== body.version + 1) return false;
+  if (intent.kind === 'delete') return !!found.deleted_at && found.date === body.date;
+  if (intent.kind === 'restore') return !found.deleted_at && equivalent(found,intent.response);
+  return !found.deleted_at && equivalent(found, {...base, ...intent.body});
+}
+const retryMs = 15000;
+const leaseMs = 120000;
+
+/** Verify the wire data before the IDB transaction; never hold a transaction across the network. */
+export async function prepareDesktopTodoSync({scope, window, canWrite = false, requestedDate = null}, {db, now = Date.now}) {
+  requireValue(typeof scope === 'string' && /^[0-9a-f]{64}$/.test(scope), 'OFFLINE_SCOPE_CHANGED');
+  requireValue(typeof canWrite === 'boolean','DESKTOP_SYNC_BAD_INPUT');
+  requireValue(requestedDate === null || typeof requestedDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(requestedDate),
+    'DESKTOP_SYNC_BAD_INPUT');
+  const {coverage} = await verifyWorkbenchWindow(window, scope, requestedDate);
+  const remote = new Map(window.data.todos.map(row => { const item = project(row); return [item.id, item]; }));
+  return db.transaction(OFFLINE_STORES, 'readwrite', async tx => {
+    const meta = await tx.getAll('meta'), metadata = new Map(meta.map(row => [row.key, row]));
+    const binding = metadata.get(bindingKey), bootstrap = metadata.get(bootstrapKey);
+    requireValue((!binding || binding.value?.scope === scope) &&
+      (!bootstrap || bootstrap.value?.scope === scope), 'OFFLINE_SCOPE_CHANGED');
+    if (!binding) await tx.put('meta', {key:bindingKey, value:{scope}});
+    const existingConflicts = new Set((await tx.getAll('conflicts')).filter(row =>
+      row.protocol === protocol && row.scope === scope).map(row => row.id));
+    const all = (await tx.getAll('entities')).filter(row => row.scope === LOCAL_SCOPE);
+    const local = new Map(all.filter(row => row.kind === 'todo').map(row => [row.id, row]));
+    const history = new Map(all.filter(row => row.kind === 'history').map(row => [row.id, row.value]));
+    const requests = localIntents(meta);
+    const ids = new Set([...remote.keys(), ...local.keys()]);
+    const operations = [], pendingDates = new Set(), time = now();
+    let pending = 0, conflicts = 0, changed = 0;
+
+    for (const id of ids) {
+      const entry = local.get(id), value = entry?.value, found = remote.get(id) ?? null;
+      const changes = requests.get(id) || [];
+      const original = metadata.get(stateKey(id))?.value;
+      let server = original?.server ?? null, through = original?.through ?? 0;
+      const saveState = async () => {
+        const value = {server, through};
+        if (!same(value, original)) await tx.put('meta', {key:stateKey(id), value});
+      };
+      const conflict = async reason => {
+        conflicts++;
+        // Include both alternatives. No local edit or remote evidence is overwritten.
+        await tx.put('conflicts', {key:conflictKey(id), protocol, scope, id, reason,
+          local:value ?? null, remote:found, base:server});
+      };
+      if (existingConflicts.has(id)) { conflicts++; continue; }
+      // A delayed read cannot undo a newer acknowledged server version.
+      if (found && server && found.version < server.version) continue;
+      let blocked = false;
+      for (const intent of changes.filter(change => change.version > through)) {
+        let queued = await tx.get('outbox', queueKey(intent.operationId));
+        if (intent.kind === 'unsupported') { await conflict('unsupported-local-edit'); blocked = true; break; }
+        if (!server && intent.kind !== 'create' && bootstrap) {
+          // During migration determine the exact baseline from the history entry the edit replaced.
+          server = history.get('todo:' + id + ':' + (intent.version - 1)) ?? null;
+        }
+        if (intent.kind === 'create' && value?.deleted_at && !queued?.attempted && !found) {
+          // A create discarded before any upload needs no network proof. A subsequent restore reopens its history.
+          if (queued) await tx.delete('outbox', queued.key);
+          await saveState(); blocked = true; break;
+        }
+        if (!value || !inWindow(value.date, coverage)) {
+          // The verified window says nothing about this date. Ask for its explicit proof.
+          if (value?.date) pendingDates.add(value.date);
+          pending++; blocked = true; break;
+        }
+        if (committed(queued, found, server, intent)) {
+          through = intent.version; server = found;
+          await tx.delete('outbox', queued.key); await saveState();
+          continue;
+        }
+        if (queued?.status === 'conflict' || (intent.kind === 'create' ? !!found :
+          !server || !found || !!found.deleted_at !== (intent.kind === 'restore') ||
+          found.version !== server.version || !equivalent(server,found))) {
+          await conflict('concurrent-change'); blocked = true; break;
+        }
+        // Do not send an earlier action once later local changes outside this contract are known.
+        if (changes.some(item => item.version > intent.version && item.kind === 'unsupported')) {
+          await conflict('unsupported-local-edit'); blocked = true; break;
+        }
+        const operation = publicOperation(intent, server);
+        if (!queued) {
+          queued = {key:queueKey(intent.operationId), protocol, scope, operation,
+            attempted:false, status:'pending', nextTry:0};
+          await tx.put('outbox', queued);
+        }
+        if (canWrite && operations.length < 16 && time >= queued.nextTry) {
+          const attempt = (queued.attempt || 0) + 1;
+          const claimId = intent.operationId + ':' + attempt;
+          await tx.put('outbox', {...queued, attempt, claimId, previouslyAttempted:queued.attempted,
+            attempted:true, status:'sending', nextTry:time + leaseMs});
+          operations.push({...operation, operationId:claimId});
+        }
+        pending++; await saveState(); blocked = true; break;
+      }
+      if (blocked || !found) continue;
+      if (!value && found.deleted_at) continue;
+      const known = server || value;
+      if (known && (known.version > found.version ||
+          known.version === found.version && !equivalent(known, found))) {
+        await conflict('inconsistent-revision'); continue;
+      }
+      if (value && !server && !bootstrap && !equivalent(value, found)) {
+        await conflict('unverified-local-origin'); continue;
+      }
+      // Preserve the local revision namespace when web and desktop changes interleave.
+      const localVersion = value && equivalent(value, found) ? value.version :
+        Math.max(found.version, (value?.version ?? 0) + 1);
+      if (!equivalent(value, found)) {
+        const next = {...(value || {}), ...found, version:localVersion};
+        if (found.deleted_at && value) {
+          next.text = value.text; next.completed = value.completed; next.note = value.note ?? '';
+        }
+        await tx.put('entities', {key:key('todo', id), scope:LOCAL_SCOPE, kind:'todo', id, value:next});
+        changed++;
+      }
+      server = found; through = Math.max(through, localVersion); await saveState();
+    }
+    return {operations, pending, conflicts, changed, pendingDates:[...pendingDates].sort()};
+  });
+}
+
+/** A transport response alone never marks a local write as synchronized. Confirm via the next verified read. */
+export async function finishDesktopTodoSync({scope, operationId, outcome}, {db, now = Date.now}) {
+  requireValue(['accepted','unknown','conflict','retry'].includes(outcome), 'DESKTOP_SYNC_BAD_INPUT');
+  return db.transaction(['meta','outbox'], 'readwrite', async tx => {
+    requireValue((await tx.get('meta',bindingKey))?.value.scope === scope, 'OFFLINE_SCOPE_CHANGED');
+    const receiptId = operationId.slice(0, operationId.lastIndexOf(':'));
+    const item = await tx.get('outbox',queueKey(receiptId));
+    if (item?.scope !== scope || item.status !== 'sending' || item.claimId !== operationId) return;
+    await tx.put('outbox', {...item, attempted:outcome === 'retry' ? item.previouslyAttempted : true,
+      status:outcome, nextTry:now() + retryMs});
+  });
+}
+
+export async function runDesktopTodoSync({db, transport, now = Date.now}) {
+  const batch = await transport.read();
+  const result = await prepareDesktopTodoSync(batch, {db, now});
+  for (const [index, operation] of result.operations.entries()) {
+    let outcome;
+    try { await transport.write(batch.scope, operation); outcome = 'accepted'; }
+    catch (error) {
+      outcome = [409,410].includes(error.status) ? 'conflict' : error.status === 412 || error.status === 429 ? 'retry' : 'unknown';
+      await finishDesktopTodoSync({scope:batch.scope, operationId:operation.operationId, outcome}, {db,now});
+      if (outcome !== 'conflict') {
+        for (const unattempted of result.operations.slice(index + 1))
+          await finishDesktopTodoSync({scope:batch.scope, operationId:unattempted.operationId, outcome:'retry'}, {db,now});
+        break;
+      }
+      continue;
+    }
+    await finishDesktopTodoSync({scope:batch.scope, operationId:operation.operationId, outcome}, {db,now});
+  }
+  return result;
+}
