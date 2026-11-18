@@ -7,17 +7,20 @@ import {tmpdir} from 'node:os';
 import {generate} from './generate-settings-installer.mjs';
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
-function fixture() {
+function fixture(production = false) {
   const root=mkdtempSync(join(tmpdir(),'haoduoyu-installer-source-test-'));
   const packageRoot=join(root,'package');mkdirSync(packageRoot);
   const paths=['App/Haoduoyu.OriginalUi.exe','App/Haoduoyu.OriginalUi.dll','Runtime/dotnet.exe',
-    'Open-Settings-Candidate.cmd','App/TrialFiles/synthetic-import.json'];
+    ...(production ? ['App/Haoduoyu.OriginalUi.deps.json','App/Microsoft.Windows.SDK.NET.dll','App/WinRT.Runtime.dll'] :
+      ['Open-Settings-Candidate.cmd','App/TrialFiles/synthetic-import.json'])];
   const files=paths.map(path=>{
-    const bytes=Buffer.from('synthetic packaging fixture: '+path);
+    const bytes=Buffer.from(path.endsWith('.deps.json') ? JSON.stringify({
+      runtimeTarget:{name:'windows'},targets:{windows:{sdk:{runtime:{'Microsoft.Windows.SDK.NET.dll':{},'WinRT.Runtime.dll':{}}}}}
+    }) : 'synthetic packaging fixture: '+path);
     mkdirSync(dirname(join(packageRoot,path)),{recursive:true});writeFileSync(join(packageRoot,path),bytes);
     return {path,bytes:bytes.length,sha256:digest(bytes)};
   });
-  const manifest={profileProduct:'HaoduoyuSettingsCandidate',files};
+  const manifest={profileProduct:production?'HaoduoyuDesktop':'HaoduoyuSettingsCandidate',files};
   const save=()=>writeFileSync(join(packageRoot,'SHA256-manifest.json'),JSON.stringify(manifest));save();
   return {packageRoot,outputRoot:join(root,'source'),manifest,save};
 }
@@ -48,7 +51,7 @@ test('manifest cannot smuggle paths outside package or profile contents',()=>{
 test('existing daily or old trial packages cannot become this candidate installer',()=>{
   for(const profileProduct of ['Haoduoyu','HaoduoyuTrial','HaoduoyuCandidate']) {
     const f=fixture();f.manifest.profileProduct=profileProduct;f.save();
-    assert.throws(()=>generate(f),/separate settings synthetic candidate/);
+    assert.throws(()=>generate(f),/Unknown desktop workspace/);
   }
 });
 test('case alias inventory and output inside package are rejected',()=>{
@@ -61,4 +64,21 @@ test('different payloads retain distinct side-by-side installation identities',(
   const first=generate(a),second=generate(b);
   assert.notEqual(first.product_code,second.product_code);assert.notEqual(first.install_directory,second.install_directory);
   assert.notEqual(first.upgrade_code,second.upgrade_code);
+});
+test('production rejects candidate launchers and synthetic fixtures even with correct hashes',()=>{
+  const f=fixture();f.manifest.profileProduct='HaoduoyuDesktop';f.save();
+  assert.throws(()=>generate(f),/Production payload/);
+});
+test('production shortcuts share one executable and stable upgrade family outside all candidate workspaces',()=>{
+  const a=fixture(true),b=fixture(true);b.manifest.note='changed production program';b.save();
+  const first=generate(a),second=generate(b),candidate=generate(fixture());
+  assert.notEqual(first.product_code,second.product_code);
+  assert.equal(first.upgrade_code,second.upgrade_code);
+  assert.notEqual(first.upgrade_code,candidate.upgrade_code);
+  assert.equal(first.data_directory,'%LOCALAPPDATA%\\HaoduoyuDesktop\\v1');
+  assert.deepEqual(first.retained_trial_files,[]);
+  const wxs=readFileSync(join(a.outputRoot,'SettingsCandidate.wxs'),'utf8');
+  assert.match(wxs,/<MajorUpgrade /);
+  assert.match(wxs,/Name="下载网站资料" Target="\[#F_[a-f0-9]+\]" Arguments="--import-website"/);
+  assert.doesNotMatch(wxs,/Open-Settings-Candidate|TrialFiles|<CustomAction /);
 });

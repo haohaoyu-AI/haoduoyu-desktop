@@ -14,7 +14,7 @@ internal static class Program
     public static int Main(string[] args)
     {
         if (args.Length != 3 || (args[0] is not ("seed" or "restart" or "site" or "close-failed" or "close-pending" or "close-missing" or "runtime-override" or "runtime-query" or "site-storage-failed" or "site-review" or "site-todo-seed" or "site-todo-restart" or "site-future-seed" or "site-future-restart" or "site-note-seed" or "site-note-restart" or "daily-import" or "daily-restore" or "daily-backup" or "web-todo-import") &&
-            !TodoImportCrashScenario.IsPhase(args[0]) && !NativeWebTodoConflictFlow.IsPhase(args[0]) &&
+            args[0] != "site-settings-parity" && !TodoImportCrashScenario.IsPhase(args[0]) && !NativeWebTodoConflictFlow.IsPhase(args[0]) &&
             !NativeWebTodoPositiveFlow.IsPhase(args[0]) && !NativeWebTodoStaleFlow.IsPhase(args[0]) &&
             !NativeLocalTodoLifecycleFlow.IsPhase(args[0]) && !NativeSyntheticTrialFlow.IsPhase(args[0]) &&
             !NativeSyntheticTrialFeedbackFlow.IsPhase(args[0]) &&
@@ -36,7 +36,8 @@ internal static class Program
         var phase = args[0]; var shared=phase.StartsWith("site",StringComparison.Ordinal); var site = Path.GetFullPath(args[2]);
         if (phase == "daily-import") return NativeTodoImportFlow.Run(root, site);
         if (phase == "daily-restore") return NativeTodoRestoreFlow.Run(root, site);
-        if (phase == "daily-backup") return NativeTodoBackupFlow.Run(root, site);
+        if (phase == "daily-backup") return NativeTodoBackupFlow.Run(root, site,
+            (assets, profile, recovery) => new OriginalUiWindow(assets, profile, recovery, showLocalDataTools: true));
         if (phase == "web-todo-import") return NativeWebTodoExportFlow.Run(root, site);
         if (NativeWebTodoConflictFlow.IsPhase(phase)) return NativeWebTodoConflictFlow.Run(phase, root, site);
         if (NativeWebTodoPositiveFlow.IsPhase(phase)) return NativeWebTodoPositiveFlow.Run(phase, root, site);

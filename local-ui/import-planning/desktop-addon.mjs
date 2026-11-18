@@ -4,6 +4,8 @@ import {createLocalApi} from '../frontend/web/local/api.mjs';
 import {exportDesktopBackup, inspectDesktopBackupText, restoreDesktopBackupToRecoveryProfile} from './logical-backup.mjs';
 import {ImportPlanningError, planTodoImport, TODO_TARGET_FORMAT} from './todos.mjs';
 import {createDesktopTodoImportSession} from './transaction.mjs';
+import {saveWebsiteReview} from '../frontend/web/local/website-review-cache.mjs';
+import {importWebsiteWorkbench} from '../desktop-sync/release-workbench-import.mjs';
 
 const ORIGIN = 'https://haoduoyu.original-ui.invalid';
 const SOURCE_LIMIT = 1024 * 1024;
@@ -14,7 +16,7 @@ const exposedCodes = new Set([
   'IMPORT_BAD_REQUEST', 'IMPORT_SOURCE_INVALID', 'IMPORT_SOURCE_LIMIT', 'IMPORT_BATCH_LIMIT',
   'IMPORT_CONFLICT', 'IMPORT_REVIEW_REQUIRED', 'IMPORT_STALE', 'IMPORT_BACKUP_REQUIRED',
   'IMPORT_BACKUP_STALE', 'IMPORT_METADATA', 'BACKUP_INVALID', 'BACKUP_DIGEST_MISMATCH',
-  'BACKUP_TARGET_CONFLICT', 'RESTORE_DISABLED',
+  'BACKUP_TARGET_CONFLICT', 'RESTORE_DISABLED', 'OFFLINE_SCOPE_CHANGED', 'REVIEW_CHANGED', 'REVIEW_CACHE_INVALID',
 ]);
 
 const errorResult = code => ({state: 'error', code});
@@ -76,7 +78,8 @@ function publicError(error) {
 const openDesktopDatabase = () => openOfflineDB({name: LOCAL_DATABASE_NAME});
 
 /** One caller at a time, with one staged review and at most one unread result. */
-export function createDesktopImportController({openDatabase = openDesktopDatabase, allowRestore = false, allowSticky = false} = {}) {
+export function createDesktopImportController({openDatabase = openDesktopDatabase, allowRestore = false, allowSticky = false,
+  allowWebsiteReview = false, openWebsiteReviewDatabase} = {}) {
   let job;
   let staged;
 
@@ -92,6 +95,18 @@ export function createDesktopImportController({openDatabase = openDesktopDatabas
   }
 
   async function run(op, args) {
+    if (op === 'importWebsiteWorkbench') {
+      if (!allowWebsiteReview || !allowSticky || allowRestore) fail('IMPORT_BAD_REQUEST');
+      requireFields(args, ['scope','windows','aiReports']);
+      const db = await openDatabase();
+      try { return await importWebsiteWorkbench(args, {db}); }
+      finally { db.close(); }
+    }
+    if (op === 'cacheWebsiteReview') {
+      if (!allowWebsiteReview || !allowSticky || allowRestore) fail('IMPORT_BAD_REQUEST');
+      requireFields(args, ['snapshot']);
+      return saveWebsiteReview(args.snapshot, openWebsiteReviewDatabase);
+    }
     if (op === 'stickyDayToken') {
       if (!allowSticky) fail('IMPORT_BAD_REQUEST');
       requireFields(args, ['date']);
@@ -178,7 +193,7 @@ export function createDesktopImportController({openDatabase = openDesktopDatabas
 
   function start(op, id, args = {}) {
     if (typeof id !== 'string' || !jobIdPattern.test(id) ||
-        !['preview', 'backup', 'backupExport', 'commit', 'cancel', 'restorePreview', 'restoreApply', 'stickyTodo', 'stickyDayToken'].includes(op)) return errorResult('IMPORT_BAD_REQUEST');
+        !['preview', 'backup', 'backupExport', 'commit', 'cancel', 'restorePreview', 'restoreApply', 'stickyTodo', 'stickyDayToken', 'cacheWebsiteReview','importWebsiteWorkbench'].includes(op)) return errorResult('IMPORT_BAD_REQUEST');
     if (job?.result.state === 'pending') return errorResult('IMPORT_BUSY');
     job = {id, result: {state: 'pending'}};
     const current = job;
@@ -203,5 +218,6 @@ export function createDesktopImportController({openDatabase = openDesktopDatabas
 if (globalThis.location?.origin === ORIGIN && globalThis.top === globalThis) {
   const allowRestore = globalThis.__haoduoyuNativeRecoveryTarget === true;
   const allowSticky = globalThis.__haoduoyuNativeSticky === true;
-  Object.defineProperty(globalThis, 'haoduoyuDesktopImport', {value: createDesktopImportController({allowRestore, allowSticky})});
+  const allowWebsiteReview = globalThis.__haoduoyuWebsiteReviewCandidate === true;
+  Object.defineProperty(globalThis, 'haoduoyuDesktopImport', {value: createDesktopImportController({allowRestore, allowSticky, allowWebsiteReview})});
 }

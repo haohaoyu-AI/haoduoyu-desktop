@@ -75,7 +75,17 @@ internal static class WindowControls
         Console.WriteLine("PASS native window styles; work-area fit; programmatic minimize/restore/maximize/resize; zero extra top area=" + zeroExtraTopArea);
     }
 
-    internal static void CaptureFrame(nint window, string path)
+    internal static void CaptureFrame(nint window, string path) => SaveFrame(CaptureFrame(window).Image, path);
+
+    internal static void SaveFrame(BitmapSource frame, string path)
+    {
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(frame));
+        using var file = new FileStream(path, FileMode.CreateNew);
+        encoder.Save(file); Program.ValidatePng(file);
+    }
+
+    internal static (BitmapSource Image, Point Origin) CaptureFrame(nint window)
     {
         if (!GetWindowRect(window, out var bounds)) throw new InvalidOperationException("Native window rectangle unavailable.");
         var width = bounds.Right - bounds.Left; var height = bounds.Bottom - bounds.Top;
@@ -96,9 +106,8 @@ internal static class WindowControls
             }
             if (!PrintWindow(window, memory, 2)) throw new InvalidOperationException("Whole-window PrintWindow failed.");
             var pixels = Imaging.CreateBitmapSourceFromHBitmap(bitmap, 0, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
-            var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(pixels));
-            using var file = new FileStream(path, FileMode.CreateNew);
-            encoder.Save(file); Program.ValidatePng(file);
+            pixels.Freeze();
+            return (pixels, new Point(bounds.Left, bounds.Top));
         }
         finally
         {

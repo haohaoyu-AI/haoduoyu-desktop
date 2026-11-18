@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows10.0.17763.0</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>Haoduoyu.OriginalUi.IntegrationTests</AssemblyName>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+  </PropertyGroup>
+  <ItemGroup>
+    <InstalledAssembly Include="Haoduoyu.OriginalUi;Haoduoyu.OriginalUi.Policy;Haoduoyu.NativeSticky.Core;Haoduoyu.NativeSticky.Wpf;Microsoft.Web.WebView2.Core;Microsoft.Web.WebView2.Wpf" />
+    <Reference Include="@(InstalledAssembly)" HintPath="$(AppDir)/%(Identity).dll" Private="false" />
+    <Compile Include="../WindowsIntegration/OwnedRestoreDialogs.cs;../WindowsIntegration/NativeTodoBackupFlow.cs;../WindowsIntegration/NativeTodoRestoreFlow.cs;../WindowsIntegration/WindowControls.cs" />
+  </ItemGroup>
+</Project>

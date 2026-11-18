@@ -196,7 +196,7 @@ export async function restoreDesktopBackupToRecoveryProfile({openDatabase, backu
   }
 }
 
-function isInitialEmptyComposer(row) {
+export function isInitialEmptyComposer(row) {
   const format = 'haoduoyu-local-composer-v1';
   if (!exactObject(row, ['key', 'format', 'scope', 'kind', 'identity', 'text', 'revision', 'writeId']) ||
       row.format !== format || row.scope !== LOCAL_SCOPE || row.text !== '' || row.revision !== 1 ||

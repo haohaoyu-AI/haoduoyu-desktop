@@ -32,18 +32,21 @@ internal sealed partial class OriginalUiWindow : Window
     private bool flushingClose;
     private int importDocumentEpoch;
     private TodoImportBridge? importBridge;
-    private readonly Border localDataTools = new() { Visibility = Visibility.Collapsed };
-    private readonly ContextMenu localDataMenu = new();
+    private readonly Border? localDataTools;
+    private readonly ContextMenu? localDataMenu;
     internal string? CloseFailure { get; private set; }
     // Observable to the integration harness; it does not authorize or trigger a close.
     internal bool CloseInProgress => flushingClose;
 
 
     internal OriginalUiWindow(AssetCatalog assets, string profileDirectory, string? recoveryRoot = null)
-        : this(assets, profileDirectory, recoveryRoot, null, false) { }
+        : this(assets, profileDirectory, recoveryRoot, SyntheticTrial.Enabled) { }
+
+    internal OriginalUiWindow(AssetCatalog assets, string profileDirectory, string? recoveryRoot, bool showLocalDataTools)
+        : this(assets, profileDirectory, recoveryRoot, null, false, showLocalDataTools) { }
 
     private OriginalUiWindow(AssetCatalog assets, string profileDirectory, string? recoveryRoot,
-        RecoveryWorkspace? recoveryWorkspace, bool staging)
+        RecoveryWorkspace? recoveryWorkspace, bool staging, bool showLocalDataTools)
     {
         this.assets = assets; this.profileDirectory = profileDirectory;
         this.recoveryRoot = recoveryRoot ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -65,9 +68,23 @@ internal sealed partial class OriginalUiWindow : Window
         MinWidth = bounds.MinWidth; MinHeight = bounds.MinHeight;
         Left = bounds.Left; Top = bounds.Top;
         WindowStartupLocation = WindowStartupLocation.Manual;
-        // Keep native data tools inside the settings route, without changing the shared site
-        // or exposing a web-to-native message channel.
-        var dataMenu = localDataMenu;
+        var layout = new DockPanel();
+        if (showLocalDataTools)
+        {
+            localDataMenu = new ContextMenu();
+            localDataTools = CreateLocalDataTools(localDataMenu);
+            DockPanel.SetDock(localDataTools, Dock.Bottom);
+            layout.Children.Add(localDataTools);
+        }
+        layout.Children.Add(browser);
+        InitializeHeaderlessChrome(layout);
+        Loaded += async (_, _) => await InitializeAsync();
+        Closing += OnClosing;
+        Closed += (_, _) => browser.Dispose();
+    }
+
+    private Border CreateLocalDataTools(ContextMenu dataMenu)
+    {
 #if DESKTOP_PUBLIC_CONNECTION_CANDIDATE
         if (!recoveryStaging && recoveryWorkspace is null) AddPublicConnectionCheck(dataMenu);
 #endif
@@ -105,22 +122,18 @@ internal sealed partial class OriginalUiWindow : Window
         dataButton.Click += (_, _) =>
         {
             UpdateLocalDataTools(Core.Source);
-            if (localDataTools.Visibility == Visibility.Visible) dataMenu.IsOpen = true;
+            if (localDataTools?.Visibility == Visibility.Visible) dataMenu.IsOpen = true;
         };
-        localDataTools.Child = dataButton;
-        localDataTools.Background = SystemColors.ControlBrush;
-        var layout = new DockPanel(); DockPanel.SetDock(localDataTools, Dock.Bottom);
-        layout.Children.Add(localDataTools); layout.Children.Add(browser); InitializeHeaderlessChrome(layout);
-        Loaded += async (_, _) => await InitializeAsync();
-        Closing += OnClosing;
-        Closed += (_, _) => browser.Dispose();
+        return new Border { Child = dataButton, Background = SystemColors.ControlBrush, Visibility = Visibility.Collapsed };
     }
-    private bool SupportsNativeData => TodoImportBridge.IsAvailable &&
+    private bool IsWorkbenchBundle =>
         assets.BundleId.StartsWith("original-ui-", StringComparison.Ordinal) &&
         assets.Paths.Count == AssetCatalog.AllowedAssetTypes.Count;
+    private bool SupportsNativeData => TodoImportBridge.IsAvailable && IsWorkbenchBundle;
 
     private void UpdateLocalDataTools(string? source)
     {
+        if (localDataTools is null || localDataMenu is null) return;
         var visible = !failed && !flushingClose && !recoveryStaging && ready.Task.IsCompletedSuccessfully &&
             RequestPolicy.IsSettingsDocument(source);
         localDataTools.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
@@ -146,6 +159,11 @@ internal sealed partial class OriginalUiWindow : Window
             () => !failed && !flushingClose && importDocumentEpoch == epoch, recoveryStaging
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
             , allowSticky: !recoveryStaging
+#endif
+#if DESKTOP_READ_ONLY_SYNC_CANDIDATE
+            , allowWebsiteReview: SyntheticTrial.Enabled && recoveryWorkspace is null && !recoveryStaging
+#elif DESKTOP_PRODUCTION
+            , allowWebsiteReview: recoveryWorkspace is null && !recoveryStaging
 #endif
             );
     }
@@ -219,12 +237,30 @@ internal sealed partial class OriginalUiWindow : Window
                 else if (!ready.Task.IsCompleted) Fail("离线页面加载失败。请保留此安装与本机数据目录，重新打开或使用完整离线构建包。此应用不会改为连接线上网站。");
                 else UpdateLocalDataTools(null);
             };
+            if (IsWorkbenchBundle) await RegisterWorkbenchStylesAsync(core);
             core.Navigate(RequestPolicy.StartUrl);
         }
         catch (WebView2RuntimeNotFoundException)
         { Fail("缺少 Microsoft Edge WebView2 Runtime。请手动从 Microsoft 官方网站安装 Evergreen WebView2 Runtime 后重开。本程序不会自动下载或安装运行时，也未清除已有数据。官方地址：https://developer.microsoft.com/microsoft-edge/webview2/"); }
         catch (Exception ex) { Fail("无法初始化离线网页运行环境。已有数据未清除。\n" + ex.Message); }
     }
+    private static async Task RegisterWorkbenchStylesAsync(CoreWebView2 core)
+    {
+        using var stream = typeof(OriginalUiWindow).Assembly.GetManifestResourceStream("DesktopWorkbenchCss")
+            ?? throw new InvalidDataException("此版本缺少桌面工作台样式。");
+        using var reader = new StreamReader(stream, Encoding.UTF8);
+        var css = await reader.ReadToEndAsync();
+        await core.AddScriptToExecuteOnDocumentCreatedAsync($$"""
+            (() => {
+                if (window !== window.top || location.origin !== {{JsonSerializer.Serialize(RequestPolicy.Origin)}} ||
+                    (location.pathname !== "/" && location.pathname !== "/index.html")) return;
+                const sheet = new CSSStyleSheet();
+                sheet.replaceSync({{JsonSerializer.Serialize(css)}});
+                document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+            })();
+            """);
+    }
+
     private static CoreWebView2WebResourceResponse Denied(CoreWebView2Environment environment) =>
         environment.CreateWebResourceResponse(new MemoryStream(Encoding.UTF8.GetBytes("This offline application blocks this request.")), 403, "Blocked",
             "Content-Type: text/plain; charset=utf-8\r\n" + RequestPolicy.SecurityHeaders);

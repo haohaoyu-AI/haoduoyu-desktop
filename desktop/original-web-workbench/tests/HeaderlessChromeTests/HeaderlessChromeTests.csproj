@@ -3,6 +3,7 @@
   <ItemGroup>
     <ProjectReference Include="../../src/HostPolicy/HostPolicy.csproj" />
     <Compile Include="../../src/Host/HeaderlessWindowControls.cs" Link="HeaderlessWindowControls.cs" />
+    <Page Include="../../src/Host/CaptionControlsTheme.xaml" Link="CaptionControlsTheme.xaml" />
     <Compile Include="../../src/Host/HeaderlessPageGeometry.cs" Link="HeaderlessPageGeometry.cs" />
   </ItemGroup>
 </Project>

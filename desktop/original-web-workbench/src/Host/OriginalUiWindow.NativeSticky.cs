@@ -116,7 +116,7 @@ internal sealed partial class OriginalUiWindow
             catch (TodoImportException error) when (error.Code == "IDEMPOTENCY_CONFLICT")
             { throw new LocalTodoApiException("VERSION_CONFLICT", true); }
             catch (TodoImportException error) when (error.Code is "VERSION_CONFLICT" or "RECORD_DELETED" or
-                "VALIDATION_ERROR" or "LOCAL_STORAGE_FAILURE" or "IMPORT_BAD_REQUEST")
+                "VALIDATION_ERROR" or "LOCAL_STORAGE_FAILURE" or "IMPORT_BAD_REQUEST" or "IMPORT_BUSY")
             { throw new LocalTodoApiException(error.Code, true); }
         }
     }

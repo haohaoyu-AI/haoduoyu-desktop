@@ -1,0 +1,118 @@
+using System.Collections.Concurrent;
+using System.Text.Json;
+using Haoduoyu.OriginalUi;
+using Microsoft.Web.WebView2.Core;
+
+static void Check(bool condition, string message)
+{
+    if (!condition) throw new InvalidOperationException(message);
+}
+
+static async Task ExpectCode(Task operation, string expected)
+{
+    try { await operation.WaitAsync(TimeSpan.FromSeconds(5)); }
+    catch (TodoImportException error) when (error.Code == expected) { return; }
+    throw new InvalidOperationException("Expected " + expected);
+}
+
+static object Ok(object value) => new {state = "ok", value};
+static object Error(string code) => new {state = "error", code};
+static object Pending() => new {state = "pending"};
+static object Day() => Ok(new {date = "2026-11-18", items = Array.Empty<object>()});
+static object Preview() => Ok(new TodoImportPreview("synthetic-review", 2, 0, 0, "owner", "namespace"));
+static TodoImportBridge Bridge(Func<BridgeCall, Task<object>> respond, Func<bool>? isCurrent = null) =>
+    new(new CoreWebView2(respond), isCurrent ?? (() => true), allowSticky: true);
+static Task<JsonElement> Read(TodoImportBridge bridge) =>
+    bridge.CallStickyTodoAsync("/todos?date=2026-11-18", "GET", null);
+static Task<TodoImportPreview> Review(TodoImportBridge bridge) =>
+    bridge.PreviewAsync("{}", "owner", "namespace");
+static TaskCompletionSource Gate() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+// Hold the first WebView reply until the second window has requested a preview.
+{
+    var entered = Gate();
+    var release = Gate();
+    var starts = new ConcurrentQueue<string>();
+    var bridge = Bridge(async call => {
+        if (call.Method == "poll") return Day();
+        starts.Enqueue(call.Operation!);
+        if (call.Operation == "preview") return Preview();
+        entered.SetResult();
+        await release.Task;
+        return Pending();
+    });
+    var read = Read(bridge);
+    await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    var review = Review(bridge);
+    Check(!review.IsCompleted && starts.SequenceEqual(["stickyTodo"]), "Preview must wait for the active read");
+    release.SetResult();
+    Check((await read).GetProperty("items").GetArrayLength() == 0, "Invalid sticky GET result");
+    Check((await review).NewCount == 2 && starts.SequenceEqual(["stickyTodo", "preview"]), "Queued preview not completed");
+    Console.WriteLine("PASS queued preview");
+}
+
+{
+    var bridge = Bridge(call => Task.FromResult(call.Method == "poll" ? Error("IMPORT_NO_JOB")
+        : call.Operation == "preview" ? Preview() : Pending()));
+    await ExpectCode(Read(bridge), "IMPORT_READ_UNAVAILABLE");
+    Check((await Review(bridge)).NewCount == 2, "Lost read reply locked subsequent preview");
+    Console.WriteLine("PASS lost read receipt");
+}
+
+// A refusal may be retried. Once accepted, the same write may only be polled.
+{
+    var starts = new List<string>();
+    var polls = new List<string>();
+    var accepted = 0;
+    var bridge = Bridge(call => {
+        if (call.Method == "start") {
+            starts.Add(call.JobId);
+            if (starts.Count <= 2) return Task.FromResult(Error("IMPORT_BUSY"));
+            accepted++;
+            return Task.FromResult(Pending());
+        }
+        polls.Add(call.JobId);
+        return Task.FromResult(polls.Count == 1 ? Pending() : Ok(new TodoImportResult(1, 0, "receipt")));
+    });
+    var result = await bridge.CommitAsync("synthetic-review", "synthetic-digest");
+    Check(result.Inserted == 1 && accepted == 1 && starts.Count == 3 && polls.Count == 2 &&
+        starts.Concat(polls).Distinct().Count() == 1, "Accepted write was retried or the job identity changed");
+    Console.WriteLine("PASS explicit busy then single accepted write");
+}
+
+foreach (var operation in new[] {"commit", "stickyTodo"}) {
+    var starts = new List<string>();
+    var bridge = Bridge(call => {
+        if (call.Method == "poll") throw new IOException("Synthetic transport lost the write receipt");
+        starts.Add(call.Operation!);
+        return Task.FromResult(Pending());
+    });
+    var write = operation == "commit" ? (Task)bridge.CommitAsync("synthetic-review", "synthetic-digest")
+        : bridge.CallStickyTodoAsync("/todos", "POST", JsonSerializer.SerializeToElement(new {text = "synthetic"}));
+    await ExpectCode(write, "IMPORT_STATE_UNKNOWN");
+    await ExpectCode(Review(bridge), "IMPORT_STATE_UNKNOWN");
+    Check(starts.SequenceEqual([operation]), "Ambiguous write allowed another dispatch");
+    Console.WriteLine("PASS lost write receipt " + operation);
+}
+
+{
+    var entered = Gate();
+    var release = Gate();
+    var current = true;
+    var starts = new ConcurrentQueue<string>();
+    var bridge = Bridge(async call => {
+        starts.Enqueue(call.Operation!);
+        entered.SetResult();
+        await release.Task;
+        return Day();
+    }, () => current);
+    var read = Read(bridge);
+    await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    var write = bridge.CommitAsync("synthetic-review", "synthetic-digest");
+    current = false;
+    release.SetResult();
+    await ExpectCode(read, "IMPORT_READ_UNAVAILABLE");
+    await ExpectCode(write, "IMPORT_DOCUMENT_CHANGED");
+    Check(starts.SequenceEqual(["stickyTodo"]), "Queued write was sent to a changed document");
+    Console.WriteLine("PASS document changes while write is queued");
+}

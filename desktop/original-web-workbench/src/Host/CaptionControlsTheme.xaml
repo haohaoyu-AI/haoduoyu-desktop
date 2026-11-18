@@ -1,0 +1,99 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:sys="clr-namespace:System;assembly=mscorlib">
+    <!-- Match the glass shell's text, focus and danger colors in local-ui/tokens.css. -->
+    <sys:Boolean x:Key="HighContrastOn">True</sys:Boolean>
+    <SolidColorBrush x:Key="CaptionHoverFill" Color="#70FFFFFF" />
+    <SolidColorBrush x:Key="CaptionHoverInk" Color="#24323F" />
+    <SolidColorBrush x:Key="CaptionPressedFill" Color="#30765A4B" />
+    <Style x:Key="CaptionFocus" TargetType="Control">
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Control">
+                    <Border x:Name="Ring" Margin="4,2" CornerRadius="8" BorderThickness="1.5"
+                            BorderBrush="#86503D" Tag="{DynamicResource {x:Static SystemParameters.HighContrastKey}}" />
+                    <ControlTemplate.Triggers>
+                        <Trigger SourceName="Ring" Property="Tag" Value="{StaticResource HighContrastOn}">
+                            <Setter TargetName="Ring" Property="BorderBrush" Value="{DynamicResource {x:Static SystemColors.WindowTextBrushKey}}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="CaptionButton" TargetType="Button">
+        <Setter Property="Foreground" Value="#504D50" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="FocusVisualStyle" Value="{StaticResource CaptionFocus}" />
+        <Setter Property="Tag" Value="{DynamicResource {x:Static SystemParameters.HighContrastKey}}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <!-- The whole native target is clickable, including the space around the hover surface. -->
+                    <Grid Background="Transparent">
+                        <Border Margin="4,2" CornerRadius="8" Background="{TemplateBinding Background}" />
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+        <Style.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="Background" Value="{DynamicResource CaptionHoverFill}" />
+                <Setter Property="Foreground" Value="{DynamicResource CaptionHoverInk}" />
+            </Trigger>
+            <Trigger Property="IsPressed" Value="True">
+                <Setter Property="Background" Value="{DynamicResource CaptionPressedFill}" />
+            </Trigger>
+            <Trigger Property="Tag" Value="{StaticResource HighContrastOn}">
+                <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.WindowTextBrushKey}}" />
+                <Setter Property="Background" Value="{DynamicResource {x:Static SystemColors.WindowBrushKey}}" />
+            </Trigger>
+            <MultiTrigger>
+                <MultiTrigger.Conditions>
+                    <Condition Property="Tag" Value="{StaticResource HighContrastOn}" />
+                    <Condition Property="IsMouseOver" Value="True" />
+                </MultiTrigger.Conditions>
+                <Setter Property="Background" Value="{DynamicResource {x:Static SystemColors.HighlightBrushKey}}" />
+                <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.HighlightTextBrushKey}}" />
+            </MultiTrigger>
+        </Style.Triggers>
+    </Style>
+
+    <Style x:Key="CaptionClose" TargetType="Button" BasedOn="{StaticResource CaptionButton}">
+        <Style.Resources>
+            <SolidColorBrush x:Key="CaptionHoverFill" Color="#D9FCE8E5" />
+            <SolidColorBrush x:Key="CaptionHoverInk" Color="#A03638" />
+            <SolidColorBrush x:Key="CaptionPressedFill" Color="#F0EDC8C2" />
+        </Style.Resources>
+    </Style>
+
+    <Style x:Key="CaptionHint" TargetType="ToolTip">
+        <Setter Property="Foreground" Value="#504D50" />
+        <Setter Property="Background" Value="#FAFFFCFA" />
+        <Setter Property="BorderBrush" Value="#45B9AFA9" />
+        <Setter Property="Padding" Value="9,4" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="Placement" Value="Bottom" />
+        <Setter Property="VerticalOffset" Value="3" />
+        <Setter Property="Tag" Value="{DynamicResource {x:Static SystemParameters.HighContrastKey}}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ToolTip">
+                    <Border BorderThickness="1" CornerRadius="7" Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}" Padding="{TemplateBinding Padding}">
+                        <ContentPresenter />
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+        <Style.Triggers>
+            <Trigger Property="Tag" Value="{StaticResource HighContrastOn}">
+                <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.InfoTextBrushKey}}" />
+                <Setter Property="Background" Value="{DynamicResource {x:Static SystemColors.InfoBrushKey}}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource {x:Static SystemColors.InfoTextBrushKey}}" />
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+</ResourceDictionary>

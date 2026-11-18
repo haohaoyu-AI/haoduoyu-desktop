@@ -1,9 +1,13 @@
 using System.Diagnostics;
 using System.IO;
 using System.Text.Json;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
 using Haoduoyu.OriginalUi;
 using Haoduoyu.OriginalUi.Policy;
 using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.Wpf;
 
 internal static class SharedPageScenario
 {
@@ -37,6 +41,21 @@ internal static class SharedPageScenario
                 Console.WriteLine("PASS actual shared IndexedDB write failure retained window and original draft, then released input lock");
             }
             finally { await Script(window,"IDBObjectStore.prototype.put=window.syntheticOriginalPut; window.haoduoyuLocalLifecycle=window.actualLifecycle"); }
+            return false;
+        }
+        if (phase == "site-settings-parity")
+        {
+            if (SyntheticTrial.Enabled) throw new InvalidOperationException("This scenario requires a default desktop build.");
+            await ClickVisible(window, "#site-nav a[href*='page=settings']");
+            await Wait(window, "location.search.includes('page=settings') && document.querySelector('.todo-settings #todo-completed-mode')");
+            CheckWebOnlyLayout(window);
+            await Wait(window, "getComputedStyle(document.querySelector('label[for=todo-completed-mode]')).fontWeight === '500'");
+            await ClickVisible(window, "#site-nav a[data-nav=review]");
+            await Wait(window, "new URL(location.href).searchParams.get('account')==='V字' && document.querySelector('#content-review [role=tab]')");
+            CheckWebOnlyLayout(window);
+            await Wait(window, "matchMedia('(forced-colors: active)').matches || " +
+                "getComputedStyle(document.querySelector('.sidebar .nav-item[data-nav=review][aria-current=page]'), '::before').width === '3px'");
+            Console.WriteLine("PASS default settings and V字 review span the available height, with only the web content and the three upper-right caption controls");
             return false;
         }
         if (phase == "site-review")
@@ -147,6 +166,25 @@ internal static class SharedPageScenario
         }
         Console.WriteLine("PASS actual public "+family+" submit"+(family=="note"?"/edit":"")+" and offline page reload; synthetic records only");
         return false;
+    }
+    private static void CheckWebOnlyLayout(OriginalUiWindow window)
+    {
+        window.UpdateLayout();
+        var root = (Grid)window.Content;
+        var layout = root.Children.OfType<DockPanel>().Single();
+        var browser = layout.Children.OfType<WebView2CompositionControl>().Single();
+        if (layout.Children.Count != 1 || !browser.IsVisible || browser.ActualHeight < 1 ||
+            Math.Abs(browser.TranslatePoint(new Point(0, browser.ActualHeight), root).Y - root.ActualHeight) > 1)
+            throw new InvalidOperationException("Default content contains a native data entry or leaves space below the page.");
+        var controls = root.Children.OfType<HeaderlessWindowControls>().Single();
+        var group = controls.Children.OfType<StackPanel>().Single();
+        var buttons = group.Children.OfType<Button>().ToArray();
+        var topRight = group.TranslatePoint(new Point(group.ActualWidth, 0), root);
+        if (!buttons.Select(AutomationProperties.GetName).SequenceEqual(new[] { "最小化", "最大化", "关闭" }) ||
+            buttons.Any(button => !button.IsVisible || !button.IsHitTestVisible || !button.IsEnabled) ||
+            Math.Abs(root.ActualWidth - topRight.X - HeaderlessChromeLayout.RightInset) > 1 ||
+            Math.Abs(topRight.Y - HeaderlessChromeLayout.Edge) > 1)
+            throw new InvalidOperationException("The visible, clickable upper-right window controls differ from the accepted layout.");
     }
     private static string J(string value)=>JsonSerializer.Serialize(value);
     private static Task SavedNote(OriginalUiWindow window,string article,string expected)=>Wait(window,

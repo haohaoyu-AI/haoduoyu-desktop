@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/HostPolicy/HostPolicy.csproj" />
+    <Compile Include="../../src/Host/TodoImportBridge.cs" Link="TodoImportBridge.cs" />
+    <EmbeddedResource Include="../../../../local-ui/import-planning/desktop-addon.mjs" LogicalName="DesktopImportAddon" />
+  </ItemGroup>
+</Project>

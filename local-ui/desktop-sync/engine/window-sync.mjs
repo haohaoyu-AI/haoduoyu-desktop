@@ -33,8 +33,8 @@ async function acquire(context,scope,generation,historyDate) {
     return {key,token,gate,rows,proofs};
   });
 }
-async function verifiedBatch(context,value,scope,historyDate) {
-  const budget=snapshotReadBudget(SNAPSHOT_PULL_LIMITS,context.crypto);budget.request();budget.response(value);
+export async function verifyWorkbenchWindow(value,scope,historyDate,budget=snapshotReadBudget(SNAPSHOT_PULL_LIMITS,globalThis.crypto)) {
+  budget.request();budget.response(value);
   check(value?.batch_format===protocol);
   const coverage=value.coverage;
   check(coverage&&Object.keys(coverage).sort().join(',')==='from,to'&&date(coverage.from)&&date(coverage.to));
@@ -135,7 +135,7 @@ async function pullWindow(context,{historyDate}={}) {
   try {
     const path='/workbench-snapshot?window='+(historyDate?'date&date='+historyDate:'recent')+'&version=2';
     const value=await context.request(path);active(context,scope,generation);
-    const batch=await verifiedBatch(context,value,scope,historyDate);active(context,scope,generation);
+    const batch=await verifyWorkbenchWindow(value,scope,historyDate,snapshotReadBudget(SNAPSHOT_PULL_LIMITS,context.crypto));active(context,scope,generation);
     await applyBatch(context,scope,generation,initial,batch,historyDate);
     return {status:'synced',scope,remaining_dates:0,history_incomplete:true,coverage:batch.coverage};
   }catch(failure) {

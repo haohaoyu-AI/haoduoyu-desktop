@@ -1,8 +1,73 @@
-# Windows original-website host (local prototype)
+# Haoduoyu Windows desktop host
 
-This isolated project replaces the rejected WPF business-page redesign with a minimal WPF **window hosting the shared, bundled original website**. It does not modify the previous desktop repository, mobile source tree, production, old data, user computer, installer, or remote CI.
+The Windows app displays the shared interface bundled with the installer. Its WPF host provides local workspaces, native file dialogs, and the desktop sticky note.
 
-## Current checkpoint
+The standard desktop build uses the bundled website layout throughout Settings. The independent synthetic candidate adds a Windows menu for exercising desktop import, backup and recovery.
+
+Windows-specific presentation lives in `src/Host/DesktopWorkbench.css`. The host loads this stylesheet alongside the verified website resources. It refines selection, list readability and pointer feedback for the desktop window. Keep the upstream frontend snapshot and its source hashes intact when changing these details.
+
+## Windows 3.0.2 desktop installer
+
+Distribute `Haoduoyu-win32-x64-user-3.0.2-setup.exe` for Windows 10/11 x64. It installs for the current Windows user and embeds the desktop MSI, the private .NET Desktop runtime and Microsoft's standalone x64 WebView2 installer. On another computer, open **好多鱼工作台** from Start. Choose **下载网站资料** in Start to initialize that computer's local workspace from the public website. An internet connection is needed for the download. Local records are separate from the installer.
+
+The download reads the recent 60-day workbench snapshot, AI reports and the V字 review collections. The completion dialog shows the date range and counts of entries omitted because their fields could not be verified. A second import of the same snapshot preserves local changes. A changed snapshot requires a fresh workspace. The desktop does not send edits back to the website.
+
+Build the production MSI with `packaging/Build-ReadOnlyInstaller.ps1 -Production -OutputRoot <fresh-directory>`. Run `packaging/Build-WindowsSetup.ps1` with its `msi` directory, Microsoft's signed `MicrosoftEdgeWebView2RuntimeInstallerX64.exe`, WiX 4.0.6 with its Bal and Util extensions, and a separate output directory. Test the resulting EXE itself for installation and restart before distribution.
+
+## Windows 3.0.2 independent MSI
+
+The Windows candidate embeds the standalone interface from `local-ui/frontend/source-provenance.json`. The 2026-11-18 candidate uses website commit `6e13a0a1587f87bd32c3cd0f791ee203f7c105f9` and has its own user profile and installation directory. A new website release is adopted on explicit request.
+
+R3.1 keeps the window controls in the top-right corner. The icons sit directly on the glass background, with a rounded highlight on hover and a visible keyboard focus ring. When an article drawer or another page control occupies that corner, the host reserves room and continues the page background behind the buttons. The Start menu entry and local workspace are separate from R2.
+
+In the independent R3.1 candidate, open **设置 → 导入、备份与恢复 → 网站资料（只读下载） → 下载「V字」复盘**. This command reads nine review collections for the selected account and its shared rules. The app checks the public workspace before and after download and pins all pages to one revision. On success, open **内容复盘** to see the downloaded articles and review data offline, including after restarting the app. Repeat the same command to refresh. The local logical backup covers the workbench data. The website review cache has its own database and can be downloaded again. Website review downloads and dated todo downloads are both manual.
+
+On Windows x64, use PowerShell 7, Node 22 or newer, Python 3, WiX 4.0.6, and .NET SDK 10.0.403 with its x64 .NET and Windows Desktop 10.0.14 runtimes. From the checked-out repository root, run:
+
+```powershell
+npm ci --prefix local-ui
+node local-ui/scripts/verify-provenance.mjs
+./desktop/original-web-workbench/packaging/Build-ReadOnlyInstaller.ps1 -OutputRoot C:\temp\haoduoyu-302-build
+```
+
+Choose a fresh, short output path outside the checkout, such as the one above. MSBuild needs to resolve WebView2 SDK references within the Windows path length limit. The build accepts explicit `-DotnetPath`, `-WixPath`, and `-NugetConfig` paths for an existing toolchain or offline NuGet mirror. It builds the shared UI and both desktop add-ons, checks all 13 embedded site resources and the two Windows runtime projections, then generates the per-user MSI in the output's `msi` directory. The installed app uses the system WebView2 Runtime.
+
+### Test the installed candidate
+
+Use a fresh Windows test account with WebView2 and the pinned .NET SDK. Install the MSI. The test below opens the installed launcher and drives the application and native file pickers on a separate Windows desktop using synthetic records. It writes a backup, opens a restored workspace, then starts a second process to check both workspaces.
+
+```powershell
+# From desktop/original-web-workbench, with the build output path used above
+$manifest = 'C:\temp\haoduoyu-302-build\msi\installer-input.json'
+$build = Get-Content $manifest -Raw | ConvertFrom-Json
+$installed = [Environment]::ExpandEnvironmentVariables($build.install_directory)
+$appDir = Join-Path $installed App
+$evidence = Join-Path $env:TEMP ("haoduoyu-accept-" + [Guid]::NewGuid().ToString("N"))
+dotnet build tests/InstalledParity -p:AppDir="$appDir"
+if ($LASTEXITCODE -ne 0) { throw 'Test harness build failed.' }
+$runner = (Resolve-Path tests/InstalledParity/bin/Debug/net10.0-windows10.0.17763.0/win-x64/Haoduoyu.OriginalUi.IntegrationTests.dll).Path
+python tests/InstalledParity/run_private.py $manifest $runner $evidence launcher launcher-host seed reopen chrome
+if ($LASTEXITCODE -ne 0) { throw 'Installed candidate acceptance failed.' }
+```
+
+All phases share one private Windows desktop. The two launcher phases check the
+native window, request a normal close, and wait for the WebView2 processes owned
+by that host to exit before reusing the profile. The harness
+phases record when the WebView2 controller becomes available, when the local
+document loads and when the workbench navigation and save lifecycle are usable.
+Each phase writes its own log in the evidence directory. The 45-second deadline
+applies to document readiness in the test runner.
+
+For a visual check using an offline article, run the installed harness in an interactive Windows session. It opens a non-activating window outside the visible desktop, creates a fresh test profile in the temp directory and compares the native frame with the article rendered by WebView2.
+
+```powershell
+$runtime = Join-Path $installed 'Runtime/dotnet.exe'
+$proof = Join-Path $env:TEMP ("haoduoyu-caption-" + [Guid]::NewGuid().ToString("N"))
+& $runtime $runner caption-proof $appDir $proof
+if ($LASTEXITCODE -ne 0) { throw 'Installed caption proof failed.' }
+```
+
+## Historical Linux prototype checkpoint
 
 - Linux synthetic host-policy suite: 52 passing checks (see `policy-test-output.txt`), plus 16 static boundary assertions (`source-boundary-output.txt`). Neither is Windows UI execution.
 - Windows x64 cross-build: Host and shown-window test harness both succeeded with 0 warnings and 0 errors; PE32+ x64 executables verified. See `build-output.txt`.
@@ -11,11 +76,11 @@ This isolated project replaces the rejected WPF business-page redesign with a mi
 
 The historical phase 1 source checkpoint remains in `CHECKPOINT.json`. Current local acceptance preparation is recorded separately under `artifacts/`; the previous phase 2 was withdrawn and archived locally without modifying its source checkpoint. Revised phase 2b has passed source/rebuild/policy/static/cross-build checks, but still requires actual Windows execution and screenshot review before delivery as a usable app.
 
-## Dependencies
+### Prototype dependencies
 
 .NET 10 SDK (pinned 10.0.403 for this workspace), Windows desktop targeting pack, and official `Microsoft.Web.WebView2` NuGet SDK 1.0.4314.35. Runtime deployment requires Windows x64, the .NET 10 Desktop Runtime for this framework-dependent build, and a current stable Microsoft Edge WebView2 Runtime installed by the environment owner. No runtime is auto-downloaded or installed. The NuGet SDK is not the WebView2 runtime. No MSI/installer/updater/startup entry is supplied, and no old product identity is reused.
 
-## Local build/test
+### Prototype build and test
 
 On this Linux workspace, `scripts/dotnet-local.sh` directs SDK caches/home exclusively into this project and reuses the existing SDK without changing it. Set `DOTNET_BIN` elsewhere if needed. `global.json` requires the exact SDK, without roll-forward.
 

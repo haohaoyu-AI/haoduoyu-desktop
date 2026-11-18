@@ -1,0 +1,15 @@
+@echo off
+setlocal
+set "PSModulePath=%SystemRoot%\System32\WindowsPowerShell\v1.0\Modules"
+set "DOTNET_ROOT=%~dp0Runtime"
+set "DOTNET_ROOT_X64=%DOTNET_ROOT%"
+set "HAODUOYU_CANDIDATE_APP=%~dp0App"
+if not exist "%DOTNET_ROOT%\dotnet.exe" exit /b 1
+if not exist "%HAODUOYU_CANDIDATE_APP%\TrialFiles\" exit /b 1
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -Command ^
+ "$ErrorActionPreference='Stop'; $app=$env:HAODUOYU_CANDIDATE_APP; $runtime=$env:DOTNET_ROOT;" ^
+ "function Verify($file,$hash){if((Get-FileHash -LiteralPath $file).Hash -ne $hash){throw ('Candidate file differs: '+$file)}};" ^
+ "$exe=Join-Path $app 'Haoduoyu.OriginalUi.exe'; Verify $exe '@HOST@'; Verify (Join-Path $app 'Haoduoyu.OriginalUi.dll') '@APP@'; Verify (Join-Path $app 'Haoduoyu.OriginalUi.Policy.dll') '@POLICY@';" ^
+ "Verify (Join-Path $runtime 'host\fxr\10.0.14\hostfxr.dll') '@FXR@'; Verify (Join-Path $runtime 'shared\Microsoft.NETCore.App\10.0.14\coreclr.dll') '@CLR@';" ^
+ "$proc=Start-Process -FilePath $exe -WorkingDirectory $app -PassThru; Write-Output ('Windows candidate PID: '+$proc.Id)"
+exit /b %errorlevel%

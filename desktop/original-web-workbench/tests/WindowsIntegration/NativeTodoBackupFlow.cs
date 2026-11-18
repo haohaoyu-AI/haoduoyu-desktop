@@ -21,7 +21,7 @@ internal static class NativeTodoBackupFlow
     private const string ActiveText = "Standalone backup source 合成待办 🐟";
     private const string SaveTitle = "另存本机逻辑备份";
 
-    internal static int Run(string root, string site)
+    internal static int Run(string root, string site, Func<AssetCatalog, string, string, OriginalUiWindow> createMaintenanceWindow)
     {
         var seedReport = Path.Combine(root, "daily-backup-result.json");
         var restart = File.Exists(seedReport);
@@ -37,7 +37,7 @@ internal static class NativeTodoBackupFlow
                 await manifest.CopyToAsync(buffer);
                 var assets = AssetCatalog.Load(site, buffer.ToArray());
                 var recover = Path.Combine(root, "recover");
-                var daily = new OriginalUiWindow(assets, FileSystemTrust.PrepareProfile(root), recover);
+                var daily = createMaintenanceWindow(assets, FileSystemTrust.PrepareProfile(root), recover);
                 app.MainWindow = daily;
                 daily.Show();
                 await daily.Ready.WaitAsync(TimeSpan.FromSeconds(30));

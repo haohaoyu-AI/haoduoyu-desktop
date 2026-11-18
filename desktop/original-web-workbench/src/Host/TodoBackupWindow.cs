@@ -106,6 +106,10 @@ internal sealed class TodoBackupWindow : Window
             await TodoImportFiles.SaveNewBackupAsync(path, backup);
             status.Text = $"已保存并校验本机逻辑备份。\n位置：{path}\nSHA-256：{backup.Sha256}\n\n请妥善保管此文件。";
         }
+        catch (TodoImportException error) when (error.Code is "IMPORT_BUSY" or "IMPORT_READ_UNAVAILABLE")
+        {
+            status.Text = "这次未能完成读取，请稍后重新保存备份。";
+        }
         catch (TodoImportException error) when (error.Code is "IMPORT_STATE_UNKNOWN" or "IMPORT_DOCUMENT_CHANGED" or "IMPORT_UNAVAILABLE")
         {
             stateUnknown = true;

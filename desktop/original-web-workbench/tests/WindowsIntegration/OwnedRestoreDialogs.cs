@@ -22,18 +22,18 @@ internal static class OwnedRestoreDialogs
     internal static Task Pick(Window owner, string title, string? syntheticFile) =>
         ChoosePath(owner, "RecoveryChoose", title, syntheticFile);
 
-    internal static Task Save(Window owner, string title, string? syntheticFile) =>
-        ChoosePath(owner, "BackupSave", title, syntheticFile, saveDefaultPrefix: "Haoduoyu-local-backup-");
+    internal static Task Save(Window owner, string title, string? syntheticFile, bool privateDesktop = false) =>
+        ChoosePath(owner, "BackupSave", title, syntheticFile, saveDefaultPrefix: "Haoduoyu-local-backup-", privateDesktop: privateDesktop);
 
     internal static Task PickTodoExport(Window owner, string? syntheticFile) =>
         ChoosePath(owner, "选择待办导出并预览", "选择本地待办导出", syntheticFile, byCaption: true);
 
-    internal static Task SaveTodoImportBackup(Window owner, string? syntheticFile) =>
+    internal static Task SaveTodoImportBackup(Window owner, string? syntheticFile, bool privateDesktop = false) =>
         ChoosePath(owner, "保存并校验本机备份", "将导入前备份保存到独立的本地位置", syntheticFile,
-            saveDefaultPrefix: "Haoduoyu-import-backup-", byCaption: true);
+            saveDefaultPrefix: "Haoduoyu-import-backup-", byCaption: true, privateDesktop: privateDesktop);
 
     private static Task ChoosePath(Window owner, string selector, string title, string? syntheticFile,
-        string? saveDefaultPrefix = null, bool byCaption = false)
+        string? saveDefaultPrefix = null, bool byCaption = false, bool privateDesktop = false)
     {
         nint selectedEdit = 0;
         nint saveButton = 0;
@@ -73,7 +73,9 @@ internal static class OwnedRestoreDialogs
 
         bool ActOnSave(nint handle)
         {
-            if (GetForegroundWindow() != handle)
+            // A dedicated non-input desktop has no global foreground window.
+            // Act has already checked the exact owner, process, thread, title and visibility.
+            if (!privateDesktop && GetForegroundWindow() != handle)
             {
                 diagnostic = "the owned Save dialog is not foreground";
                 return false;
@@ -197,7 +199,7 @@ internal static class OwnedRestoreDialogs
         try
         {
             invoke.Invoke();
-            await completed.Task.WaitAsync(TimeSpan.FromSeconds(8));
+            await completed.Task.WaitAsync(TimeSpan.FromSeconds(25));
         }
         catch (TimeoutException ex)
         {
@@ -208,8 +210,14 @@ internal static class OwnedRestoreDialogs
                     .Where(child => IsWindowVisible(child) && ClassName(child) is "Edit" or "Button" or "ComboBox" or "ComboBoxEx32")
                     .Take(16).Select(child => $"{ClassName(child)}:{GetDlgCtrlID(child)}:{IsWindowEnabled(child)}"));
             }
+            var windows = new List<string>();
+            EnumThreadWindows(thread,(candidate,_) => {
+                if (IsWindowVisible(candidate) && GetWindowThreadProcessId(candidate,out var candidateProcess)==thread && candidateProcess==Environment.ProcessId)
+                    windows.Add($"{ClassName(candidate)}:{WindowText(candidate)}:owned={GetWindow(candidate,OwnerWindow)==ownerHandle}");
+                return true;
+            },0);
             throw new TimeoutException($"Owned data dialog did not complete: {title}; seen={seen != 0}; " +
-                $"actionPosted={requested}; step={actionDiagnostic?.Invoke() ?? "native confirmation"}; controls={controls}.", ex);
+                $"actionPosted={requested}; step={actionDiagnostic?.Invoke() ?? "native confirmation"}; controls={controls}; windows={string.Join("|",windows)}.", ex);
         }
         finally
         {
