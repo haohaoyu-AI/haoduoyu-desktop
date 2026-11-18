@@ -49,9 +49,12 @@ internal static class SharedPageScenario
             await ClickVisible(window, "#site-nav a[href*='page=settings']");
             await Wait(window, "location.search.includes('page=settings') && document.querySelector('.todo-settings #todo-completed-mode')");
             CheckWebOnlyLayout(window);
+            await Wait(window, "getComputedStyle(document.querySelector('label[for=todo-completed-mode]')).fontWeight === '500'");
             await ClickVisible(window, "#site-nav a[data-nav=review]");
             await Wait(window, "new URL(location.href).searchParams.get('account')==='V字' && document.querySelector('#content-review [role=tab]')");
             CheckWebOnlyLayout(window);
+            await Wait(window, "matchMedia('(forced-colors: active)').matches || " +
+                "getComputedStyle(document.querySelector('.sidebar .nav-item[data-nav=review][aria-current=page]'), '::before').width === '3px'");
             Console.WriteLine("PASS default settings and V字 review span the available height, with only the web content and the three upper-right caption controls");
             return false;
         }

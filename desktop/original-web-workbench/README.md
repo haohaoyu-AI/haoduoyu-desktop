@@ -4,6 +4,8 @@ The Windows app displays the shared interface bundled with the installer. Its WP
 
 The standard desktop build uses the bundled website layout throughout Settings. The independent synthetic candidate adds a Windows menu for exercising desktop import, backup and recovery.
 
+Windows-specific presentation lives in `src/Host/DesktopWorkbench.css`. The host loads this stylesheet alongside the verified website resources. It refines selection, list readability and pointer feedback for the desktop window. Keep the upstream frontend snapshot and its source hashes intact when changing these details.
+
 ## Windows 3.0.2 independent MSI
 
 The Windows candidate embeds the standalone interface from `local-ui/frontend/source-provenance.json`. The 2026-11-18 candidate uses website commit `6e13a0a1587f87bd32c3cd0f791ee203f7c105f9` and has its own user profile and installation directory. A new website release is adopted on explicit request.

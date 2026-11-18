@@ -126,9 +126,10 @@ internal sealed partial class OriginalUiWindow : Window
         };
         return new Border { Child = dataButton, Background = SystemColors.ControlBrush, Visibility = Visibility.Collapsed };
     }
-    private bool SupportsNativeData => TodoImportBridge.IsAvailable &&
+    private bool IsWorkbenchBundle =>
         assets.BundleId.StartsWith("original-ui-", StringComparison.Ordinal) &&
         assets.Paths.Count == AssetCatalog.AllowedAssetTypes.Count;
+    private bool SupportsNativeData => TodoImportBridge.IsAvailable && IsWorkbenchBundle;
 
     private void UpdateLocalDataTools(string? source)
     {
@@ -234,12 +235,30 @@ internal sealed partial class OriginalUiWindow : Window
                 else if (!ready.Task.IsCompleted) Fail("离线页面加载失败。请保留此安装与本机数据目录，重新打开或使用完整离线构建包。此应用不会改为连接线上网站。");
                 else UpdateLocalDataTools(null);
             };
+            if (IsWorkbenchBundle) await RegisterWorkbenchStylesAsync(core);
             core.Navigate(RequestPolicy.StartUrl);
         }
         catch (WebView2RuntimeNotFoundException)
         { Fail("缺少 Microsoft Edge WebView2 Runtime。请手动从 Microsoft 官方网站安装 Evergreen WebView2 Runtime 后重开。本程序不会自动下载或安装运行时，也未清除已有数据。官方地址：https://developer.microsoft.com/microsoft-edge/webview2/"); }
         catch (Exception ex) { Fail("无法初始化离线网页运行环境。已有数据未清除。\n" + ex.Message); }
     }
+    private static async Task RegisterWorkbenchStylesAsync(CoreWebView2 core)
+    {
+        using var stream = typeof(OriginalUiWindow).Assembly.GetManifestResourceStream("DesktopWorkbenchCss")
+            ?? throw new InvalidDataException("此版本缺少桌面工作台样式。");
+        using var reader = new StreamReader(stream, Encoding.UTF8);
+        var css = await reader.ReadToEndAsync();
+        await core.AddScriptToExecuteOnDocumentCreatedAsync($$"""
+            (() => {
+                if (window !== window.top || location.origin !== {{JsonSerializer.Serialize(RequestPolicy.Origin)}} ||
+                    (location.pathname !== "/" && location.pathname !== "/index.html")) return;
+                const sheet = new CSSStyleSheet();
+                sheet.replaceSync({{JsonSerializer.Serialize(css)}});
+                document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+            })();
+            """);
+    }
+
     private static CoreWebView2WebResourceResponse Denied(CoreWebView2Environment environment) =>
         environment.CreateWebResourceResponse(new MemoryStream(Encoding.UTF8.GetBytes("This offline application blocks this request.")), 403, "Blocked",
             "Content-Type: text/plain; charset=utf-8\r\n" + RequestPolicy.SecurityHeaders);
