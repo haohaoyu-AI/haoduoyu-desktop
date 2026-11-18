@@ -17,7 +17,7 @@ function run(elements, hostWidth = 400, options = {}) {
     innerWidth: options.width ?? 400, innerHeight: 600,
     visualViewport: { offsetLeft: 0, offsetTop: 0, scale: 1, ...options.visual },
     NodeFilter: { SHOW_ELEMENT: 1 }, Node: { TEXT_NODE: 3 },
-    document: { body: {}, createTreeWalker: () => ({ nextNode: () => elements[index++] }),
+    document: { body: {}, documentElement: { clientWidth: options.width ?? 400 }, createTreeWalker: () => ({ nextNode: () => elements[index++] }),
       createRange: () => { let selected; return { selectNodeContents: node => { selected = node; }, getClientRects: () => [selected.rect], detach() {} }; } },
     getComputedStyle: (node, pseudo) => pseudo ? { content: 'none' } : node.style,
   };
@@ -32,4 +32,9 @@ assert.deepEqual(run([element(rect(10, 5, 44, 20), 'button', [], { visibility: '
 assert.equal(run([], 400, { visual: { scale: 1.5 } }), null);
 assert.equal(run([], NaN), null);
 assert.equal(run(Array.from({ length: 2050 }, () => element(rect(0, 0, 5, 5), 'svg'))), null);
-console.log('PASS 7 synthetic DOM geometry checks; no browser or native window created.');
+const drawer = '.review-drawer[role="dialog"]';
+assert.equal(run([element(rect(96, 0, 304, 600), drawer)]).drawerLeft, 96);
+assert.equal(run([element(rect(0, 0, 400, 600), drawer)]).drawerLeft, 0);
+assert.equal(run([element(rect(96, 12, 304, 580), drawer)]).drawerLeft, null);
+assert.equal(run([element(rect(96, 0, 210, 600), drawer)]).drawerLeft, null);
+console.log('PASS 11 synthetic DOM geometry checks; no browser or native window created.');

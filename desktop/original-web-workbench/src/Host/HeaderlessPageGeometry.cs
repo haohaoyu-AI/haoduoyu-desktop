@@ -19,13 +19,16 @@ internal static class HeaderlessPageGeometry
           const contentWidth = document.documentElement.clientWidth;
           if (contentWidth > 0 && contentWidth < width) rects.push([contentWidth, 0, width - contentWidth, limit]);
           const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT);
-          let element, count = 0;
+          let element, count = 0, drawerLeft = null;
           while (element = walker.nextNode()) {
             if (++count > 12000 || rects.length > 2048) return null;
             const bounds = element.getBoundingClientRect();
             if (bounds.bottom <= 0 || bounds.top >= limit || bounds.right <= 0 || bounds.left >= width) continue;
             const style = getComputedStyle(element);
             if (style.display === 'none' || style.visibility !== 'visible' || Number(style.opacity) === 0) continue;
+            if (element.matches('.review-drawer[role="dialog"]') && Math.abs(bounds.top) <= 1 &&
+                bounds.left >= 0 && bounds.right >= width - 1 && bounds.width > 24)
+              drawerLeft = bounds.left;
             // The main landmark is a focus destination for the skip link. Its entire
             // box is not a control; its descendants and text are still measured.
             if (element.matches('a,button,input,select,textarea,summary,label,iframe,img,svg,canvas,video,audio,[tabindex]:not(main#main[tabindex="-1"]),[contenteditable="true"],[role="button"],[role="dialog"],[aria-modal="true"]') ||
@@ -43,7 +46,7 @@ internal static class HeaderlessPageGeometry
               if (p.content && p.content !== 'none' && p.content !== 'normal' && p.content !== '""') add(bounds);
             }
           }
-          return rects.length > 2048 ? null : { width, height, rects };
+          return rects.length > 2048 ? null : { width, height, rects, drawerLeft };
         })
         """;
 }

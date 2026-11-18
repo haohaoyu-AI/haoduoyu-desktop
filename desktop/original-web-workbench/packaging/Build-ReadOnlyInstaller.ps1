@@ -134,7 +134,7 @@ try {
     })
     $source = (Get-Content (Join-Path $repo 'local-ui/frontend/source-provenance.json') -Raw | ConvertFrom-Json).sourceCommit
     $profileProduct = $assembly.GetType('Haoduoyu.OriginalUi.SyntheticTrial').GetField('WorkspaceDirectoryName', 'Static,NonPublic').GetRawConstantValue()
-    if ($profileProduct -cne 'HaoduoyuWindowsPreview20261118R3') { throw 'Compiled candidate profile does not match this installer.' }
+    if ($profileProduct -cne 'HaoduoyuWindowsPreview20261118R3.1') { throw 'Compiled candidate profile does not match this installer.' }
     [ordered]@{profileProduct=$profileProduct; version='3.0.2'; websiteCommit=$source; uiManifestSha256=$pin;
         explicitReadOnlySnapshotDownload=$true; automaticSync=$false; files=$files} |
         ConvertTo-Json -Depth 5 | Set-Content (Join-Path $package 'SHA256-manifest.json') -Encoding utf8NoBOM

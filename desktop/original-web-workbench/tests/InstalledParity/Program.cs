@@ -29,9 +29,9 @@ internal static class Program
         if (args.Length != 3 || args[0] is not ("chrome" or "seed" or "reopen" or "caption-visual" or "caption-proof") || !Path.IsPathFullyQualified(args[1]) || !Path.IsPathFullyQualified(args[2]))
             throw new ArgumentException("Supply chrome/seed/reopen/caption-visual/caption-proof, the installed candidate App directory, and a synthetic evidence directory.");
         var installed = Path.GetFullPath(args[1]);
-        var deployment = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Haoduoyu", "WindowsPreview20261118R3");
+        var deployment = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Haoduoyu", "WindowsPreview20261118R3.1");
         if (!string.Equals(Directory.GetParent(installed)?.Parent?.FullName, deployment, StringComparison.OrdinalIgnoreCase) || Path.GetFileName(installed) != "App")
-            throw new ArgumentException("This test accepts only the isolated WindowsPreview20261118R3 MSI.");
+            throw new ArgumentException("This test accepts only the isolated WindowsPreview20261118R3.1 MSI.");
         Directory.CreateDirectory(args[2]);
         AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY", installed + Path.DirectorySeparatorChar);
         AssemblyLoadContext.Default.Resolving += (context, name) => {
@@ -55,7 +55,7 @@ internal static class InstalledScenario
     {
         output = Path.Combine(evidence, phase + ".log");
         Check(Path.GetFullPath(typeof(App).Assembly.Location) == Path.Combine(installed, "Haoduoyu.OriginalUi.dll"), "loaded the installed application assembly");
-        Check(SyntheticTrial.Enabled && typeof(App).Assembly.GetType("Haoduoyu.OriginalUi.SyntheticTrial")!.GetField("WorkspaceDirectoryName", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!.GetRawConstantValue() as string == "HaoduoyuWindowsPreview20261118R3", "installed assembly selects the isolated candidate workspace");
+        Check(SyntheticTrial.Enabled && typeof(App).Assembly.GetType("Haoduoyu.OriginalUi.SyntheticTrial")!.GetField("WorkspaceDirectoryName", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!.GetRawConstantValue() as string == "HaoduoyuWindowsPreview20261118R3.1", "installed assembly selects the isolated candidate workspace");
         Application app;
         var proof = phase is "caption-visual" or "caption-proof";
         // Chromium's nested IndexedDB paths can exceed Windows path limits under long evidence directories.
@@ -91,7 +91,7 @@ internal static class InstalledScenario
                 await daily.Ready.WaitAsync(TimeSpan.FromSeconds(45));
                 WebsiteReviewScenario.InstallTransport(daily);
                 var actualProfile = daily.Core.Environment.UserDataFolder;
-                var expected = Path.Combine(profileBase, "HaoduoyuWindowsPreview20261118R3", "v1") + Path.DirectorySeparatorChar;
+                var expected = Path.Combine(profileBase, "HaoduoyuWindowsPreview20261118R3.1", "v1") + Path.DirectorySeparatorChar;
                 Check(Path.GetFullPath(actualProfile).StartsWith(expected, StringComparison.OrdinalIgnoreCase), "WebView2 selected the separate candidate profile");
                 Log("WebView2 " + daily.Core.Environment.BrowserVersionString + " | PID " + Environment.ProcessId);
                 if (proof)
@@ -347,7 +347,7 @@ internal static class InstalledScenario
     private static void CheckRecoveryProfile(OriginalUiWindow daily,OriginalUiWindow recovered,string id)
     {
         var actual=Path.TrimEndingDirectorySeparator(Path.GetFullPath(recovered.Core.Environment.UserDataFolder));
-        var expected=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"HaoduoyuWindowsPreview20261118R3","v1","Recovery",id,"WebView2");
+        var expected=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"HaoduoyuWindowsPreview20261118R3.1","v1","Recovery",id,"WebView2");
         Check(actual.Equals(expected,StringComparison.OrdinalIgnoreCase) && !actual.Equals(Path.TrimEndingDirectorySeparator(daily.Core.Environment.UserDataFolder),StringComparison.OrdinalIgnoreCase),"restored WebView2 uses the distinct physical recovery profile");
     }
 }

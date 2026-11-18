@@ -47,7 +47,7 @@ export function generate({packageRoot, outputRoot}) {
   if (existsSync(outputRoot)) throw Error('Installer output already exists');
   const manifestBytes = readFileSync(join(packageRoot,'SHA256-manifest.json'));
   const manifest = JSON.parse(manifestBytes.toString('utf8').replace(/^\uFEFF/,''));
-  const readonly = ['HaoduoyuWindowsPreview20261118', 'HaoduoyuWindowsPreview20261118R2', 'HaoduoyuWindowsPreview20261118R3'].includes(manifest.profileProduct);
+  const readonly = ['HaoduoyuWindowsPreview20261118', 'HaoduoyuWindowsPreview20261118R2', 'HaoduoyuWindowsPreview20261118R3', 'HaoduoyuWindowsPreview20261118R3.1'].includes(manifest.profileProduct);
   if ((!readonly && manifest.profileProduct !== 'HaoduoyuSettingsCandidate') || !Array.isArray(manifest.files) || !manifest.files.length)
     throw Error('Only the separate settings synthetic candidate may be packaged');
   const seen = new Set();

@@ -25,6 +25,12 @@ internal sealed partial class OriginalUiWindow
         AutoLayoutContent = false, ViewboxUnits = BrushMappingMode.Absolute,
         ViewportUnits = BrushMappingMode.Absolute, Stretch = Stretch.Fill, TileMode = TileMode.FlipX
     };
+    private readonly Border captionDrawer = new();
+    private readonly VisualBrush drawerPadding = new()
+    {
+        AutoLayoutContent = false, ViewboxUnits = BrushMappingMode.Absolute, Stretch = Stretch.Fill
+    };
+    private double? drawerLeft;
     private readonly HeaderlessWindowControls windowControls = new();
     private readonly DispatcherTimer chromeTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
     private bool chromeReading, chromeClosed, chromeInputPending;
@@ -43,6 +49,7 @@ internal sealed partial class OriginalUiWindow
             ResizeBorderThickness = new Thickness(HeaderlessChromeLayout.Edge), UseAeroCaptionButtons = false
         });
         chromeRoot.Children.Add(content);
+        captionBackdrop.Child = captionDrawer;
         chromeRoot.Children.Add(captionBackdrop);
         chromeRoot.Children.Add(windowControls);
         Content = chromeRoot;
@@ -137,12 +144,28 @@ internal sealed partial class OriginalUiWindow
             pageEdge.Visual = browser;
             captionBackdrop.Background = pageEdge;
             captionBackdrop.Visibility = Visibility.Visible;
+            if (drawerLeft is double left && left + 3 <= browser.ActualWidth)
+            {
+                // A scrolling title or metric can cross the top pixel. Extend the
+                // drawer's empty left padding instead of stretching those glyphs.
+                drawerPadding.Viewbox = new Rect(left + 2, 0.5, 1, 1);
+                drawerPadding.Visual = browser;
+                captionDrawer.Margin = new Thickness(left, 0, 0, 0);
+                captionDrawer.Background = drawerPadding;
+            }
+            else
+            {
+                captionDrawer.Background = null;
+                drawerPadding.Visual = null;
+            }
         }
         else
         {
             captionBackdrop.Visibility = Visibility.Collapsed;
             captionBackdrop.Background = null;
             pageEdge.Visual = null;
+            captionDrawer.Background = null;
+            drawerPadding.Visual = null;
         }
     }
 
@@ -156,9 +179,9 @@ internal sealed partial class OriginalUiWindow
             if (!chromeLayout.ReserveCaption && !failed)
             {
                 var width = browser.ActualWidth; var height = browser.ActualHeight;
-                var occupied = await ReadChromeOccupiedAsync(width, height);
+                var geometry = await ReadChromeGeometryAsync(width, height);
                 if (chromeClosed || epoch != chromeEpoch || width != browser.ActualWidth || height != browser.ActualHeight ||
-                    !HeaderlessChromeLayout.IsRegionClear(rect, width, height, occupied)) return;
+                    !HeaderlessChromeLayout.IsRegionClear(rect, width, height, geometry.Occupied)) return;
             }
             action();
         }
@@ -166,21 +189,24 @@ internal sealed partial class OriginalUiWindow
         finally { chromeInputPending = false; await RefreshChromeGeometryAsync(); }
     }
 
-    private async Task<ChromeRect[]?> ReadChromeOccupiedAsync(double width, double height)
+    private async Task<(ChromeRect[]? Occupied, double? DrawerLeft)> ReadChromeGeometryAsync(double width, double height)
     {
         var reply = await Core.ExecuteScriptAsync(HeaderlessPageGeometry.Read + "(" + JsonSerializer.Serialize(width) + ")")
             .WaitAsync(TimeSpan.FromSeconds(2));
         if (reply.Length > 262144) throw new InvalidDataException("Viewport geometry is oversized.");
         using var json = JsonDocument.Parse(reply);
         var value = json.RootElement;
-        if (value.ValueKind != JsonValueKind.Object) return null;
+        if (value.ValueKind != JsonValueKind.Object) return default;
         var cssWidth = value.GetProperty("width").GetDouble(); var cssHeight = value.GetProperty("height").GetDouble();
         if (!double.IsFinite(cssWidth) || !double.IsFinite(cssHeight) || cssWidth <= 0 || cssHeight <= 0)
             throw new InvalidDataException("Invalid viewport dimensions.");
         var sx = width / cssWidth; var sy = height / cssHeight;
         var rects = value.GetProperty("rects").EnumerateArray().Select(item => new ChromeRect(
             item[0].GetDouble() * sx, item[1].GetDouble() * sy, item[2].GetDouble() * sx, item[3].GetDouble() * sy)).ToArray();
-        return rects.Length <= 2048 && rects.All(rect => rect.Valid) ? rects : null;
+        if (rects.Length > 2048 || !rects.All(rect => rect.Valid)) return default;
+        var edge = value.GetProperty("drawerLeft");
+        double? left = edge.ValueKind == JsonValueKind.Number ? edge.GetDouble() * sx : null;
+        return (rects, left is >= 0 && left < width ? left : null);
     }
 
     private async Task RefreshChromeGeometryAsync()
@@ -198,9 +224,14 @@ internal sealed partial class OriginalUiWindow
         chromeReading = true;
         try
         {
-            var rects = await ReadChromeOccupiedAsync(width, height);
+            var geometry = await ReadChromeGeometryAsync(width, height);
             if (chromeClosed || failed || epoch != chromeEpoch || width != browser.ActualWidth || height != browser.ActualHeight) return;
-            var layout = HeaderlessChromeLayout.Find(width, height, rects);
+            if (drawerLeft != geometry.DrawerLeft)
+            {
+                drawerLeft = geometry.DrawerLeft;
+                UpdateCaptionBackdrop();
+            }
+            var layout = HeaderlessChromeLayout.Find(width, height, geometry.Occupied);
             if (chromeLayout.ReserveCaption && !layout.ReserveCaption)
             {
                 // Shrinking the viewport can itself alter responsive content. Try removing

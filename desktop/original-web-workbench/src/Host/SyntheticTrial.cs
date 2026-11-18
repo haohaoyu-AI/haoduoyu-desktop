@@ -12,9 +12,9 @@ internal static class SyntheticTrial
     internal static bool Enabled => false;
 #endif
 #if DESKTOP_READ_ONLY_SYNC_CANDIDATE
-    internal const string WorkspaceDirectoryName = "HaoduoyuWindowsPreview20261118R3";
-    internal const string CaptionSuffix = " · Windows 只读同步候选 R3";
-    private static readonly Guid PickerId = new("dac82d2a-1c62-4d4a-ab66-5470cd70fce1");
+    internal const string WorkspaceDirectoryName = "HaoduoyuWindowsPreview20261118R3.1";
+    internal const string CaptionSuffix = " · Windows 只读同步候选 R3.1";
+    private static readonly Guid PickerId = new("29e1dfd0-4e24-4737-9d6e-0beba5411170");
 #elif DESKTOP_PUBLIC_CONNECTION_CANDIDATE
     internal const string WorkspaceDirectoryName = "HaoduoyuPublicConnectionCandidate";
     internal const string CaptionSuffix = " · 网站连接候选";

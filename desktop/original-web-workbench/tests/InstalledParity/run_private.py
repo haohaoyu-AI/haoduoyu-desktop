@@ -136,8 +136,8 @@ def main():
     root = Path(os.environ["LOCALAPPDATA"]).resolve()
     install = Path(os.path.expandvars(meta["install_directory"])).resolve()
     profile = Path(os.path.expandvars(meta["data_directory"])).resolve()
-    if (install.parent != root / "Programs/Haoduoyu/WindowsPreview20261118R3" or
-            install.name != meta["identity"] or profile != root / "HaoduoyuWindowsPreview20261118R3/v1" or
+    if (install.parent != root / "Programs/Haoduoyu/WindowsPreview20261118R3.1" or
+            install.name != meta["identity"] or profile != root / "HaoduoyuWindowsPreview20261118R3.1/v1" or
             not meta["side_by_side"] or meta["automatic_sync"] or not args.harness.is_file()):
         raise ValueError("Expected the isolated candidate installation and a compiled test harness.")
     app = install / "App"
