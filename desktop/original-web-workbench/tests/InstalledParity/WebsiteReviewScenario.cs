@@ -100,11 +100,14 @@ internal static class WebsiteReviewScenario
     {
         const string database = "haoduoyu-website-review-readonly-v1";
         var core = daily.Core;
+        await Wait(core, "location.origin === 'https://haoduoyu.original-ui.invalid' && !!document.querySelector('[data-nav=review]')");
         var probe = await core.CallDevToolsProtocolMethodAsync("Runtime.evaluate", JsonSerializer.Serialize(new {
             expression = $"indexedDB.databases().then(dbs => dbs.some(d => d.name === '{database}'))",
             awaitPromise = true, returnByValue = true
         }));
         using var result = JsonDocument.Parse(probe);
+        if (result.RootElement.TryGetProperty("exceptionDetails", out var error))
+            throw new InvalidOperationException("Synthetic review cache probe failed: " + error.GetRawText());
         if (!result.RootElement.GetProperty("result").GetProperty("value").GetBoolean())
         {
             var timestamp = DateTimeOffset.UtcNow.ToString("O");

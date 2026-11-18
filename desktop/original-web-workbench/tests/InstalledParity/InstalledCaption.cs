@@ -24,26 +24,35 @@ internal static class InstalledCaption
         await NativeTodoRestoreFlow.WaitUntil(() => BrowserTop() >= 24);
         var handle = new WindowInteropHelper(window).Handle;
         var deadline = System.Diagnostics.Stopwatch.StartNew();
+        var split = JsonSerializer.Deserialize<double>(await window.Core.ExecuteScriptAsync(
+            "document.querySelector('.review-drawer[role=dialog]').getBoundingClientRect().left / innerWidth"));
+        if (split is <= 0.05 or >= 0.95) throw new InvalidDataException("The proof requires both drawer surfaces in view.");
+        var positions = new[] { split / 2, split - 0.02, split + 0.02, (1 + split) / 2 };
         while (true)
         {
+            var response = await window.Core.CallDevToolsProtocolMethodAsync("Page.captureScreenshot",
+                """{"format":"png","fromSurface":true}""");
+            using var data = JsonDocument.Parse(response);
+            using var png = new MemoryStream(data.RootElement.GetProperty("data").GetBytesFromBase64());
+            var web = new FormatConvertedBitmap(BitmapFrame.Create(png, BitmapCreateOptions.None, BitmapCacheOption.OnLoad), PixelFormats.Bgra32, null, 0);
             var (image, origin) = WindowControls.CaptureFrame(handle);
             var frame = new FormatConvertedBitmap(image, PixelFormats.Bgra32, null, 0);
             Color Sample(double x, double y)
             {
                 var p = root.PointToScreen(new Point(x, y)) - origin;
-                var bytes = new byte[4];
-                frame.CopyPixels(new Int32Rect((int)Math.Round(p.X), (int)Math.Round(p.Y), 1, 1), bytes, 4, 0);
-                return Color.FromRgb(bytes[2], bytes[1], bytes[0]);
+                return Pixel(frame, p.X, p.Y);
             }
             var surfaceTop = BrowserTop();
-            var samples = new[] { 0.1, 0.3, 0.6, 0.8 }.Select(fraction =>
+            var samples = positions.Select(fraction =>
             {
                 var x = root.ActualWidth * fraction;
-                return (native: Sample(x, surfaceTop / 2), webpage: Sample(x, surfaceTop + 3));
+                return (native: Sample(x, surfaceTop / 2), webpage: Sample(x, surfaceTop + 3),
+                    reference: Pixel(web, fraction * web.PixelWidth, 3 * web.PixelHeight / browser.ActualHeight));
             }).ToArray();
-            // A drawer has two visibly different surfaces. A blank capture must never pass a seam check.
-            if (surfaceTop >= 24 && Difference(samples[0].webpage, samples[^1].webpage) >= 24 &&
-                samples.All(s => Difference(s.native, s.webpage) <= 16))
+            // Match the drawer's actual vertical edge in the renderer and in the composed HWND.
+            // A blank surface or a stale frame of the gradient behind the closed drawer must fail.
+            if (surfaceTop >= 24 && Difference(samples[1].reference, samples[2].reference) >= 30 &&
+                samples.All(s => Difference(s.webpage, s.reference) <= 12 && Difference(s.native, s.webpage) <= 16))
             {
                 WindowControls.SaveFrame(image, Path.Combine(evidence, "installed-article-caption.png"));
                 Console.WriteLine("PASS the installed reserved caption continues the drawer and dimmed webpage across its top edge");
@@ -58,6 +67,12 @@ internal static class InstalledCaption
         }
         static int Difference(Color a, Color b) =>
             Math.Max(Math.Abs(a.R - b.R), Math.Max(Math.Abs(a.G - b.G), Math.Abs(a.B - b.B)));
+        static Color Pixel(BitmapSource bitmap, double x, double y)
+        {
+            var bytes = new byte[4];
+            bitmap.CopyPixels(new Int32Rect((int)Math.Round(x), (int)Math.Round(y), 1, 1), bytes, 4, 0);
+            return Color.FromRgb(bytes[2], bytes[1], bytes[0]);
+        }
     }
 
     internal static async Task CheckAsync(OriginalUiWindow window, string evidence)
