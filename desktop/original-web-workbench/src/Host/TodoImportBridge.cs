@@ -48,6 +48,26 @@ internal sealed class TodoImportBridge(CoreWebView2 core, Func<bool> currentDocu
     }
 #endif
 #if DESKTOP_PRODUCTION
+    internal sealed record BootstrapState(bool Needed);
+    internal Task<BootstrapState> WebsiteBootstrapStateAsync()
+    {
+        if (!allowWebsiteReview || allowRestore) throw new TodoImportException("REVIEW_PRIMARY_ONLY");
+        return InvokeAsync<BootstrapState>("desktopWebsiteBootstrapState", new { }, mayWrite: false);
+    }
+
+    internal Task<DesktopTodoPlan> PrepareDesktopTodoSyncAsync(WebsiteTodoWindow source)
+    {
+        if (!allowWebsiteReview || allowRestore) throw new TodoImportException("REVIEW_PRIMARY_ONLY");
+        return InvokeAsync<DesktopTodoPlan>("prepareDesktopTodoSync",
+            new { scope = source.Scope, window = source.Window, canWrite = source.CanWrite, requestedDate = source.RequestedDate }, mayWrite: true);
+    }
+
+    internal Task<JsonElement> FinishDesktopTodoSyncAsync(string scope, string operationId, string outcome)
+    {
+        if (!allowWebsiteReview || allowRestore) throw new TodoImportException("REVIEW_PRIMARY_ONLY");
+        return InvokeAsync<JsonElement>("finishDesktopTodoSync", new { scope, operationId, outcome }, mayWrite: true);
+    }
+
     internal Task<WebsiteWorkbenchReceipt> ImportWebsiteWorkbenchAsync(string scope, JsonElement[] windows, List<JsonElement> aiReports)
     {
         if (!allowWebsiteReview || allowRestore) throw new TodoImportException("REVIEW_PRIMARY_ONLY");
@@ -137,6 +157,10 @@ internal sealed class TodoImportBridge(CoreWebView2 core, Func<bool> currentDocu
             await EvaluateAsync("void Object.defineProperty(globalThis,'__haoduoyuNativeSticky',{value:true});", world, cancellation);
         if (allowWebsiteReview && !allowRestore)
             await EvaluateAsync("void Object.defineProperty(globalThis,'__haoduoyuWebsiteReviewCandidate',{value:true});", world, cancellation);
+#if DESKTOP_PRODUCTION
+        if (allowWebsiteReview && !allowRestore)
+            await EvaluateAsync("void Object.defineProperty(globalThis,'__haoduoyuDesktopTodoSync',{value:true});", world, cancellation);
+#endif
         await EvaluateAsync(script, world, cancellation);
         contextId = world;
         return world;

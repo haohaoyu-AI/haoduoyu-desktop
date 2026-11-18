@@ -79,6 +79,10 @@ test('production shortcuts share one executable and stable upgrade family outsid
   assert.deepEqual(first.retained_trial_files,[]);
   const wxs=readFileSync(join(a.outputRoot,'SettingsCandidate.wxs'),'utf8');
   assert.match(wxs,/<MajorUpgrade /);
-  assert.match(wxs,/Name="下载网站资料" Target="\[#F_[a-f0-9]+\]" Arguments="--import-website"/);
+  assert.equal(first.version,'3.0.3');
+  assert.equal(first.automatic_sync,true);
+  assert.match(wxs,/<StandardDirectory Id="DesktopFolder">/);
+  assert.match(wxs,/<Shortcut Id="LaunchDesktop" Name="好多鱼工作台" Target="\[#F_[a-f0-9]+\]"/);
+  assert.doesNotMatch(wxs,/下载网站资料|--import-website/);
   assert.doesNotMatch(wxs,/Open-Settings-Candidate|TrialFiles|<CustomAction /);
 });

@@ -1,0 +1,195 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createMemoryDB} from '../frontend/web/offline/db.mjs';
+import {createLocalApi} from '../frontend/web/local/api.mjs';
+import {importWebsiteWorkbench} from '../desktop-sync/release-workbench-import.mjs';
+import {prepareDesktopTodoSync, finishDesktopTodoSync, runDesktopTodoSync} from '../desktop-sync/desktop-todo-sync.mjs';
+import {syntheticRecentWindow, syntheticId} from './fixtures/release-workbench.mjs';
+
+const scope = 'f'.repeat(64), day = '2026-11-18', id = syntheticId(1), added = syntheticId(2);
+const todo = (id, fields = {}) => ['todos', {source:'todo',entity_type:'todo',source_id:id,entity_id:'todo:'+id,
+  date:day,text:'合成待办 ' + id.slice(-1),completed:0,...fields}];
+const snapshot = (rows, owner=scope) => syntheticRecentWindow({scope:owner,day,rows});
+const make = (api, id) => api('/todos',{method:'POST',body:{id,text:'合成待办 '+id.slice(-1),date:day}});
+const toggle = (api,id,version,completed) => api('/todos/'+id,{method:'PATCH',body:{completed,version}});
+const items = async api => (await api('/todos?date='+day)).items;
+const all = (db,store) => db.transaction([store],'readonly',tx=>tx.getAll(store));
+const options = (db, time=1000) => ({db, now:()=>time});
+const prepare = async (db, rows, canWrite=true, time=1000) => prepareDesktopTodoSync(
+  {scope,window:await snapshot(rows),canWrite}, options(db,time));
+const finish = (db,op,outcome) => finishDesktopTodoSync({scope,operationId:op.operationId,outcome},options(db));
+
+test('upgrade discovers only standalone create receipts and projects website changes into the original API',async()=>{
+  const db=createMemoryDB(), api=createLocalApi({db});
+  await importWebsiteWorkbench({scope,windows:[await snapshot([todo(id)])],aiReports:[]},{db});
+  await make(api,added);
+  let result=await prepare(db,[todo(id,{version:2,completed:1}),todo(syntheticId(3))]);
+  assert.equal(result.changed,2);
+  assert.deepEqual(result.operations.map(x=>[x.id,x.method]),[[added,'POST']]);
+  assert.equal((await items(api)).find(t=>t.id===id).completed,true);
+  await finish(db,result.operations[0],'accepted');
+  result=await prepare(db,[todo(id,{version:2,completed:1}),todo(syntheticId(3)),todo(added)]);
+  assert.deepEqual([result.operations.length,result.pending,result.conflicts],[0,0,0]);
+  assert.equal((await all(db,'outbox')).length,0);
+});
+
+test('no network starts with a durable local receipt; reopening retries an unchanged version but never duplicates a committed create',async()=>{
+  const db=createMemoryDB(), api=createLocalApi({db});
+  await make(api,added);
+  const offline={read:async()=>{throw Error('offline');}};
+  await assert.rejects(runDesktopTodoSync({db,transport:offline}),/offline/);
+  db.close();
+  let writes=0, rows=[];
+  const transport={read:async()=>({scope,window:await snapshot(rows),canWrite:true}),
+    write:async(bound,op)=>{
+      assert.equal(bound,scope); assert.equal(op.body.id,added); writes++;
+      if(writes===1)throw Error('disconnected before commit');
+      rows=[todo(added)]; throw Error('response lost after commit');
+    }};
+  await runDesktopTodoSync({...options(db),transport});
+  assert.equal((await all(db,'outbox'))[0].status,'unknown');
+  await runDesktopTodoSync({...options(db,17000),transport});
+  db.close();
+  const result=await runDesktopTodoSync({...options(db,34000),transport});
+  assert.deepEqual([result.pending,result.conflicts,writes],[0,0,2]);
+  assert.equal((await items(createLocalApi({db}))).length,1);
+});
+
+test('conflicting desktop completion and website edit retain both alternatives through restart',async()=>{
+  const db=createMemoryDB(), api=createLocalApi({db});
+  await importWebsiteWorkbench({scope,windows:[await snapshot([todo(id)])],aiReports:[]},{db});
+  await toggle(api,id,1,true);
+  const server=todo(id,{version:2,note:'网页合成修改'});
+  const check=await prepare(db,[server]);
+  assert.deepEqual([check.conflicts,check.operations.length],[1,0]);
+  db.close();
+  assert.equal((await items(createLocalApi({db})))[0].completed,true);
+  assert.equal((await all(db,'conflicts'))[0].remote.note,'网页合成修改');
+  assert.equal((await prepare(db,[server])).conflicts,1);
+});
+
+test('two queued local revisions use the independently verified server base and replay only one at a time',async()=>{
+  const db=createMemoryDB(), api=createLocalApi({db});
+  await make(api,added); await toggle(api,added,1,true);
+  const first=await prepare(db,[]);
+  assert.equal(first.operations.length,1);
+  assert.deepEqual((await prepare(db,[])).operations,[]);
+  await finish(db,first.operations[0],'accepted');
+  const second=await prepare(db,[todo(added)]);
+  assert.equal(second.operations.length,1);
+  assert.deepEqual(second.operations[0].body,{completed:true,version:1});
+  await finish(db,second.operations[0],'accepted');
+  assert.equal((await prepare(db,[todo(added,{version:2,completed:1})])).pending,0);
+  assert.equal((await items(api))[0].completed,true);
+});
+
+test('a fresh install can bind read only; unavailable guard, mismatched scope and corrupted window never upload',async()=>{
+  const db=createMemoryDB(), api=createLocalApi({db});
+  await make(api,added);
+  const parked=await prepare(db,[todo(id)],false);
+  assert.deepEqual([parked.operations.length,parked.pending,parked.changed],[0,1,1]);
+  assert.equal((await all(db,'outbox'))[0].attempted,false);
+  const other='b'.repeat(64);
+  await assert.rejects(prepareDesktopTodoSync({scope:other,window:await snapshot([],other),canWrite:true},{db}),
+    {code:'OFFLINE_SCOPE_CHANGED'});
+  const damaged=await snapshot([todo(id)]); damaged.data.todos[0].text='篡改的合成数据';
+  await assert.rejects(prepareDesktopTodoSync({scope,window:damaged,canWrite:true},{db}),
+    {code:'OFFLINE_SNAPSHOT_INVALID'});
+  assert.equal((await all(db,'outbox'))[0].attempted,false);
+  assert.equal((await prepare(db,[todo(id),todo(added)])).conflicts,1);
+});
+
+test('a local create discarded before its first send stays absent on the website',async()=>{
+  const db=createMemoryDB(), api=createLocalApi({db});
+  await make(api,added);
+  await prepare(db,[],false);
+  await api('/todos/'+added,{method:'DELETE',body:{date:day,version:1}});
+  assert.deepEqual((await prepare(db,[])).operations,[]);
+  assert.equal((await all(db,'outbox')).length,0);
+  assert.equal((await items(api)).length,0);
+});
+
+test('notes, deletion and restoration keep content and use exact website revisions including after restart',async()=>{
+  const db=createMemoryDB(), api=createLocalApi({db});
+  await prepare(db,[todo(id,{version:5})]);
+  const note='给合成待办的备注';
+  await api('/todos/'+id+'/note',{method:'PATCH',body:{note,version:5}});
+  const edit=(await prepare(db,[todo(id,{version:5})])).operations[0];
+  assert.deepEqual([edit.method,edit.path,edit.body],['PATCH','/todos/'+id+'/note',{note,version:5}]);
+  await finish(db,edit,'unknown'); db.close();
+  assert.equal((await prepare(db,[todo(id,{version:6,note})])).operations.length,0);
+  await api('/todos/'+id,{method:'DELETE',body:{date:day,version:6}});
+  const remove=(await prepare(db,[todo(id,{version:6,note})])).operations[0];
+  assert.deepEqual([remove.method,remove.body],['DELETE',{date:day,version:6}]);
+  await finish(db,remove,'accepted');
+  const tombstone=['todos',{source:'todo',entity_type:'todo',source_id:id,entity_id:'todo:'+id,
+    date:day,version:7,deleted_at:day+'T03:00:00Z'}];
+  assert.equal((await prepare(db,[tombstone])).pending,0);
+  assert.equal((await prepare(db,[tombstone])).changed,0);
+  db.close();
+  await api('/todos/'+id+'/restore',{method:'POST',body:{date:day,version:7}});
+  const restore=(await prepare(db,[tombstone])).operations[0];
+  assert.deepEqual([restore.method,restore.path,restore.body],['POST','/todos/'+id+'/restore',{date:day,version:7}]);
+  await finish(db,restore,'accepted');
+  assert.equal((await prepare(db,[todo(id,{version:8,note})])).pending,0);
+  assert.equal((await items(api))[0].note,note);
+});
+
+test('replayed local save does not create two outbox entries, and a stale completion cannot finish a later attempt',async()=>{
+  const db=createMemoryDB(), api=createLocalApi({db});
+  await make(api,id); await make(api,id);
+  const first=(await prepare(db,[])).operations[0];
+  const second=(await prepare(db,[],true,200000)).operations[0];
+  assert.notEqual(first.operationId,second.operationId);
+  await finish(db,first,'conflict');
+  assert.equal((await all(db,'outbox'))[0].status,'sending');
+  await finish(db,second,'accepted');
+  assert.equal((await prepare(db,[todo(id)])).conflicts,0);
+  assert.equal((await all(db,'outbox')).length,0);
+});
+
+test('a definite scope rejection cannot turn an independent matching create into a confirmed local write',async()=>{
+  const db=createMemoryDB(), api=createLocalApi({db});
+  await make(api,id);
+  const op=(await prepare(db,[])).operations[0];
+  await finish(db,op,'retry');
+  assert.equal((await all(db,'outbox'))[0].attempted,false);
+  assert.equal((await prepare(db,[todo(id)])).conflicts,1);
+});
+
+test('a failed send releases the other reserved operations without treating them as sent',async()=>{
+  const db=createMemoryDB(), api=createLocalApi({db});
+  await make(api,id); await make(api,added);
+  const transport={read:async()=>({scope,window:await snapshot([]),canWrite:true}),
+    write:async()=>{throw Object.assign(Error('busy'),{status:429});}};
+  await runDesktopTodoSync({...options(db),transport});
+  const parked=await all(db,'outbox');
+  assert.equal(parked.length,2);
+  assert.ok(parked.every(row=>!row.attempted && row.status==='retry'));
+});
+
+test('outside-window todo edits request their own day and only a matching day proof unlocks them',async()=>{
+  const db=createMemoryDB(), api=createLocalApi({db});
+  const old='2025-05-12',future='2026-11-19';
+  const create=(date,id)=>api('/todos',{method:'POST',body:{id,date,text:'跨日期合成待办'}});
+  await create(old,id); await create(future,added);
+  const recent=await prepare(db,[]);
+  assert.deepEqual(recent.pendingDates,[old,future]); assert.deepEqual(recent.operations,[]);
+  const oneDay=(date,rows=[])=>syntheticRecentWindow({scope,day:date,history:true,rows});
+  const pull=(date,window)=>prepareDesktopTodoSync({scope,requestedDate:date,window,canWrite:true},options(db));
+  await assert.rejects(pull(old,await oneDay(future)),{code:'OFFLINE_SNAPSHOT_INVALID'});
+  const oldBatch=await pull(old,await oneDay(old));
+  assert.deepEqual(oldBatch.operations.map(op=>op.id),[id]); assert.deepEqual(oldBatch.pendingDates,[future]);
+  await finish(db,oldBatch.operations[0],'accepted');
+  const oldRow=todo(id,{date:old,text:'跨日期合成待办'});
+  const confirmed=await pull(old,await oneDay(old,[oldRow]));
+  assert.equal(confirmed.conflicts,0); assert.deepEqual(confirmed.operations,[]);
+  const futureBatch=await pull(future,await oneDay(future));
+  assert.deepEqual(futureBatch.operations.map(op=>op.id),[added]);
+  // A selected historical day can bring a new website-only record into the ordinary list.
+  const siteId=syntheticId(3), siteDay='2024-05-31';
+  const selected=await pull(siteDay,await oneDay(siteDay,[todo(siteId,{date:siteDay})]));
+  assert.equal(selected.changed,1);
+  assert.deepEqual((await api('/todos?date='+siteDay)).items.map(x=>x.id),[siteId]);
+  assert.equal((await api('/todos?date='+old)).items.length,1);
+});

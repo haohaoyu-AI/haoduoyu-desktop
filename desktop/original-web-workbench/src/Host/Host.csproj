@@ -8,6 +8,7 @@
 <PropertyGroup Condition="'$(DesktopProduction)' == 'true'">
   <DefineConstants>$(DefineConstants);DESKTOP_PRODUCTION</DefineConstants>
   <AppHostRelativeDotNet>../Runtime</AppHostRelativeDotNet>
+  <ApplicationIcon>../../packaging/windows-setup/Application.ico</ApplicationIcon>
 </PropertyGroup>
 <Target Name="RequireDistinctProductionIdentity" BeforeTargets="PrepareForBuild" Condition="'$(DesktopProduction)' == 'true'">
   <Error Condition="'$(DesktopPublicConnectionCandidate)' == 'true' Or '$(DesktopSettingsCandidate)' == 'true' Or '$(DesktopSyntheticTrial)' == 'true' Or '$(DesktopUpgradeCandidate)' == 'true' Or '$(DesktopReadOnlySyncCandidate)' == 'true'" Text="A production build cannot select a candidate workspace." />

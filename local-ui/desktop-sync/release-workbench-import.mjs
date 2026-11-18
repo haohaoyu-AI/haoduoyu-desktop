@@ -1,10 +1,12 @@
 import {LOCAL_DATABASE_NAME, LOCAL_SCOPE, digest, plain} from '../frontend/web/local/common.mjs';
 import {OFFLINE_STORES, openOfflineDB} from '../frontend/web/offline/db.mjs';
 import {isInitialEmptyComposer} from '../import-planning/logical-backup.mjs';
+import {websiteReviewReader} from '../frontend/web/local/website-review-cache.mjs';
 import {verifyWorkbenchWindow} from './engine/window-sync.mjs';
 import {snapshotReadBudget, SNAPSHOT_PULL_LIMITS} from './engine/sync.mjs';
 
 const receiptKey = JSON.stringify([LOCAL_SCOPE, 'website-bootstrap', 'v1']);
+const syncBindingKey = JSON.stringify([LOCAL_SCOPE, 'desktop-auto-todos-v1', 'binding']);
 const revisionKey = JSON.stringify([LOCAL_SCOPE, 'meta', 'revision']);
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const encoder = new TextEncoder();
@@ -140,8 +142,14 @@ async function plan({scope,windows,aiReports}) {
   return {rows,summary,fingerprint};
 }
 
-/** Atomically seed a new standalone database; retries never write over local edits. */
-export async function importWebsiteWorkbench(input,{db}={}) {
+export async function desktopWebsiteBootstrapState(_args, {db, openWebsiteReviewDatabase}) {
+  const receipt = await db.transaction(['meta'], 'readonly', tx => tx.get('meta', receiptKey));
+  if (!receipt) return {needed:true};
+  return {needed:!await websiteReviewReader('V字', openWebsiteReviewDatabase)};
+}
+
+/** Seed a standalone workspace. A connected workspace may already contain locally edited todos. */
+export async function importWebsiteWorkbench(input,{db, initializeConnected=false}={}) {
   let prepared;
   try { prepared=await plan(input); }
   catch (error) {
@@ -153,18 +161,29 @@ export async function importWebsiteWorkbench(input,{db}={}) {
   const {rows,summary,fingerprint}=prepared;
   try {
     return await database.transaction(OFFLINE_STORES,'readwrite',async tx=>{
+      const binding = initializeConnected && await tx.get('meta', syncBindingKey);
+      if (binding) requireValue(binding.value?.scope === input.scope, 'OFFLINE_SCOPE_CHANGED');
       const receipt=await tx.get('meta',receiptKey);
       if (receipt) {
-        requireValue(receipt.value?.fingerprint === fingerprint && receipt.value.scope === input.scope,'IMPORT_CONFLICT');
+        requireValue(receipt.value.scope === input.scope && (initializeConnected || receipt.value.fingerprint === fingerprint),'IMPORT_CONFLICT');
         return {...summary,repeated:true};
       }
-      const empty=await Promise.all(OFFLINE_STORES.map(async name=>{
-        const existing=await tx.getAll(name);
-        return !existing.length || name==='meta' && existing.every(isInitialEmptyComposer);
-      }));
-      requireValue(empty.every(Boolean),'IMPORT_CONFLICT');
-      const revision=rows.reduce((max,row)=>Math.max(max,row.value.change_seq || 0),0);
-      await Promise.all([...rows.map(row=>tx.put('entities',row)), tx.put('meta',{key:revisionKey,value:revision}),
+      let missing=rows;
+      if (binding) {
+        // Only the guarded todo reconciler may write dated todos after a device has bound.
+        // Other entities are populated once, without replacing local rows or tombstones.
+        const existing = new Set((await tx.getAll('entities')).map(row => row.key));
+        missing=rows.filter(row => row.kind !== 'todo' && !existing.has(row.key));
+      } else {
+        const empty=await Promise.all(OFFLINE_STORES.map(async name=>{
+          const existing=await tx.getAll(name);
+          return !existing.length || name==='meta' && existing.every(isInitialEmptyComposer);
+        }));
+        requireValue(empty.every(Boolean),'IMPORT_CONFLICT');
+      }
+      const current=(await tx.get('meta',revisionKey))?.value || 0;
+      const revision=missing.reduce((max,row)=>Math.max(max,row.value.change_seq || 0),current);
+      await Promise.all([...missing.map(row=>tx.put('entities',row)), tx.put('meta',{key:revisionKey,value:revision}),
         tx.put('meta',{key:receiptKey,value:{scope:input.scope,fingerprint}})]);
       return {...summary,repeated:false};
     });

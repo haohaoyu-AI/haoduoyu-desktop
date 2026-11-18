@@ -4,7 +4,7 @@
   <String Id="CheckingForUpdatesLabel" Value="正在检查更新"/>
   <String Id="UpdateButton" Value="更新到 [WixStdBAUpdateAvailable]"/>
   <String Id="InstallHeader" Value="安装好多鱼桌面版"/>
-  <String Id="InstallMessage" Value="安装完成后，可从开始菜单打开好多鱼。首次接入资料时，请选择「下载网站资料」。资料保存在这台电脑上。"/>
+  <String Id="InstallMessage" Value="安装完成后，双击桌面的「好多鱼工作台」。联网时会在后台核对日期待办，离线时仍可使用本机资料。"/>
   <String Id="InstallMessageOptions" Value="请选择安装选项，再开始安装。"/>
   <String Id="InstallVersion" Value="版本 [WixBundleVersion]"/>
   <String Id="ConfirmCancelMessage" Value="确定退出安装程序吗？"/>

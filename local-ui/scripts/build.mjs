@@ -55,6 +55,12 @@ const transforms = [
   ['offline/ui.mjs', "details.append(textNode(document, 'h3', '待提交队列'));", "details.append(textNode(document, 'p', '这是独立本机版本，没有线上同步或上传。'));"],
 ];
 if (stickyRefresh) transforms.push(
+  ['controller.mjs', '内容只保存在本机，不会上传网站。',
+    "' + (globalThis.__haoduoyuDesktopTodoSync === true ? '日期待办会在这台电脑和网站之间自动同步。' : '内容只保存在本机，不会上传网站。') + '"],
+  ['offline/ui.mjs', "textNode(document, 'p', '这是独立本机版本，没有线上同步或上传。')",
+    "textNode(document, 'p', globalThis.__haoduoyuDesktopTodoSync === true ? '日期待办在联网后自动同步。发生冲突时，工作台会提示，并保留两边的修改。' : '这是独立本机版本，没有线上同步或上传。')"],
+  ['offline/ui.mjs', 'panel.replaceChildren(title, details, queueRows(document, queue, runtime, refreshQueue, requests));',
+    'if (globalThis.__haoduoyuDesktopTodoSync === true) panel.replaceChildren(title, details);\n    else panel.replaceChildren(title, details, queueRows(document, queue, runtime, refreshQueue, requests));'],
   ['review-controller.mjs', "import {currentPrompts} from './core/review-rule-scopes.mjs';",
     "import {currentPrompts} from './core/review-rule-scopes.mjs';\nimport {websiteReviewReader} from './local/website-review-cache.mjs';"],
   ['review-controller.mjs', 'const result = await readContentReviewDataWithRetry(read,requested.account,current);',

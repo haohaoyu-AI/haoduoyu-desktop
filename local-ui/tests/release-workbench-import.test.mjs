@@ -4,7 +4,7 @@ import {setImmediate as tick} from 'node:timers/promises';
 import {createLocalApi} from '../frontend/web/local/api.mjs';
 import {LOCAL_SCOPE, digest} from '../frontend/web/local/common.mjs';
 import {createMemoryDB, OFFLINE_STORES} from '../frontend/web/offline/db.mjs';
-import {importWebsiteWorkbench} from '../desktop-sync/release-workbench-import.mjs';
+import {desktopWebsiteBootstrapState, importWebsiteWorkbench} from '../desktop-sync/release-workbench-import.mjs';
 import {createDesktopImportController} from '../import-planning/desktop-addon.mjs';
 import {syntheticRecentWindow, syntheticId} from './fixtures/release-workbench.mjs';
 
@@ -16,6 +16,26 @@ const dayTodo=(text='合成待办')=>record('todos','todo','todo',todo,{date:day
 const groupRow=()=>record('memo_groups','memo_group','memo-group',group,{title:'合成组',position:1,change_seq:25});
 const allStores=db=>db.transaction(OFFLINE_STORES,'readonly',tx=>Promise.all(OFFLINE_STORES.map(s=>tx.getAll(s))));
 const payload=async rows=>({scope,windows:[await syntheticRecentWindow({scope,day,rows})],aiReports:[]});
+test('a fresh device can finish its initial download after automatic todos and a local edit', async () => {
+  const db=createMemoryDB(), reviewDb=createMemoryDB(), options={db,initializeConnected:true};
+  const openWebsiteReviewDatabase=async()=>reviewDb;
+  assert.deepEqual(await desktopWebsiteBootstrapState({}, {db,openWebsiteReviewDatabase}),{needed:true});
+  const bindingKey=JSON.stringify([LOCAL_SCOPE,'desktop-auto-todos-v1','binding']);
+  const input=await payload([dayTodo(),groupRow()]);
+  await db.transaction(['meta'],'readwrite',tx=>tx.put('meta',{key:bindingKey,value:{scope}}));
+  const api=createLocalApi({db});
+  await api('/todos',{method:'POST',body:{id:todo,date:day,text:'本机待办草稿已保存'}});
+  await importWebsiteWorkbench(input, options);
+  assert.equal((await api('/todos?date='+day)).items[0].text,'本机待办草稿已保存');
+  assert.ok((await allStores(db)).flat().some(row=>row.kind==='memo_group' && row.id===group));
+  // A crash between the two databases must leave the review download eligible.
+  assert.deepEqual(await desktopWebsiteBootstrapState({}, {db,openWebsiteReviewDatabase}),{needed:true});
+  await reviewDb.transaction(['meta'],'readwrite',tx=>tx.put('meta',{key:'https://haoduoyu.xyz/review/V字',sourceScope:scope}));
+  assert.deepEqual(await desktopWebsiteBootstrapState({}, {db,openWebsiteReviewDatabase}),{needed:false});
+  assert.equal((await importWebsiteWorkbench(await payload([dayTodo('新版本')]),options)).repeated,true);
+  await db.transaction(['meta'],'readwrite',tx=>tx.put('meta',{key:bindingKey,value:{scope:'b'.repeat(64)}}));
+  await assert.rejects(importWebsiteWorkbench(input,options),{code:'OFFLINE_SCOPE_CHANGED'});
+});
 async function report() {
   const row={id:syntheticId(99),author:'合成',content:'合成 AI 日报',created_at:day+'T01:00:00.000Z'};
   return {...row,content_hash:await digest(row)};

@@ -71,7 +71,10 @@ internal sealed partial class ReadOnlySyncTransport
         return new WebsiteReviewSnapshot(ReviewAccount, scope, revision!.Value.ToString(CultureInfo.InvariantCulture), collections);
     }
 
-    private async Task<string> ReadReviewScopeAsync(CancellationToken token)
+    private async Task<string> ReadReviewScopeAsync(CancellationToken token) =>
+        ReadText(await ReadVerifiedScopeAsync(token), "scope_id")!;
+
+    private async Task<JsonElement> ReadVerifiedScopeAsync(CancellationToken token)
     {
         var identity = await GetDataAsync("/auth/me", token);
         if (ReadText(identity, "id") != "public-business" || string.IsNullOrWhiteSpace(ReadText(identity, "username")) ||
@@ -86,7 +89,7 @@ internal sealed partial class ReadOnlySyncTransport
             !DateTimeOffset.TryParse(ReadText(data, "generated_at"), CultureInfo.InvariantCulture, DateTimeStyles.None, out _) ||
             data.TryGetProperty("entities", out _) || data.TryGetProperty("dates", out _))
             throw new WebsiteReadException("OFFLINE_SCOPE_CHANGED");
-        return scopeId;
+        return data;
     }
 
     private static string? ReadText(JsonElement value, string key) =>
