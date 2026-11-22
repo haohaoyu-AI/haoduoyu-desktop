@@ -79,7 +79,7 @@ test('production shortcuts share one executable and stable upgrade family outsid
   assert.deepEqual(first.retained_trial_files,[]);
   const wxs=readFileSync(join(a.outputRoot,'SettingsCandidate.wxs'),'utf8');
   assert.match(wxs,/<MajorUpgrade /);
-  assert.equal(first.version,'3.0.3');
+  assert.equal(first.version,'3.0.4');
   assert.equal(first.automatic_sync,true);
   assert.match(wxs,/<StandardDirectory Id="DesktopFolder">/);
   assert.match(wxs,/<Shortcut Id="LaunchDesktop" Name="好多鱼工作台" Target="\[#F_[a-f0-9]+\]"/);

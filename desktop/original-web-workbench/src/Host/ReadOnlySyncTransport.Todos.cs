@@ -7,13 +7,15 @@ using System.Text.Json;
 
 namespace Haoduoyu.OriginalUi;
 
-internal sealed record WebsiteTodoWindow(string Scope, JsonElement Window, bool CanWrite, long? Revision, string? RequestedDate);
+internal sealed record WebsiteTodoWindow(string Scope, JsonElement Window, bool CanWrite, long? Revision, string? RequestedDate, bool CanWriteText = false);
 internal sealed record DesktopTodoOperation(string Id, string OperationId, string Method, string Path, JsonElement Body);
-internal sealed record DesktopTodoPlan(DesktopTodoOperation[] Operations, int Pending, int Conflicts, int Changed, string[] PendingDates);
+internal sealed record DesktopTodoPlan(DesktopTodoOperation[] Operations, int Pending, int Conflicts, int Changed, string[] PendingDates, int TextPending = 0);
 
 internal sealed partial class ReadOnlySyncTransport
 {
     private const string TodoScopeGuard = "desktop-todo-expected-scope-v1";
+    private const string TodoTextGuard = "desktop-todo-text-v1";
+    private static bool AllowsTodoText(JsonElement value) => ReadText(value, "todo_text_write_guard") == TodoTextGuard;
     private WebsiteTodoWindow? previousTodoWindow;
     private WebsiteTodoWindow? previousDay;
     private DateOnly recentFetchedDay;
@@ -42,7 +44,8 @@ internal sealed partial class ReadOnlySyncTransport
             recentFetchedDay == DateOnly.FromDateTime(DateTime.UtcNow.AddHours(8)) ? previousTodoWindow : null;
         if (revision.HasValue && previous is { } cached && cached.RequestedDate == requestedDate &&
             cached.Scope == scope && cached.Revision == revision &&
-            cached.CanWrite == (ReadText(checkpoint, "write_scope_guard") == TodoScopeGuard))
+            cached.CanWrite == (ReadText(checkpoint, "write_scope_guard") == TodoScopeGuard) &&
+            cached.CanWriteText == AllowsTodoText(checkpoint))
             return cached;
         var path = requestedDate is null ? Snapshot + "recent" + Version : DatePrefix + requestedDate + Version;
         var window = await GetDataAsync(path, token);
@@ -56,7 +59,8 @@ internal sealed partial class ReadOnlySyncTransport
             index.TryGetProperty("complete", out var complete) && complete.ValueKind == JsonValueKind.True &&
             (!index.TryGetProperty("scope_only", out var lightweight) || lightweight.ValueKind == JsonValueKind.False);
         var windowRevision = WorkbenchRevision(index);
-        return new(scope, window, guard, windowRevision == WorkbenchRevision(after) ? windowRevision : null, requestedDate);
+        var textGuard = guard && AllowsTodoText(checkpoint) && AllowsTodoText(index) && AllowsTodoText(after);
+        return new(scope, window, guard, windowRevision == WorkbenchRevision(after) ? windowRevision : null, requestedDate, textGuard);
     }
 
     internal async Task<string> WriteTodoAsync(WebsiteTodoWindow window, DesktopTodoOperation item, CancellationToken token)
@@ -77,13 +81,17 @@ internal sealed partial class ReadOnlySyncTransport
             item.Body.GetProperty("completed").ValueKind is JsonValueKind.True or JsonValueKind.False;
         var note = item.Method == "PATCH" && item.Path == resource + "/note" &&
             fields.SequenceEqual(["note", "version"]) && ReadText(item.Body, "note") is { } text && text.EnumerateRunes().Count() <= 4000;
+        var editText = item.Method == "PATCH" && item.Path == resource + "/text" &&
+            fields.SequenceEqual(["text", "version"]) && ReadText(item.Body, "text") is { Length: > 0 and <= 4096 } replacement &&
+            !string.IsNullOrWhiteSpace(replacement);
         var removeOrRestore = (item.Method == "DELETE" && item.Path == resource ||
             item.Method == "POST" && item.Path == resource + "/restore") && fields.SequenceEqual(["date", "version"]) &&
             DateOnly.TryParseExact(ReadText(item.Body,"date"), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _);
-        if (!create && !(versioned && (toggle || note || removeOrRestore))) throw new WebsiteReadException("DESKTOP_SYNC_ROUTE_DENIED");
+        if (!create && !(versioned && (toggle || note || removeOrRestore || editText))) throw new WebsiteReadException("DESKTOP_SYNC_ROUTE_DENIED");
+        if (editText && !window.CanWriteText) return "retry";
         var latest = await ReadVerifiedScopeAsync(token);
         if (window.Scope != ReadText(latest,"scope_id")) throw new WebsiteReadException("OFFLINE_SCOPE_CHANGED");
-        if (ReadText(latest,"write_scope_guard") != TodoScopeGuard) return "retry";
+        if (ReadText(latest,"write_scope_guard") != TodoScopeGuard || editText && !AllowsTodoText(latest)) return "retry";
         using var request = new HttpRequestMessage(new HttpMethod(item.Method),
             Origin + "/api/v1/desktop-sync/v1" + item.Path);
         request.Headers.Add("Accept","application/json");

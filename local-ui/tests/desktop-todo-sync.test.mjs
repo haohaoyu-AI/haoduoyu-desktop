@@ -83,6 +83,38 @@ test('two queued local revisions use the independently verified server base and 
   assert.equal((await items(api))[0].completed,true);
 });
 
+test('text edits wait for their own server capability without interfering with other records',async()=>{
+  const db=createMemoryDB(), api=createLocalApi({db});
+  const before=[todo(id,{version:3,completed:1,note:'保留备注'}),todo(added)];
+  await prepare(db,before);
+  const edit=text=>api('/todos/'+id+'/text',{method:'PATCH',body:{text,version:3}});
+  const saved=await edit('  修改合成事项  ');
+  assert.equal((await edit('修改合成事项')).version,saved.version);
+  await assert.rejects(edit('旧版本不覆盖'),{status:409});
+  assert.deepEqual([saved.id,saved.text,saved.version,saved.completed,saved.note,saved.date],
+    [id,'修改合成事项',4,true,'保留备注',day]);
+  await toggle(api,added,1,true);
+  const parked=await prepare(db,before);
+  assert.deepEqual([parked.pending,parked.textPending,parked.conflicts],[2,1,0]);
+  assert.deepEqual(parked.operations.map(op=>op.id),[added]);
+  await finish(db,parked.operations[0],'accepted');
+  db.close();
+  const confirmedCompletion=[before[0],todo(added,{version:2,completed:1})];
+  const ready=await prepareDesktopTodoSync({scope,window:await snapshot(confirmedCompletion),
+    canWrite:true,canWriteText:true},options(db));
+  assert.deepEqual([ready.pending,ready.textPending,ready.conflicts],[1,0,0]);
+  const [operation]=ready.operations;
+  assert.deepEqual([operation.method,operation.path,operation.body],
+    ['PATCH','/todos/'+id+'/text',{text:'修改合成事项',version:3}]);
+  await finish(db,operation,'unknown');
+  const done=await prepare(db,[todo(id,{version:4,completed:1,note:'保留备注',text:'修改合成事项'}),confirmedCompletion[1]]);
+  assert.deepEqual([done.pending,done.textPending,done.conflicts],[0,0,0]);
+  assert.equal((await all(db,'outbox')).length,0);
+  const afterRemoteEdit=await prepare(db,[todo(id,{version:5,completed:1,note:'保留备注',text:'网站上改的新文字'}),confirmedCompletion[1]]);
+  assert.equal(afterRemoteEdit.changed,1);
+  assert.equal((await items(api)).find(row=>row.id===id).text,'网站上改的新文字');
+});
+
 test('a fresh install can bind read only; unavailable guard, mismatched scope and corrupted window never upload',async()=>{
   const db=createMemoryDB(), api=createLocalApi({db});
   await make(api,added);

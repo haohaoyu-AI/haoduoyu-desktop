@@ -41,6 +41,39 @@ async function report() {
   return {...row,content_hash:await digest(row)};
 }
 
+test('an upgraded workbench refreshes AI Daily data without changing owned or historical rows', async () => {
+  const db=createMemoryDB(), options={db,initializeConnected:true};
+  const reminder=(id,date,summary)=>record('work_reminders','work_reminder','work-reminder',syntheticId(id),
+    {date,source_key:'retained-'+id,summary,change_seq:id});
+  const first=await payload([dayTodo(),groupRow(),reminder(8,day,'原提醒')]);
+  first.aiReports=[await report()];
+  await importWebsiteWorkbench(first,{db}); // 3.0.3 bootstrap receipt, no read-mirror state.
+  const earlier='2026-08-01', retained={id:syntheticId(7),date:earlier,summary:'历史提醒'};
+  await db.transaction(['entities'],'readwrite',tx=>tx.put('entities',
+    {key:JSON.stringify([LOCAL_SCOPE,'work-reminder',retained.id]),scope:LOCAL_SCOPE,kind:'work-reminder',id:retained.id,value:retained}));
+  const api=createLocalApi({db});
+  await api('/todos/'+todo,{method:'PATCH',body:{version:1,completed:true}});
+  const second=await payload([dayTodo('外部待办由独立同步器处理'),reminder(9,day,'新待拍板')]);
+  second.windows[0].index.workbench_revision=23;
+  const {content_hash,...old} = await report();
+  const updated={...old,content:'改版后日报正文'};
+  second.aiReports=[{...updated,content_hash:await digest(updated)}];
+  assert.equal((await importWebsiteWorkbench(second,options)).repeated,false);
+  assert.equal((await importWebsiteWorkbench(second,options)).repeated,true);
+  const reopened=createLocalApi({db});
+  assert.equal((await reopened('/todos?date='+day)).items[0].completed,true);
+  assert.equal((await reopened('/todos?date='+day)).items[0].text,'合成待办');
+  assert.deepEqual((await reopened('/work-reminders?date='+day)).items.map(x=>x.summary),['新待拍板']);
+  assert.equal((await reopened('/work-reminders?date='+earlier)).items[0].summary,'历史提醒');
+  assert.equal((await reopened('/ai-reports')).items[0].content,'改版后日报正文');
+  const before=await allStores(db);
+  first.windows[0].index.workbench_revision=22;
+  await assert.rejects(importWebsiteWorkbench(first,options),{code:'REVIEW_CHANGED'});
+  first.windows[0].index.workbench_revision=23;
+  await assert.rejects(importWebsiteWorkbench(first,options),{code:'REVIEW_CHANGED'});
+  assert.deepEqual(await allStores(db),before);
+});
+
 test('verified website projections are visible through the ordinary API after reopening',async()=>{
   const db=createMemoryDB(), input=await payload([
     dayTodo(),groupRow(),record('memos','memo_note','memo-note',memo,{group_id:group,title:'合成笔记',body:'正文',position:2}),

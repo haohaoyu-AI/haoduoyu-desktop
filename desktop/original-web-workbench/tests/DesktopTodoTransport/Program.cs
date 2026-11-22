@@ -13,7 +13,11 @@ internal static class Program
     private sealed class Worker : HttpMessageHandler
     {
         internal bool Guard = true;
+        internal bool TextGuard;
         internal readonly List<string> Writes = [];
+        internal int AiReportReads;
+        internal bool AdvanceRevisionOnReport;
+        internal bool SwitchScopeOnReport;
         internal int FullReads;
         internal int Revision = 3;
         internal string Scope = new('a', 64);
@@ -38,15 +42,28 @@ internal static class Program
             else
             {
                 if (path.Contains("window=", StringComparison.Ordinal)) FullReads++;
+                if (path == "/api/v1/ai-reports?offset=0")
+                {
+                    AiReportReads++;
+                    if (AdvanceRevisionOnReport) Revision++;
+                    if (SwitchScopeOnReport) Scope = new string('d',64);
+                }
                 result = path switch
                 {
                 "/api/v1/auth/me" => new { id = "public-business", username = "synthetic", publicBusiness = true },
                 "/api/v1/workbench-snapshot/scope" => new { scope_id = Scope, scope_only = true,
                     complete = true, projection = "current", generated_at = "2026-11-18T00:00:00Z",
-                    workbench_revision = Revision, write_scope_guard = Guard ? "desktop-todo-expected-scope-v1" : null },
+                    workbench_revision = Revision, write_scope_guard = Guard ? "desktop-todo-expected-scope-v1" : null,
+                    todo_text_write_guard = TextGuard ? "desktop-todo-text-v1" : null },
                 "/api/v1/workbench-snapshot?window=recent&version=2" or
                 "/api/v1/workbench-snapshot?window=date&date=2026-01-01&version=2" => new { index = new { scope_id = Scope,
-                    complete = true, workbench_revision = Revision, write_scope_guard = Guard ? "desktop-todo-expected-scope-v1" : null } },
+                    complete = true, workbench_revision = Revision, write_scope_guard = Guard ? "desktop-todo-expected-scope-v1" : null,
+                    todo_text_write_guard = TextGuard ? "desktop-todo-text-v1" : null } },
+                "/api/v1/ai-reports?offset=0" => new { has_more = false, items = new[] {
+                    new { id = Id, author = "synthetic", content = "synthetic weekly digest",
+                        created_at = "2026-11-18T00:00:00Z", content_hash = new string('f',64) } } },
+                _ when path.StartsWith("/api/v1/review/",StringComparison.Ordinal) =>
+                    new { items = Array.Empty<object>(), has_more = false, read_revision = Revision },
                 _ => throw new InvalidOperationException("Unexpected route")
                 };
             }
@@ -82,6 +99,15 @@ internal static class Program
             Op("DELETE",resource,new {date=Day,version=3}), Op("POST",resource + "/restore",new {date=Day,version=4}) };
         foreach (var operation in ops) Require(await transport.WriteTodoAsync(source,operation,token) == "accepted");
         Require(worker.Writes.Count == ops.Length);
+        var edit = Op("PATCH",resource + "/text",new {text="合成改字",version=5});
+        Require(!source.CanWriteText && await transport.WriteTodoAsync(source,edit,token) == "retry");
+        Require(worker.Writes.Count == ops.Length);
+        worker.TextGuard = true;
+        source = await transport.ReadTodoWindowAsync(token);
+        Require(source.CanWriteText && await transport.WriteTodoAsync(source,edit,token) == "accepted");
+        Require(worker.Writes[^1] == "PATCH /api/v1/desktop-sync/v1" + resource + "/text");
+        worker.TextGuard = false;
+        Require(await transport.WriteTodoAsync(source,edit,token) == "retry" && worker.Writes.Count == ops.Length + 1);
         foreach (var (http,outcome) in new[] { (409,"conflict"),(410,"conflict"),(412,"retry"),(404,"retry"),(500,"unknown") })
         {
             worker.WriteStatus = (HttpStatusCode)http;
@@ -103,6 +129,22 @@ internal static class Program
         try { await transport.WriteTodoAsync(source,create,token); throw new InvalidOperationException("Changed scope"); }
         catch (WebsiteReadException e) when (e.Message == "OFFLINE_SCOPE_CHANGED") { }
         Require(worker.Writes.Count == sent);
-        Console.WriteLine("PASS synthetic scoped create, toggle, note, delete and restore, status classification, rollback and changed workspace");
+        Console.WriteLine("PASS synthetic scoped create, toggle, note, edit text, delete and restore, status classification, rollback and changed workspace");
+
+        worker.Guard = true;
+        source = await transport.ReadTodoWindowAsync(token);
+        var mirror = await transport.ReadWebsiteMirrorAsync(source, token);
+        Require(mirror.Review.SourceScope == worker.Scope && mirror.Review.Collections.Count == 9 &&
+            mirror.AiReports.Count == 1 && worker.AiReportReads == 2);
+        worker.AdvanceRevisionOnReport = true;
+        try { await transport.ReadWebsiteMirrorAsync(source, token); throw new InvalidOperationException("Changed revision"); }
+        catch (WebsiteReadException e) when (e.Status == 409) { }
+        worker.AdvanceRevisionOnReport = false;
+        source = await transport.ReadTodoWindowAsync(token);
+        worker.SwitchScopeOnReport = true;
+        try { await transport.ReadWebsiteMirrorAsync(source, token); throw new InvalidOperationException("Changed scope"); }
+        catch (WebsiteReadException e) when (e.Message == "OFFLINE_SCOPE_CHANGED") { }
+        Require(worker.AiReportReads == 6 && worker.Writes.Count == sent);
+        Console.WriteLine("PASS synthetic review and AI report mirror, with revision and scope drift rejected before import");
     }
 }

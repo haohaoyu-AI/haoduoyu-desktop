@@ -98,27 +98,28 @@ export async function todosRoute(c) {
       return {response: createKind === 'template' ? templateView(c, row) : linked(c, row), checks: [check(createKind, row)]};
     });
   }
-  const match = /^\/(todos|todo-templates|unscheduled-todos)\/([^/]+)(?:\/(restore|archive|note|template|move|complete-today|period))?$/.exec(path);
+  const match = /^\/(todos|todo-templates|unscheduled-todos)\/([^/]+)(?:\/(restore|archive|note|text|template|move|complete-today|period))?$/.exec(path);
   if (!match) throw unsupported();
   const kind = {todos: 'todo', 'todo-templates': 'template', 'unscheduled-todos': 'unscheduled_todo'}[match[1]], id = idOf(match[2]), action = match[3] || '';
   const row = c.get(kind, id);
   if (method === 'GET' && !action && kind !== 'template') { queryOnly(q); return linked(c, row); }
+  if (method === 'PATCH' && kind === 'todo' && (action === 'note' || action === 'text'))
+    return editTodoDetails(c, row ? 'todo' : 'unscheduled_todo', id, action, b);
   const deletion = method === 'DELETE' && !action, restoring = method === 'POST' && action === 'restore';
   const settingTemplate = kind === 'todo' && method === 'POST' && action === 'template';
   const moving = kind === 'unscheduled_todo' && method === 'POST' && ['move', 'complete-today'].includes(action);
   const archiving = kind === 'template' && method === 'POST' && action === 'archive';
-  const patching = method === 'PATCH' && (!action || kind === 'todo' && action === 'note');
+  const patching = method === 'PATCH' && !action;
   const timing = kind === 'unscheduled_todo' && method === 'PATCH' && action === 'period';
   if (timing) return periodRoute(c, kind, id, row, b);
   if (!(deletion || restoring || settingTemplate || moving || archiving || patching)) throw unsupported();
   const fields = settingTemplate ? ['date', 'version', 'template_id', 'template_version'] : moving ? ['date', 'version'] :
-    patching ? [kind === 'template' ? 'text' : action === 'note' ? 'note' : 'completed', 'version'] : kind === 'todo' ? ['date', 'version'] : ['version'];
+    patching ? [kind === 'template' ? 'text' : 'completed', 'version'] : kind === 'todo' ? ['date', 'version'] : ['version'];
   exact(b, fields); versionOf(b.version);
   if ('date' in b) dateOf(b.date);
   if (settingTemplate) { idOf(b.template_id); versionOf(b.template_version, 0); }
   if (patching) {
     if (kind === 'template') textOf(b.text);
-    else if (action === 'note') { if (!plain(b.note) || b.note.length > 4000) throw invalid('备注最多 4000 字。'); }
     else boolean(b.completed);
   }
   return commit(c, kind, id, b, async () => {
@@ -165,9 +166,25 @@ export async function todosRoute(c) {
       if (kind === 'unscheduled_todo' && row.moved_to_date) throw fail(409, 'TODO_MOVED', '该项已移动到日期待办，不得重复恢复。');
       changes = {deleted_at: null};
     } else if (deletion) changes = {deleted_at: c.stamp};
-    else changes = kind === 'template' ? {text: textOf(b.text)} : action === 'note' ? {note: b.note} : {completed: b.completed};
+    else changes = kind === 'template' ? {text: textOf(b.text)} : {completed: b.completed};
     const saved = await save(c, kind, next(c, row, changes));
     return {response: kind === 'template' ? deletion ? {id, deleted: true, version: saved.version} : templateView(c, saved) : linked(c, saved), checks: [check(kind, saved)]};
+  });
+}
+
+// The website uses one route for dated and unscheduled rows. Prefer an existing
+// dated row, including a tombstone, so collisions cannot redirect a mutation.
+function editTodoDetails(c, kind, id, field, body) {
+  exact(body, [field, 'version']);
+  const version = versionOf(body.version);
+  const value = field === 'text' ? textOf(body.text) : body.note;
+  if (field === 'note' && (!plain(value) || value.length > 4000)) throw invalid('备注最多 4000 字。');
+  return commit(c, kind, id, {[field]:value, version}, async () => {
+    const row = c.get(kind, id);
+    if (field === 'text' && row?.deleted_at) throw fail(404, 'NOT_FOUND', '本机待办不存在。');
+    currentVersion(row, version);
+    const saved = await save(c, kind, next(c, row, {[field]:value}));
+    return {response: linked(c, saved), checks: [check(kind, saved)]};
   });
 }
 

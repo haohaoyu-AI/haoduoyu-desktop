@@ -7,6 +7,7 @@ const account = 'V字';
 const scopes = applicableScopes(account);
 const databaseName = 'haoduoyu-website-review-readonly-v1';
 const cacheKey = 'https://haoduoyu.xyz/review/V字';
+const reviewProjection = 2;
 const invalid = () => Object.assign(new Error('网站复盘资料未通过校验。'), {code:'REVIEW_CACHE_INVALID'});
 
 async function openCache(readOnly) {
@@ -63,7 +64,8 @@ function prepare(snapshot) {
   });
   if (new TextEncoder().encode(JSON.stringify(collections)).length > REVIEW_READ_LIMITS.totalBytes) throw invalid();
   try { assertOfflineData(collections); } catch { throw invalid(); }
-  return {key:cacheKey, account, sourceScope:snapshot.sourceScope, revision:snapshot.revision, rows, collections};
+  return {key:cacheKey, account, sourceScope:snapshot.sourceScope, revision:snapshot.revision,
+    projection:reviewProjection, rows, collections};
 }
 
 export async function saveWebsiteReview(snapshot, openDatabase = openCache) {
@@ -76,11 +78,25 @@ export async function saveWebsiteReview(snapshot, openDatabase = openCache) {
       if (old && old.sourceScope !== record.sourceScope) {
         throw Object.assign(new Error('网站工作区已变化。'), {code:'OFFLINE_SCOPE_CHANGED'});
       }
+      // The server started attaching read-only playbook timestamps without
+      // incrementing the data revision. Accept only that additive change for
+      // a cache written by an earlier Windows release.
+      let upgraded = false;
+      if (old && old.projection === undefined && old.revision === record.revision && old.hash !== record.hash &&
+          Array.isArray(old.collections?.playbooks)) {
+        const previousBooks = new Map(old.collections.playbooks.map(book => [book.id, book]));
+        const legacy = {...record.collections, playbooks:record.collections.playbooks.map(book => {
+          if (Object.hasOwn(previousBooks.get(book.id) ?? {}, 'updated_at')) return book;
+          const {updated_at, ...fields} = book;
+          return fields;
+        })};
+        upgraded = await digest(legacy) === old.hash;
+      }
       if (old && (Number(old.revision) > Number(record.revision) ||
-          old.revision === record.revision && old.hash !== record.hash)) {
+          old.revision === record.revision && old.hash !== record.hash && !upgraded)) {
         throw Object.assign(new Error('已保留原网站复盘缓存。'), {code:'REVIEW_CHANGED'});
       }
-      if (!old || old.revision !== record.revision) await tx.put('meta', record);
+      if (!old || old.revision !== record.revision || upgraded) await tx.put('meta', record);
       return {rows:record.rows, revision:record.revision};
     });
   } finally { db.close(); }
@@ -104,7 +120,8 @@ export async function websiteReviewReader(selectedAccount, openDatabase = openCa
         url.origin !== 'https://local.invalid' || url.hash) throw invalid();
     const q = url.searchParams;
     queryOnly(q, ['account','offset','read_revision']);
-    if (resource === 'playbooks' ? q.has('account') : q.get('account') !== account) throw invalid();
+    if (resource === 'playbooks' ? q.has('account') :
+        (resource !== 'reports' || q.has('account')) && q.get('account') !== account) throw invalid();
     if (q.has('read_revision') && q.get('read_revision') !== record.revision) {
       throw Object.assign(new Error('请重新读取网站复盘缓存。'), {code:'READ_REVISION_CHANGED'});
     }

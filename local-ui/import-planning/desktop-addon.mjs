@@ -101,12 +101,14 @@ export function createDesktopImportController({openDatabase = openDesktopDatabas
       let handle;
       if (op === 'prepareDesktopTodoSync') {
         const fields = ['scope', 'window', 'canWrite'];
+        if (Object.hasOwn(args, 'canWriteText')) fields.push('canWriteText');
         if (Object.hasOwn(args, 'requestedDate')) {
           fields.push('requestedDate');
           if (args.requestedDate !== null) dateOf(args.requestedDate);
         }
         requireFields(args, fields);
-        if (typeof args.canWrite !== 'boolean') fail('IMPORT_BAD_REQUEST');
+        if (typeof args.canWrite !== 'boolean' || Object.hasOwn(args, 'canWriteText') && typeof args.canWriteText !== 'boolean')
+          fail('IMPORT_BAD_REQUEST');
         handle = prepareDesktopTodoSync;
       } else if (op === 'finishDesktopTodoSync') {
         requireFields(args, ['scope', 'operationId', 'outcome']);

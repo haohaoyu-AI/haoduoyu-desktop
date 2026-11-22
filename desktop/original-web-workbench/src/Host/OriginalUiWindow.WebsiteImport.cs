@@ -32,6 +32,50 @@ internal sealed partial class ReadOnlySyncTransport
 
 internal sealed partial class OriginalUiWindow
 {
+    private bool websiteMirrorRunning;
+    private DateTime nextWebsiteMirror;
+    private long? lastWebsiteMirrorRevision;
+    private string? lastWebsiteMirrorDay;
+
+    private async Task RefreshWebsiteReadMirrorAsync(ReadOnlySyncTransport transport,
+        WebsiteTodoWindow verifiedRecent, string? day, int epoch, CancellationToken token)
+    {
+        if (websiteMirrorRunning || DateTime.UtcNow < nextWebsiteMirror || verifiedRecent.Revision is null ||
+            lastWebsiteMirrorRevision == verifiedRecent.Revision && lastWebsiteMirrorDay == day) return;
+        websiteMirrorRunning = true;
+        nextWebsiteMirror = DateTime.UtcNow.AddMinutes(5);
+        try
+        {
+            var (review, reports) = await transport.ReadWebsiteMirrorAsync(verifiedRecent, token);
+            token.ThrowIfCancellationRequested();
+            if (failed || flushingClose || epoch != importDocumentEpoch || !RequestPolicy.IsDocumentNavigation(Core.Source)) return;
+            var bridge = GetDataBridge();
+            await bridge.ImportWebsiteWorkbenchAsync(verifiedRecent.Scope, [verifiedRecent.Window], reports);
+            token.ThrowIfCancellationRequested();
+            if (failed || flushingClose || epoch != importDocumentEpoch || !RequestPolicy.IsDocumentNavigation(Core.Source)) return;
+            await bridge.CacheWebsiteReviewAsync(review);
+            lastWebsiteMirrorRevision = verifiedRecent.Revision;
+            lastWebsiteMirrorDay = day;
+            if (!token.IsCancellationRequested && !failed && !flushingClose && epoch == importDocumentEpoch)
+                await Core.ExecuteScriptAsync("window.dispatchEvent(new Event('haoduoyu:website-read-refreshed'))");
+        }
+        catch (WebsiteReadException error) when (error.Status == 429)
+        {
+            nextWebsiteMirror = DateTime.UtcNow.AddMilliseconds(
+                Math.Clamp(error.RetryAfterMs, TimeSpan.FromMinutes(5).TotalMilliseconds, TimeSpan.FromDays(1).TotalMilliseconds));
+        }
+        catch (WebsiteReadException error) when (error.Status == 409)
+        {
+            nextWebsiteMirror = DateTime.UtcNow.AddMinutes(1);
+        }
+        catch (Exception)
+        {
+            // A failed refresh leaves the prior local read views available and
+            // never stops the independent todo queue from making progress.
+        }
+        finally { websiteMirrorRunning = false; }
+    }
+
     internal async Task<WebsiteImportReceipt> DownloadIntoWorkspaceAsync(ReadOnlySyncTransport transport, CancellationToken cancellation)
     {
         await Ready.WaitAsync(cancellation);

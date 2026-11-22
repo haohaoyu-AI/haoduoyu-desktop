@@ -94,7 +94,8 @@ function futurePanel(item,v,off) {
     `<button class="btn small" type="button" data-action="todo-future-due" data-id="${id}" ${off}>设为截止日</button>` +
     (item.due_date?`<button class="btn small text" type="button" data-action="todo-future-due-clear" data-id="${id}" ${off}>去掉</button>`:'') +
     `</div></div>` +
-    `<div class="todo-future-panel-foot"><button class="btn small text danger" type="button" data-action="todo-future-delete" ` +
+    `<div class="todo-future-panel-foot"><button class="btn small text" type="button" data-action="todo-edit-text" data-id="${id}" data-future="1" ${off}>修改文字</button>` +
+    `<button class="btn small text danger" type="button" data-action="todo-future-delete" ` +
     `data-id="${id}" ${off}>删除</button></div></div>`;
 }
 /** One tap: the chosen day goes through the same checked move as the date field. */
@@ -180,6 +181,10 @@ export async function loadDueTodos() {
   try {const data=await api('/unscheduled-todos');if(v.owner!==key||owner()!==key||!Array.isArray(data.items))return;v.items=data.items;v.loaded=true;}
   catch {}
   finally {if(v.owner===key&&owner()===key){v.loading=false;paintUnscheduledTodos();}}
+}
+/** Reads 未来待办 again after a change made elsewhere (a sentence on 今日 that completed or moved one). */
+export function refreshFutureTodos() {
+  current().loaded=false;void loadUnscheduledTodos();void loadDueTodos();
 }
 export async function loadUnscheduledTodos() {
   if(!visible())return;
@@ -304,7 +309,8 @@ export async function scheduleUnscheduledTodo(id,{complete = false} = {}) {
     body)=>timedNetwork('/unscheduled-todos/'+encodeURIComponent(sourceId)+(finishing?'/complete-today':'/move'),{method:'POST',body}),
     async checkReady(item) {
       guard();
-      const index=await timedNetwork('/workbench-snapshot/index?version=2'); guard();
+      // The full index was retired (426); the small scope endpoint answers the same three fields.
+      const index=await timedNetwork('/workbench-snapshot/scope'); guard();
       if (index?.complete!==true || index.projection!=='current' || index.scope_id!==token.scope) throw new Error('无法核对当前数据范围');
       const queue=await offline.queue(); guard();
       const ids=['unscheduled_todo:'+item.id,'todo:'+item.id];
@@ -361,6 +367,9 @@ const done=(v,typed,message)=>{
 const futureHooks={
   repaint:()=>paintUnscheduledTodos(),
   plain:(day,text)=>addTyped(text,'none'),
+  commandItems:()=>bridge?.todayItems?.()||[],
+  consume:(day,sentence)=>done(current(),sentence),
+  refresh:()=>{refreshFutureTodos();bridge?.refreshToday?.();},
   async saveElsewhere(day,request,label,note) {const v=current();await bridge.toDay(request,note);done(v,smartSentence(v),`已添加到 ${label}`);},
   async saveDaily(day,text,note) {const v=current();await bridge.daily(text,note);done(v,smartSentence(v),'已存为常用并加到今天');},
   async saveFuture(day,proposal,label) {const v=current();await addFutureTodo(proposal);done(v,smartSentence(v),`已加到 ${label}`);},

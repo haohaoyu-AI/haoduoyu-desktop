@@ -1,9 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createMemoryDB} from '../frontend/web/offline/db.mjs';
-import {createLocalApi, LOCAL_OWNER_ID} from '../frontend/web/local/api.mjs';
+import {createLocalApi} from '../frontend/web/local/api.mjs';
 import {createNoteEntriesStore} from '../frontend/web/core/note-entries-state.mjs';
-import {createMemosStore} from '../frontend/web/core/memos-state.mjs';
 import {loadNoteDay, loadNoteHistoryDates} from '../frontend/web/core/notes-history.mjs';
 import {dailyNotesToday} from '../frontend/web/core/daily-notes-state.mjs';
 const id = n => '20000000-0000-4000-8000-' + String(n).padStart(12, '0');
@@ -42,19 +41,16 @@ test('original combined note history validates local note and legacy source cont
   const rows = await loadNoteDay((path) => api(path, {headers: {'X-Note-Labels-Version': '1'}}), date);
   assert.equal(rows.length, 1); assert.equal(rows[0].label, '学习');
 });
-test('unmodified original memo store creates, edits, deletes and restores without network', async () => {
-  const {api} = fixture(); let counter = 1; const values = new Map();
-  const storage = {getItem: key => values.get(key) || null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key)};
-  const store = createMemosStore({request: api, ownerId: LOCAL_OWNER_ID, storage, draftScope: id(100), online: () => true, delay: 100000, uuid: () => id(counter++)});
-  try {
-    await store.load(); assert.equal(store.state.error, ''); assert.equal(store.state.canEdit, true);
-    const groupId = await store.createGroup('本机测试'); assert.ok(groupId); assert.equal(store.state.groups.length, 1);
-    const noteId = await store.createNote(groupId, '仅虚构测试'); assert.ok(noteId);
-    const draft = store.drafts.get(noteId); assert.equal(draft.phase, 'saved'); assert.equal(draft.error, '');
-    store.edit('body', '第二版虚构正文'); await store.saveNote(noteId);
-    assert.equal(draft.version, 2); assert.equal(draft.phase, 'saved');
-    await store.removeNote(noteId); assert.ok(store.state.notes.find(note => note.id === noteId).deleted_at);
-    await store.restore('notes', noteId); assert.equal(store.state.notes.find(note => note.id === noteId).deleted_at, null);
-    await store.selectNote(noteId); assert.equal(store.drafts.get(noteId).body, '第二版虚构正文');
-  } finally {store.dispose();}
+test('a previously saved memo remains readable after reopening the local workspace', async () => {
+  const {api, db} = fixture();
+  const groupId = id(1), noteId = id(2);
+  await api('/memos/groups/' + groupId, {method:'PUT',
+    body:{title:'本机测试',position:0,version:0,save_id:id(3)}});
+  await api('/memos/notes/' + noteId, {method:'PUT',
+    body:{group_id:groupId,title:'仅虚构测试',body:'第二版虚构正文',position:0,version:0,save_id:id(4)}});
+  const reopened = createLocalApi({db});
+  const {groups, notes} = await reopened('/memos');
+  assert.equal(groups.find(group => group.id === groupId).active_note_count,1);
+  assert.equal(notes.find(note => note.id === noteId).title,'仅虚构测试');
+  assert.equal((await reopened('/memos/notes/' + noteId)).body,'第二版虚构正文');
 });

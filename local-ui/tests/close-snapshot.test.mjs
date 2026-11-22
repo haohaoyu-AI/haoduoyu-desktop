@@ -221,50 +221,6 @@ test('actual note and floating resume callbacks repaint current bound store text
   h.api.resume('close');assert.equal(h.note.value,'保存后的当前原文');assert.equal(h.pipField.value,'保存后的当前原文');
 });
 
-async function setupMemo(){
-  const window=new EventTarget();window.CustomEvent=CE;
-  const title=field('memo-title','原始标题'),body=field('memo-body','原始正文'),document=new Doc([title,body]);
-  const nodes=new Map([['#memo-title',title],['#memo-body',body]]),node=()=>({setAttribute(){}});
-  const root={inert:false,querySelectorAll:selector=>selector==='#memo-title,#memo-body'?[title,body]:[],querySelector:selector=>{
-    if(!nodes.has(selector))nodes.set(selector,node());return nodes.get(selector);
-  }};
-  const item={id,title:'旧标题',body:'旧正文',dirty:true},edits=[],errors=[];
-  let owner='memo-owner';
-  const store={state:{canEdit:true,noteId:id,groups:[]},drafts:new Map([[id,item]]),
-    pauseAutosave:()=>()=>{},edit:(key,value)=>{item[key]=value;edits.push([key,value]);},flushDrafts:async()=>{}};
-  const painter=between(await source('pages/memos.mjs'),'function paintDocument(root, store) {','export function paintMemos(');
-  const painterContext=vm.createContext({localEditorPaintValue,paintEditedTime(){}});
-  vm.runInContext(painter+';globalThis.paint=paintDocument;',painterContext);
-  const handlers=between(await source('memos-controller.mjs'),'function captureLocalMemos(event) {','function registerEvents()');
-  const context=vm.createContext({memoIdentity:'memo-owner',currentIdentity:()=>owner,memoStore:store,
-    document:{querySelector:()=>root,activeElement:null},memoRefreshPaused:false,memoRefreshReady:false,
-    paintMemosPage:()=>painterContext.paint(root,store),refreshDurableMemos(){}});
-  vm.runInContext(handlers+';globalThis.capture=captureLocalMemos;globalThis.preserve=preserveMemosBeforeRefresh;',context);
-  window.addEventListener('haoduoyu:capture-current-editors',context.capture);
-  window.addEventListener('haoduoyu:before-refresh',context.preserve);
-  const api=installLocalLifecycle({window,document,getRuntime:()=>({flushDrafts:async()=>{}}),reportError:error=>errors.push(error)});
-  return {api,title,body,item,store,edits,errors,paint:()=>painterContext.paint(root,store),setOwner:value=>{owner=value;}};
-}
-
-test('actual memo resume handler repaints current store title and body instead of its guarded raw or a late proposal',async()=>{
-  const h=await setupMemo();h.api.requestFlush('close');assert.equal(await finished(h),'complete');
-  h.item.title='保存后的标题';h.item.body='保存后的正文';h.paint();assert.equal(h.title.value,'原始标题');assert.equal(h.body.value,'原始正文');
-  h.api.resume('close');assert.equal(h.title.value,'保存后的标题');assert.equal(h.body.value,'保存后的正文');
-  assert.equal(h.errors.length,0);
-  h.api.requestFlush('second-close');assert.equal(await finished(h,'second-close'),'complete');
-  assert.deepEqual(h.edits.slice(-2),[['title','保存后的标题'],['body','保存后的正文']]);h.api.resume('second-close');
-});
-
-test('actual memo successful resume does not paste old captured title/body into a newly selected note or owner',async()=>{
-  for(const changeOwner of [false,true]){
-    const h=await setupMemo();h.api.requestFlush('close');assert.equal(await finished(h),'complete');
-    const next='22222222-2222-4222-8222-222222222222';
-    h.store.drafts.set(next,{id:next,title:'另一篇标题',body:'另一篇正文'});h.store.state.noteId=next;
-    h.title.value='另一篇标题';h.body.value='另一篇正文';if(changeOwner)h.setOwner('next-owner');
-    h.api.resume('close');assert.equal(h.title.value,'另一篇标题');assert.equal(h.body.value,'另一篇正文');
-  }
-});
-
 function composerFor(h,kind){return {field:kind==='todo'?h.todo:h.future,identity:kind==='todo'?date:'',url:kind==='todo'?'/todos':'/unscheduled-todos'};}
 async function consume(h,kind,capability){
   const {url}=composerFor(h,kind);

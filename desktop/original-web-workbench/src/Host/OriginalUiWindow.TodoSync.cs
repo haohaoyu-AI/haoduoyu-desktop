@@ -112,6 +112,8 @@ internal sealed partial class OriginalUiWindow
                         await DownloadIntoWorkspaceAsync(transport, token);
                         bootstrapChecked = true;
                         await Core.ExecuteScriptAsync("window.dispatchEvent(new Event('haoduoyu:native-todo-committed'))");
+                        await Core.ExecuteScriptAsync("window.dispatchEvent(new Event('haoduoyu:website-read-refreshed'))");
+                        nextWebsiteMirror = DateTime.UtcNow.AddMinutes(5);
                     }
                     catch (Exception) when (!token.IsCancellationRequested)
                     {
@@ -124,6 +126,7 @@ internal sealed partial class OriginalUiWindow
             var conflict = false;
             var waiting = false;
             var confirming = false;
+            var textWaiting = false;
             async Task<DesktopTodoPlan> Reconcile(WebsiteTodoWindow window)
             {
                 RequireCurrent();
@@ -133,8 +136,9 @@ internal sealed partial class OriginalUiWindow
                 if (plan.Changed > 0)
                     await Core.ExecuteScriptAsync("window.dispatchEvent(new Event('haoduoyu:native-todo-committed'))");
                 conflict |= plan.Conflicts > 0;
-                waiting |= !window.CanWrite && plan.Pending > 0;
-                confirming |= window.CanWrite && plan.Pending > 0 && plan.PendingDates.Length == 0;
+                textWaiting |= plan.TextPending > 0;
+                waiting |= !window.CanWrite && plan.Pending > plan.TextPending;
+                confirming |= window.CanWrite && plan.Pending > plan.TextPending && plan.PendingDates.Length == 0;
                 var next = 0;
                 try
                 {
@@ -171,8 +175,9 @@ internal sealed partial class OriginalUiWindow
             var recentPlan = await Reconcile(recent);
             var days = new SortedSet<string>(recentPlan.PendingDates, StringComparer.Ordinal);
             var coverage = recent.Window.GetProperty("coverage");
+            var latestDate = coverage.GetProperty("to").GetString();
             if (selectedTodoDay is {} viewed && (string.CompareOrdinal(viewed,coverage.GetProperty("from").GetString()) < 0 ||
-                string.CompareOrdinal(viewed,coverage.GetProperty("to").GetString()) > 0)) days.Add(viewed);
+                string.CompareOrdinal(viewed,latestDate) > 0)) days.Add(viewed);
             if (days.Count > 0)
             {
                 var day = selectedDayChanged && selectedTodoDay is {} selected && days.Contains(selected) ? selected :
@@ -186,7 +191,10 @@ internal sealed partial class OriginalUiWindow
             SetWebsiteSyncStatus(conflict ? "待办有冲突，本机与网站的更改均已保留。" :
                 waiting ? "待办已保存在本机，正在等待网站同步。" :
                 confirming ? "正在核对待办是否已同步。" :
+                textWaiting ? "待办文字已保存在本机，网站更新后会自动同步。" :
                 bootstrapWaiting ? "部分网站资料仍待下载，将在后台重试。" : "");
+            if (bootstrapChecked && !retrySoon)
+                _ = RefreshWebsiteReadMirrorAsync(transport, recent, latestDate, epoch, token);
             syncFailures = waiting ? Math.Min(syncFailures + 1, 4) : 0;
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }

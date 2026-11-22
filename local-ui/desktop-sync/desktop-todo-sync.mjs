@@ -66,6 +66,10 @@ function localIntents(meta) {
           if (request.method === 'PATCH' && request.path === '/todos/' + id + '/note' &&
               plain(request.note) && request.note.length <= 4000 && (response.note ?? '') === request.note) {
             kind = 'note'; body = {note:request.note};
+          } else if (request.method === 'PATCH' && request.path === '/todos/' + id + '/text' &&
+              plain(request.text) && request.text.length <= 500 && request.text.trim() &&
+              response.text === request.text.trim()) {
+            kind = 'text'; body = {text:response.text};
           } else if (request.date === response.date && request.method === 'DELETE' &&
               request.path === '/todos/' + id && response.deleted_at) {
             kind = 'delete'; body = {date:request.date};
@@ -86,8 +90,8 @@ function localIntents(meta) {
 function publicOperation(intent, server) {
   if (intent.kind === 'create') return {id:intent.id, operationId:intent.operationId,
     method:'POST', path:'/todos', body:intent.body};
-  const method = {complete:'PATCH',note:'PATCH',delete:'DELETE',restore:'POST'}[intent.kind];
-  const suffix = {complete:'',note:'/note',delete:'',restore:'/restore'}[intent.kind];
+  const method = {complete:'PATCH',note:'PATCH',text:'PATCH',delete:'DELETE',restore:'POST'}[intent.kind];
+  const suffix = {complete:'',note:'/note',text:'/text',delete:'',restore:'/restore'}[intent.kind];
   return {id:intent.id, operationId:intent.operationId, method, path:'/todos/' + intent.id + suffix,
     body:{...intent.body, version:server.version}};
 }
@@ -105,9 +109,9 @@ const retryMs = 15000;
 const leaseMs = 120000;
 
 /** Verify the wire data before the IDB transaction; never hold a transaction across the network. */
-export async function prepareDesktopTodoSync({scope, window, canWrite = false, requestedDate = null}, {db, now = Date.now}) {
+export async function prepareDesktopTodoSync({scope, window, canWrite = false, canWriteText = false, requestedDate = null}, {db, now = Date.now}) {
   requireValue(typeof scope === 'string' && /^[0-9a-f]{64}$/.test(scope), 'OFFLINE_SCOPE_CHANGED');
-  requireValue(typeof canWrite === 'boolean','DESKTOP_SYNC_BAD_INPUT');
+  requireValue(typeof canWrite === 'boolean' && typeof canWriteText === 'boolean','DESKTOP_SYNC_BAD_INPUT');
   requireValue(requestedDate === null || typeof requestedDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(requestedDate),
     'DESKTOP_SYNC_BAD_INPUT');
   const {coverage} = await verifyWorkbenchWindow(window, scope, requestedDate);
@@ -126,7 +130,7 @@ export async function prepareDesktopTodoSync({scope, window, canWrite = false, r
     const requests = localIntents(meta);
     const ids = new Set([...remote.keys(), ...local.keys()]);
     const operations = [], pendingDates = new Set(), time = now();
-    let pending = 0, conflicts = 0, changed = 0;
+    let pending = 0, textPending = 0, conflicts = 0, changed = 0;
 
     for (const id of ids) {
       const entry = local.get(id), value = entry?.value, found = remote.get(id) ?? null;
@@ -184,13 +188,15 @@ export async function prepareDesktopTodoSync({scope, window, canWrite = false, r
             attempted:false, status:'pending', nextTry:0};
           await tx.put('outbox', queued);
         }
-        if (canWrite && operations.length < 16 && time >= queued.nextTry) {
+        const textSupported = intent.kind !== 'text' || canWriteText;
+        if (canWrite && textSupported && operations.length < 16 && time >= queued.nextTry) {
           const attempt = (queued.attempt || 0) + 1;
           const claimId = intent.operationId + ':' + attempt;
           await tx.put('outbox', {...queued, attempt, claimId, previouslyAttempted:queued.attempted,
             attempted:true, status:'sending', nextTry:time + leaseMs});
           operations.push({...operation, operationId:claimId});
         }
+        if (!textSupported) textPending++;
         pending++; await saveState(); blocked = true; break;
       }
       if (blocked || !found) continue;
@@ -216,7 +222,7 @@ export async function prepareDesktopTodoSync({scope, window, canWrite = false, r
       }
       server = found; through = Math.max(through, localVersion); await saveState();
     }
-    return {operations, pending, conflicts, changed, pendingDates:[...pendingDates].sort()};
+    return {operations, pending, textPending, conflicts, changed, pendingDates:[...pendingDates].sort()};
   });
 }
 

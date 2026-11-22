@@ -3,7 +3,6 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import {draftTransforms} from './draft-transforms.mjs';
 import {recoveryDiscardTransforms} from './recovery-discard-transforms.mjs';
-import {reviewWeeklyTransforms} from './review-weekly-transforms.mjs';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const src = path.join(root,'frontend');
@@ -42,19 +41,31 @@ const overrides = {
 const transforms = [
   ...draftTransforms,
   ...recoveryDiscardTransforms,
-  ...reviewWeeklyTransforms,
   // Both standalone hosts currently block downloads. Report that before creating a Blob;
   // never present a download attempt as a saved backup or clear retained drafts.
   ['daily-notes-controller.mjs', "import {api, apiNetwork} from './core/api.mjs';", "import {api, apiNetwork} from './core/api.mjs';\nimport {toast} from './ui/toast.mjs';"],
   ['daily-notes-controller.mjs', 'async function exportDraftArchive() {', 'async function exportDraftArchive() {\n  return toast("当前版本暂不支持文件导出，草稿仍保留。",true);'],
   ['daily-notes-controller.mjs', 'function exportLegacyDraft(item, category) {', 'function exportLegacyDraft(item, category) {\n  return toast("当前版本暂不支持文件导出，草稿仍保留。",true);'],
-  ['memos-controller.mjs', 'durable: true,', 'durable: true, online: () => true,'],
   // The website's help text no longer says the move needs a network, so no wording patch is needed here.
   ['controller.mjs', '后台会自动同步；如有冲突，可在这里查看和处理。', '内容只保存在本机，不会上传网站。'],
   ['offline/ui.mjs', "const title = textNode(document, 'h2', '同步状态');", "const title = textNode(document, 'h2', '本机保存状态');"],
   ['offline/ui.mjs', "details.append(textNode(document, 'h3', '待提交队列'));", "details.append(textNode(document, 'p', '这是独立本机版本，没有线上同步或上传。'));"],
 ];
 if (stickyRefresh) transforms.push(
+  ['ai-reports-controller.mjs', "import {runtime,state} from './core/state.mjs';",
+    "import {runtime,state} from './core/state.mjs';\nimport {websiteReviewReader} from './local/website-review-cache.mjs';"],
+  ['ai-reports-controller.mjs', 'async function readAllReviewReports(current) {\n  const items = [];',
+    "async function readAllReviewReports(current) {\n  const cached = await websiteReviewReader('V字');\n  const read = cached ?? api;\n  const items = [];"],
+  ['ai-reports-controller.mjs', "const data = await api('/review/reports?offset=' + offset);",
+    "const data = await read('/review/reports?offset=' + offset);"],
+  ['ai-reports-controller.mjs', '  weeklyRead = {session, loaded:false};',
+    '  const request = {session, loaded:false};\n  weeklyRead = request;'],
+  ['ai-reports-controller.mjs', 'if (!reports || !current()) return;',
+    'if (!reports || !current() || weeklyRead !== request) return;'],
+  ['ai-reports-controller.mjs', "    weeklyRead = null;\n    if (current()) document.querySelector",
+    "    if (weeklyRead !== request) return;\n    weeklyRead = null;\n    if (current()) document.querySelector"],
+  ['ai-reports-controller.mjs', '  registered = true;',
+    "  registered = true;\n  window.addEventListener('haoduoyu:website-read-refreshed', () => {\n    weeklyRead = null;\n    const page = document.querySelector('#ai-reports');\n    if (state.page === 'ai-reports' && page && !page.contains(document.activeElement) &&\n        !document.querySelector('#overlay > *')) void loadAiReports();\n  });"],
   ['controller.mjs', '内容只保存在本机，不会上传网站。',
     "' + (globalThis.__haoduoyuDesktopTodoSync === true ? '日期待办会在这台电脑和网站之间自动同步。' : '内容只保存在本机，不会上传网站。') + '"],
   ['offline/ui.mjs', "textNode(document, 'p', '这是独立本机版本，没有线上同步或上传。')",
@@ -65,6 +76,8 @@ if (stickyRefresh) transforms.push(
     "import {currentPrompts} from './core/review-rule-scopes.mjs';\nimport {websiteReviewReader} from './local/website-review-cache.mjs';"],
   ['review-controller.mjs', 'const result = await readContentReviewDataWithRetry(read,requested.account,current);',
     'const cached = await websiteReviewReader(requested.account);\n    if (!current()) return;\n    const result = await readContentReviewDataWithRetry(cached ?? read,requested.account,current);'],
+  ['review-controller.mjs', '  watchReviewAi(() => { if (root() && !vm.loading) paintContentReviewPage(); });',
+    "  window.addEventListener('haoduoyu:website-read-refreshed', () => {\n    if (root() && !vm.loading && !vm.article && !root().contains(document.activeElement)) void loadContentReview(pageContext);\n  });\n  watchReviewAi(() => { if (root() && !vm.loading) paintContentReviewPage(); });"],
   ['local/main.mjs', "import {inputTodo} from '../pages/todos.mjs';",
     "import {inputTodo, refreshTodosForNative} from '../pages/todos.mjs';\nimport {installStickyTodoRefresh} from './sticky-refresh.mjs';"],
   ['local/main.mjs', 'init();', 'installStickyTodoRefresh({window, document, refresh:refreshTodosForNative});\ninit();'],

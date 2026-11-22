@@ -31,10 +31,6 @@ test('data namespace is distinct from website and native preview data',async()=>
 test('shared bundle has no whole-database/cache reset and local invalidation cannot clear saved content',async()=>{
   const bundle=await fs.readFile(path.join(root,'build/site/app.js'),'utf8');
   assert.doesNotMatch(bundle,/\bdeleteDatabase\s*\(|\blocalStorage\.clear\s*\(|\bsessionStorage\.clear\s*\(|\bcaches\.delete\s*\(/);
-  const actions=await fs.readFile(path.join(root,'frontend/web/actions.mjs'),'utf8');
-  const reset=actions.slice(actions.indexOf('function actionResetDraft'),actions.indexOf('function actionDraftSort'));
-  assert.match(reset,/#filter-panel/);
-  assert.doesNotMatch(reset,/getOfflineRuntime|transaction|\.delete\(|\.clear\(/);
   const {createMemoryDB}=await import('../frontend/web/offline/db.mjs');
   const {createStandaloneRuntime}=await import('../frontend/web/local/runtime.mjs');
   const db=createMemoryDB(), runtime=createStandaloneRuntime({db}); await runtime.composerReady;

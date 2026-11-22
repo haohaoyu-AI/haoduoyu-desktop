@@ -59,7 +59,7 @@ export async function reviewRoute(ctx) {
   const resource = ctx.path.slice('/review/'.length);
   if (!REVIEW_COLLECTIONS.includes(resource)) throw unsupported();
   queryOnly(q, ['account', 'offset', 'read_revision']);
-  const allAccounts = !q.has('account') && ['playbooks', 'prompts/current'].includes(resource);
+  const allAccounts = !q.has('account') && ['playbooks', 'prompts/current', 'reports'].includes(resource);
   const account = allAccounts ? null : textOf(q.get('account'), 120), offset = offsetOf(q);
   const all = limited(Object.fromEntries(REVIEW_COLLECTIONS.map(name => [name, checkedRows(ctx,kindOf(name))])));
   // Hash the complete local review snapshot, not clock time or an invented count.

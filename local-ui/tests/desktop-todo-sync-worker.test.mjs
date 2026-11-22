@@ -32,11 +32,11 @@ test('installed API storage and the real public Worker exchange dated todos in b
       if (!res.ok) throw Object.assign(new Error(json.error?.code || 'Worker failed'),{status:res.status});
       return json.data;
     }
-    let clock=Date.now(), online=true, loseNext=false, selectedDate=null;
+    let clock=Date.now(), online=true, loseNext=false, selectedDate=null, advertiseText=true;
     const day=beijingDay(clock), list=()=>send('/todos?date='+day);
     // Advance time between cycles so distinct revision builds obey the real Worker's public quota.
     t.mock.method(Date,'now',()=>clock);
-    const guard='desktop-todo-expected-scope-v1', requests=[];
+    const guard='desktop-todo-expected-scope-v1', textGuard='desktop-todo-text-v1', requests=[];
     const transport={read:async()=>{
       if (!online)throw Error('offline');
       const identity=await send('/workbench-snapshot/scope');
@@ -44,7 +44,8 @@ test('installed API storage and the real public Worker exchange dated todos in b
       const window=await send('/workbench-snapshot?window='+which+'&version=2');
       assert.equal(identity.scope_id,window.index.scope_id);
       return {scope:identity.scope_id,window,requestedDate:selectedDate,canWrite:identity.write_scope_guard===guard &&
-        window.index.write_scope_guard===guard};
+        window.index.write_scope_guard===guard,canWriteText:advertiseText &&
+        identity.todo_text_write_guard===textGuard && window.index.todo_text_write_guard===textGuard};
     },write:async(scope,op)=>{
       requests.push([op.method,op.path,op.body]);
       await send('/desktop-sync/v1'+op.path,op.method,op.body,{'X-Expected-Workspace-Scope':scope});
@@ -78,6 +79,27 @@ test('installed API storage and the real public Worker exchange dated todos in b
     await localCall('/restore','POST',{version:4,date:day}); await cycle(); await cycle();
     const restored=(await list()).items.find(row=>row.id===desktopId);
     assert.equal(restored.note,'桌面的合成备注'); assert.equal(restored.version,5);
+    let finalVersion=restored.version;
+    if (initial.canWriteText) {
+      advertiseText=false;
+      await localCall('/text','PATCH',{version:finalVersion,text:'新的桌面文字'});
+      await send('/todos','POST',{id:randomUUID(),text:'守卫缺失时仍可接收另一条网页待办',date:day});
+      const requestsBeforeText=requests.length;
+      const parked=await cycle();
+      assert.equal(parked.textPending,1);
+      assert.equal(parked.changed,1);
+      assert.equal(requests.length,requestsBeforeText);
+      assert.equal((await list()).items.find(row=>row.id===desktopId).text,restored.text);
+      db.close(); api=createLocalApi({db});
+      assert.equal((await desktopItems()).find(row=>row.id===desktopId).text,'新的桌面文字');
+      advertiseText=true; loseNext=true;
+      await cycle(); await cycle();
+      assert.deepEqual(requests.slice(requestsBeforeText),[['PATCH','/todos/'+desktopId+'/text',
+        {version:finalVersion,text:'新的桌面文字'}]]);
+      const edited=(await list()).items.find(row=>row.id===desktopId);
+      assert.deepEqual([edited.text,edited.version,edited.note,edited.completed],['新的桌面文字',finalVersion+1,restored.note,true]);
+      finalVersion=edited.version;
+    }
     const old='2025-01-12', future=beijingDay(clock+90*86400000), oldId=randomUUID(), futureId=randomUUID();
     await api('/todos',{method:'POST',body:{id:oldId,text:'历史日的合成待办',date:old}});
     assert.ok((await cycle()).pendingDates.includes(old));
@@ -90,8 +112,8 @@ test('installed API storage and the real public Worker exchange dated todos in b
     assert.deepEqual((await api('/todos?date='+future)).items.map(x=>x.id),[futureId]);
     selectedDate=null;
     const unchanged=requests.length;
-    await localCall('/note','PATCH',{version:5,note:'桌面并发修改'});
-    await send('/todos/'+desktopId+'/note','PATCH',{version:5,note:'网页并发修改'});
+    await localCall('/note','PATCH',{version:finalVersion,note:'桌面并发修改'});
+    await send('/todos/'+desktopId+'/note','PATCH',{version:finalVersion,note:'网页并发修改'});
     assert.equal((await cycle()).conflicts,1);
     db.close(); api=createLocalApi({db});
     assert.equal((await desktopItems()).find(row=>row.id===desktopId).note,'桌面并发修改');

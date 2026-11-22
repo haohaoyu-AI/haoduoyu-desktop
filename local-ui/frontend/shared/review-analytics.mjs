@@ -1,5 +1,6 @@
 // Pure review analytics, shared by the API and browser. Dates are Shanghai
 // business dates; stored timestamps are never changed by this module.
+import { reviewPublishState } from './review-publish-state.mjs';
 const array = value => Array.isArray(value) ? value : Array.isArray(value?.items) ? value.items : [];
 const id = value => String(value ?? '');
 const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
@@ -78,13 +79,27 @@ export function appliedRules(article, playbooks = []) {
   const rules = normalizeRules(playbook.rules ?? playbook.rules_json);
   return rules.filter(rule => specified.includes(rule.rule_id));
 }
-export function recentArticles(a, b) {
-  const dateOrder = compare(day(b.published_at), day(a.published_at));
+function newestFirst(a, b, when) {
+  const x = when(a), y = when(b);
+  const dateOrder = compare(day(y), day(x));
   if (dateOrder) return dateOrder;
-  const aTimed = Boolean(parts(a.published_at)), bTimed = Boolean(parts(b.published_at));
-  // Date-only publications sort after explicit times on that day. This is an
-  // ordering convention, not an inferred midnight publication timestamp.
-  return (aTimed && bTimed ? Date.parse(b.published_at) - Date.parse(a.published_at) : Number(bTimed) - Number(aTimed)) || compare(id(a.id), id(b.id));
+  const aTimed = Boolean(parts(x)), bTimed = Boolean(parts(y));
+  // Date-only values sort after explicit times on that day. This is an
+  // ordering convention, not an inferred midnight timestamp.
+  return (aTimed && bTimed ? Date.parse(y) - Date.parse(x) : Number(bTimed) - Number(aTimed)) || compare(id(a.id), id(b.id));
+}
+/** Newest publication first; used for the Recent30 verdict cohort. */
+export function recentArticles(a, b) {
+  return newestFirst(a, b, row => row.published_at);
+}
+/** The time an article was last active: a pending draft by when it was saved to drafts
+ * (created_at when that was not recorded), every other article by its publication time. */
+export function activityTime(row) {
+  return reviewPublishState(row) === 'pending' ? row?.draft_saved_at || row?.created_at || null : row?.published_at ?? null;
+}
+/** Article lists: newest activity first, so pending drafts sit among the days they were saved. */
+export function activityArticles(a, b) {
+  return newestFirst(a, b, activityTime);
 }
 function quantile(sorted, fraction) { return sorted[Math.max(0, Math.ceil(sorted.length * fraction) - 1)] ?? null; }
 
@@ -105,7 +120,8 @@ export function enrichArticles(data = {}, { account, baselineData } = {}) {
   const cohorts = new Map();
   for (const row of rows) {
     if (!cohorts.has(row.account)) {
-      const samples = baselineRows.filter(item => item.account === row.account && item.reads_24h !== null).sort(recentArticles).slice(0, 30);
+      const samples = baselineRows.filter(item => item.account === row.account && item.reads_24h !== null &&
+        reviewPublishState(item) === 'published').sort(recentArticles).slice(0, 30);
       const values = samples.map(item => item.reads_24h).sort((a, b) => a - b);
       cohorts.set(row.account, { sample_count: values.length, low: quantile(values, .3), high: quantile(values, .8), sample_ids: samples.map(item => item.id) });
     }
@@ -168,7 +184,12 @@ export function buildOverview(data = {}, options = {}) {
   const { account, week = 'this', range = '7d', now = new Date().toISOString() } = options;
   if (!['7d', '30d'].includes(range)) throw new TypeError('range must be 7d or 30d');
   const bounds = weekBounds(now, week), allRows = enrichArticles(data, { account });
-  const cohort = (start, end) => allRows.filter(row => { const published = day(row.published_at); return published && published >= start && published <= end; });
+  const counted = row => reviewPublishState(row) === 'published';
+  const cohort = (start, end) => allRows.filter(row => {
+    if (!counted(row)) return false;
+    const published = day(row.published_at);
+    return published && published >= start && published <= end;
+  });
   const rows = cohort(bounds.start, bounds.end), previousRows = cohort(bounds.previousStart, bounds.previousEnd);
   const current = summarizeArticles(rows), previous = summarizeArticles(previousRows), changes = {};
   for (const field of ['count', 'published_count', 'hits', 'flops', 'hit_rate', 'flop_rate', 'miss_rate', 'median_ctr', 'ctr_median']) {
@@ -187,11 +208,12 @@ export function buildOverview(data = {}, options = {}) {
   const alerts = [];
   if (current.missing_24h_count) alerts.push({ code: 'missing_24h', count: current.missing_24h_count, last_snapshot_date: null, days_since_snapshot: null,
     message: `${current.missing_24h_count} 篇缺少已记录年龄 12–72 小时的快照；24h 指标暂缺。` });
-  const articleIds = new Set(allRows.map(row => id(row.id)));
+  const articleIds = new Set(allRows.filter(counted).map(row => id(row.id)));
   const dates = array(data.snapshots).filter(snapshot => articleIds.has(id(snapshot.article_id))).map(snapshot => day(snapshot.snapshot_date)).filter(Boolean).sort();
   const latest = dates.at(-1) ?? null;
   const elapsed = latest ? Math.round((Date.parse(`${bounds.today}T00:00:00Z`) - Date.parse(`${latest}T00:00:00Z`)) / 86400000) : null;
-  if (allRows.length && (latest === null || elapsed > 2)) alerts.push({ code: 'collection_interruption', count: allRows.length, last_snapshot_date: latest, days_since_snapshot: elapsed,
+  const publishedRows = allRows.filter(counted);
+  if (publishedRows.length && (latest === null || elapsed > 2)) alerts.push({ code: 'collection_interruption', count: publishedRows.length, last_snapshot_date: latest, days_since_snapshot: elapsed,
     message: latest ? `最近快照为 ${latest}，距今 ${elapsed} 个上海日历日，已超过 2 日采集间隔。` : '已有文章但尚无有效日期的采集快照，无法确认采集连续性。' });
   const summary = summarySentence(current, week);
   const conclusion = weeklyConclusion(data.reports, account, bounds, week);

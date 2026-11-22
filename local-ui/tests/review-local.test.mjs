@@ -33,7 +33,7 @@ test('website nine-collection loader reads a true empty local database and rende
   assert.deepEqual(await api('/accounts'),[]);
   assert.deepEqual(await db.transaction(['entities'],'readonly',tx => tx.getAll('entities')),before);
   const html = renderContentReviewContent(data,vm);
-  assert.match(html,/暂无内容复盘数据/); assert.doesNotMatch(html,/读取失败|正在读取/);
+  assert.match(html,/当前筛选下没有文章/); assert.doesNotMatch(html,/读取失败|正在读取/);
   const metrics = reviewOverviewMetrics(data,{account:'V字',now:'2026-11-08T04:00:00Z'});
   assert.equal(metrics.count,0); assert.equal(metrics.readsMedian,null); assert.equal(metrics.ctrMedian,null);
 });
@@ -148,20 +148,20 @@ test('unmodified AI report/reminder paint functions show true empty states and s
     assert.equal(node('#ai-report-list-status').textContent,'暂无汇报');
     assert.match(node('#ai-report-list').innerHTML,/暂无汇报/);
     paintAiDailyReminders(await api('/work-reminders?date=2026-11-08'));
-    assert.equal(node('#ai-reminder-list').innerHTML,'<p>暂无工作提醒</p>');
+    assert.match(node('#ai-reminder-list').innerHTML,/今天没有要你拍板的事/);
     await seed(db,'ai-report',{id:'paint-report',author:'GPT',content:'2026-11-07\n合成测试卡片 <script>bad</script>',created_at:'2026-11-08T01:00:00Z'});
     paintAiReports(await readAllAiReports(api),'',false,'2026-11-08');
     assert.match(node('#ai-report-list').innerHTML,/合成测试卡片/);
     assert.doesNotMatch(node('#ai-report-list').innerHTML,/<script>/);
     await seed(db,'work-reminder',{id:'old-reminder',date:'2026-11-08',summary:'合成旧版提醒',created_at:'2026-11-08T01:00:00Z'});
     paintAiDailyReminders(await api('/work-reminders?date=2026-11-08'));
-    assert.match(node('#ai-reminder-list').innerHTML,/没有单列「待你拍板」/);
+    assert.match(node('#ai-reminder-list').innerHTML,/今天没有要你拍板的事/);
     assert.doesNotMatch(node('#ai-reminder-list').innerHTML,/合成旧版提醒/);
     await seed(db,'work-reminder',{id:'paint-reminder',date:'2026-11-08',source_key:'grok.synthetic',
       summary:'## 完整汇报\n合成背景资料\n\n## 待你拍板\n- 合成提醒卡片 <script>bad</script>\n\n## 已执行\n合成已执行资料',
       created_at:'2026-11-08T02:00:00Z'});
     paintAiDailyReminders(await api('/work-reminders?date=2026-11-08'));
-    assert.equal(node('#ai-decision-count').textContent,'1');
+    assert.match(node('#ai-reminder-list').innerHTML,/待拍板 <b>1<\/b>/);
     assert.match(node('#ai-reminder-list').innerHTML,/合成提醒卡片/);
     assert.doesNotMatch(node('#ai-reminder-list').innerHTML,/合成背景资料|合成已执行资料|<script>/);
   } finally {globalThis.document=previous;}
