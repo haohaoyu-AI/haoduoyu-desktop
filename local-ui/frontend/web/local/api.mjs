@@ -4,6 +4,7 @@ import {todosRoute} from './todos.mjs';
 import {notesRoute} from './notes.mjs';
 import {memosRoute} from './memos.mjs';
 import {reviewRoute} from './review.mjs';
+import {ideasRoute} from './ideas.mjs';
 export {LOCAL_DATABASE_NAME, LOCAL_OWNER_ID, LOCAL_SCOPE};
 
 const websiteOnly = [
@@ -82,6 +83,9 @@ export function createLocalApi({db, now = Date.now, uuid = () => globalThis.cryp
           queryOnly(url.searchParams); result = {id: ownerId, username: '本机工作区', publicBusiness: true, localOnly: true};
         } else if (method === 'GET' && ctx.path === '/accounts') {
           queryOnly(url.searchParams); result = ctx.list('account');
+        } else if (method === 'GET' && ctx.path === '/workbench-snapshot/scope') {
+          queryOnly(url.searchParams);
+          result = {complete:true, projection:'current', scope_id:scope, scope_only:true};
         } else if (method === 'GET' && ctx.path === '/workbench-snapshot/index') {
           queryOnly(url.searchParams, ['version']);
           if (url.searchParams.get('version') !== '2') throw invalid();
@@ -95,6 +99,7 @@ export function createLocalApi({db, now = Date.now, uuid = () => globalThis.cryp
         else if (/^\/(note-entries|daily-notes)(\/|$)/.test(ctx.path)) result = await notesRoute(ctx, options.headers || {});
         else if (/^\/memos(\/|$)/.test(ctx.path)) result = await memosRoute(ctx);
         else if (/^\/(review|ai-reports|work-reminders)(\/|$)/.test(ctx.path)) result = await reviewRoute(ctx);
+        else if (/^\/ideas(?:\/|$)/.test(ctx.path)) result = await ideasRoute(ctx);
         else throw unsupported();
         // Internal capabilities compare-clear a composer or confirm one exact
         // recovered-note snapshot in the same item/receipt transaction.
@@ -110,7 +115,9 @@ export function createLocalApi({db, now = Date.now, uuid = () => globalThis.cryp
       throw Object.assign(new Error('本机存储失败，未确认保存。请保留草稿并核对已有记录。', {cause: error}), {code: 'LOCAL_STORAGE_FAILURE', localNotSaved: true});
     }
     // Abort after a committed transaction must not be represented as an uncommitted write.
-    if (writing && globalThis.__haoduoyuDesktopTodoSync === true && /^\/todos(?:\/|$)/.test(url.pathname)) {
+    if (writing && globalThis.__haoduoyuDesktopTodoSync === true &&
+        (/^\/todos(?:\/|$)/.test(url.pathname) || /^\/ideas\/[^/]+\/convert$/.test(url.pathname) ||
+          /^\/unscheduled-todos\/[^/]+\/extra$/.test(url.pathname))) {
       try { globalThis.chrome?.webview?.postMessage('haoduoyu:todo-local-change'); }
       catch { /* The native timer also picks up the durable receipt. */ }
     }

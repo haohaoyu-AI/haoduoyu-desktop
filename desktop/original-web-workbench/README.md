@@ -6,15 +6,15 @@ The standard desktop build uses the bundled website layout throughout Settings. 
 
 The desktop uses the verified website styles for navigation, surfaces and lists. `src/Host/DesktopWorkbench.css` sets the Windows scrollbar appearance. Keep the upstream frontend snapshot and its source hashes intact.
 
-## Windows 3.0.4 desktop installer
+## Windows 3.0.5 desktop installer
 
-Distribute `Haoduoyu-win32-x64-user-3.0.4-setup.exe` for Windows 10/11 x64. It installs for the current Windows user and embeds the desktop MSI, the private .NET Desktop runtime and Microsoft's standalone x64 WebView2 installer. Start **好多鱼工作台** from the desktop or Start menu. The installer uses the workspace shared by production 3.0.2 and 3.0.3.
+Distribute `Haoduoyu-win32-x64-user-3.0.5-setup.exe` for Windows 10/11 x64. It installs for the current Windows user and embeds the desktop MSI, the private .NET Desktop runtime and Microsoft's standalone x64 WebView2 installer. Start **好多鱼工作台** from the desktop or Start menu. The installer uses the workspace shared by production 3.0.2 and 3.0.3.
 
 The app automatically verifies and synchronizes dated todos while the workbench is running. Changes to a todo's completion state, notes, deletion and restoration use its server version and public workspace binding. New todos retain the same UUID across retries. An unavailable connection or unsupported website revision leaves updates on this computer. An unresolved concurrent change remains as a conflict. The desktop uses a recent 60-day snapshot and fetches individual dates when viewed or when there are pending operations for those dates.
 
 A new workspace also initializes the previously supported workbench records, AI reports and V字 review cache from the public website. Ongoing two-way sync covers dated todos. Existing windows and local records survive a disconnected restart.
 
-The 2026-11-22 website snapshot includes the refreshed navigation and glass surfaces, review update times, AI reports and weekly reports. The desktop refreshes readable V字 review data, AI reports and decision reminders in the background. Dated and future todos support local text editing. Dated text edits are queued until the website advertises its dedicated workspace-bound text-write capability. The website's private archive requires its owner session.
+The 2026-11-24 website snapshot includes the revised AI reports layout, Ideas, and weekly or monthly recurring counts. Ideas use locally tagged notes and linked todos. The local database can commit a group of repeats or an extra completion in one transaction. The desktop refreshes readable V字 review data, AI reports and decision reminders in the background. Dated and future todos support local text editing. Dated text edits are queued until the website advertises its dedicated workspace-bound text-write capability. The website's private archive requires its owner session.
 
 Build the production MSI with `packaging/Build-ReadOnlyInstaller.ps1 -Production -OutputRoot <fresh-directory>`. Run `packaging/Build-WindowsSetup.ps1` with its `msi` directory, Microsoft's signed `MicrosoftEdgeWebView2RuntimeInstallerX64.exe`, WiX 4.0.6 with its Bal and Util extensions, and a separate output directory. Test the resulting EXE itself for installation and restart before distribution.
 
