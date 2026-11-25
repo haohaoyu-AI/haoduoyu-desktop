@@ -61,7 +61,7 @@
   .sidebar .nav-label { display:inline; }
   .sidebar .media-nav>summary { width:auto; justify-content:flex-start; }
   .sidebar .nav-list { margin-top:var(--space-24); }
-  .mobile-nav.workbench-navigation { grid-template-columns:repeat(4,minmax(0,1fr)); }
+  .mobile-nav.workbench-navigation { grid-template-columns:repeat(5,minmax(0,1fr)); }
   .mobile-nav-item { font-size:var(--font-size-11); }
   .mobile-media-nav>summary { white-space:nowrap; }
   .todo-view-links .btn { padding-inline:var(--space-10); }
@@ -209,7 +209,7 @@
 .daily-notes .notes-legacy-card .notes-sheet { padding:0; border:0; min-height:96px; background:transparent; }
 .notes-legacy-card .notes-editor { min-height:96px; }
 @media (max-width:767px) {
-  .mobile-nav.workbench-navigation { grid-template-columns:repeat(4,minmax(0,1fr)); }
+  .mobile-nav.workbench-navigation { grid-template-columns:repeat(5,minmax(0,1fr)); }
   .mobile-nav-item { font-size:var(--font-size-12); }
   .mobile-nav .nav-label { overflow-wrap:anywhere; white-space:normal; text-align:center; }
   .note-entry { padding:var(--space-16); }
@@ -783,7 +783,7 @@ body.floating-workbench {
 
 /* Article drawer: 备注 for special cases (a takedown, a report), written by Grok as linked review notes. */
 .review-remarks { margin:12px 0; padding:12px 14px; border-radius:12px; background:color-mix(in srgb, var(--accent) 7%, transparent);
-  border-left:3px solid var(--accent); }
+  }
 .review-remarks h3 { margin:0 0 6px; font-size:15px; }
 .review-remarks ul { margin:0; padding:0; list-style:none; display:grid; gap:8px; }
 .review-remark-head { margin:0; display:flex; flex-wrap:wrap; gap:4px 8px; align-items:baseline; }
@@ -792,7 +792,7 @@ body.floating-workbench {
 
 /* 复盘驾驶舱: 周复盘. The newest week is open at the top; earlier weeks are a timeline of foldable rows. */
 .review-weekly { margin:0 0 18px; }
-.review-weekly-latest { padding:14px 16px; border-radius:16px; background:var(--surface); border:1px solid var(--line); border-left:3px solid var(--accent); }
+.review-weekly-latest { padding:14px 16px; border-radius:16px; background:var(--surface); border:1px solid var(--line); }
 .review-weekly summary { cursor:pointer; display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 10px; }
 .review-weekly-title { font-size:17px; font-weight:700; }
 .review-weekly-date { font-size:13px; color:var(--accent); font-weight:600; white-space:nowrap; }
@@ -1057,8 +1057,8 @@ body.floating-workbench {
   border-radius:999px; background:var(--site-surface-warm); border:1px solid var(--color-divider);
   color:var(--site-accent); font-weight:600;
 }
-#daily-todos .todo-due-row { border-left:3px solid #d97706; border-radius:12px; background:rgba(217,119,6,.07); }
-#daily-todos .todo-due-row.is-over { border-left-color:var(--site-accent); background:rgba(200,86,42,.08); }
+#daily-todos .todo-due-row { border-radius:12px; background:rgba(217,119,6,.07); }
+#daily-todos .todo-due-row.is-over { background:rgba(200,86,42,.08); }
 #todo-future .todo-future-group { padding-inline:4px; color:var(--color-text-secondary); }
 #todo-future .todo-future-count {
   padding:1px 8px; border-radius:999px; background:var(--site-surface-warm); border:1px solid var(--color-divider);
@@ -1106,7 +1106,6 @@ body.floating-workbench {
   background:var(--site-card-bg); border:1px solid var(--color-divider); border-radius:16px;
   box-shadow:var(--shadow-metric);
 }
-#daily-notes .notes-composer { border-left:3px solid var(--site-accent); }
 #daily-notes .note-entry-time {
   padding:2px 9px; border-radius:999px; background:var(--site-surface-warm); border:1px solid var(--color-divider);
 }
@@ -1137,7 +1136,7 @@ body.floating-workbench {
   background:var(--site-card-bg); box-shadow:var(--shadow-metric);
 }
 #ai-reports .ai-today {
-  padding:20px 22px; border:1px solid var(--color-divider); border-left:3px solid var(--site-accent);
+  padding:20px 22px; border:1px solid var(--color-divider);
   border-radius:16px; background:var(--site-card-bg); box-shadow:var(--shadow-metric);
 }
 #ai-reports .ai-report-markdown :is(h1,h2,h3,h4) { margin:14px 0 6px; color:var(--color-text); line-height:1.4; }
@@ -1147,11 +1146,11 @@ body.floating-workbench {
   background:var(--site-surface-warm); font-size:.9em;
 }
 #ai-reports .ai-report-markdown blockquote {
-  margin:10px 0; padding:8px 12px; border-left:3px solid rgba(200,86,42,.35);
+  margin:10px 0; padding:8px 12px; border-left:3px solid var(--color-divider);
   border-radius:0 10px 10px 0; background:var(--site-surface-warm);
 }
 #ai-reports .ai-decision-card {
-  border:1px solid var(--color-divider); border-left:3px solid var(--site-accent);
+  border:1px solid var(--color-divider);
   border-radius:16px; background:var(--site-card-bg); box-shadow:var(--shadow-metric);
 }
 #ai-reports :is(.ai-today-report, .ai-report-card) { overflow-wrap:anywhere; word-break:break-word; }
@@ -1170,7 +1169,7 @@ body.floating-workbench {
   padding:12px 14px; margin-bottom:10px; border:1px solid var(--color-divider); border-radius:12px;
   background:var(--site-surface-warm);
 }
-.audit-item[open] { border-left:3px solid var(--site-accent); background:var(--site-card-bg); }
+.audit-item[open] { background:var(--site-card-bg); }
 .audit-item > summary { cursor:pointer; }
 .login-card {
   background:var(--site-card-bg); border:1px solid var(--glass-edge); border-radius:22px;
@@ -1215,3 +1214,90 @@ body.floating-workbench {
 #ai-reports #ai-weekly-list .review-weekly { margin-top:0; }
 .content-review .review-weekly-link { margin:14px 2px 0; font-size:13.5px; }
 .content-review .review-weekly-link a { color:var(--color-primary); text-decoration:none; font-weight:600; }
+/* 想法池 (2026-11-23) */
+.note-entry-idea{color:var(--color-base-primary,#a44e38)}
+.ideas-page{display:grid;gap:14px;max-width:880px}
+.ideas-intro{margin:0;color:var(--color-base-text-secondary,#6b6460);font-size:14px}
+.ideas-filters{display:flex;flex-wrap:wrap;gap:6px}
+.ideas-filters button{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:4px 14px;border:1px solid var(--color-base-divider,rgba(0,0,0,.1));border-radius:999px;background:var(--color-base-surface,#fff);color:inherit;font:inherit;font-size:14px;cursor:pointer}
+.ideas-filters button span{color:var(--color-base-text-muted,#9a918b);font-variant-numeric:tabular-nums}
+.ideas-filters button[aria-selected=true]{border-color:var(--color-base-primary,#a44e38);background:var(--color-base-primary,#a44e38);color:#fff}
+.ideas-filters button[aria-selected=true] span{color:rgba(255,255,255,.8)}
+.ideas-list{display:grid;gap:12px}
+.idea-card{display:grid;gap:8px;padding:16px 18px;border:1px solid var(--color-base-divider,rgba(0,0,0,.08));border-radius:16px;background:var(--color-base-surface,#fff)}
+.idea-card[data-status=landed]{opacity:.78}
+.idea-card-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:13px;color:var(--color-base-text-muted,#9a918b)}
+.idea-card-head time{margin-left:auto}
+.idea-status{padding:1px 10px;border-radius:999px;background:var(--color-base-surface-muted,#f4efeb);color:var(--color-base-text-secondary,#6b6460);font-size:12px}
+.idea-status-todo{background:var(--color-base-warning-muted,#fff3d6);color:var(--color-base-warning,#8a5a00)}
+.idea-status-landed{background:var(--color-base-success-muted,#e3f3e6);color:var(--color-base-success,#2f7a3d)}
+.idea-stars{letter-spacing:-1px;font-size:12px}
+.idea-landed-at{color:var(--color-base-success,#2f7a3d)}
+.idea-title{margin:0;font-size:16px;font-weight:600;line-height:1.5}
+.idea-body{margin:0;white-space:pre-wrap;color:var(--color-base-text-secondary,#6b6460);font-size:14px;line-height:1.7}
+.idea-body.clamped{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.idea-todos{display:grid;gap:4px;margin:0;padding:8px 10px;list-style:none;border-radius:10px;background:var(--color-base-surface-muted,#f7f3f0);font-size:14px}
+.idea-todo{display:flex;align-items:baseline;gap:8px}
+.idea-todo em{margin-left:auto;font-style:normal;font-size:12px;color:var(--color-base-text-muted,#9a918b);white-space:nowrap}
+.idea-todo.done .idea-todo-text{text-decoration:line-through;color:var(--color-base-text-muted,#9a918b)}
+.idea-todo.done .idea-todo-mark{color:var(--color-base-success,#2f7a3d)}
+.idea-todo.gone{opacity:.55}
+.idea-card-foot{display:flex;justify-content:flex-end;align-items:center;gap:8px}
+.ideas-empty{padding:28px 16px;text-align:center;color:var(--color-base-text-secondary,#6b6460)}
+.idea-todo-when{display:grid;gap:6px;margin:12px 0;padding:0;border:0}
+.idea-todo-when legend{margin-bottom:4px;font-size:14px}
+.idea-todo-when label{display:flex;align-items:center;gap:8px;font-size:14px}
+.idea-todo-when input[type=date]{max-width:170px;min-height:32px}
+/* 碎碎念「写一条」(2026-11-23): the editor inside the composer card is not a second card. */
+#daily-notes .notes-composer .note-entry-editing { padding:0; border:0; border-radius:0; background:transparent; box-shadow:none; }
+#daily-notes .notes-composer .note-entry-editing .note-entry-head { margin-bottom:4px; }
+#daily-notes .note-entry-editor { min-height:120px; }
+#daily-notes .note-entry-labels { padding-top:12px; }
+#daily-notes .note-entry-label-options { padding-top:6px; }
+#daily-notes .note-entry-editing .note-entry-actions { margin-top:8px; }
+/* AI 日报 (2026-11-23): two cards of the same width — 待拍板, then 汇报 (日报 / 周报). Nothing inside them is another card. */
+#ai-reports .ai-board { display:grid; gap:20px; max-width:880px; }
+#ai-reports .ai-panel { margin:0; padding:20px 24px; background:var(--site-card-bg); border:1px solid var(--color-divider);
+  border-radius:20px; box-shadow:var(--shadow-metric); }
+#ai-reports .ai-decision-top { border:1px solid var(--color-divider); }
+#ai-reports .ai-panel-head, #ai-reports .ai-decision-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between;
+  gap:8px 16px; margin:0 0 4px; font-size:18px; font-weight:700; color:var(--ink); }
+#ai-reports .ai-panel-head h2 { margin:0; font-size:18px; }
+#ai-reports .ai-decision-head b { margin-left:-10px; margin-right:auto; padding:0 9px; border-radius:999px; background:var(--site-accent);
+  color:#fff; font-size:13px; line-height:22px; }
+#ai-reports .ai-decision-head span { font-size:13px; font-weight:400; color:var(--ink-3); }
+#ai-reports .ai-decision-how { margin:0 0 12px; font-size:13px; color:var(--ink-3); }
+#ai-reports .ai-decision-card { margin:0; padding:0; border:0; border-radius:0; background:none; box-shadow:none; }
+#ai-reports .ai-decision-list { margin:0; padding:0 0 0 1.4em; display:grid; gap:0; }
+#ai-reports .ai-decision-list li { padding:10px 0; border-bottom:1px solid var(--color-divider); line-height:1.75; }
+#ai-reports .ai-decision-list li:last-child { border-bottom:0; }
+#ai-reports .ai-decision-done { margin:0; padding:0; border:0; background:none; font-size:15px; color:var(--ink-2); }
+#ai-reports .ai-decision-top .ai-decision-more { margin:12px 0 0; padding-top:12px; border-top:1px solid var(--color-divider); font-size:13px; color:var(--ink-3); }
+#ai-reports .ai-decision-more summary { cursor:pointer; }
+/* 汇报 card */
+#ai-reports .ai-report-panel .ai-panel-head { margin-bottom:12px; }
+#ai-reports .ai-report-panel .ai-daily-tabs { margin:0; }
+#ai-reports .ai-report-panel .ai-calendar-layout { justify-content:flex-start; gap:6px; margin:0 0 12px; padding:0; background:none; border:0; box-shadow:none; }
+#ai-reports .ai-report-panel .ai-calendar-step { min-width:32px; min-height:32px; padding:0; border-radius:999px; }
+#ai-reports .ai-report-panel #ai-report-date-title { margin:0 4px; font-size:15px; font-weight:600; }
+#ai-reports .ai-report-panel :is(#ai-report-list, #ai-report-dayhead, .notes-tl) { max-width:none; margin-left:0; margin-right:0; }
+#ai-reports .ai-report-panel .ai-today { margin:0 0 8px; padding:0; border:0; border-radius:0; background:none; box-shadow:none; }
+#ai-reports .ai-report-panel .ai-today-title { margin:0 0 2px; font-size:16px; }
+#ai-reports .ai-report-panel .ai-today-report { padding:14px 0; border-bottom:1px solid var(--color-divider); }
+#ai-reports .ai-report-panel .ai-today-report:last-child { border-bottom:0; }
+#ai-reports .ai-report-panel .ai-today-more { margin:12px 0 8px; padding-top:14px; border-top:1px solid var(--color-divider);
+  font-size:14px; font-weight:600; color:var(--ink-3); }
+#ai-reports .ai-report-panel .notes-tl-card { box-shadow:none; }
+@media (max-width:767px) {
+  #ai-reports .ai-board { gap:14px; }
+  #ai-reports .ai-panel { padding:16px; border-radius:16px; }
+}
+#ai-reports .ai-decision-head span:first-of-type:last-child { margin-left:auto; }
+#ai-reports .ai-report-panel .ai-daily-tabs { width:auto; flex:none; }
+@media (max-width:767px) { #ai-reports .ai-report-panel .ai-calendar-layout { justify-content:flex-start; } }
+.note-entry-more{min-width:36px;padding:0 10px;font-size:18px;line-height:1;letter-spacing:1px;color:var(--ink-3)}
+
+/* 每周 N 次 (2026-11-24): 本周 1/2 next to the repeat badge; no colored side line. */
+.todo-future-times { display:inline-block; margin-left:8px; font-size:12px; font-variant-numeric:tabular-nums; color:var(--accent); font-weight:600; }
+.todo-future-times.is-full { color:var(--color-text-secondary); font-weight:400; }
+.todo-future-times-row.is-complete .daily-todo-text { text-decoration:line-through; opacity:.6; }

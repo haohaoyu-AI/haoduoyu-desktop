@@ -1,5 +1,6 @@
 // 未来待办的时间段、重复和截止日（与网站 2026-11-16 起的 PATCH /unscheduled-todos/:id/period 一致）。
 import {RECURRENCES, nextPeriod, periodFits, validPeriod} from '../../shared/todo-period.mjs';
+import {MAX_TIMES, repeatGroups} from '../../shared/todo-times.mjs';
 import {exact, idOf, versionOf, dateOf, textOf, plain, currentVersion, queryOnly, fail, invalid, unsupported, byCreated} from './common.mjs';
 const check = (kind, row) => ({kind, id: row.id, version: row.version});
 const boolean = value => { if (typeof value !== 'boolean') throw invalid(); return value; };
@@ -74,6 +75,7 @@ export async function todosRoute(c) {
       if (Object.hasOwn(b, 'template_id')) fields.push('template_id');
     }
     const timing = {};
+    let repeatIds = [];
     if (createKind === 'unscheduled_todo') {
       for (const field of timingFields) {
         if (Object.hasOwn(b, field)) {
@@ -82,12 +84,20 @@ export async function todosRoute(c) {
         }
       }
       validateTiming(timing);
+      if (Object.hasOwn(b, 'repeat_ids')) {
+        fields.push('repeat_ids');
+        if (!Array.isArray(b.repeat_ids) || b.repeat_ids.length < 1 || b.repeat_ids.length >= MAX_TIMES ||
+            !RECURRENCES.includes(timing.recurrence)) throw invalid('每周或每月重复次数须为 1–7 次。');
+        repeatIds = b.repeat_ids.map(idOf);
+      }
     }
     exact(b, fields);
     const id = idOf(b.id), text = textOf(b.text), date = createKind === 'todo' ? dateOf(b.date) : null;
+    const ids = [id, ...repeatIds];
+    if (new Set(ids).size !== ids.length) throw invalid('重复待办需要不同的标识。');
     const templateId = b.template_id === undefined ? null : idOf(b.template_id);
     return commit(c, createKind, id, b, async () => {
-      if (c.get(createKind, id)) throw fail(409, 'IDEMPOTENCY_CONFLICT', '本机标识已存在，未创建重复记录。');
+      if (ids.some(value => c.get(createKind, value))) throw fail(409, 'IDEMPOTENCY_CONFLICT', '本机标识已存在，未创建重复记录。');
       if (templateId) {
         const template = c.get('template', templateId);
         if (!template || template.deleted_at || template.archived_at) throw fail(409, 'TEMPLATE_UNAVAILABLE', '常用待办已删除或归档。');
@@ -95,13 +105,22 @@ export async function todosRoute(c) {
       const row = initial(c, {id, text, ...timing, ...(date ? {date} : {}), ...(createKind !== 'template' ? {completed: false} : {archived_at: null}),
         ...(templateId ? {template_id: templateId, created_template_id: templateId} : {})});
       await save(c, createKind, row);
-      return {response: createKind === 'template' ? templateView(c, row) : linked(c, row), checks: [check(createKind, row)]};
+      const response = createKind === 'template' ? templateView(c, row) : linked(c, row);
+      const checks = [check(createKind, row)];
+      if (repeatIds.length) {
+        const copies = repeatIds.map(value => ({...row,id:value}));
+        for (const copy of copies) await save(c, createKind, copy);
+        response.repeat_items = copies.map(copy => linked(c, copy));
+        checks.push(...copies.map(copy => check(createKind, copy)));
+      }
+      return {response, checks};
     });
   }
-  const match = /^\/(todos|todo-templates|unscheduled-todos)\/([^/]+)(?:\/(restore|archive|note|text|template|move|complete-today|period))?$/.exec(path);
+  const match = /^\/(todos|todo-templates|unscheduled-todos)\/([^/]+)(?:\/(restore|archive|note|text|template|move|complete-today|period|extra))?$/.exec(path);
   if (!match) throw unsupported();
   const kind = {todos: 'todo', 'todo-templates': 'template', 'unscheduled-todos': 'unscheduled_todo'}[match[1]], id = idOf(match[2]), action = match[3] || '';
   const row = c.get(kind, id);
+  if (method === 'POST' && kind === 'unscheduled_todo' && action === 'extra') return completeExtra(c, id, b);
   if (method === 'GET' && !action && kind !== 'template') { queryOnly(q); return linked(c, row); }
   if (method === 'PATCH' && kind === 'todo' && (action === 'note' || action === 'text'))
     return editTodoDetails(c, row ? 'todo' : 'unscheduled_todo', id, action, b);
@@ -169,6 +188,23 @@ export async function todosRoute(c) {
     else changes = kind === 'template' ? {text: textOf(b.text)} : {completed: b.completed};
     const saved = await save(c, kind, next(c, row, changes));
     return {response: kind === 'template' ? deletion ? {id, deleted: true, version: saved.version} : templateView(c, saved) : linked(c, saved), checks: [check(kind, saved)]};
+  });
+}
+
+async function completeExtra(c, groupId, body) {
+  exact(body, ['date', 'extra_id', 'todo_id']);
+  const date = dateOf(body.date), extraId = idOf(body.extra_id), todoId = idOf(body.todo_id);
+  if (extraId === todoId) throw invalid('记录标识须不同。');
+  return c.commit('future-extra', extraId, {groupId,date,todoId}, async () => {
+    if (date !== c.today) throw fail(409, 'TODO_DAY_CHANGED', '北京时间日期已变化，请重新核对。');
+    const group = repeatGroups(c.list('unscheduled_todo'),date).find(item => item.copies.some(copy => copy.id === groupId));
+    if (!group || group.open.length) throw fail(409, 'VERSION_CONFLICT', '当前次数尚未达标，请重新核对。');
+    if (c.get('unscheduled_todo',extraId) || c.get('todo',todoId)) throw fail(409, 'IDEMPOTENCY_CONFLICT', '本机标识已存在。');
+    const extra = initial(c,{id:extraId,text:group.text,period:group.current,completed:true});
+    await save(c,'unscheduled_todo',extra);
+    const todo = await todosRoute({...c,path:'/todos',body:{id:todoId,date,text:group.text}});
+    const completed = await todosRoute({...c,method:'PATCH',path:'/todos/'+todoId,body:{completed:true,version:todo.version}});
+    return {response:{extra:linked(c,extra),todo:completed},checks:[check('unscheduled_todo',extra),check('todo',completed)]};
   });
 }
 

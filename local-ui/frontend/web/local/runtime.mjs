@@ -83,11 +83,14 @@ export function createStandaloneRuntime({db, now = Date.now, uuid = () => crypto
       const snapshot = options.localDraftSnapshot;
       const recoveredNote = options.localRecoveredNoteSave;
       const clean = {...options}; delete clean.localDraftSnapshot; delete clean.localDraftCommit; delete clean.localRecoveredNoteSave;
+      const draftInput = clean.localDraftInput;
+      delete clean.localDraftInput;
       if (snapshot && recoveredNote) throw new Error('保存请求包含不匹配的草稿凭据。');
       if (snapshot) {
         const expectedPath = snapshot.kind === 'todo' ? '/todos' : snapshot.kind === 'future' ? '/unscheduled-todos' : null;
+        const input = snapshot.kind === 'future' && typeof draftInput === 'string' ? draftInput : options.body?.text;
         if (path !== expectedPath || String(options.method).toUpperCase() !== 'POST' ||
-            snapshot.text.trim() !== options.body?.text || snapshot.kind === 'todo' && snapshot.identity !== options.body?.date)
+            snapshot.text.trim() !== input || snapshot.kind === 'todo' && snapshot.identity !== options.body?.date)
           throw new Error('草稿与保存内容不匹配，未清除输入。');
         const hook = composerDrafts.commitHook(snapshot);
         await composerDrafts.flush();

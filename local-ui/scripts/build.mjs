@@ -50,6 +50,41 @@ const transforms = [
   ['controller.mjs', '后台会自动同步；如有冲突，可在这里查看和处理。', '内容只保存在本机，不会上传网站。'],
   ['offline/ui.mjs', "const title = textNode(document, 'h2', '同步状态');", "const title = textNode(document, 'h2', '本机保存状态');"],
   ['offline/ui.mjs', "details.append(textNode(document, 'h3', '待提交队列'));", "details.append(textNode(document, 'p', '这是独立本机版本，没有线上同步或上传。'));"],
+  ['pages/ideas.mjs',
+    '  let todo = null;\n  try {\n    todo = date === "future"',
+    '  let todo = null;\n  try {\n    const attempt = JSON.stringify([text,date]);\n    if (form.dataset.localAttempt !== attempt) {\n      form.dataset.localAttempt = attempt;\n      form.dataset.localTodoId = crypto.randomUUID();\n    }\n    const todoId = form.dataset.localTodoId;\n    if (form.dataset.mode !== "note") {\n      const linked = await api(`/ideas/${encodeURIComponent(id)}/convert`, {method:"POST", body:{todo_id:todoId,text,date}});\n      const index = view.items.findIndex(row => row.id === id);\n      if (index >= 0) view.items[index] = linked;\n      closeModal(); paint();\n      toast(date === "future" ? "已加到未来待办" : `已加到${smartDayLabel(date,bjtDate())}的待办`);\n      return;\n    }\n    todo = date === "future"'],
+  ['pages/ideas.mjs',
+    'body: { id: crypto.randomUUID(), text }',
+    'body: { id: todoId, text }'],
+  ['pages/ideas.mjs',
+    'body: { id: crypto.randomUUID(), date, text }',
+    'body: { id: todoId, date, text }'],
+  ['pages/ideas.mjs', 'import { settleQueuedTodo } from "./todo-actions.mjs";\n', ''],
+  ['pages/ideas.mjs',
+    '    if (form.dataset.mode === "note") {\n      closeModal();\n      toast(date === "future" ? "已转成未来待办" : `已加到${smartDayLabel(date, bjtDate())}的待办`);\n      return;\n    }\n    // A new 待办 may first wait in the offline queue; link it once the server has it.\n    await settleQueuedTodo(date === "future" ? "unscheduled_todo" : "todo", todo.id);\n    let linked = null;\n    for (let attempt = 0; !linked; attempt++) {\n      try { linked = await api(`/ideas/${encodeURIComponent(id)}/todos`, { method: "POST", body: { todo_id: todo.id } }); }\n      catch (error) { if (error?.status !== 404 || attempt >= 5) throw error; await new Promise(done => setTimeout(done, 800)); }\n    }\n    const index = view.items.findIndex(row => row.id === id);\n    if (index >= 0) view.items[index] = linked;\n    closeModal(); paint();\n    toast(date === "future" ? "已转成未来待办" : `已加到${smartDayLabel(date, bjtDate())}的待办`);',
+    '    closeModal();\n    toast(date === "future" ? "已转成未来待办" : `已加到${smartDayLabel(date, bjtDate())}的待办`);'],
+  ['pages/unscheduled-todos.mjs',
+    `    // The create may wait in the offline queue, so the period and 完成 steps retry like addMeta does.
+    const made=await api('/unscheduled-todos',{method:'POST',body:{id:crypto.randomUUID(),text:group.text}});
+    if(v.owner!==key||owner()!==key)return;
+    v.items=[...v.items.filter(x=>x.id!==made.id),{...made,completed:true,period:group.current}];
+    await addMeta(made.id,{period:group.current},key);
+    const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+    for(let attempt=0;;attempt++) {
+      const latest=await api('/unscheduled-todos/'+encodeURIComponent(made.id));
+      try {const row=await api('/unscheduled-todos/'+encodeURIComponent(made.id),{method:'PATCH',body:{completed:true,version:latest.version}});
+        if(v.owner===key&&owner()===key)v.items=v.items.map(x=>x.id===row.id?row:x);break;}
+      catch(error){if(attempt>=5||!transient(error))throw error;await pause(500*(attempt+1));}
+    }
+    const todo=await api('/todos',{method:'POST',body:{id:crypto.randomUUID(),date:today,text:group.text}});
+    await api('/todos/'+encodeURIComponent(todo.id),{method:'PATCH',body:{completed:true,version:todo.version}});`,
+    `    const requestKey=JSON.stringify([key,id,today]);
+    if(v.extraRequest?.key!==requestKey)v.extraRequest={key:requestKey,body:{date:today,extra_id:crypto.randomUUID(),todo_id:crypto.randomUUID()}};
+    const {extra}=await api('/unscheduled-todos/'+encodeURIComponent(id)+'/extra',{method:'POST',body:v.extraRequest.body});
+    if(v.owner!==key||owner()!==key)return;
+    v.extraRequest=null;
+    v.items=[...v.items.filter(x=>x.id!==extra.id),extra];
+    bridge?.refreshToday();`],
 ];
 if (stickyRefresh) transforms.push(
   ['ai-reports-controller.mjs', "import {runtime,state} from './core/state.mjs';",
