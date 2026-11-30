@@ -4,6 +4,7 @@ import {createMemoryDB} from '../frontend/web/offline/db.mjs';
 import {REVIEW_COLLECTIONS} from '../frontend/web/local/review.mjs';
 import {readContentReviewData} from '../frontend/web/review-controller.mjs';
 import {renderWeeklyReview} from '../frontend/web/pages/review-weekly.mjs';
+import {renderTrafficCard} from '../frontend/web/pages/review-traffic-card.mjs';
 import {digest} from '../frontend/web/local/common.mjs';
 import {saveWebsiteReview, websiteReviewReader} from '../frontend/web/local/website-review-cache.mjs';
 import {createDesktopImportController} from '../import-planning/desktop-addon.mjs';
@@ -28,7 +29,10 @@ const path = '/review/articles?account=' + encodeURIComponent('V字');
 
 test('desktop opt-in mirror feeds the original nine-collection loader and all offline pages', async () => {
   const open = cache(), value = snapshot('12', 201);
-  value.collections.snapshots.push({id:'s', article_id:'a200', reads:0, snapshot_date:'2026-11-18'});
+  value.collections.snapshots.push({
+    id:'s', article_id:'a200', reads:0, snapshot_date:'2026-11-18', revenue:1.25,
+    completion_curve:[[0,1],[1,0.4]], traffic_sources:{推荐:0.8}, audience:{gender:{男:60,女:40}},
+  });
   value.collections['benchmark-accounts'].push({id:'bench',account:'V字'});
   value.collections['benchmark-articles'].push({id:'sample',account:'V字',benchmark_account_id:'bench',
     used_by_article_ids:['a200','article-of-other-account']});
@@ -41,6 +45,8 @@ test('desktop opt-in mirror feeds the original nine-collection loader and all of
   const data = await readContentReviewData(read,'V字');
   assert.equal(data.articles.length,201);
   assert.equal(data.snapshots[0].reads,0);
+  const traffic = renderTrafficCard(data.snapshots,'a200');
+  for (const label of ['收益','读者流失曲线','展现从哪来','谁在读']) assert.ok(traffic.includes(label),label);
   assert.deepEqual(data.benchmarkArticles[0].used_by_article_ids,['a200']);
   assert.deepEqual(data.playbooks[0].rules.map(rule => rule.rule_id),['r1']);
   assert.deepEqual(data.prompts.map(row => row.id),['p']);

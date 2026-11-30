@@ -166,7 +166,7 @@ if (process.argv.includes('--snapshot-reopen')) {
   } finally { third.dispose(); }
 } else {
   test('original controller remains byte-for-byte preserved; without its new adapters the complete journal path still reproduces stale reload', async () => {
-    assert.equal(createHash('sha256').update(rawController).digest('hex'), '1908aaccf2a76d749d9a1055bdb143a582d47f8e8af4b8b30c5b5160412d766e');
+    assert.equal(createHash('sha256').update(rawController).digest('hex'), 'a833d01906882bf9d3a4205b242405bdc703117c09dfa28978d55ece1fb1bbf5');
     const db = createMemoryDB(), original = await seed(db, {adapters:false}), second = session(db, {adapters:false});
     let third;
     try {

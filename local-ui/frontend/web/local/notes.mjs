@@ -1,4 +1,4 @@
-import {exact, idOf, versionOf, dateOf, bodyText, plain, currentVersion, queryOnly, fail, invalid, unsupported, digest, byCreated} from './common.mjs';
+import {exact, idOf, versionOf, dateOf, bodyText, plain, currentVersion, queryOnly, fail, invalid, unsupported, digest, byCreated, beijingDay} from './common.mjs';
 const categoryOf = (value = 'life') => { if (!['life', 'work'].includes(value)) throw invalid('碎碎念分类无效。'); return value; };
 const builtins = ['生活', '工作'];
 function labelOf(value, allowBuiltins = true) {
@@ -103,7 +103,15 @@ export async function notesRoute(c, headers) {
   if (path === '/note-entries/label-backfill' && method === 'POST') {
     exact(b, ['label']);
     const label = labelOf(b.label, false);
-    return {needs_model:false, off:true, label, items:[], scanned:0};
+    const savedLabel = c.get('label', label);
+    if (!savedLabel || savedLabel.deleted_at || savedLabel.archived_at) throw fail(404, 'NOT_FOUND', '这个标签当前不可用。');
+    const first = beijingDay(c.at - 180 * 86_400_000), needle = label.toLowerCase();
+    const candidates = c.list('note_entry')
+      .filter(row => row.date >= first && row.date <= c.today && !row.deleted_at && row.text.trim() && !row.labels.includes(label))
+      .sort((a, b) => b.date.localeCompare(a.date) || byCreated(b, a)).slice(0, 300);
+    const items = candidates.filter(row => row.text.normalize('NFC').toLowerCase().includes(needle)).slice(0, 30)
+      .map(({id, category, date, text, version}) => ({id, category, date, text, version}));
+    return {needs_model:false, label, items, scanned:candidates.length};
   }
   if (path === '/note-entries/labels') return labelsRoute(c, protocol);
   if (path === '/note-entries/month') return monthRoute(c, protocol);

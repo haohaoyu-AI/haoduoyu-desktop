@@ -138,10 +138,10 @@ test('read limits fail rather than truncate or show false zero counts', async ()
 });
 
 test('unmodified AI report/reminder paint functions show true empty states and stored synthetic cards', async () => {
-  const {paintAiReports,paintAiDailyReminders}=await import('../frontend/web/pages/ai-reports.mjs');
+  const {paintAiReports,paintAiDailyReminders,paintOnePager,isOnePager}=await import('../frontend/web/pages/ai-reports.mjs');
   const previous=globalThis.document, nodes=new Map();
   const node=selector=>{if(!nodes.has(selector))nodes.set(selector,{textContent:'',innerHTML:''});return nodes.get(selector);};
-  globalThis.document={querySelector:selector=>selector==='#ai-reports'?{querySelector:node}:null};
+  globalThis.document={querySelector:selector=>selector==='#ai-reports'?{querySelector:node}:node(selector)};
   try {
     const {db,api}=fixture();
     paintAiReports(await readAllAiReports(api),'',false,'2026-11-08');
@@ -150,9 +150,15 @@ test('unmodified AI report/reminder paint functions show true empty states and s
     paintAiDailyReminders(await api('/work-reminders?date=2026-11-08'));
     assert.match(node('#ai-reminder-list').innerHTML,/今天没有要你拍板的事/);
     await seed(db,'ai-report',{id:'paint-report',author:'GPT',content:'2026-11-07\n合成测试卡片 <script>bad</script>',created_at:'2026-11-08T01:00:00Z'});
-    paintAiReports(await readAllAiReports(api),'',false,'2026-11-08');
+    await seed(db,'ai-report',{id:'onepage-old',author:'一页纸',content:'旧一页纸合成内容',created_at:'2026-11-08T02:00:00Z'});
+    await seed(db,'ai-report',{id:'onepage-new',author:'一页纸·小鱼',content:'新一页纸合成内容',created_at:'2026-11-08T03:00:00Z'});
+    const reports = await readAllAiReports(api);
+    paintOnePager(reports);
+    assert.match(node('#ai-reports #ai-onepage').innerHTML,/新一页纸合成内容/);
+    assert.doesNotMatch(node('#ai-reports #ai-onepage').innerHTML,/旧一页纸合成内容|合成测试卡片/);
+    paintAiReports(reports.filter(row => !isOnePager(row)),'',false,'2026-11-08');
     assert.match(node('#ai-report-list').innerHTML,/合成测试卡片/);
-    assert.doesNotMatch(node('#ai-report-list').innerHTML,/<script>/);
+    assert.doesNotMatch(node('#ai-report-list').innerHTML,/<script>|新一页纸合成内容/);
     await seed(db,'work-reminder',{id:'old-reminder',date:'2026-11-08',summary:'合成旧版提醒',created_at:'2026-11-08T01:00:00Z'});
     paintAiDailyReminders(await api('/work-reminders?date=2026-11-08'));
     assert.match(node('#ai-reminder-list').innerHTML,/今天没有要你拍板的事/);

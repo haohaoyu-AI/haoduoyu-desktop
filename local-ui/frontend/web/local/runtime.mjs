@@ -87,9 +87,12 @@ export function createStandaloneRuntime({db, now = Date.now, uuid = () => crypto
       delete clean.localDraftInput;
       if (snapshot && recoveredNote) throw new Error('保存请求包含不匹配的草稿凭据。');
       if (snapshot) {
-        const expectedPath = snapshot.kind === 'todo' ? '/todos' : snapshot.kind === 'future' ? '/unscheduled-todos' : null;
-        const input = snapshot.kind === 'future' && typeof draftInput === 'string' ? draftInput : options.body?.text;
-        if (path !== expectedPath || String(options.method).toUpperCase() !== 'POST' ||
+        const diaryTitle = snapshot.kind === 'diary-title';
+        const expectedPath = diaryTitle ? '/diary-titles/' + snapshot.identity :
+          snapshot.kind === 'todo' ? '/todos' : snapshot.kind === 'future' ? '/unscheduled-todos' : null;
+        const input = diaryTitle ? options.body?.title :
+          snapshot.kind === 'future' && typeof draftInput === 'string' ? draftInput : options.body?.text;
+        if (path !== expectedPath || String(options.method).toUpperCase() !== (diaryTitle ? 'PUT' : 'POST') ||
             snapshot.text.trim() !== input || snapshot.kind === 'todo' && snapshot.identity !== options.body?.date)
           throw new Error('草稿与保存内容不匹配，未清除输入。');
         const hook = composerDrafts.commitHook(snapshot);

@@ -113,7 +113,7 @@ export function createLocalApi({db, now = Date.now, uuid = () => globalThis.cryp
         // JSON request bodies cannot supply executable callbacks.
         if (typeof options.localDraftCommit === 'function' &&
             (method === 'POST' && ['/todos','/unscheduled-todos'].includes(ctx.path) ||
-             method === 'PUT' && /^\/note-entries\/[a-f0-9-]{36}$/i.test(ctx.path)))
+             method === 'PUT' && (/^\/note-entries\/[a-f0-9-]{36}$/i.test(ctx.path) || ctx.path.startsWith('/diary-titles/'))))
           await options.localDraftCommit(tx, result);
         active(); return result;
       });

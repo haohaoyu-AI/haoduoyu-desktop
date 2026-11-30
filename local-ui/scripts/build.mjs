@@ -1,6 +1,8 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import {voiceTransforms} from './voice-transforms.mjs';
+import {parityTransforms} from './november-parity-transforms.mjs';
 import {draftTransforms} from './draft-transforms.mjs';
 import {recoveryDiscardTransforms} from './recovery-discard-transforms.mjs';
 import {fileURLToPath,pathToFileURL} from 'node:url';
@@ -39,6 +41,8 @@ const overrides = {
   'offline/runtime.mjs':'local/runtime.mjs'
 };
 const transforms = [
+  ...voiceTransforms,
+  ...parityTransforms,
   ...draftTransforms,
   ...recoveryDiscardTransforms,
   // Both standalone hosts currently block downloads. Report that before creating a Blob;
