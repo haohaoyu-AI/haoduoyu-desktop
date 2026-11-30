@@ -1,10 +1,11 @@
 import {assertOfflineData} from '../offline/db.mjs';
-import {LOCAL_DATABASE_NAME, LOCAL_OWNER_ID, LOCAL_SCOPE, fail, invalid, unsupported, clone, idOf, queryOnly, canonical, beijingDay} from './common.mjs';
+import {LOCAL_DATABASE_NAME, LOCAL_OWNER_ID, LOCAL_SCOPE, fail, invalid, unsupported, clone, idOf, queryOnly, canonical, beijingDay, exact, bodyText} from './common.mjs';
 import {todosRoute} from './todos.mjs';
 import {notesRoute} from './notes.mjs';
 import {memosRoute} from './memos.mjs';
 import {reviewRoute} from './review.mjs';
 import {ideasRoute} from './ideas.mjs';
+import {diaryTitlesRoute} from './diary-titles.mjs';
 export {LOCAL_DATABASE_NAME, LOCAL_OWNER_ID, LOCAL_SCOPE};
 
 const websiteOnly = [
@@ -95,7 +96,13 @@ export function createLocalApi({db, now = Date.now, uuid = () => globalThis.cryp
           // 一句话加待办 needs the website's AI. Offline the page adds the sentence as typed
           // (未来待办 still reads 下周 / 每周 / 月底 with its local word list).
           queryOnly(url.searchParams); result = {needs_model: false, off: true, local_only: true};
+        } else if (method === 'POST' && ctx.path === '/note-suggest') {
+          exact(body, ['text', 'labels', ...(Object.hasOwn(body, 'current') ? ['current'] : [])]);
+          bodyText(body.text);
+          if (!Array.isArray(body.labels) || Object.hasOwn(body, 'current') && !Array.isArray(body.current)) throw invalid();
+          result = {needs_model: false, off: true};
         } else if (/^\/(todos|unscheduled-todos|todo-templates|todo-preferences)(\/|$)/.test(ctx.path)) result = await todosRoute(ctx);
+        else if (ctx.path.startsWith('/diary-titles/')) result = await diaryTitlesRoute(ctx);
         else if (/^\/(note-entries|daily-notes)(\/|$)/.test(ctx.path)) result = await notesRoute(ctx, options.headers || {});
         else if (/^\/memos(\/|$)/.test(ctx.path)) result = await memosRoute(ctx);
         else if (/^\/(review|ai-reports|work-reminders)(\/|$)/.test(ctx.path)) result = await reviewRoute(ctx);

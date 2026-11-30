@@ -1,4 +1,5 @@
-import {e} from '../core/dom.mjs';
+import {e, icon} from '../core/dom.mjs';
+import {state} from '../core/state.mjs';
 import {dailyNotesToday, dailyNotesRouteCategory} from '../core/daily-notes-state.mjs';
 import {noteDraftNeedsAttention} from '../core/notes-editor-view.mjs';
 import {paintNoteSuggestion} from './note-suggest.mjs';
@@ -54,7 +55,8 @@ export function renderDailyNotes() {
     '<div class="notes-categories"><label><span class="sr-only">新标签名称</span><input id="notes-new-label" class="input" maxlength="64" ' +
       'placeholder="新标签"></label>' +
     '<button class="btn text" type="button" data-notes-action="create-label">添加标签</button></div>' +
-    '<p id="notes-label-status" role="status" aria-live="polite"></p><ul id="notes-label-list"></ul></section>' +
+    '<p id="notes-label-status" role="status" aria-live="polite"></p><ul id="notes-label-list"></ul>' +
+    '<section id="notes-label-backfill" class="notes-backfill" hidden aria-live="polite" aria-label="给旧碎碎念补标签"></section></section>' +
     '<div id="notes-today">' +
     '<div class="notes-toolbar"><div class="notes-date-controls">' +
     '<button class="btn" type="button" data-notes-action="previous" aria-label="前一天">‹</button>' +
@@ -72,6 +74,12 @@ export function renderDailyNotes() {
     [1,2,3,4,5,6,7,8,9,10].map(score => '<button type="button" data-daily-score="' + score + '" aria-pressed="false">' + score + '</button>').join('') +
     '</div><span class="daily-score-end" aria-hidden="true">很好</span></div>' +
     '<span id="daily-score-status" class="notes-status" role="status" aria-live="polite"></span></section>' +
+    '<form id="diary-title-form" class="diary-title-card" aria-label="日记小标题">' +
+    '<div class="diary-title-fields"><label for="diary-title-input">日记小标题</label>' +
+    '<input class="input" id="diary-title-input" type="text" maxlength="40" placeholder="写四五个字，可留空" autocomplete="off" disabled>' +
+    '<button class="btn" type="submit" disabled>保存</button></div>' +
+    '<button class="btn text" type="button" data-diary-title-login hidden>登录填写小标题</button>' +
+    '<span class="notes-status" role="status" aria-live="polite"></span></form>' +
     '<div class="notes-entry-toolbar"><button class="btn notes-add-entry" type="button" data-notes-action="new" hidden>＋ 写一条</button>' +
     '<button class="btn text" type="button" data-notes-action="login" hidden>所有者登录</button></div>' +
     '<span id="notes-status" class="notes-status" role="status" aria-live="polite"></span></div>' +
@@ -147,6 +155,8 @@ export function paintDailyNotes(root, item, {compatibility = false, editing = fa
 function entryControlsMarkup() {
   return '<p class="note-entry-message" role="alert" hidden></p><div class="note-entry-actions">' +
     '<button class="btn note-entry-send" type="button" data-note-entry-action="save" aria-label="发送"></button>' +
+    '<button class="btn text voice-btn" type="button" data-action="voice-toggle" data-voice-target="note" aria-label="语音转文字" title="点击说话，自动转文字">' +
+      icon('mic', 16) + '<span>语音</span></button>' +
     '<span class="note-entry-send-feedback" role="status" aria-live="polite"></span>' +
     '<button class="btn text" type="button" data-note-entry-action="restore" hidden>恢复</button>' +
     '<button class="btn text" type="button" data-note-entry-action="delete">删除</button></div>' +
@@ -234,6 +244,13 @@ function paintEntryEditor(node, item, confirmId, labels, labelsVerified) {
   save.setAttribute('aria-label', sendLabel);
   save.setAttribute('title', sendLabel);
   save.disabled = busy || !item.dirty || item.composing || item.phase === 'oversize';
+  const voice = find('[data-action="voice-toggle"]');
+  if (voice) {
+    voice.hidden = item.deleted || !item.canEdit || !state.me;
+    if (!voice.classList?.contains?.('is-recording') && !voice.classList?.contains?.('is-transcribing')) {
+      voice.disabled = busy || !item.canEdit;
+    }
+  }
   const feedback = find('.note-entry-send-feedback');
   feedback.textContent = item.pending ? '发送中…' : !item.manualSubmitted || item.dirty ? '' :
     item.phase === 'queued' ? '已存本机，待同步' : item.phase === 'saved' ? '发送成功' : '';

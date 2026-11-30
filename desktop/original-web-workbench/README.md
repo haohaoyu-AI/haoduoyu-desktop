@@ -6,9 +6,9 @@ The standard desktop build uses the bundled website layout throughout Settings. 
 
 The desktop uses the verified website styles for navigation, surfaces and lists. `src/Host/DesktopWorkbench.css` sets the Windows scrollbar appearance. Keep the upstream frontend snapshot and its source hashes intact.
 
-## Windows 3.0.5 desktop installer
+## Windows 3.0.6 desktop installer
 
-Distribute `Haoduoyu-win32-x64-user-3.0.5-setup.exe` for Windows 10/11 x64. It installs for the current Windows user and embeds the desktop MSI, the private .NET Desktop runtime and Microsoft's standalone x64 WebView2 installer. Start **好多鱼工作台** from the desktop or Start menu. The installer uses the workspace shared by production 3.0.2 and 3.0.3.
+Distribute `Haoduoyu-win32-x64-user-3.0.6-setup.exe` for Windows 10/11 x64. It installs for the current Windows user and embeds the desktop MSI, the private .NET Desktop runtime and Microsoft's standalone x64 WebView2 installer. Start **好多鱼工作台** from the desktop or Start menu. The installer uses the workspace shared by earlier production 3.0.x installers.
 
 The app automatically verifies and synchronizes dated todos while the workbench is running. Changes to a todo's completion state, notes, deletion and restoration use its server version and public workspace binding. New todos retain the same UUID across retries. An unavailable connection or unsupported website revision leaves updates on this computer. An unresolved concurrent change remains as a conflict. The desktop uses a recent 60-day snapshot and fetches individual dates when viewed or when there are pending operations for those dates.
 

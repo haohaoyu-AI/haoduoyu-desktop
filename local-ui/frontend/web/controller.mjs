@@ -8,7 +8,7 @@ import { readRoute, updateRoute, mobilePage } from "./core/router.mjs";
 import { resetSessionIndexes } from "./core/session-index-state.mjs";
 import { runtime, state } from "./core/state.mjs";
 import { storage } from "./core/storage.mjs";
-import { renderLogin, renderInitializationError } from "./pages/login.mjs";
+import { renderLogin, renderInitializationError, sessionStarted } from "./pages/login.mjs";
 import { renderAudit, renderKeys, renderSecurity } from "./pages/settings.mjs";
 import { loadTodos, paintTodos, renderTodos } from "./pages/todos.mjs";
 import { loadTodoPreferences } from "./pages/todo-preferences.mjs";
@@ -16,6 +16,7 @@ import { renderDailyNotes } from "./pages/daily-notes.mjs";
 import { loadDailyNotes, paintDailyNotesPage } from "./daily-notes-controller.mjs";
 import { skeleton } from "./ui/components.mjs";
 import { replacePageContent, stopPageEntry } from "./ui/entry.mjs";
+import { stopActiveVoiceRecording } from "./core/voice-input.mjs";
 import { setMenu, syncMenu } from "./ui/menu.mjs";
 import { closeModal } from "./ui/modal.mjs";
 import { closePopover } from "./ui/popover.mjs";
@@ -36,7 +37,7 @@ const PAGE_HEADERS = {
   todos: ["每日待办", "今日任务与日程安排"],
   notes: ["碎碎念", "随时记录想法与状态"],
   ideas: ["想法池", "碎碎念里的灵感，想好了就转成待办"],
-  "ai-reports": ["AI 日报", "待拍板、日报和周报"],
+  "ai-reports": ["AI 日报", "一页纸、待拍板、日报和周报"],
   settings: ["设置", "待办偏好、AI 配置与账号安全"]
 };
 function renderPageHeader() {
@@ -46,15 +47,18 @@ function renderPageHeader() {
   const name = state.account || "V字";
   const account = ["review", "ai-reports"].includes(state.page)
     ? `<span class="page-account-pill"><span aria-label="当前账号">${e(name)}</span></span>` : "";
-  const login = state.page === "settings" && state.me?.publicBusiness
-    ? '<a class="btn small" href="?page=login">管理员登录</a>' : "";
-  const actions = account || login ? `<div class="head-actions">${account}${login}</div>` : "";
+  // No login button anywhere: the owner signs in only by opening ?page=login directly.
+  const actions = account ? `<div class="head-actions">${account}</div>` : "";
   return `<div class="heading-left"><div class="page-head-titles"><h1>${e(title)}</h1><p class="page-head-sub">${e(subtitle)}</p></div></div>${actions}`;
 }
 function mainContent() {
   const settingsChoices = state.me?.publicBusiness ? {todo: settingsTabs.todo, ai: settingsTabs.ai} : settingsTabs;
   const tabs = state.page === "settings" ? segmented("settings-tab", Object.entries(settingsChoices), state.settingsTab, "设置分类", "tab", "page-tabs") : "";
-  return `<div id="page-header" class="page-head">${renderPageHeader()}</div>${tabs}<div id="page-content"></div>${state.page === "settings" ? '<section class="card panel settings-offline-card" aria-label="本地待处理"><h2>本地待处理</h2><p class="hint">后台会自动同步；如有冲突，可在这里查看和处理。</p><div id="offline-settings-entry"></div></section>' : ""}`;
+  return `<div id="page-header" class="page-head">${renderPageHeader()}</div>${tabs}` +
+    `<div id="page-content"></div>` +
+    (state.page === "settings" ? '<section class="card panel settings-offline-card" aria-label="本地待处理">' +
+      '<h2>本地待处理</h2><p class="hint">后台会自动同步；如有冲突，可在这里查看和处理。</p>' +
+      '<div id="offline-settings-entry"></div></section>' : "");
 }
 function reuseShell() {
   const shell = $(".shell"), main = $("#main");
@@ -75,6 +79,7 @@ function renderShell() {
   if (state.page === "settings" && (!Object.hasOwn(settingsTabs, state.settingsTab) ||
     state.me?.publicBusiness && !["todo", "ai"].includes(state.settingsTab)))
     state.settingsTab = "todo";
+  stopActiveVoiceRecording();
   stopPageEntry();
   closePopover({ restoreFocus: false });
   if (reuseShell()) {
@@ -227,6 +232,7 @@ async function init({ freshLogin = false } = {}) {
     const me = await api("/auth/me");
     if (initEpoch !== runtime.sessionEpoch) return;
     state.me = me;
+    sessionStarted();
     if (me.publicBusiness && new URLSearchParams(location.search).get("page") === "login") {
       renderLogin();
       return;

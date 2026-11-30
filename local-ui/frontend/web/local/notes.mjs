@@ -100,6 +100,11 @@ async function monthRoute(c, protocol) {
 
 export async function notesRoute(c, headers) {
   const {path, method, body: b, url} = c, q = url.searchParams, protocol = protocolFor(headers);
+  if (path === '/note-entries/label-backfill' && method === 'POST') {
+    exact(b, ['label']);
+    const label = labelOf(b.label, false);
+    return {needs_model:false, off:true, label, items:[], scanned:0};
+  }
   if (path === '/note-entries/labels') return labelsRoute(c, protocol);
   if (path === '/note-entries/month') return monthRoute(c, protocol);
   if (method === 'GET' && ['/note-entries/dates', '/daily-notes/dates'].includes(path)) return dateList(c, path.startsWith('/daily') ? 'legacy_note' : 'note_entry', q);

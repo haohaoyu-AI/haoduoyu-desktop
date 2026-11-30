@@ -41,8 +41,17 @@ export function playbookPromptBlocks(markdown) {
     const wasInFence = fence !== null;
     fence = nextFence(fence, line);
     if (wasInFence || fence) { if (current) current.lines.push(line); continue; }
-    const heading = line.match(/^#{1,6}\s+(.+?)\s*$/);
-    if (heading) { flush(); if (heading[1].includes('提示词')) current = {title:heading[1], lines:[]}; continue; }
+    const heading = line.match(/^(#{1,6})\s+(.+?)\s*$/);
+    if (heading) {
+      const level = heading[1].length;
+      // A prompt block often pastes a whole document with its own big headings (# / ##),
+      // e.g. "#### B1 · 真实图提示词" followed by "# 现行真实图提示词". Those belong to the block.
+      // Only a heading at most one level bigger than the block heading ends it.
+      if (current && level < current.level - 1) { current.lines.push(line); continue; }
+      flush();
+      if (heading[2].includes('提示词')) current = {title:heading[2], level, lines:[]};
+      continue;
+    }
     if (current) current.lines.push(line);
   }
   flush();
@@ -73,15 +82,17 @@ function card(title, note, time, content, action, key = '') {
     `${updated ? `最后更新 ${e(updated)}` : ''} · 北京时间</p>` : '';
   const [badgeText, tone] = promptBadge(title, key);
   const chars = charCountLabel(content);
-  return `<article class="review-prompt-card"><div class="review-prompt-head"><div class="review-prompt-heading"><div class="review-v13-rule-meta"><span class="review-prompt-badge ${tone}">${e(badgeText)}</span><h2>${e(title)}</h2>` +
-    `<span class="review-note">${e(note)}</span>${chars ? `<span class="review-prompt-chars">${e(chars)}</span>` : ''}</div>${when}</div><div class="review-prompt-copy-actions">${action}` +
+  return `<article class="review-prompt-card"><div class="review-prompt-head"><div class="review-prompt-heading">` +
+    `<div class="review-v13-rule-meta"><span class="review-prompt-badge ${tone}">${e(badgeText)}</span><h2>${e(title)}</h2>` +
+    `<span class="review-note">${e(note)}</span>${chars ? `<span class="review-prompt-chars">${e(chars)}</span>` : ''}</div>` +
+    `${when}</div><div class="review-prompt-copy-actions">${action}` +
     `<span class="review-note" role="status" aria-live="polite" data-prompt-copy-status></span></div></div>` +
     `<pre class="review-prompt-source${long ? ' is-folded' : ''}">${e(content)}</pre>` +
     // Folding only limits what is shown; the element still holds the whole prompt for copying.
     (long ? '<button type="button" class="btn text review-prompt-toggle" data-review-action="toggle-prompt"' +
       ' aria-expanded="false">展开全文</button>' : '') + '</article>';
 }
-export function renderPromptPage(data, vm) {
+function displayedPrompts(data) {
   const order = ['longform_write','image','weitoutiao_write','transfer_chat'];
   const prompts = (data.prompts || []).filter(row => row.prompt_key !== 'article_diagnosis').slice().sort((a,b) => {
     const ai = order.indexOf(a.prompt_key), bi = order.indexOf(b.prompt_key);
@@ -90,15 +101,26 @@ export function renderPromptPage(data, vm) {
   });
   // AI 诊断 was retired (2026-11-21); its stored prompt stays in the database but is no longer shown.
   const shown = new Set(prompts.map(row => String(row.content_md || '').trim()));
-  const extras = (data.playbooks || []).flatMap(book => playbookPromptBlocks(book.content_md)).filter(block => block.content && !shown.has(block.content));
+  const extras = (data.playbooks || []).flatMap(book => playbookPromptBlocks(book.content_md)
+    .filter(block => !shown.has(block.content)).map(block => ({...block, book})));
+  return {prompts,extras};
+}
+export function promptPageUpdateRows(data) {
+  const {prompts,extras} = displayedPrompts(data);
+  return [...prompts,...new Set(extras.map(block => block.book))];
+}
+export function renderPromptPage(data, vm) {
+  const {prompts,extras} = displayedPrompts(data);
   const cards = prompts.map(prompt => card(labels[prompt.prompt_key] || prompt.title || prompt.prompt_key,
     [prompt.title, 'v' + prompt.version, scopeLabel(prompt.scope)].filter(Boolean).join(' · '),
-    [reviewDateTime(prompt.created_at) || '未记录', reviewDateTime(prompt.updated_at)], prompt.content_md || '', copyButton('copy-prompt', prompt.id), prompt.prompt_key));
+    [reviewDateTime(prompt.created_at) || '未记录', reviewDateTime(prompt.updated_at)],
+    prompt.content_md || '', copyButton('copy-prompt', prompt.id), prompt.prompt_key));
   for (const block of extras) cards.push(card(block.title, '规则手册中的提示词', '', block.content, copyButton('copy-prompt-block')));
   const parts = [
     prompts.length ? `独立版本 ${prompts.length} 份` : '',
     extras.length ? `规则手册内置 ${extras.length} 份` : ''
   ].filter(Boolean).join(' · ');
-  const summaryBar = `<div class="review-prompt-summary"><span>共 <strong>${cards.length}</strong> 份提示词</span><span class="review-note">${e(parts)}</span></div>`;
+  const summaryBar = `<div class="review-prompt-summary"><span>共 <strong>${cards.length}</strong> 份提示词</span>` +
+    `<span class="review-note">${e(parts)}</span></div>`;
   return `<div class="review-prompt-page">${summaryBar}${cards.join('')}</div>`;
 }

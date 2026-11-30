@@ -95,7 +95,7 @@ export function generate({packageRoot, outputRoot}) {
   const family = manifest.profileProduct.slice('Haoduoyu'.length);
   const revision = family.slice('WindowsPreview20261118'.length);
   const title = production ? '好多鱼工作台' : readonly ? `好多鱼 Windows 只读同步候选 ${revision}`.trimEnd() : '好多鱼 设置入口候选';
-  const version = production ? '3.0.5' : readonly ? '3.0.2' : '0.1.1';
+  const version = production ? '3.0.6' : readonly ? '3.0.2' : '0.1.1';
   const identity = `${version}-${manifestHash.slice(0,12)}`;
   const registryKey = ['Software','Haoduoyu',family,'Installer',identity].join(String.fromCharCode(92));
   const productCode = guid((production ? 'haoduoyu-desktop-product:' : 'settings-candidate-product:') + manifestHash);

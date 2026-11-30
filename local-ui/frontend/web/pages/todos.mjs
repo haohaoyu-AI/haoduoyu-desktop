@@ -7,7 +7,7 @@ import { watchVisibleTodoDay } from "../core/todo-live-refresh.mjs";
 import { api, apiNetwork } from "../core/api.mjs";
 import { createTodoMonthLoader, todoMonthScopeTransition, todoMonthSeed } from "../core/todo-month.mjs";
 import { getOfflineRuntime, onOfflineRuntime } from "../offline/runtime.mjs";
-import { $, e } from "../core/dom.mjs";
+import { $, e, icon } from "../core/dom.mjs";
 import { bjtDate } from "../core/format.mjs";
 import { isRequestAbort } from "../core/requests.mjs";
 import { updateRoute } from "../core/router.mjs";
@@ -191,10 +191,12 @@ async function loadTodoMonth(month) {
   await snapshot.promise;
 }
 function todoDateControls(date) {
-  return `<div class="daily-todo-dates"><button class="btn small" data-action="todo-prev" aria-label="前一天">‹</button>
-<label for="todo-date" class="sr-only">选择计划日期</label><input class="input" id="todo-date" type="date" value="${e(date)}">
-<button class="btn small" data-action="todo-next" aria-label="后一天">›</button>
-<button class="btn small" data-action="todo-today">今天</button></div>`;
+  return `<div id="todo-date-bar" ${state.todoPanel ? "hidden" : ""}>
+<div class="daily-todo-dates" role="group" aria-label="待办日期">
+<button class="btn" type="button" data-action="todo-prev" aria-label="前一天">‹</button>
+<label for="todo-date" class="sr-only">选择待办日期</label><input class="input" id="todo-date" type="date" value="${e(date)}">
+<button class="btn" type="button" data-action="todo-next" aria-label="后一天">›</button>
+<button class="btn text" type="button" data-action="todo-today">今天</button></div></div>`;
 }
 function todoCountButton(item, day, pending) {
   const count = todoCount(item.note);
@@ -223,9 +225,12 @@ aria-label="事项操作" aria-haspopup="menu" aria-expanded="false" ${pending ?
 }
 function todoForm(day) {
   const label = day.date === bjtDate() ? "今天想完成什么？" : "这一天的计划";
+  const canVoice = Boolean(state.me);
   return `<form id="todo-form" class="daily-todo-form" data-date="${e(day.date)}" aria-label="添加 ${e(day.date)} 的计划">
 <label for="todo-text" class="sr-only">${label}</label><input id="todo-text" class="input" name="text" maxlength="500" required
 autocomplete="off" placeholder="${label}" value="${e(day.draft)}" >
+<button class="btn voice-btn" type="button" data-action="voice-toggle" data-voice-target="todo" aria-label="语音转文字"
+title="点击说话，自动转文字"${canVoice ? "" : " hidden"}${day.adding ? " disabled" : ""}>${icon("mic", 17)}</button>
 <button class="btn primary" type="submit" ${day.adding ? "disabled" : ""}>添加</button></form>`;
 }
 function todoCaption(day) {
@@ -252,6 +257,8 @@ function paintTodoPanels(root) {
   for (const [id, value] of [["todo-main", ""], ["todo-history", "history"], ["todo-templates", "templates"], ["todo-future", "future"]]) {
     const node = $("#" + id, root); if (node) node.hidden = id === "todo-main" ? ["templates", "future"].includes(panel) : panel !== value;
   }
+  const dateBar = $("#todo-date-bar", root);
+  if (dateBar) dateBar.hidden = Boolean(panel);
   root?.querySelectorAll('[data-action="todo-panel"]').forEach(button => {
     button.setAttribute("aria-current", button.dataset.panel === panel ? "page" : "false");
   });
@@ -303,7 +310,7 @@ function renderTodos() {
   const day = todoDay();
   return `<section id="daily-todos" class="daily-todos daily-todos-primary" data-date="${e(day.date)}" aria-label="每日计划">
 <div id="todo-heading" class="daily-todo-toolbar">${todoHeading(day)}</div>
-${renderTodoHistory(day)}<div id="todo-main" ${["templates", "future"].includes(state.todoPanel) ? "hidden" : ""}><div ` +
+${renderTodoHistory(day)}<div id="todo-main" ${["templates", "future"].includes(state.todoPanel) ? "hidden" : ""}>${todoDateControls(day.date)}<div ` +
   `id="todo-form-top"></div>${state.todoPanel === "history" ? "" : todoForm(day)}${renderInlineTodoTemplates()}
 <div id="todo-feedback" class="form-message" role="alert">${todoFeedback(day)}</div>
 <p id="todo-status" class="daily-todo-status" role="status">${todoStatus(day)}</p>
@@ -344,7 +351,13 @@ function paintTodoDom() {
   }
   const menu = document.activeElement?.dataset?.action === "todo-menu" ? document.activeElement.dataset.id : null;
   if (root.dataset.date !== day.date) {
+    const active = document.activeElement;
+    const action = active?.dataset?.action;
+    const refocus = active?.closest?.("#todo-date-bar") ?
+      (active.id === "todo-date" ? "#todo-date" :
+        ["todo-prev", "todo-next", "todo-today"].includes(action) ? `#todo-date-bar [data-action="${action}"]` : "") : "";
     root.outerHTML = renderTodos();
+    if (refocus) $(refocus)?.focus({preventScroll: true});
     paintTodoTemplates();
     return;
   }
@@ -370,6 +383,13 @@ function paintTodoDom() {
     button.disabled = day.adding;
     button.textContent = "添加";
     button.setAttribute("aria-busy", String(day.adding));
+  }
+  const voice = $("#todo-form [data-action=voice-toggle]", root);
+  if (voice) {
+    voice.hidden = !state.me;
+    if (!voice.classList?.contains?.("is-recording") && !voice.classList?.contains?.("is-transcribing")) {
+      voice.disabled = day.adding;
+    }
   }
   paintTodoSaving(root, day);
   paintTodoPanels(root);
