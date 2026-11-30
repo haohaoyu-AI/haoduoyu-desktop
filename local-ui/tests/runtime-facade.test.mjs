@@ -24,6 +24,37 @@ test('synthetic draft persists across facade recreation in original durable jour
   assert.equal((await second.retainedDrafts('note_entry'))[0].draft,'草稿原文\n第二行');
   assert.equal((await second.retainedDraftRecords('note_entry'))[0].scope,LOCAL_SCOPE);
 });
+
+test('diary title drafts survive a recreation and clear only after versioned save', async () => {
+  const db = createMemoryDB(), date = '2026-11-08';
+  const make = () => createStandaloneRuntime({db, now:() => Date.parse(date + 'T05:00:00Z')});
+  const path = '/diary-titles/' + date;
+  const first = make();
+  assert.deepEqual(await first.call(path), {date, title:'', version:0, updated_at:null});
+  await first.composerDrafts.set('diary-title', date, '  合成小标题  ');
+  await first.flushDrafts();
+  const second = make();
+  await second.composerReady;
+  const draft = second.composerDrafts.snapshot('diary-title', date);
+  assert.equal(draft.text, '  合成小标题  ');
+  const body = {title:'合成小标题', version:0, save_id:id};
+  const saved = await second.call(path, {method:'PUT', body, localDraftSnapshot:draft});
+  assert.equal(saved.version, 1);
+  assert.equal(second.composerDrafts.wasConsumed(draft), true);
+  assert.deepEqual(await second.call(path, {method:'PUT', body}), saved);
+  await assert.rejects(second.call(path, {method:'PUT', body:{...body, title:'修改'}}), {code:'IDEMPOTENCY_CONFLICT'});
+  const third = make();
+  await third.composerReady;
+  assert.deepEqual(await third.call(path), saved);
+  assert.equal(third.composerDrafts.read('diary-title', date), '');
+  await third.composerDrafts.set('diary-title', date, '');
+  const clearing = third.composerDrafts.snapshot('diary-title', date);
+  const clearBody = {title:'', version:0, save_id:crypto.randomUUID()};
+  await assert.rejects(third.call(path, {method:'PUT', body:clearBody, localDraftSnapshot:clearing}), {code:'VERSION_CONFLICT'});
+  assert.equal(third.composerDrafts.unchangedSince(clearing), true);
+  assert.equal(third.composerDrafts.wasConsumed(clearing), false);
+  assert.deepEqual(await third.call(path), saved);
+});
 test('cancelled work is rejected before any local transaction',async()=>{
   const db=createMemoryDB(), runtime=createStandaloneRuntime({db});
   const controller=new AbortController();controller.abort();

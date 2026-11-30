@@ -17,6 +17,9 @@ function ideaView(note, todos) {
   const priorityLabel = /^\s*优先级[：:]\s*(.+?)\s*$/m.exec(note.text)?.[1] ?? '';
   const common = {...note, todos, priority:[...priorityLabel].filter(char => char === '⭐').length || null,
     priority_label:priorityLabel || null};
+  if (/^(?:❌|不做了|已?放弃)/.test(statusLine)) {
+    return {...common, status:'dropped', label:'不做了', landed_at:null};
+  }
   if (live.length) {
     return live.every(todo => todo.completed)
       ? {...common, status:'landed', label:'已落地', landed_at:live.map(todo => todo.updated_at).sort().at(-1)}

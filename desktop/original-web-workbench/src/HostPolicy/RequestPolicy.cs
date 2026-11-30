@@ -25,9 +25,12 @@ public static class RequestPolicy
     public static bool IsDocumentNavigation(string? url) => TryLocalPath(url, out var path) && path == "index.html";
     public static bool IsNativeStickyOpenRequest(string? messageJson, string? source, string? currentDocument) =>
         messageJson == "\"haoduoyu-open-native-sticky\"" && source == currentDocument && IsDocumentNavigation(source);
-    public static bool IsSettingsDocument(string? url)
+    public static bool IsSettingsDocument(string? url) => DocumentPage(url) == "settings";
+    public static bool IsVoiceDocument(string? url) => DocumentPage(url) is "todos" or "notes";
+
+    private static string? DocumentPage(string? url)
     {
-        if (!IsDocumentNavigation(url)) return false;
+        if (!IsDocumentNavigation(url)) return null;
         // Match URLSearchParams decoding, but reject duplicate page keys rather than guessing
         // which route owns native controls. No URL can authorize a data action by itself.
         var query = new Uri(url!, UriKind.Absolute).Query;
@@ -37,10 +40,10 @@ public static class RequestPolicy
             var pair = item.Split('=', 2);
             var key = Uri.UnescapeDataString(pair[0].Replace('+', ' '));
             if (key != "page") continue;
-            if (page is not null) return false;
+            if (page is not null) return null;
             page = pair.Length == 2 ? Uri.UnescapeDataString(pair[1].Replace('+', ' ')) : "";
         }
-        return page == "settings";
+        return page;
     }
     public static bool TryAssetRequest(string? url, string? method, AssetCatalog catalog, out BundledAsset? asset)
     {

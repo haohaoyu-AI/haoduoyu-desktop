@@ -46,7 +46,7 @@ export const draftTransforms = [
   ["floating-workbench.mjs", "    alive = false; clearInterval(timer);", "    window.removeEventListener('haoduoyu:capture-current-editors',captureCurrent);\n    alive = false; clearInterval(timer);"],
   ["pages/todos.mjs", 'import { todoNoteField as renderTodoNote } from "./todo-note-field.mjs";', 'import {localEditorPaintValue} from "../local/lifecycle.mjs";\nimport { todoNoteField as renderTodoNote } from "./todo-note-field.mjs";'],
   ["pages/unscheduled-todos.mjs", "import {api,apiNetwork} from '../core/api.mjs';", "import {localEditorPaintValue} from \"../local/lifecycle.mjs\";\nimport {api,apiNetwork} from '../core/api.mjs';"],
-  ["pages/daily-notes.mjs", "import {e} from '../core/dom.mjs';", "import {localEditorPaintValue} from \"../local/lifecycle.mjs\";\nimport {e} from '../core/dom.mjs';"],
+  ["pages/daily-notes.mjs", "import {e, icon} from '../core/dom.mjs';", "import {localEditorPaintValue} from \"../local/lifecycle.mjs\";\nimport {e, icon} from '../core/dom.mjs';"],
   ["floating-workbench.mjs", "import {bjtDate} from './core/format.mjs';", "import {localEditorPaintValue} from \"./local/lifecycle.mjs\";\nimport {bjtDate} from './core/format.mjs';"],
   ["pages/todos.mjs", "if (input && input.value !== day.draft) input.value = day.draft;", "if (input && input.value !== day.draft) input.value = localEditorPaintValue(input,day.draft);"],
   ["pages/unscheduled-todos.mjs", "if(input&&document.activeElement!==input&&input.value!==v.draft)input.value=v.draft;", "if(input&&document.activeElement!==input&&input.value!==v.draft)input.value=localEditorPaintValue(input,v.draft);"],

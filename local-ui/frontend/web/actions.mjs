@@ -13,13 +13,15 @@ import { renderLogin } from "./pages/login.mjs";
 import { keyModal } from "./pages/settings.mjs";
 import { moveTodoDate, moveTodoMonth, refreshTodos, selectTodoDate, setTodoPanel, retryTodoCreate } from "./pages/todos.mjs";
 import { cancelTodoTemplateEdit, editTodoTemplate, useTodoTemplate, writeTodoTemplate, archiveTodoTemplate } from "./pages/todo-templates.mjs";
-import { openIdeaTodo, reloadIdeas, setIdeasFilter, toggleIdea } from "./pages/ideas.mjs";
-import { changeTodoCount, changeTodoTemplate, deleteTodo, openTodoCount, openTodoMenu, openTodoNote, openTodoText, restoreTodo } from "./pages/todo-actions.mjs";
+import { markIdea, openIdeaTodo, reloadIdeas, setIdeasFilter, toggleIdea, openIdeaMenu } from "./pages/ideas.mjs";
+import { changeTodoCount, changeTodoTemplate, deleteTodo, openTodoCount,
+  openTodoMenu, openTodoNote, openTodoText, restoreTodo } from "./pages/todo-actions.mjs";
 import { formEnd } from "./ui/components.mjs";
 import { setMenu } from "./ui/menu.mjs";
 import { closeModal, openModal } from "./ui/modal.mjs";
 import { popover } from "./ui/popover.mjs";
 import { toast } from "./ui/toast.mjs";
+import { toggleVoiceInput } from "./core/voice-input.mjs";
 
 function actionCloseModal({}) {
   closeModal();
@@ -85,7 +87,9 @@ const actions = {
   "todo-edit-text": ({ target }) => openTodoText(target.dataset),
   "ideas-filter": ({ target }) => setIdeasFilter(target.dataset.filter),
   "idea-expand": ({ target }) => toggleIdea(target.dataset.id),
+  "idea-more": ({ target }) => openIdeaMenu(target),
   "idea-todo": ({ target }) => openIdeaTodo(target.dataset.id),
+  "idea-mark": ({ target }) => markIdea(target.dataset.id, target.dataset.to),
   "ideas-reload": () => reloadIdeas(),
   "todo-delete": ({ target }) => deleteTodo(target.dataset),
   "todo-restore": ({ target }) => restoreTodo(target.dataset),
@@ -128,7 +132,8 @@ const actions = {
   "refresh": actionRefresh,
   "new-key": actionNewKey,
   "revoke-key": actionRevokeKey,
-  "copy-token": actionCopyToken
+  "copy-token": actionCopyToken,
+  "voice-toggle": ({ target }) => toggleVoiceInput(target)
 };
 export {
   actions

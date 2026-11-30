@@ -21,7 +21,7 @@ const metricColumns = [
   ['fan_impressions','粉丝展现',false],
 ];
 export const DENSITIES = ['compact','full'];
-const columnsFor = density => [['published','文章',true], ...metricColumns.filter(([, ,core]) => density === 'full' || core)
+const columnsFor = density => [['published','文章',true], ['funnel','卡在哪',false], ...metricColumns.filter(([, ,core]) => density === 'full' || core)
   .map(([key,label]) => [key,label,true])];
 const columns = columnsFor('full');
 export const TABLE_VIEW = '@table';
@@ -48,6 +48,47 @@ function patternValue(tags,id,dimension) {
   if (!dimension || !Object.hasOwn(tags?.tags || {},id)) return '';
   const entry = tags.tags[id];
   return entry && Object.hasOwn(entry,dimension) && typeof entry[dimension] === 'string' ? entry[dimension].trim() : '';
+}
+
+// Display roster only. Do not rewrite tags returned by GET /api/v1/review/ai/tags.
+// Current names stay as written. The alias lists only absorb leftover old labels.
+const PATTERN_ORDER = {
+  title: ['中外交锋','引用外媒','身份反差','细节引大案'],
+  article: ['两方对决','人物来路','败局复盘','预期反转'],
+};
+const PATTERN_PRESENTATION = {
+  title: {
+    '中外交锋': {aliases:['谁跟谁较劲']},
+    '引用外媒': {aliases:['别人怎么说']},
+    '身份反差': {aliases:['谁做了什么']},
+    '细节引大案': {aliases:['一件小事引出大事']},
+  },
+  article: {
+    '两方对决': {aliases:['双方怎么争','历史名场面与暗战纪实','脑洞怪题与硬核剥笋流']},
+    '人物来路': {aliases:['一个人怎么走到这一步','市井切片与江湖高人传']},
+    '败局复盘': {aliases:['事情怎么搞砸的','商业败局与作死复盘流']},
+    '预期反转': {aliases:['为什么跟想的不一样']},
+  },
+};
+// Retired backup names must not form their own group. Orphans stay out of the four current categories.
+const PATTERN_RETIRED = ['赛博罪案与猫鼠博弈流','草根江湖与赛博淘金流','隐形冠军与暴利商战流'];
+const PATTERN_ORPHANS = ['悬念问答','暴利数字','败局揭底'];
+const PATTERN_OTHER = '其他';
+const PATTERN_ALIASES = Object.fromEntries(Object.entries(PATTERN_PRESENTATION).map(([kind,entries]) =>
+  [kind,new Map(Object.entries(entries).flatMap(([name,{aliases = []}]) => aliases.map(alias => [alias,name])))]));
+const RETIRED_PATTERNS = new Set(PATTERN_RETIRED);
+const ORPHAN_PATTERNS = new Set(PATTERN_ORPHANS);
+function patternKind(tags,dimension) {
+  if (!dimension) return '';
+  const [title,article] = articlePatternDimensions(tags);
+  return dimension === title ? 'title' : dimension === article ? 'article' : '';
+}
+function displayPattern(kind,name) {
+  if (!name) return '';
+  const aliased = PATTERN_ALIASES[kind]?.get(name);
+  if (aliased) return aliased;
+  if (RETIRED_PATTERNS.has(name) || ORPHAN_PATTERNS.has(name)) return PATTERN_OTHER;
+  return name;
 }
 
 function availableDimensions(tags,rows) {
@@ -103,12 +144,31 @@ function groupBy(rows,keyFor) {
   return groups;
 }
 
-const tailRank = name => name === '未分类' ? 2 : name === '其他' ? 1 : 0;
+const tailRank = name => name === '未分类' ? 2 : name === PATTERN_OTHER ? 1 : 0;
+const byPerformance = (a,b) => tailRank(a.name) - tailRank(b.name) || (a.rows.length < 5) - (b.rows.length < 5) ||
+  (b.hitRate ?? -1) - (a.hitRate ?? -1) || (b.reads ?? -1) - (a.reads ?? -1) || a.name.localeCompare(b.name,'zh-CN');
+
+function patternGroupEntry(name,groupRows,rawNames,kind,observations) {
+  const presentation = PATTERN_PRESENTATION[kind]?.[name] || {};
+  const observed = new Set(groupRows.map(row => rawNames.get(row)).filter(Boolean));
+  const legacyNames = (presentation.aliases || []).filter(alias => observed.has(alias));
+  if (name === PATTERN_OTHER) for (const orphan of PATTERN_ORPHANS) if (observed.has(orphan)) legacyNames.push(orphan);
+  const retired = name === PATTERN_OTHER ? PATTERN_RETIRED.filter(item => observed.has(item)) : [];
+  const note = retired.length ? `旧备用名，须重打：${retired.join('、')}` : (presentation.note || '');
+  return {name,rows:groupRows,legacyNames,note,...summary(groupRows,observations)};
+}
+
 export function articlePatternGroups(rows,tags,dimension,observations) {
-  return [...groupBy(rows,row => patternValue(tags,row.id,dimension) || '未分类')]
-    .map(([name,rows]) => ({name,rows,...summary(rows,observations)}))
-    .sort((a,b) => tailRank(a.name) - tailRank(b.name) || (a.rows.length < 5) - (b.rows.length < 5) ||
-      (b.hitRate ?? -1) - (a.hitRate ?? -1) || (b.reads ?? -1) - (a.reads ?? -1) || a.name.localeCompare(b.name,'zh-CN'));
+  const kind = patternKind(tags,dimension);
+  const rawNames = new Map(rows.map(row => [row,patternValue(tags,row.id,dimension)]));
+  const grouped = groupBy(rows,row => displayPattern(kind,rawNames.get(row)) || '未分类');
+  const listed = new Set(PATTERN_ORDER[kind] || []);
+  const entries = [...listed].map(name => patternGroupEntry(name,grouped.get(name) || [],rawNames,kind,observations));
+  const rest = [...grouped.entries()]
+    .filter(([name,list]) => !listed.has(name) && list.length)
+    .map(([name,list]) => patternGroupEntry(name,list,rawNames,kind,observations))
+    .sort(byPerformance);
+  return [...entries,...rest];
 }
 
 export function articleWeekGroups(rows,observations) {
@@ -128,11 +188,14 @@ export function filterArticles(rows,filters,tags,now) {
   const today = day(now), from = range === 'all' ? '' : shiftDay(today,range === '7d' ? -6 : -29);
   const query = (filters.query || '').trim().toLocaleLowerCase();
   const matchesTitle = row => !query || (row.title || '').toLocaleLowerCase().includes(query);
+  const pattern = filters.pattern;
+  const kind = patternKind(tags,pattern?.dimension);
+  const patternName = displayPattern(kind,pattern?.name);
   return {
     range,
     published:rows.filter(row => reviewPublishState(row) === 'published' && filterDate(row.published_at,from,today) &&
       matchesTitle(row) && (!filters.verdict || row.verdict === filters.verdict) &&
-      (!filters.pattern || patternValue(tags,row.id,filters.pattern.dimension) === filters.pattern.name)),
+      (!pattern || displayPattern(kind,patternValue(tags,row.id,pattern.dimension)) === patternName)),
     drafts:rows.filter(row => reviewPublishState(row) === 'pending' && matchesTitle(row)).sort(activityArticles)
   };
 }
@@ -213,7 +276,7 @@ function draftBox(rows) {
 
 // Pattern names as quiet text on the meta line; clicking one filters the list to that pattern.
 function patternButton(tags,row,dimension,kind) {
-  const name = patternValue(tags,row.id,dimension);
+  const name = displayPattern(kind,patternValue(tags,row.id,dimension));
   if (!name) return '';
   return `<button type="button" class="review-pattern-label is-${kind}" data-review-pattern="${e(name)}" ` +
     `data-review-dimension="${e(dimension)}" title="${kind === 'title' ? '标题套路' : '文章套路'}：${e(name)}，点击只看这一类">${e(name)}</button>`;
@@ -221,8 +284,11 @@ function patternButton(tags,row,dimension,kind) {
 
 export function renderDetailPatterns(row,tags) {
   const labels = ['标题套路','文章套路'];
-  return `<dl class="review-detail-patterns">${articlePatternDimensions(tags).map((dimension,index) =>
-    `<div><dt>${labels[index]}</dt><dd>${e(patternValue(tags,row.id,dimension) || '—')}</dd></div>`).join('')}</dl>`;
+  return `<dl class="review-detail-patterns">${articlePatternDimensions(tags).map((dimension,index) => {
+    const raw = patternValue(tags,row.id,dimension);
+    const shown = displayPattern(patternKind(tags,dimension),raw) || raw;
+    return `<div><dt>${labels[index]}</dt><dd>${e(shown || '—')}</dd></div>`;
+  }).join('')}</dl>`;
 }
 
 function verdictChip(row,observation) {
@@ -257,10 +323,33 @@ function metricCell(observation,key) {
   const text = e(formatReviewListMetric({snapshot:metricSnapshot(observation,key)},key));
   if (!LATEST_METRICS.has(key) || text === '—' || metricSnapshot(observation,key) === observation?.snapshot) return text;
   const hours = observation?.latest?.hours;
-  return hours === null || hours === undefined ? text : `<span class="review-latest-value" title="24 小时数据里还没有，这是发布后 ${e(reviewObservationHours(hours))} 小时的采集">${text}</span>`;
+  if (hours === null || hours === undefined) return text;
+  const title = `24 小时数据里还没有，这是发布后 ${e(reviewObservationHours(hours))} 小时的采集`;
+  return `<span class="review-latest-value" title="${title}">${text}</span>`;
 }
 
-function rowHtml(row,observation,tags,dimensions,maxLog,cols) {
+// 漏斗诊断：和当前筛选里的中位数比，按「点击 → 完读 → 展现」列出偏低的环节。
+// 点击低多半是标题封面没人点；完读低是正文留不住人；展现少是平台没怎么推。
+export const FUNNEL_STEPS = [
+  ['ctr','点击低',0.7,'点击率不到中位数的七成：标题和封面没让人想点'],
+  ['completion_rate','完读低',0.8,'完读率不到中位数的八成：读者半路走了，看正文'],
+  ['impressions','展现少',0.5,'展现量不到中位数的一半：平台没怎么推'],
+];
+export function funnelDiagnosis(observation,stats) {
+  if (!observation || observation.kind === 'immature') return null;
+  const checked = FUNNEL_STEPS.filter(([key]) => finiteNumber(stats?.[key]) !== null && metricValue(observation,key) !== null);
+  if (!checked.length) return null;
+  const weak = checked.filter(([key, ,ratio]) => metricValue(observation,key) < stats[key] * ratio);
+  return {weak:weak.map(([key,label, ,reason]) => ({key,label,reason}))};
+}
+function funnelCell(observation,stats) {
+  const result = funnelDiagnosis(observation,stats);
+  if (!result) return '<span class="review-funnel-none">—</span>';
+  if (!result.weak.length) return '<span class="review-funnel-ok" title="点击、完读、展现都不低于中位数的标准">正常</span>';
+  return result.weak.map(step => `<span class="review-funnel-tag is-${e(step.key)}" title="${e(step.reason)}">${e(step.label)}</span>`).join('');
+}
+
+function rowHtml(row,observation,tags,dimensions,maxLog,cols,stats) {
   const published = articleListDate(row.published_at);
   const patterns = [patternButton(tags,row,dimensions[0],'title'),patternButton(tags,row,dimensions[1],'article')].filter(Boolean);
   const identity = `<div class="review-article-identity">${verdictChip(row,observation)}` +
@@ -274,7 +363,8 @@ function rowHtml(row,observation,tags,dimensions,maxLog,cols) {
   const readsCell = (observation.hours === null ? readsFormatted :
     `<span title="发布后 ${e(reviewObservationHours(observation.hours))} 小时">${readsFormatted}</span>`) +
     readsBar(readsVal,maxLog,vKey,provisional);
-  const cell = key => key === 'published' ? identity : key === 'reads' ? readsCell : metricCell(observation,key);
+  const cell = key => key === 'published' ? identity : key === 'reads' ? readsCell : key === 'funnel' ? funnelCell(observation,stats) :
+    metricCell(observation,key);
   return `<tr data-review-row="${e(row.id)}">${cols.map(([key,label]) =>
     `<td data-label="${label}" class="review-cell-${key}">${cell(key)}</td>`).join('')}</tr>`;
 }
@@ -306,18 +396,22 @@ function weekBody(week,lines,cols) {
 }
 
 function patternGroup(group,dimension,headers,lines,density) {
-  const few = group.rows.length < 5 ? '<span class="review-sample-badge" title="少于 5 篇，结论先别当真">样本少</span>' : '';
+  const few = group.rows.length > 0 && group.rows.length < 5 ? '<span class="review-sample-badge" title="少于 5 篇，结论先别当真">样本少</span>' : '';
   const rate = group.hitRate === null ? '—' : `${group.hitRate.toFixed(1)}%`;
+  const annotations = [
+    group.legacyNames.length ? `含旧名：${group.legacyNames.join('、')}` : '',
+    group.note,
+  ].filter(Boolean).map(note => `<span class="review-group-count">${e(note)}</span>`).join('');
   const figure = (label,value,css = '') => `<div${css ? ` class="${css}"` : ''}><dt>${label}</dt><dd>${e(value)}</dd></div>`;
   const full = density === 'full' ? figure('展现中位',medianText(group.impressions,'impressions')) +
     figure('粉丝阅读中位',medianText(group.fan_reads,'fan_reads')) + figure('粉丝展现中位',medianText(group.fan_impressions,'fan_impressions')) : '';
   return `<details class="review-article-group" data-review-keep-open="${e(JSON.stringify([dimension,group.name]))}"><summary>` +
-    `<span class="review-article-group-name">${e(group.name)}</span><span class="review-group-count">${group.rows.length} 篇</span>${few}` +
+    `<span class="review-article-group-name">${e(group.name)}</span>${annotations}<span class="review-group-count">${group.rows.length} 篇</span>${few}` +
     `<span class="review-group-mix">${verdictMixBar(group.counts)}${countsHtml(group.counts)}</span>` +
     `<dl class="review-article-group-figures">${figure('爆率',rate,group.hitRate > 0 ? 'is-hitrate is-positive' : 'is-hitrate')}` +
     `${figure('阅读中位',medianText(group.reads,'reads'))}${figure('点击中位',medianText(group.ctr,'ctr'))}` +
     `${figure('完读中位',medianText(group.completion_rate,'completion_rate'))}${figure('时长中位',medianText(group.avg_read_seconds,'avg_read_seconds'))}` +
-    `${full}</dl></summary>${table(headers,`<tbody>${lines(group.rows)}</tbody>`,density)}</details>`;
+    `${full}</dl></summary>${group.rows.length ? table(headers,`<tbody>${lines(group.rows)}</tbody>`,density) : ''}</details>`;
 }
 
 // The latest snapshot of an article that has a given metric (完读率 and 阅读时长 arrive only after about 30 hours).
@@ -336,7 +430,11 @@ function latestObservation(snapshots) {
 export function articleDensity(value) { return DENSITIES.includes(value) ? value : 'compact'; }
 
 export function renderArticleList(rows,vm,snapshots,flagged,tag) {
-  const now = vm.now || new Date().toISOString(), filters = vm.filters || {};
+  const now = vm.now || new Date().toISOString(), filters = {...vm.filters};
+  if (filters.pattern) {
+    const {dimension,name} = filters.pattern;
+    filters.pattern = {dimension,name:displayPattern(patternKind(vm.tags,dimension),name)};
+  }
   const density = articleDensity(filters.density), cols = columnsFor(density);
   const dimensions = availableDimensions(vm.tags,rows.filter(row => reviewPublishState(row) === 'published'));
   const group = filters.group && dimensions.includes(filters.group) ? filters.group : TABLE_VIEW;
@@ -354,13 +452,17 @@ export function renderArticleList(rows,vm,snapshots,flagged,tag) {
   const maxReads = Math.max(10, ...ordered.map(row => metricValue(observations.get(row.id),'reads') ?? 0));
   const maxLog = Math.log10(maxReads);
   const stats = summary(ordered,observations);
-  const lines = list => list.map(row => rowHtml(row,observations.get(row.id),vm.tags,dimensions,maxLog,cols)).join('');
+  const lines = list => list.map(row => rowHtml(row,observations.get(row.id),vm.tags,dimensions,maxLog,cols,stats)).join('');
   const headers = columnHeaders(filters.sort,cols);
-  const note = '<p class="review-latest-note">* 头条 24 小时数据常常还没有完读率和阅读时长，缺的时候取最近一次采集（鼠标停在数字上看是发布后几小时）；其余指标都是发布后 24 小时。</p>';
+  const note = '<p class="review-latest-note">「卡在哪」和当前筛选里所有文章的中位数比：点击率不到七成标「点击低」（看标题封面），' +
+    '完读率不到八成标「完读低」（看正文），展现量不到一半标「展现少」（平台没怎么推）。鼠标停在标签上看原因。</p>' +
+    '<p class="review-latest-note">* 头条 24 小时数据常常还没有完读率和阅读时长，缺的时候取最近一次采集（鼠标停在数字上看是发布后几小时）；其余指标都是发布后 24 小时。</p>';
   const head = summaryStrip(stats,ordered.length,density);
   if (group !== TABLE_VIEW) {
     const groups = articlePatternGroups(ordered,vm.tags,group,observations);
-    return top + head + `<div class="review-article-groups">${groups.map(entry => patternGroup(entry,group,headers,lines,density)).join('')}</div>` + note;
+    // A pattern filter already removed the other articles. Don't paint those groups as 0.
+    const shown = filters.pattern ? groups.filter(entry => entry.rows.length) : groups;
+    return top + head + `<div class="review-article-groups">${shown.map(entry => patternGroup(entry,group,headers,lines,density)).join('')}</div>` + note;
   }
   const bodies = filters.sort ? `<tbody>${lines(ordered)}</tbody>` :
     articleWeekGroups(ordered,observations).map(week => weekBody(week,lines,cols)).join('');

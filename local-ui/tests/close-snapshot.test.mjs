@@ -9,6 +9,7 @@ import {installLocalLifecycle,localEditorPaintValue} from '../frontend/web/local
 import {draftTransforms} from '../scripts/draft-transforms.mjs';
 import {createMemoryDB} from '../frontend/web/offline/db.mjs';
 import {createStandaloneRuntime} from '../frontend/web/local/runtime.mjs';
+import {installDiaryTitleDraftCapture} from '../frontend/web/local/diary-title-draft.mjs';
 import {readPeriodWords} from '../frontend/shared/todo-period-words.mjs';
 import {readTimes} from '../frontend/shared/todo-times.mjs';
 
@@ -24,6 +25,24 @@ async function source(file){let result=await fs.readFile(new URL('../frontend/we
   for(const[name,before,after]of draftTransforms)if(name===file)result=result.replace(before,after);return result;}
 function between(text,start,end){const offset=text.indexOf(start);assert.ok(offset>=0,start);const stop=text.indexOf(end,offset);assert.ok(stop>offset,end);return text.slice(offset,stop);}
 async function finished(h,request='close'){for(let i=0;i<100&&h.api.status(request)==='pending';i++)await sleep(2);return h.api.status(request);}
+
+test('native close journals a final diary-title edit per date without saving or blocking the title',async()=>{
+  const window=new EventTarget(); window.CustomEvent=CE;
+  const diary=field('diary-title-input','最后一字',{date});
+  diary.type='text';
+  const form={querySelector:()=>diary}, document=new Doc([diary]);
+  diary.closest=selector=>selector==='#diary-title-form'?form:null;
+  const db=createMemoryDB(), runtime=createStandaloneRuntime({db}); await runtime.composerReady;
+  installDiaryTitleDraftCapture({identity:()=>id,date:()=>date,visible:()=>true,root:()=>form,
+    page:()=>({loaded:true,base:'原小标题'})},{window,document});
+  const api=installLocalLifecycle({window,document,getReadyRuntime:()=>runtime,getRuntime:async()=>runtime});
+  assert.equal(api.requestFlush('close'),'pending');
+  assert.equal(await finished({api}),'complete');
+  api.resume('close');
+  const reopened=createStandaloneRuntime({db}); await reopened.composerReady;
+  assert.equal(reopened.composerDrafts.read('diary-title',date),'最后一字');
+  assert.equal((await reopened.call('/diary-titles/'+date)).version,0);
+});
 
 async function setup({mainText='旧值最后一字',floatingText=null,flushFailure=false,timeoutMs=200,runtimeGate=null,compose=false,futureText=null}={}){
   const window=new EventTarget();window.CustomEvent=CE;

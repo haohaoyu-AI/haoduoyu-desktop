@@ -84,7 +84,13 @@ internal sealed partial class OriginalUiWindow : Window
         InitializeHeaderlessChrome(layout);
         Loaded += async (_, _) => await InitializeAsync();
         Closing += OnClosing;
-        Closed += (_, _) => browser.Dispose();
+        Closed += (_, _) =>
+        {
+#if DESKTOP_PRODUCTION
+            StopDesktopVoice();
+#endif
+            browser.Dispose();
+        };
     }
 
     private Border CreateLocalDataTools(ContextMenu dataMenu)
@@ -199,7 +205,9 @@ internal sealed partial class OriginalUiWindow : Window
                 await core.AddScriptToExecuteOnDocumentCreatedAsync(
                     $"if(self===top && location.origin==={JsonSerializer.Serialize(origin)}) " +
                     "Object.defineProperty(globalThis,'__haoduoyuDesktopTodoSync',{value:true});");
+                if (NoteSuggestionsEnabled) await ConnectNoteSuggestionsAsync(core);
             }
+            if (VoiceEnabled) await ConnectDesktopVoiceAsync(core);
 #endif
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
             if (SupportsNativeData && !recoveryStaging) EnableNativeStickyEntry(core);
@@ -217,8 +225,14 @@ internal sealed partial class OriginalUiWindow : Window
                 try
                 {
                     if (RequestPolicy.TryAssetRequest(args.Request.Uri, args.Request.Method, assets, out var asset))
+                    {
+                        var headers = RequestPolicy.SecurityHeaders;
+#if DESKTOP_PRODUCTION
+                        if (VoiceEnabled && RequestPolicy.IsDocumentNavigation(args.Request.Uri)) headers = VoiceDocumentHeaders;
+#endif
                         args.Response = environment.CreateWebResourceResponse(new MemoryStream(asset!.Bytes.ToArray(), false), 200, "OK",
-                            "Content-Type: " + asset.MimeType + "\r\n" + RequestPolicy.SecurityHeaders);
+                            "Content-Type: " + asset.MimeType + "\r\n" + headers);
+                    }
                     else { BlockedRequests++; args.Response = Denied(environment); }
                 }
                 catch { BlockedRequests++; args.Response = Denied(environment); }
@@ -236,7 +250,20 @@ internal sealed partial class OriginalUiWindow : Window
             core.FrameNavigationStarting += (_, args) => { args.Cancel = true; BlockedNavigations++; };
             core.NewWindowRequested += (_, args) => { args.Handled = true; BlockedPopups++; };
             core.LaunchingExternalUriScheme += (_, args) => { args.Cancel = true; BlockedNavigations++; };
-            core.PermissionRequested += (_, args) => { args.State = CoreWebView2PermissionState.Deny; args.SavesInProfile = false; args.Handled = true; BlockedPermissions++; };
+            core.PermissionRequested += (_, args) =>
+            {
+                args.SavesInProfile = false;
+                args.Handled = true;
+#if DESKTOP_PRODUCTION
+                if (CanRequestVoicePermission(core, args))
+                {
+                    args.State = CoreWebView2PermissionState.Default;
+                    return;
+                }
+#endif
+                args.State = CoreWebView2PermissionState.Deny;
+                BlockedPermissions++;
+            };
             core.ServerCertificateErrorDetected += (_, args) => args.Action = CoreWebView2ServerCertificateErrorAction.Cancel;
             core.BasicAuthenticationRequested += (_, args) => args.Cancel = true;
             core.ClientCertificateRequested += (_, args) => { args.Cancel = true; args.Handled = true; };
@@ -292,6 +319,9 @@ internal sealed partial class OriginalUiWindow : Window
     }
     private async void OnClosing(object? sender, CancelEventArgs args)
     {
+#if DESKTOP_PRODUCTION
+        StopDesktopVoice(VoiceEnabled && !failed && ready.Task.IsCompletedSuccessfully ? Core : null);
+#endif
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
         if (!TryCloseNativeSticky()) { args.Cancel = true; return; }
 #endif
@@ -339,6 +369,9 @@ internal sealed partial class OriginalUiWindow : Window
     {
         if (failed) return;
         failed = true; LastFailure = message;
+#if DESKTOP_PRODUCTION
+        StopDesktopVoice();
+#endif
         UpdateLocalDataTools(null);
         ready.TrySetException(new InvalidOperationException(message));
         browser.Visibility = Visibility.Collapsed;

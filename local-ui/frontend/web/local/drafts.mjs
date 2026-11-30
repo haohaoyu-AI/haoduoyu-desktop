@@ -10,7 +10,7 @@ export function createComposerJournal({db, scope, uuid = () => crypto.randomUUID
   const cache = new Map(), failures = new Map(), snapshots = new WeakSet(), requests = new WeakMap();
   let ready = false, tail = Promise.resolve();
   function key(kind, identity = '') {
-    if (!(kind === 'todo' && validDate(identity) || kind === 'future' && identity === ''))
+    if (!((kind === 'todo' || kind === 'diary-title') && validDate(identity) || kind === 'future' && identity === ''))
       throw new TypeError('Unknown local composer identity');
     return JSON.stringify([scope, FORMAT, kind, identity]);
   }
