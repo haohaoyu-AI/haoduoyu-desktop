@@ -42,7 +42,7 @@ function animateNavigation(app) {
   let previous = '';
   const update = () => {
     const main = app.querySelector('#main');
-    const page = app.querySelector('#site-nav .active[data-nav]')?.dataset.nav;
+    const page = app.querySelector('#site-nav .nav-item.active[data-nav]')?.dataset.nav;
     if (!main || !page) return;
     const current = [page, ...Array.from(main.querySelectorAll(activeTab), el => el.textContent)].join('|');
     if (current === previous) return;

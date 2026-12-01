@@ -7,9 +7,9 @@ on:
 permissions:
   contents: read
 jobs:
-  desktop:
+  shared-tests:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 12
     steps:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
@@ -25,9 +25,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - uses: actions/setup-dotnet@v4
-        with:
-          global-json-file: desktop/original-web-workbench/global.json
       - run: npm ci
         working-directory: website-fixture
       - run: npm run build
@@ -41,6 +38,22 @@ jobs:
         env:
           HAODUOYU_DESKTOP_TODO_WORKER: ${{ github.workspace }}/website-fixture
         run: npm run test:shared
+  desktop:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: desktop/original-web-workbench/global.json
+      - run: npm ci
+        working-directory: local-ui
       - name: Test desktop sync transport
         working-directory: desktop/original-web-workbench
         run: dotnet run --project tests/DesktopTodoTransport -c Release

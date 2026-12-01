@@ -138,7 +138,7 @@ try{
     }
     const {page}=sessions[1];
     await page.keyboard.press('Control+1');
-    await page.locator('#site-nav .active[data-nav=todos]').waitFor();
+    await page.locator('#site-nav .nav-item.active[data-nav=todos]').waitFor();
     await page.keyboard.press('Control+n');
     assert.equal(await page.locator('#todo-text').evaluate(el=>el===document.activeElement),true);
     await page.locator('#todo-text').fill('合成的未提交草稿');
@@ -149,11 +149,11 @@ try{
     await page.keyboard.press('Control+Shift+n');
     await page.waitForFunction(()=>document.activeElement?.matches('#notes-active-entry textarea'));
     await page.keyboard.press('Control+3');
-    await page.locator('#site-nav .active[data-nav=ideas]').waitFor();
+    await page.locator('#site-nav .nav-item.active[data-nav=ideas]').waitFor();
     await page.keyboard.press('Control+4');
-    await page.locator('#site-nav .active[data-nav=ai-reports]').waitFor();
+    await page.locator('#site-nav .nav-item.active[data-nav=ai-reports]').waitFor();
     await page.keyboard.press('Control+5');
-    await page.locator('#site-nav .active[data-nav=review]').waitFor();
+    await page.locator('#site-nav .nav-item.active[data-nav=review]').waitFor();
     await page.keyboard.press('Control+k');
     const dialog=page.getByRole('dialog',{name:'命令面板'});
     await dialog.getByRole('searchbox').fill('Windows 设置');await page.keyboard.press('Enter');

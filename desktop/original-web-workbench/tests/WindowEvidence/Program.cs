@@ -116,12 +116,12 @@ internal static class Scenario
                 capture.Mark("鼠标逐行移动、离开列表");
                 foreach(var (page,key) in new[]{("notes","2"),("ideas","3"),("ai-reports","4"),("review","5"),("settings","")}){
                     if(phase=="after"&&key!="")await Key(key);else await Click("#site-nav .nav-item[data-nav='"+page+"']");
-                    await Until("document.querySelector('#site-nav .active[data-nav="+page+"]')");
+                    await Until("document.querySelector('#site-nav .nav-item.active[data-nav="+page+"]')");
                     await Task.Delay(480);await Scroll(page);
                 }
                 if(phase=="after"){
                     await Key("1");
-                    await Until("document.querySelector('#site-nav .active[data-nav=todos]')");
+                    await Until("document.querySelector('#site-nav .nav-item.active[data-nav=todos]')");
                     await Key("n");await Until("document.activeElement?.id==='todo-text'");
                     await Key("n",true);await Until("document.activeElement?.matches('#notes-active-entry textarea')");
                     capture.Mark("Ctrl+N、Ctrl+Shift+N");
