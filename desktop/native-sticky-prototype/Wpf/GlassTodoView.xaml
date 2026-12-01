@@ -105,7 +105,7 @@
         <Button Grid.Column="2" Foreground="{DynamicResource AccentBrush}" Content="+1" Padding="5" Click="IncrementClicked" AutomationProperties.Name="记录一次">
          <Button.Style><Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
           <Setter Property="Visibility" Value="Collapsed"/>
-          <Style.Triggers><DataTrigger Binding="{Binding Counted}" Value="True"><Setter Property="Visibility" Value="Visible"/><Setter Property="Opacity" Value=".62"/></DataTrigger>
+          <Style.Triggers><DataTrigger Binding="{Binding CanCount}" Value="True"><Setter Property="Visibility" Value="Visible"/><Setter Property="Opacity" Value=".62"/></DataTrigger>
           <Trigger Property="IsMouseOver" Value="True"><Setter Property="Opacity" Value="1"/></Trigger></Style.Triggers>
          </Style></Button.Style>
         </Button>
@@ -113,7 +113,7 @@
        </Grid>
        <DataTemplate.Triggers>
         <Trigger SourceName="Row" Property="IsMouseOver" Value="True"><Setter TargetName="RowHighlight" Property="Background" Value="{DynamicResource InputBrush}"/></Trigger>
-        <MultiDataTrigger><MultiDataTrigger.Conditions><Condition Binding="{Binding IsMouseOver, ElementName=Row}" Value="True"/><Condition Binding="{Binding Counted}" Value="False"/></MultiDataTrigger.Conditions><Setter TargetName="OpenHint" Property="Visibility" Value="Visible"/></MultiDataTrigger>
+        <MultiDataTrigger><MultiDataTrigger.Conditions><Condition Binding="{Binding IsMouseOver, ElementName=Row}" Value="True"/><Condition Binding="{Binding CanCount}" Value="False"/></MultiDataTrigger.Conditions><Setter TargetName="OpenHint" Property="Visibility" Value="Visible"/></MultiDataTrigger>
        </DataTemplate.Triggers>
       </DataTemplate></ItemsControl.ItemTemplate>
      </ItemsControl>
@@ -142,7 +142,7 @@
       <TextBlock x:Name="InputHint" Text="添加今天的待办" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" IsHitTestVisible="False"/>
       <TextBox x:Name="DraftBox" Text="{Binding Draft, UpdateSourceTrigger=PropertyChanged}" MaxLength="500" Background="Transparent" BorderThickness="0" Foreground="{DynamicResource InkBrush}" VerticalContentAlignment="Center" Padding="0" AutomationProperties.Name="添加今天的待办"/>
      </Grid>
-     <Button x:Name="SaveDraft" Grid.Column="2" Foreground="{DynamicResource AccentBrush}" Content="↵" FontSize="22" Padding="6,0" IsEnabled="{Binding CanWrite}" Click="AddClicked" AutomationProperties.Name="添加待办"/>
+     <Button x:Name="SaveDraft" Grid.Column="2" Foreground="{DynamicResource AccentBrush}" Content="↵" FontSize="22" Padding="6,0" IsEnabled="{Binding CanInteract}" Click="AddClicked" AutomationProperties.Name="添加待办"/>
     </Grid></StackPanel>
    </Border>
    <TextBlock Grid.Row="5" Text="{Binding Status}" TextWrapping="Wrap" FontSize="10" Foreground="{DynamicResource MutedBrush}" Margin="2,11,2,0"/>

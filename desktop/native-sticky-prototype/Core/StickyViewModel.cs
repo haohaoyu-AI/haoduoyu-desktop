@@ -12,9 +12,12 @@ public sealed class StickyViewModel(LocalTodoClient client, DateOnly date, bool 
     public DateOnly Date { get; private set; } = date;
     public bool Busy => busy;
     public bool CanWrite => day is not null && !busy && !client.WriteOutcomeUnknown;
+    /// <summary>Controls stay usable during a background refresh; user actions queue behind it.</summary>
+    public bool CanInteract => day is not null && !client.WriteOutcomeUnknown;
     public bool HasDraft => draft.Length != 0;
     public string Draft { get => draft; set { draft = value; Changed(); } }
-    public string Status => syntheticPreview ? "" : day?.NotesForReview > 0 ? status + " · 有往日碎碎念待主窗口确认" : status;
+    public string Status => syntheticPreview ? "" : day?.NotesForReview > 0
+        ? (status.Length > 0 ? status + " · " : "") + "有往日离线记的碎碎念，请在主窗口确认" : status;
     public int PendingCount => day?.Items.Count(row => !row.Completed) ?? 0;
     public int CompletedCount => day?.Items.Count(row => row.Completed) ?? 0;
     public string PendingLabel => "未完成  " + PendingCount;
@@ -47,35 +50,45 @@ public sealed class StickyViewModel(LocalTodoClient client, DateOnly date, bool 
         var saved = await client.CreateAsync(Date, originalDraft);
         if (draft == originalDraft) draft = "";
         Merge(saved); status = "已保存到本机";
-    });
+    }, queue: true);
     public Task<string[]> AvailableLabelsAsync() => client.AvailableLabelsAsync();
-    public Task AddNoteAsync(string category, string[] selectedLabels) => !CanWrite ? Task.CompletedTask : RunAsync(async () => {
+    public Task AddNoteAsync(string category, string[] selectedLabels) => !CanInteract ? Task.CompletedTask : RunAsync(async () => {
         var original = draft;
         await client.CreateNoteAsync(Date, original, category, selectedLabels);
         if (draft == original) draft="";
         status="碎碎念已保存到本机";
-    });
+    }, queue: true);
     public Task IncrementAsync(NativeTodo row) => RunAsync(async () => {
-        Merge(await client.IncrementAsync(row)); status="已记录一次";
-    });
+        // A refresh may have landed while this click waited; count the newest version of the same row.
+        var current = Current(row);
+        if (!current.CanCount) return;
+        Merge(await client.IncrementAsync(current)); status="已记录一次";
+    }, queue: true);
     public Task CompleteAsync(NativeTodo row, bool completed) => day is null ? Task.CompletedTask : RunAsync(async () =>
     {
-        var saved = await client.SetCompletedAsync(row, completed);
-        Merge(saved); status = "已保存到本机";
-    });
+        var current = Current(row);
+        if (current.Completed == completed) return;
+        var saved = await client.SetCompletedAsync(current, completed);
+        if (completed) await Task.Delay(CompletionPause); // let the check mark settle before the row moves tabs
+        Merge(saved); status = completed ? "已完成，已保存到本机" : "已恢复未完成，已保存到本机";
+    }, queue: true);
+    public static TimeSpan CompletionPause { get; set; } = TimeSpan.FromMilliseconds(180);
+    private NativeTodo Current(NativeTodo row) => day?.Items.FirstOrDefault(item => item.Id == row.Id) ?? row;
 
     private void Merge(NativeTodo saved)
     {
         if (day is null) throw new InvalidOperationException("Load before editing.");
         day = day with { Items = day.Items.Where(row => row.Id != saved.Id).Append(saved).ToArray() };
     }
-    private async Task<bool> RunAsync(Func<Task> work, bool preserveDraft = false)
+    private async Task<bool> RunAsync(Func<Task> work, bool preserveDraft = false, bool queue = false)
     {
+        // Only the UI thread starts work, so the first resumed waiter claims the slot before others look.
+        for (var waited = 0; busy && queue && waited < 200; waited++) await Task.Delay(25);
         if (busy) return false;
         void Notify()
         {
             if (!preserveDraft) { NotifyAll(); return; }
-            foreach (var property in new[] { nameof(Busy), nameof(CanWrite), nameof(Status), nameof(PendingCount),
+            foreach (var property in new[] { nameof(Busy), nameof(CanWrite), nameof(CanInteract), nameof(Status), nameof(PendingCount),
                 nameof(CompletedCount), nameof(PendingLabel), nameof(CompletedLabel), nameof(RemainingLabel), nameof(VisibleItems) })
                 Changed(property);
         }

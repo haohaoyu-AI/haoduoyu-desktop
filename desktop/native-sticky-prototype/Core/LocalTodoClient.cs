@@ -26,7 +26,21 @@ public sealed class LocalTodoApiException(string code, bool localNotSaved) : Exc
 public sealed record NativeTodo(string Id, DateOnly Date, string Text, bool Completed, long Version,
     string? Note, JsonElement Original)
 {
-    public bool Counted => Regex.IsMatch(Note ?? "", @"^\s*[0-9]{1,3}/(?:[0-9]{1,3}|∞) ?次");
+    private Match Tally => Regex.Match(Note ?? "", @"^\s*([0-9]{1,3})/([0-9]{1,3}|∞) ?次");
+    public bool Counted => Tally.Success;
+    /// <summary>Mirrors the website's todoCountChange("add"): open tallies stop at 999, targets (1–99) at their limit.</summary>
+    public bool CanCount
+    {
+        get
+        {
+            var tally = Tally;
+            if (!tally.Success) return false;
+            var done = int.Parse(tally.Groups[1].Value, CultureInfo.InvariantCulture);
+            if (tally.Groups[2].Value == "∞") return done < 999;
+            var target = int.Parse(tally.Groups[2].Value, CultureInfo.InvariantCulture);
+            return target is >= 1 and <= 99 && done < target;
+        }
+    }
 }
 public sealed record TodoDay(DateOnly Date, DateOnly Today, IReadOnlyList<NativeTodo> Items, int NotesForReview = 0);
 

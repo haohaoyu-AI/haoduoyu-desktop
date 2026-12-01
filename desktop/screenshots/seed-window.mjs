@@ -23,6 +23,17 @@ window.widgetEvidenceRead=async()=>{
   try{
     const todos=await api('/todos?date='+date),notes=await api('/note-entries?category=work&date='+date);
     return {todo:todos.items.some(row=>row.text==='挂件录屏合成待办'),
+      completed:todos.items.find(row=>row.text==='挂件录屏合成待办')?.completed===true,
+      counted:todos.items.find(row=>row.text==='挂件录屏计次')?.note??null,
       note:notes.entries.find(row=>row.text==='挂件录屏工作碎碎念')?.text};
+  }finally{db.close();}
+};
+// A counted todo written by the main window, for the widget's +1.
+window.widgetEvidenceCounted=async()=>{
+  const db=await openOfflineDB({name:LOCAL_DATABASE_NAME}),api=createLocalApi({db}),id=crypto.randomUUID();
+  try{
+    await api('/todos',{method:'POST',body:{id,date:beijingDay(Date.now()),text:'挂件录屏计次'}});
+    await api('/todos/'+id+'/note',{method:'PATCH',body:{version:1,note:'1/∞ 次'}});
+    return id;
   }finally{db.close();}
 };

@@ -65,7 +65,7 @@ public partial class GlassTodoView : UserControl
     }
     private async Task SaveDraftAsync()
     {
-        if (!Model.CanWrite) return;
+        if (!Model.CanInteract) return;
         var today=DateOnly.FromDateTime(DateTime.UtcNow.AddHours(8));
         if (Model.Date!=today && !await Model.ChangeDateAsync(today)) return;
         if (NoteMode) await Model.AddNoteAsync(WorkCategory.IsChecked==true ? "work" : "life",Labels.SelectedItems.Cast<string>().ToArray());
@@ -81,7 +81,7 @@ public partial class GlassTodoView : UserControl
         if (InputHint is null) return;
         InputHint.Visibility = string.IsNullOrEmpty(Model.Draft) ? Visibility.Visible : Visibility.Collapsed;
         EmptyHint.Visibility = Model.VisibleItems.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        TodoRows.IsEnabled = Model.CanWrite;
+        TodoRows.IsEnabled = Model.CanInteract;
     }
     private void PendingChecked(object sender, RoutedEventArgs e) { if (Model is not null) Model.ShowCompleted = false; }
     private void CompletedChecked(object sender, RoutedEventArgs e) { if (Model is not null) Model.ShowCompleted = true; }

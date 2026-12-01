@@ -1,12 +1,15 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Text.Json;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation.Peers;
 using System.Windows.Automation.Provider;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -21,6 +24,24 @@ internal static class WidgetEvidence
     }
     private static void Press(Button button) =>
         ((IInvokeProvider)new ButtonAutomationPeer(button).GetPattern(PatternInterface.Invoke)).Invoke();
+    // The same path a mouse click takes: toggle, then raise Click.
+    private static void Click(ButtonBase button) =>
+        typeof(ButtonBase).GetMethod("OnClick",BindingFlags.NonPublic|BindingFlags.Instance)!.Invoke(button,null);
+    private static object? Prop(object? value,string name) => value?.GetType().GetProperty(name)?.GetValue(value);
+    private static IEnumerable<T> Descendants<T>(DependencyObject root) where T:DependencyObject
+    {
+        for(int i=0;i<VisualTreeHelper.GetChildrenCount(root);i++){
+            var child=VisualTreeHelper.GetChild(root,i);
+            if(child is T match)yield return match;
+            foreach(var nested in Descendants<T>(child))yield return nested;
+        }
+    }
+    private static object? Item(ItemsControl rows,string text) => rows.Items.Cast<object>().FirstOrDefault(row=>Equals(Prop(row,"Text"),text));
+    private static DependencyObject RowView(ItemsControl rows,string text)
+    {
+        rows.UpdateLayout();
+        return rows.ItemContainerGenerator.ContainerFromItem(Item(rows,text)!) ?? throw new InvalidDataException("No row view for "+text);
+    }
 
     internal static async Task Run(Window main,Func<string,Task<JsonElement>> js,string directory)
     {
@@ -77,6 +98,22 @@ internal static class WidgetEvidence
                 throw new Exception("Main local API did not observe widget records.");
             await js("window.haoduoyuCapture({kind:'todo',id:crypto.randomUUID(),date:new Date(Date.now()+8*3600000).toISOString().slice(0,10),text:'主窗口合成待办'})");
             await Wait(()=>rows.Items.Count==initial+2,"reverse sync");
+            object? model=view.DataContext;
+            bool Idle()=>Equals(Prop(model,"Busy"),false);
+            // Tick a row the way a mouse does; it leaves the pending tab and the main store sees it completed.
+            await Wait(Idle,"idle before completing");
+            Click(Descendants<CheckBox>(RowView(rows,"挂件录屏合成待办")).Single());
+            await Wait(()=>Item(rows,"挂件录屏合成待办")==null && rows.Items.Count==initial+1,"completed row left the pending tab");
+            await Task.Delay(300);
+            // +1 on a counted row written by the main window.
+            await js("window.widgetEvidenceCounted()");
+            await Wait(()=>Equals(Prop(Item(rows,"挂件录屏计次"),"CanCount"),true) && Idle(),"counted row from the main window");
+            Press(Descendants<Button>(RowView(rows,"挂件录屏计次")).Single(button=>Equals(button.Content,"+1")));
+            await Wait(()=>Equals(Prop(Item(rows,"挂件录屏计次"),"Note"),"2/∞ 次"),"+1 counted");
+            var counted=await js("window.widgetEvidenceRead()");
+            if(!counted.GetProperty("completed").GetBoolean() || counted.GetProperty("counted").GetString()!="2/∞ 次")
+                throw new Exception("Main local API did not observe the widget's completion or +1.");
+            await Task.Delay(400);
             var bounds=new Rect(window.Left,window.Top,window.ActualWidth,window.ActualHeight);
             window.Close(); await Wait(()=>Widget==null,"close");
             if(!main.IsVisible)throw new Exception("Closing widget hid the workbench");

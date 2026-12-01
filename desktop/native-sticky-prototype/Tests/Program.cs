@@ -91,6 +91,69 @@ uiTransport.Handler = (_, _, _) => Day(Row());
 await model.RefreshAsync();
 Check(!model.TryClose() && !model.CanWrite, "refresh alone cannot clear unknown mutation or authorize close");
 
+JsonElement Receipt(string note, long version) => JsonSerializer.SerializeToElement(new {
+    id, date = "2026-11-11", text = "合成待办", completed = false, version, deleted_at = (string?)null, note });
+
+// +1 reuses the website's note tally (todoCountChange) through the shared local API.
+var counting = new ScriptedTransport((_, _, _) => Day(Row()));
+var countClient = new LocalTodoClient(counting);
+var countedRow = (await countClient.ReadAsync(date)).Items[0] with { Note = "2/∞ 次 · 读书" };
+Check(countedRow.Counted && countedRow.CanCount, "open tally shows +1");
+Check((countedRow with { Note = "5/5 次" }).Counted && !(countedRow with { Note = "5/5 次" }).CanCount, "full tally shows its count without +1");
+Check(!(countedRow with { Note = "保留已有备注" }).Counted && !(countedRow with { Note = null }).CanCount, "plain notes are not tallies");
+counting.Handler = (_, _, _) => Receipt("3/∞ 次 · 读书", 8);
+var countedReceipt = await countClient.IncrementAsync(countedRow);
+var countCall = counting.Calls.Last();
+Check(countCall.Path == "/todos/" + id + "/count" && countCall.Method == "POST" &&
+    countCall.Body!.Value.EnumerateObject().Select(p => p.Name).SequenceEqual(new[] { "version" }) &&
+    countCall.Body.Value.GetProperty("version").GetInt64() == 7 && countedReceipt.Note == "3/∞ 次 · 读书",
+    "+1 sends only the version it read and accepts the next version");
+counting.Handler = (_, _, _) => throw new LocalTodoApiException("VERSION_CONFLICT", true);
+await Reject<LocalTodoApiException>(() => countClient.IncrementAsync(countedRow), "stale +1 is a conflict");
+Check(!countClient.WriteOutcomeUnknown, "a confirmed +1 conflict does not block later writes");
+
+// Quick notes use only the website's existing note fields; the built-in category label leads.
+var noting = new ScriptedTransport((path, _, body) => JsonSerializer.SerializeToElement(new {
+    id = path["/note-entries/".Length..], version = 1, text = body!.Value.GetProperty("text").GetString(),
+    category = body.Value.GetProperty("category").GetString() }));
+await new LocalTodoClient(noting).CreateNoteAsync(date, "  合成碎碎念  ", "work", ["想法池", "工作"]);
+var put = noting.Calls.Single();
+var noteBody = put.Body!.Value;
+Check(put.Method == "PUT" && put.Path == "/note-entries/" + noteBody.GetProperty("save_id").GetString() &&
+    noteBody.EnumerateObject().Select(p => p.Name).Order().SequenceEqual(new[] { "category", "date", "labels", "save_id", "text", "version" }) &&
+    noteBody.GetProperty("version").GetInt32() == 0 && noteBody.GetProperty("date").GetString() == "2026-11-11" &&
+    noteBody.GetProperty("category").GetString() == "work" && noteBody.GetProperty("text").GetString() == "合成碎碎念" &&
+    noteBody.GetProperty("labels").EnumerateArray().Select(label => label.GetString()).SequenceEqual(new[] { "工作", "想法池" }),
+    "note create sends version 0, today's date, category and de-duplicated labels");
+var labelling = new ScriptedTransport((_, _, _) => JsonSerializer.SerializeToElement(new {
+    labels = new[] { new { name = "想法池" }, new { name = "散步" } }, archived_labels = new[] { new { name = "散步" } } }));
+Check((await new LocalTodoClient(labelling).AvailableLabelsAsync()).SequenceEqual(new[] { "想法池" }), "archived labels are not offered");
+
+var noteModel = new StickyViewModel(new LocalTodoClient(new ScriptedTransport((path, method, body) => method == "GET" ? Day(Row()) :
+    JsonSerializer.SerializeToElement(new { id = path["/note-entries/".Length..], version = 1,
+        text = body!.Value.GetProperty("text").GetString(), category = "life" }))), date);
+await noteModel.RefreshAsync(); noteModel.Draft = "散步时想到的";
+await noteModel.AddNoteAsync("life", []);
+Check(noteModel.Draft.Length == 0 && noteModel.PendingCount == 1 && noteModel.Status.Contains("碎碎念已保存", StringComparison.Ordinal),
+    "saved note clears its draft, shows a light hint and leaves todos untouched");
+
+// A click during a background refresh waits for it and then acts on the newest version of the row.
+StickyViewModel.CompletionPause = TimeSpan.Zero;
+var gate = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+var queued = new GatedTransport(Day(Row()));
+var queuedModel = new StickyViewModel(new LocalTodoClient(queued), date);
+await queuedModel.RefreshAsync();
+var seenRow = queuedModel.VisibleItems[0];
+queued.NextRead = gate.Task;
+var refreshing = queuedModel.RefreshAsync();
+Check(queuedModel.Busy && queuedModel.CanInteract && !queuedModel.CanWrite, "rows stay usable while a refresh runs");
+var click = queuedModel.CompleteAsync(seenRow, true);
+gate.SetResult(Day(Row(version: 9)));
+await refreshing; await click;
+var patched = queued.Calls.Last();
+Check(patched.Method == "PATCH" && patched.Body!.Value.GetProperty("version").GetInt64() == 9 &&
+    queuedModel.CompletedCount == 1 && queuedModel.PendingCount == 0, "queued completion is applied to the refreshed version");
+
 for (var mask = 0; mask < 16; mask++)
 {
     var supported = (mask & 1) != 0; var highContrast = (mask & 2) != 0;
@@ -109,5 +172,26 @@ internal sealed class ScriptedTransport(Func<string, string, JsonElement?, JsonE
     {
         Calls.Add((path, method, body));
         return Task.FromResult(Handler(path, method, body));
+    }
+}
+
+internal sealed class GatedTransport(JsonElement first) : ILocalTodoTransport
+{
+    public string WorkspaceToken => "synthetic-profile:local-owner";
+    public Task<JsonElement>? NextRead { get; set; }
+    public List<(string Path, string Method, JsonElement? Body)> Calls { get; } = [];
+    public Task<JsonElement> CallAsync(string path, string method, JsonElement? body, CancellationToken cancellation)
+    {
+        Calls.Add((path, method, body));
+        if (method == "GET")
+        {
+            var read = NextRead ?? Task.FromResult(first);
+            NextRead = null;
+            return read;
+        }
+        var version = body!.Value.GetProperty("version").GetInt64();
+        return Task.FromResult(JsonSerializer.SerializeToElement(new {
+            id = path["/todos/".Length..], date = "2026-11-11", text = "合成待办", completed = true,
+            version = version + 1, deleted_at = (string?)null, note = "保留已有备注" }));
     }
 }
