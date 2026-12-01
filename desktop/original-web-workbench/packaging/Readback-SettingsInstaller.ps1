@@ -77,6 +77,8 @@ $registryKey = "Software\Haoduoyu\$family\Installer\" + $candidateInput.identity
 foreach ($entry in $xml.SelectNodes('//w:RegistryValue',$ns)) {
     if ($production -and $entry.GetAttribute('Root') -eq 'HKCU' -and $entry.GetAttribute('Key') -ceq 'Software\Microsoft\Windows\CurrentVersion\Run' -and
         $entry.GetAttribute('Name') -ceq ('Haoduoyu' + $family) -and $entry.GetAttribute('Value') -ceq '[EXISTINGLOGIN]') { continue }
+    if ($preview -and $entry.GetAttribute('Root') -eq 'HKCU' -and $entry.GetAttribute('Key') -ceq 'Software\Microsoft\Windows\CurrentVersion\Run' -and
+        $entry.GetAttribute('Name') -ceq ('Haoduoyu' + $family + '.Widget') -and $entry.GetAttribute('Value') -ceq '[EXISTINGWIDGETLOGIN]') { continue }
     $protocol = 'Software\Classes\haoduoyu' + $family.ToLowerInvariant()
     if ($production -and $entry.GetAttribute('Root') -eq 'HKCU' -and $entry.GetAttribute('Key') -cin @($protocol, "$protocol\shell\open\command")) { continue }
     if ($entry.GetAttribute('Root') -ne 'HKCU' -or $entry.GetAttribute('Key') -cne $registryKey) {

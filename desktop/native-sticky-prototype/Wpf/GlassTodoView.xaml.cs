@@ -64,9 +64,14 @@ public partial class GlassTodoView : UserControl
         };
         UpdateHints();
     }
-    private Task SaveDraftAsync() => !Model.CanWrite ? Task.CompletedTask : NoteMode
-        ? Model.AddNoteAsync(WorkCategory.IsChecked==true ? "work" : "life", Labels.SelectedItems.Cast<string>().ToArray())
-        : Model.AddAsync();
+    private async Task SaveDraftAsync()
+    {
+        if (!Model.CanWrite) return;
+        var today=DateOnly.FromDateTime(DateTime.UtcNow.AddHours(8));
+        if (Model.Date!=today && !await Model.ChangeDateAsync(today)) return;
+        if (NoteMode) await Model.AddNoteAsync(WorkCategory.IsChecked==true ? "work" : "life",Labels.SelectedItems.Cast<string>().ToArray());
+        else await Model.AddAsync();
+    }
     private async void IncrementClicked(object sender, RoutedEventArgs e)
     {
         if (sender is Button { DataContext: NativeTodo row }) await Model.IncrementAsync(row);

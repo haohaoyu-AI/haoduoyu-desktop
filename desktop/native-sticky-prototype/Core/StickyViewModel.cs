@@ -49,7 +49,7 @@ public sealed class StickyViewModel(LocalTodoClient client, DateOnly date, bool 
         Merge(saved); status = "已保存到本机";
     });
     public Task<string[]> AvailableLabelsAsync() => client.AvailableLabelsAsync();
-    public Task AddNoteAsync(string category, string[] selectedLabels) => RunAsync(async () => {
+    public Task AddNoteAsync(string category, string[] selectedLabels) => !CanWrite ? Task.CompletedTask : RunAsync(async () => {
         var original = draft;
         await client.CreateNoteAsync(Date, original, category, selectedLabels);
         if (draft == original) draft="";
