@@ -31,8 +31,8 @@ html #app .workspace {min-width:0}
 #app :is(button,[data-nav],[role=tab]) {transition:transform 100ms ease-out;user-select:none}
 #app :is(button,[data-nav],[role=tab]):hover:not(:disabled) {filter:brightness(.96)}
 #app :is(button,[data-nav],[role=tab]):active:not(:disabled) {transform:translateY(1px);filter:brightness(.91)}
-#app :is(nav,.sidebar,button,label,legend,.page-tabs,.page-head,.form-actions) {user-select:none}
-#app :is(input,textarea,[contenteditable=true],article p,.daily-todo-text,.note-entry-text,.review-markdown) {user-select:text}
+#app {user-select:none}
+#app :is(input,textarea,[contenteditable=true],article p,pre,.daily-todo-text,.note-entry-reader,.idea-title-text,.idea-body,.ai-report-markdown,.review-markdown) {user-select:text}
 #app :is(img,a) {-webkit-user-drag:none}
 @media(prefers-reduced-motion:reduce) {
   #app :is(button,[data-nav],[role=tab]) {transition:none;transform:none}

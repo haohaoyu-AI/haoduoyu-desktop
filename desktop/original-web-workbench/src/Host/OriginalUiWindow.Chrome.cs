@@ -16,7 +16,7 @@ internal sealed partial class OriginalUiWindow
 {
     // The system owns the entire non-client area, including resize, drag, snap and caption buttons.
     private readonly Grid windowSurface = new();
-    private readonly Border splash = new() { Background=new SolidColorBrush(Color.FromRgb(246,242,238)),
+    private readonly Border splash = new() { Background=new SolidColorBrush(Color.FromRgb(238,231,226)),
         Child=new TextBlock { Text="好多鱼工作台",FontSize=22,Foreground=new SolidColorBrush(Color.FromRgb(36,50,63)),
             VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Center } };
     private bool revealed;
@@ -34,8 +34,13 @@ internal sealed partial class OriginalUiWindow
     private void InitializeWindowSurface(UIElement content)
     {
         windowSurface.Children.Add(content);windowSurface.Children.Add(splash);Content=windowSurface;
+        if (SystemParameters.HighContrast) {
+            splash.Background = SystemColors.WindowBrush;
+            ((TextBlock)splash.Child).Foreground = SystemColors.WindowTextBrush;
+        }
         Background=splash.Background;
-        browser.DefaultBackgroundColor=System.Drawing.Color.FromArgb(255,246,242,238);
+        browser.DefaultBackgroundColor=SystemParameters.HighContrast
+            ? System.Drawing.SystemColors.Window : System.Drawing.Color.FromArgb(255,238,231,226);
         SourceInitialized+=(_,_)=>{
             ApplyCaptionMaterial();
             if(recoveryWorkspace is not null || !File.Exists(WindowFile))return;

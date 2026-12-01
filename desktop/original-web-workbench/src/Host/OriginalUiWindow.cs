@@ -15,8 +15,7 @@ internal sealed partial class OriginalUiWindow : Window
 {
     private readonly AssetCatalog assets;
     private readonly string profileDirectory;
-    // CompositionControl permits native WPF hit targets above actual blank webpage
-    // regions; the HWND-based WebView2 control would hide those targets (airspace).
+    // Composition keeps the native startup surface above WebView2 until the first page is ready.
     private readonly WebView2CompositionControl browser = new() { AllowExternalDrop = false, AllowDrop = false };
     private readonly TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     internal Task Ready => ready.Task;
