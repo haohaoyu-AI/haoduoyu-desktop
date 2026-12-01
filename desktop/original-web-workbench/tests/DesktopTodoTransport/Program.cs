@@ -16,6 +16,7 @@ internal static class Program
         internal bool TextGuard;
         internal bool FullTextGuard=true;
         internal bool FullScopeGuard=true;
+        internal string? FullScopeOverride;
         internal readonly List<string> Writes = [];
         internal int AiReportReads;
         internal bool AdvanceRevisionOnReport;
@@ -63,7 +64,7 @@ internal static class Program
                     workbench_revision = Revision, write_scope_guard = Guard ? "desktop-todo-expected-scope-v1" : null,
                     todo_text_write_guard = TextGuard ? "desktop-todo-text-v1" : null },
                 "/api/v1/workbench-snapshot?window=recent&version=2" or
-                "/api/v1/workbench-snapshot?window=date&date=2026-01-01&version=2" => new { index = new { scope_id = Scope,
+                "/api/v1/workbench-snapshot?window=date&date=2026-01-01&version=2" => new { index = new { scope_id = FullScopeOverride ?? Scope,
                     complete = true, workbench_revision = Revision, write_scope_guard = Guard && FullScopeGuard ? "desktop-todo-expected-scope-v1" : null,
                     todo_text_write_guard = TextGuard && FullTextGuard ? "desktop-todo-text-v1" : null } },
                 "/api/v1/ai-reports?offset=0" => new { has_more = false, items = new[] {
@@ -119,7 +120,13 @@ internal static class Program
         Require((await transport.WriteTodoAsync(source,edit,token)).Outcome=="retry" && worker.Writes.Count==ops.Length+1);
         worker.FullTextGuard=true;worker.FullScopeGuard=false;
         Require((await transport.WriteTodoAsync(source,edit,token)).Outcome=="retry" && worker.Writes.Count==ops.Length+1);
-        worker.FullScopeGuard=true;worker.WriteStatus=HttpStatusCode.Conflict;
+        worker.FullScopeGuard=true;
+        worker.FullScopeOverride=new string('e',64);
+        try { await transport.WriteTodoAsync(source,edit,token); throw new InvalidOperationException("Mismatched window"); }
+        catch (WebsiteReadException e) when (e.Status==412 && e.Message=="OFFLINE_SCOPE_CHANGED") { }
+        Require(worker.Writes.Count==ops.Length+1);
+        worker.FullScopeOverride=null;
+        worker.WriteStatus=HttpStatusCode.Conflict;
         var conflict=await transport.WriteTodoAsync(source,edit,token);
         Require(conflict.Outcome=="conflict" && conflict.Current==new DesktopTextVersion("网站保留的原文",6));
         worker.WriteStatus=HttpStatusCode.PreconditionFailed;

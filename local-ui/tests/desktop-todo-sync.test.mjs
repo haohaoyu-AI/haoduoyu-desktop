@@ -145,6 +145,28 @@ test('409 text alternatives and an offline website choice survive old snapshots;
   assert.equal((await all(db,'outbox')).length,0);
 });
 
+test('an unresolved 409 can be hydrated before a user opens the inspector, preserving subsequent local edits',async()=>{
+  const db=createMemoryDB(),api=createLocalApi({db});
+  const original=todo(id,{version:1,text:'底稿'}),updated=todo(id,{version:2,text:'网站',completed:1});
+  const read=async row=>prepareDesktopTodoSync({scope,window:await snapshot([row]),canWrite:true,canWriteText:true},options(db));
+  await read(original);
+  const edit=(text,version)=>api('/todos/'+id+'/text',{method:'PATCH',body:{text,version}});
+  await edit('发出的原文',1);
+  const [operation]=(await read(original)).operations;
+  await finishDesktopTodoSync({scope,operationId:operation.operationId,outcome:'conflict',current:{text:'网站',version:2}},options(db));
+  await edit('后续本机编辑',2);
+  assert.equal((await read(original)).conflicts,1);
+  let {conflict}=await desktopTodoDetail(db,id);
+  assert.equal(conflict.sentText,'发出的原文');
+  assert.equal(conflict.local.text,'后续本机编辑');
+  assert.equal((await read(updated)).conflicts,1);
+  conflict=(await desktopTodoDetail(db,id)).conflict;
+  assert.equal(conflict.remote.completed,true);
+  assert.equal(conflict.decision,null);
+  await resolveDesktopTodo(db,conflict,'mine');
+  assert.deepEqual((await read(updated)).operations[0].body,{text:'后续本机编辑',version:2});
+});
+
 test('a fresh install can bind read only; unavailable guard, mismatched scope and corrupted window never upload',async()=>{
   const db=createMemoryDB(), api=createLocalApi({db});
   await make(api,added);

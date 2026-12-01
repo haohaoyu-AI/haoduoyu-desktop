@@ -149,23 +149,30 @@ export async function prepareDesktopTodoSync({scope, window, canWrite = false, c
         await tx.put('conflicts', {key:conflictKey(id), protocol, scope, id, reason,
           local:value ?? null, remote:found, base:server});
       };
-      const prior=existingConflicts.get(id);
-      if(prior?.reason==='text-version'){
+      const prior = existingConflicts.get(id);
+      if (prior?.reason === 'text-version') {
         // The 409 proves only text/version. A full dated snapshot proves other fields.
-        const proof=prior.remote??prior.responseCurrent;
-        if(!value || !inWindow(value.date,coverage) || !found || found.version<proof.version ||
-            found.version===proof.version && !found.deleted_at && found.text!==proof.text){
-          if(value && !inWindow(value.date,coverage))pendingDates.add(value.date);
-          conflicts++;continue;
+        const proof = prior.remote ?? prior.responseCurrent;
+        const localChanged = value && !same(value, prior.local);
+        const covered = value && inWindow(value.date, coverage);
+        if (!covered || !found || found.version < proof.version ||
+            found.version === proof.version && !found.deleted_at && found.text !== proof.text) {
+          if (value && !covered) pendingDates.add(value.date);
+          if (localChanged) await tx.put('conflicts', {...prior, local:value, decision:null});
+          conflicts++;
+          continue;
         }
-        const unchanged=found.version===proof.version && found.text===proof.text && !found.deleted_at && same(value,prior.local);
-        const next={...prior,local:value,remote:found,decision:unchanged?prior.decision:null};
-        if(next.decision){
-          await applyResolution(tx,entry,next,next.decision);
-          changed++;continue;
+        const matchesSelection = found.version === proof.version && found.text === proof.text &&
+          !found.deleted_at && !localChanged;
+        const next = {...prior, local:value, remote:found, decision:matchesSelection ? prior.decision ?? null : null};
+        if (next.decision) {
+          await applyResolution(tx, entry, next, next.decision);
+          changed++;
+        } else {
+          if (!same(prior, next)) await tx.put('conflicts', next);
+          conflicts++;
         }
-        if(!same(prior,next))await tx.put('conflicts',next);
-        conflicts++;continue;
+        continue;
       }
       if (prior) {
         if (value && inWindow(value.date,coverage)) await conflict('concurrent-change');
@@ -278,7 +285,8 @@ export async function finishDesktopTodoSync({scope, operationId, outcome, curren
     if (item?.scope !== scope || item.status !== 'sending' || item.claimId !== operationId) return;
     const id=item.operation.id;
     if(outcome==='conflict' && item.operation.path==='/todos/'+id+'/text' &&
-        current && plain(current.text) && current.text.length<=500 && Number.isSafeInteger(current.version) &&
+        current && typeof current.text==='string' && current.text.isWellFormed() && !current.text.includes('\0') &&
+        current.text.length>0 && current.text.length<=500 && Number.isSafeInteger(current.version) &&
         current.version>0 && current.version<Number.MAX_SAFE_INTEGER){
       const local=(await tx.get('entities',key('todo',id)))?.value;
       const base=(await tx.get('meta',stateKey(id)))?.value?.server;
