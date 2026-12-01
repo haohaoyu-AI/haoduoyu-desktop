@@ -22,7 +22,7 @@ test('预填的复盘和队列数据无需确认，改后恢复原值也可直�
   const {api,field,type}=fixture(), score=field('metric','42');
   assert.deepEqual(api.snapshot(),[]);
   type(score,'43');
-  assert.deepEqual(api.snapshot(),[{label:'metric',text:'43',page:'合成工作台'}]);
+  assert.deepEqual(api.snapshot(),[{label:'metric',text:'43',page:'合成工作台',journaled:false}]);
   type(score,'42');
   assert.deepEqual(api.snapshot(),[]);
 });

@@ -36,7 +36,7 @@ export function installLocalLifecycle({window, document, getRuntime, getReadyRun
     return [...targetDocument.querySelectorAll('input,textarea')].filter(field => {
       if (!editable(field) || supported(field) || extraSupported.has(field) || navigationOnly(field)) return false;
       const desktopEdits = window.haoduoyuDesktopClose;
-      if (desktopEdits && !desktopEdits.changed(field)) return false;
+      if (desktopEdits) return desktopEdits.changed(field);
       const type = field.type || 'text';
       if (['date','month','week','time','datetime-local','number','search'].includes(type))
         return Boolean(String(field.value || '')) || String(field.value || '') !== String(field.defaultValue || '');

@@ -13,7 +13,8 @@ namespace Haoduoyu.OriginalUi;
 internal sealed partial class OriginalUiWindow
 {
     private record EditorDraft([property:JsonPropertyName("page")] string Page,
-        [property:JsonPropertyName("label")] string Label, [property:JsonPropertyName("text")] string Text);
+        [property:JsonPropertyName("label")] string Label, [property:JsonPropertyName("text")] string Text,
+        [property:JsonPropertyName("journaled")] bool Journaled);
     private EditorDraft[] lastEdits = [];
     private string DraftFolder => Path.Combine(Path.GetDirectoryName(profileDirectory)!, "关窗草稿");
     private static readonly TimeSpan CloseDeadline = TimeSpan.FromMilliseconds(1500);
@@ -97,11 +98,12 @@ internal sealed partial class OriginalUiWindow
                     flushStarted = true;
                     if (!failed) flushed = await FlushLocalEdits(id, saveDeadline.Token);
                 } catch (Exception ex) { CloseFailure = ex.Message; }
-                if (!flushed) {
+                var recovery = flushed ? saved.Where(field => !field.Journaled).ToArray() : saved;
+                if (recovery.Length > 0) {
                     Directory.CreateDirectory(DraftFolder);
                     var path = Path.Combine(DraftFolder, DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + id + ".txt");
                     var text = string.Join(Environment.NewLine + Environment.NewLine,
-                        saved.Select(field => field.Page + " · " + field.Label + Environment.NewLine + field.Text));
+                        recovery.Select(field => field.Page + " · " + field.Label + Environment.NewLine + field.Text));
                     await File.WriteAllTextAsync(path + ".tmp", text, Encoding.UTF8);
                     File.Move(path + ".tmp", path);
                 }

@@ -130,6 +130,19 @@ internal static class Scenario
                     if(phase=="after"&&key!="")await Key(key);else await Click("#site-nav .nav-item[data-nav='"+page+"']");
                     await Until("document.querySelector('#site-nav .nav-item.active[data-nav="+page+"]')");
                     await Task.Delay(480);await Scroll(page);
+                    if(page=="review" && phase=="before"){
+                        var original=await Js("""
+                            (async()=>{
+                              const lifecycle=window.haoduoyuLocalLifecycle, id='evidence-idle-review';
+                              lifecycle.requestFlush(id);
+                              for(let i=0;i<20&&lifecycle.status(id)==='pending';i++)await new Promise(r=>setTimeout(r,50));
+                              const result={state:lifecycle.status(id),message:document.querySelector('#toasts .error:last-child')?.textContent};
+                              lifecycle.resume(id);
+                              return result;
+                            })()
+                            """);
+                        capture.Mark("3.2 复盘空闲关窗协议 "+original);
+                    }
                 }
                 if(phase=="after"){
                     await Key("1");

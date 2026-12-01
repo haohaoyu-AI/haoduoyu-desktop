@@ -3,11 +3,11 @@ export function trackDesktopEdits(win, doc, bridge) {
   const edits = new Map(), baseline = new WeakMap();
   let last = '[]';
   function trackable(field) {
-    return field?.matches?.('textarea,input:not([type]),input:is([type=text],[type=url],[type=number],[type=date],[type=time])') &&
+    return field?.matches?.('textarea,[contenteditable=true],input:not([type]),input:is([type=text],[type=url],[type=number],[type=date],[type=time])') &&
       !field.readOnly && !field.disabled && !field.closest('[data-review-trend],[data-review-filter],#desktop-command-list') &&
       !field.matches('#notes-date,#notes-month-input,#notes-history-month,#todo-date,#todo-calendar-month-input,#reminder-date,#desktop-command-query,[data-review-search],[data-ai-report-date],[autocomplete*=password],[autocomplete=one-time-code]');
   }
-  const value = field => String(field.value ?? '');
+  const value = field => String(field.value ?? field.textContent ?? '');
   function snapshot() {
     const items = [];
     for (const [field, edit] of edits) {
@@ -16,7 +16,9 @@ export function trackDesktopEdits(win, doc, bridge) {
         baseline.delete(field);
         continue;
       }
-      items.push({label:edit.label, text:edit.text, page:edit.page});
+      const journaled = ['todo-text','todo-future-text','notes-editor','diary-title-input','memo-title','memo-body'].includes(field.id) ||
+        Boolean(field.dataset?.noteEntryEditor);
+      items.push({label:edit.label, text:edit.text, page:edit.page, journaled});
     }
     return items;
   }
