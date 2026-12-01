@@ -122,10 +122,13 @@ internal static class Program
         worker.FullScopeGuard=true;worker.WriteStatus=HttpStatusCode.Conflict;
         var conflict=await transport.WriteTodoAsync(source,edit,token);
         Require(conflict.Outcome=="conflict" && conflict.Current==new DesktopTextVersion("网站保留的原文",6));
+        worker.WriteStatus=HttpStatusCode.PreconditionFailed;
+        try { await transport.WriteTodoAsync(source,edit,token); throw new InvalidOperationException("Expected queue pause"); }
+        catch (WebsiteReadException e) when (e.Status==412 && e.Message=="OFFLINE_SCOPE_CHANGED") { }
         worker.WriteStatus=HttpStatusCode.OK;
         worker.TextGuard = false;
-        Require((await transport.WriteTodoAsync(source,edit,token)).Outcome == "retry" && worker.Writes.Count == ops.Length + 2);
-        foreach (var (http,outcome) in new[] { (409,"conflict"),(410,"conflict"),(412,"retry"),(404,"retry"),(500,"unknown") })
+        Require((await transport.WriteTodoAsync(source,edit,token)).Outcome == "retry" && worker.Writes.Count == ops.Length + 3);
+        foreach (var (http,outcome) in new[] { (409,"conflict"),(410,"conflict"),(404,"retry"),(500,"unknown") })
         {
             worker.WriteStatus = (HttpStatusCode)http;
             Require((await transport.WriteTodoAsync(source,create,token)).Outcome == outcome);

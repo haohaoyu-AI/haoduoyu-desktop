@@ -127,7 +127,8 @@ internal sealed partial class ReadOnlySyncTransport
                 var delay = hint?.Delta ?? (hint?.Date is {} date ? date - DateTimeOffset.UtcNow : TimeSpan.FromMinutes(1));
                 throw new WebsiteReadException("SNAPSHOT_RATE_LIMIT", status, Math.Max(0, (long)delay.TotalMilliseconds));
             }
-            if (status is 401 or 403 or 404 or 412 or 426) return new("retry");
+            if (status == 412) throw new WebsiteReadException("OFFLINE_SCOPE_CHANGED", status);
+            if (status is 401 or 403 or 404 or 426) return new("retry");
             return new(status is >= 400 and < 500 ? "conflict" : "unknown");
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested) { return new("unknown"); }

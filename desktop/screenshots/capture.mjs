@@ -74,6 +74,28 @@ try {
       assert.ok(ratio>=4.5,selector+' contrast '+ratio);
     }
     const shot=name=>page.screenshot({path:dir+'/'+name+'.png',animations:'disabled'});
+    await page.addInitScript(()=>{
+      if(new URL(location.href).searchParams.get('page')!=='review')return;
+      const bridge=new EventTarget(),scope='a'.repeat(64),articleId='example-article',reportId='example-report';
+      const draftKey=JSON.stringify(['desktop-review-draft',scope,'daily',articleId,'2026-12-01']);
+      localStorage.setItem(draftKey,JSON.stringify({values:{reads:'99127'}}));
+      window.dailyMetricTest={draftKey,calls:[]};
+      bridge.postMessage=message=>{
+        if(!Array.isArray(message)||message[0]!=='workspace-edit')return;
+        const [,id,,method,path]=message;
+        window.dailyMetricTest.calls.push([method,path]);
+        let data;
+        if(path==='/workbench-snapshot/scope')data={scope_id:scope};
+        else if(path.startsWith('/articles?'))data=[{id:articleId,account_id:'example',title:'合成文章'}];
+        else if(path.startsWith('/daily-metrics?'))data=[{account_id:'example',article_id:articleId,metrics:{reads:0}}];
+        else if(path.startsWith('/review/reports?'))data={items:[{id:reportId,title:'合成复盘'}]};
+        else if(path==='/review/reports/'+reportId)data={summary_md:'合成复盘正文',content_hash:'example-hash'};
+        else if(path==='/ideas')data={items:[],readOnly:true};
+        else return;
+        queueMicrotask(()=>bridge.dispatchEvent(new MessageEvent('message',{data:{kind:'workspace-result',id,result:{data}}})));
+      };
+      (window.chrome??={}).webview=bridge;
+    });
     for(const route of ['todos','notes','review','ideas']){
       await page.goto(origin+'/?page='+route);
       await page.locator('.desk-toolbar').waitFor();
@@ -143,6 +165,20 @@ try {
         await decisions.getByText('是否确认下周访谈时间？',{exact:true}).waitFor();await shot('decisions');
       } else {
         await page.locator('.review-stat').first().waitFor();await shot('review');
+        await page.getByRole('button',{name:'文章指标与复盘',exact:true}).click();
+        const editor=page.getByRole('dialog',{name:'文章指标与复盘'});
+        await editor.getByText('每日指标只读，请在网页上修改。',{exact:true}).waitFor();
+        await editor.locator('dd').first().waitFor();
+        assert.deepEqual((await editor.locator('dd').allTextContents()).slice(0,2),['0','—']);
+        assert.equal(await editor.getByRole('spinbutton').count(),0);
+        assert.equal(await editor.getByRole('button',{name:'保存到网站'}).count(),0);
+        await editor.getByLabel('类型').selectOption('reports');
+        await editor.getByRole('textbox',{name:'复盘正文'}).waitFor();
+        assert.equal(await editor.getByRole('button',{name:'保存到网站'}).isEnabled(),true);
+        const {draft,calls}=await page.evaluate(()=>({draft:JSON.parse(localStorage.getItem(dailyMetricTest.draftKey)),calls:dailyMetricTest.calls}));
+        assert.equal(draft.values.reads,'99127');
+        assert.ok(calls.every(([method])=>method==='GET'));
+        await editor.getByRole('button',{name:'关闭',exact:true}).click();
       }
     }
     assert.deepEqual(errors,[]);await context.close();
