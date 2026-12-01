@@ -56,3 +56,37 @@ jobs:
           name: windows-x64-unsigned-msi
           path: ${{ runner.temp }}/desktop-package/msi/*.msi
           if-no-files-found: error
+  screenshots:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 0bf5633
+          path: baseline
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Prepare screenshot runner
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y fonts-noto-cjk
+          npm install --prefix desktop/screenshots --no-save playwright@1.56.1
+          desktop/screenshots/node_modules/.bin/playwright install --with-deps chromium
+      - name: Capture the original and current Windows interface
+        run: |
+          for variant in before after; do
+            checkout="$GITHUB_WORKSPACE"
+            if [ "$variant" = before ]; then checkout="$checkout/baseline"; fi
+            npm ci --prefix "$checkout/local-ui"
+            node "$checkout/local-ui/scripts/build.mjs" --desktop-sticky-refresh "$RUNNER_TEMP/$variant"
+            node desktop/screenshots/capture.mjs "$RUNNER_TEMP/$variant/site" "$checkout" screenshots "$variant"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-ux-before-after
+          path: screenshots/
+          if-no-files-found: error
