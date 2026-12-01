@@ -45,37 +45,36 @@
    </ControlTemplate></Setter.Value></Setter>
   </Style>
  </UserControl.Resources>
- <Border x:Name="Surface" Background="{DynamicResource SurfaceBrush}" CornerRadius="24"
-  BorderBrush="#C8FFFFFF" BorderThickness="1" Padding="25,20,25,18">
+ <Border x:Name="Surface" Background="{DynamicResource SurfaceBrush}" CornerRadius="18"
+  BorderBrush="#C8FFFFFF" BorderThickness="1" Padding="18,17,18,12">
   <Grid>
    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-   <Grid Margin="0,0,0,14">
-    <TextBlock Text="{Binding DateLabel}" FontSize="13" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center"/>
-    <Button Content="×" HorizontalAlignment="Right" FontSize="20" Padding="8,0" Click="CloseClicked" ToolTip="关闭便签" AutomationProperties.Name="关闭便签" shell:WindowChrome.IsHitTestVisibleInChrome="True"/>
+   <Grid Margin="0,0,0,5">
+    <TextBlock Text="{Binding DateLabel}" FontSize="21" FontWeight="Light" VerticalAlignment="Center"/>
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" shell:WindowChrome.IsHitTestVisibleInChrome="True" TextElement.FontFamily="Segoe MDL2 Assets">
+     <Button x:Name="Pin" Content="&#xE718;" ToolTip="置顶" AutomationProperties.Name="置顶" Padding="6" Click="PinClicked"/>
+     <Button Content="&#xE8A7;" ToolTip="打开主窗口" AutomationProperties.Name="打开主窗口" Padding="6" Click="OpenClicked"/>
+     <Button Content="&#xE711;" ToolTip="关闭挂件" AutomationProperties.Name="关闭挂件" Padding="6" Click="CloseClicked"/>
+    </StackPanel>
    </Grid>
-   <Grid Grid.Row="1" Margin="0,0,0,22">
-    <StackPanel><TextBlock Text="今日待办" FontSize="27" FontWeight="SemiBold"/><TextBlock Text="{Binding RemainingLabel}" Margin="1,7,0,0" FontSize="12" Foreground="{DynamicResource MutedBrush}"/></StackPanel>
-    <Button Content="↻" HorizontalAlignment="Right" VerticalAlignment="Bottom" FontSize="20" Click="RefreshClicked" ToolTip="刷新本机待办" AutomationProperties.Name="刷新本机待办"/>
-   </Grid>
-   <Grid Grid.Row="2" Margin="0,0,0,20">
-    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+   <TextBlock Grid.Row="1" Text="今日待办" Foreground="{DynamicResource MutedBrush}" Margin="1,0,0,22"/>
+   <Border Grid.Row="2" CornerRadius="14" Background="{DynamicResource InputBrush}" Padding="3" Margin="0,0,0,12"><UniformGrid Rows="1">
     <RadioButton x:Name="PendingTab" Style="{StaticResource StatusTab}" Content="{Binding PendingLabel}" IsChecked="True" Checked="PendingChecked" GroupName="Completion"/>
-    <RadioButton x:Name="CompletedTab" Grid.Column="1" Style="{StaticResource StatusTab}" Content="{Binding CompletedLabel}" Checked="CompletedChecked" GroupName="Completion"/>
-   </Grid>
+    <RadioButton x:Name="CompletedTab" Style="{StaticResource StatusTab}" Content="{Binding CompletedLabel}" Checked="CompletedChecked" GroupName="Completion"/>
+   </UniformGrid></Border>
    <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="0,0,-8,16">
     <StackPanel>
-     <TextBlock Text="今天" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource MutedBrush}" Margin="1,0,0,8"/>
      <ItemsControl x:Name="TodoRows" ItemsSource="{Binding VisibleItems}">
       <ItemsControl.ItemTemplate><DataTemplate>
        <Grid Margin="0,0,9,0" MinHeight="54">
         <Grid.ColumnDefinitions><ColumnDefinition Width="29"/><ColumnDefinition/></Grid.ColumnDefinitions>
         <CheckBox IsChecked="{Binding Completed, Mode=OneWay}" VerticalAlignment="Top" Margin="2,16,0,0" Click="CompletionClicked" AutomationProperties.Name="{Binding Text}"/>
-        <StackPanel Grid.Column="1" Margin="0,12,0,12">
+        <Button Grid.Column="1" HorizontalContentAlignment="Left" Padding="0" Click="OpenClicked"><StackPanel Margin="0,9" Width="{Binding ActualWidth, RelativeSource={RelativeSource AncestorType=Button}}">
          <TextBlock Text="{Binding Text}" TextWrapping="Wrap" LineHeight="22">
           <TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers><DataTrigger Binding="{Binding Completed}" Value="True"><Setter Property="TextDecorations" Value="Strikethrough"/><Setter Property="Foreground" Value="{DynamicResource MutedBrush}"/></DataTrigger></Style.Triggers></Style></TextBlock.Style>
          </TextBlock>
          <TextBlock Text="{Binding Note}" TextWrapping="Wrap" MaxHeight="40" FontSize="11" Foreground="{DynamicResource MutedBrush}" Margin="0,4,0,0"/>
-        </StackPanel>
+        </StackPanel></Button>
         <Border Grid.ColumnSpan="2" Height="1" VerticalAlignment="Bottom" Background="{DynamicResource StrokeBrush}" Opacity="0.42"/>
        </Grid>
       </DataTemplate></ItemsControl.ItemTemplate>
@@ -84,13 +83,19 @@
     </StackPanel>
    </ScrollViewer>
    <Border Grid.Row="4" CornerRadius="14" Background="{DynamicResource InputBrush}" BorderBrush="{DynamicResource StrokeBrush}" BorderThickness="1" Padding="12,9,5,9">
-    <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="38"/></Grid.ColumnDefinitions>
-     <Grid>
+    <StackPanel>
+    <WrapPanel x:Name="NoteOptions" Visibility="Collapsed" Margin="0,0,0,8">
+     <ComboBox x:Name="Category" SelectedIndex="0" AutomationProperties.Name="碎碎念分类"><ComboBoxItem Content="生活"/><ComboBoxItem Content="工作"/></ComboBox>
+     <ComboBox x:Name="Labels" MinWidth="72" Margin="6,0" AutomationProperties.Name="已有标签"/>
+    </WrapPanel>
+    <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="32"/></Grid.ColumnDefinitions>
+     <Button x:Name="Kind" Content="待办 ⌄" Padding="4" Margin="0,0,6,0" Click="KindClicked" AutomationProperties.Name="切换记录类型"/>
+     <Grid Grid.Column="1">
       <TextBlock x:Name="InputHint" Text="添加今天的待办" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" IsHitTestVisible="False"/>
       <TextBox x:Name="DraftBox" Text="{Binding Draft, UpdateSourceTrigger=PropertyChanged}" MaxLength="500" Background="Transparent" BorderThickness="0" Foreground="{DynamicResource InkBrush}" VerticalContentAlignment="Center" Padding="0" AutomationProperties.Name="添加今天的待办"/>
      </Grid>
-     <Button Grid.Column="1" Content="+" FontSize="22" Padding="6,0" IsEnabled="{Binding CanWrite}" Click="AddClicked" AutomationProperties.Name="添加待办"/>
-    </Grid>
+     <Button Grid.Column="2" Content="↵" FontSize="22" Padding="6,0" IsEnabled="{Binding CanWrite}" Click="AddClicked" AutomationProperties.Name="添加待办"/>
+    </Grid></StackPanel>
    </Border>
    <TextBlock Grid.Row="5" Text="{Binding Status}" TextWrapping="Wrap" FontSize="10" Foreground="{DynamicResource MutedBrush}" Margin="2,11,2,0"/>
   </Grid>

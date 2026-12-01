@@ -13,6 +13,7 @@ public sealed class GlassTodoWindow : Window
     private readonly StickyViewModel model;
     private readonly GlassTodoView view;
     private HwndSource? source;
+    public event EventHandler? OpenRequested;
     public bool AcrylicRequestAccepted { get; private set; }
     public bool CanRefreshFromHost => !view.IsDraftFocused;
     public bool AllowAcrylic { get; init; } = true;
@@ -21,7 +22,7 @@ public sealed class GlassTodoWindow : Window
     {
         this.model = model;
         Title = "好多鱼 · 桌面便签原型";
-        Width = 400; Height = 650; MinWidth = 300; MinHeight = 420;
+        Width = 356; Height = 456; MinWidth = 320; MinHeight = 330;
         WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.CanResize;
         WindowState = WindowState.Normal; ShowInTaskbar = true; Topmost = false;
         AllowsTransparency = false;
@@ -31,6 +32,7 @@ public sealed class GlassTodoWindow : Window
             GlassFrameThickness = new Thickness(0), UseAeroCaptionButtons = false
         });
         view = new GlassTodoView(model);
+        view.OpenRequested += (_, _) => OpenRequested?.Invoke(this, EventArgs.Empty);
         view.CloseRequested += (_, _) => Close();
         Content = view;
         SourceInitialized += (_, _) =>
@@ -82,7 +84,8 @@ public sealed class GlassTodoWindow : Window
         var fallback = highContrast ? SystemColors.WindowColor : Solid().Color;
         if (source?.CompositionTarget is { } target) target.BackgroundColor = enabled ? Colors.Transparent : fallback;
         Background = enabled ? Brushes.Transparent : new SolidColorBrush(fallback);
-        view.SetSurface(enabled, highContrast);
+        var dark = Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1) is 0;
+        view.SetSurface(enabled, highContrast, dark);
     }
     [DllImport("wtsapi32.dll")] private static extern bool WTSRegisterSessionNotification(IntPtr window,uint flags);
     [DllImport("wtsapi32.dll")] private static extern bool WTSUnRegisterSessionNotification(IntPtr window);

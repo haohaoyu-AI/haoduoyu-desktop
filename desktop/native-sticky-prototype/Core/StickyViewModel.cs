@@ -14,13 +14,13 @@ public sealed class StickyViewModel(LocalTodoClient client, DateOnly date, bool 
     public bool CanWrite => day is not null && !busy && !client.WriteOutcomeUnknown;
     public bool HasDraft => draft.Length != 0;
     public string Draft { get => draft; set { draft = value; Changed(); } }
-    public string Status => syntheticPreview ? "合成预览 · 未连接资料 · 实色降级效果" : status;
+    public string Status => syntheticPreview ? "" : status;
     public int PendingCount => day?.Items.Count(row => !row.Completed) ?? 0;
     public int CompletedCount => day?.Items.Count(row => row.Completed) ?? 0;
-    public string PendingLabel => "待完成  " + PendingCount;
+    public string PendingLabel => "未完成  " + PendingCount;
     public string CompletedLabel => "已完成  " + CompletedCount;
     public string RemainingLabel => day is null ? "等待本机资料" : PendingCount == 0 ? "今天的待办已完成" : "还有 " + PendingCount + " 项待完成";
-    public string DateLabel => Date.ToString("M 月 d 日") + " · " + new[] { "周日", "周一", "周二", "周三", "周四", "周五", "周六" }[(int)Date.DayOfWeek];
+    public string DateLabel => Date.ToString("M月d日") + " " + new[] { "周日", "周一", "周二", "周三", "周四", "周五", "周六" }[(int)Date.DayOfWeek];
     public bool ShowCompleted { get => showCompleted; set { showCompleted = value; NotifyAll(); } }
     public IReadOnlyList<NativeTodo> VisibleItems => day?.Items.Where(row => row.Completed == showCompleted).ToArray() ?? [];
 
