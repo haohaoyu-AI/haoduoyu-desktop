@@ -30,7 +30,10 @@ internal static class Program
             var path=Path.Combine(installed,name.Name+".dll");return File.Exists(path)?AssemblyLoadContext.Default.LoadFromAssemblyPath(path):null;
         };
         NativeLibrary.Load(Path.Combine(installed,"WebView2Loader.dll"));
-        return Scenario.Run(installed,args[1],args[2],args[3]);
+        var screen=System.Windows.Forms.Screen.PrimaryScreen;
+        var restore=screen is null?null:RunnerDisplay.TrySize(screen.DeviceName,1366,768);
+        try {return Scenario.Run(installed,args[1],args[2],args[3]);}
+        finally {restore?.Invoke();}
     }
 }
 internal sealed class NoNetwork : HttpMessageHandler

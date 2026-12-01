@@ -18,7 +18,10 @@ if($LASTEXITCODE -or !(Test-Path "$dir/$Phase.mp4")){throw 'H.264 capture encodi
 Remove-Item "$dir/frames" -Recurse -Force
 & $ffmpeg -hide_banner -loglevel error -i "$dir/$Phase.mp4" -f null NUL
 if($LASTEXITCODE){throw 'Published MP4 did not decode to its final frame'}
-& $ffmpeg -y -hide_banner -loglevel error -i "$dir/$Phase.mp4" -vf 'fps=1/3,scale=340:-1,tile=4x3' -frames:v 1 "$dir/overview.png"
+$frameCount=python -c "import imageio_ffmpeg,sys;print(imageio_ffmpeg.count_frames_and_secs(sys.argv[1])[0])" "$dir/$Phase.mp4"
+if($LASTEXITCODE -or [int]$frameCount -lt 8){throw 'Recording is incomplete'}
+$stride=[Math]::Max(1,[Math]::Floor(([int]$frameCount - 1)/7))
+& $ffmpeg -y -hide_banner -loglevel error -i "$dir/$Phase.mp4" -vf "select='not(mod(n,$stride))',scale=340:-1,tile=4x2" -frames:v 1 "$dir/overview.png"
 if($LASTEXITCODE){throw 'Could not extract video contact sheet'}
 if($scenarioExit){throw "Live $Phase window scenario failed with exit $scenarioExit"}
 if($Phase -eq 'after'){
