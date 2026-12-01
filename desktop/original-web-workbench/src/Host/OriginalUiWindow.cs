@@ -69,10 +69,6 @@ internal sealed partial class OriginalUiWindow : Window
         Left = bounds.Left; Top = bounds.Top;
         WindowStartupLocation = WindowStartupLocation.Manual;
         var layout = new DockPanel();
-#if DESKTOP_PRODUCTION
-        DockPanel.SetDock(websiteSyncStatus, Dock.Bottom);
-        layout.Children.Add(websiteSyncStatus);
-#endif
         if (showLocalDataTools)
         {
             localDataMenu = new ContextMenu();

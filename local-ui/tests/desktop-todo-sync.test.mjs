@@ -257,6 +257,9 @@ test('rescheduling atomically preserves counted notes and completion, and a stal
   const id=await rescheduleDesktopTodo(db,completed,date), row=await api('/todos/'+id);
   assert.deepEqual([row.note,row.completed,row.date,row.text],['1/3 次 · 合成备注',true,date,first.text]);
   assert.equal((await items(api)).length,0);
+  assert.equal(await rescheduleDesktopTodo(db,completed,date),id);
+  await assert.rejects(rescheduleDesktopTodo(db,completed,'2026-11-20'),{status:409});
+  assert.equal((await api('/todos?date='+date)).items.length,1);
 });
 
 test('date move keeps the old website row until the replacement is verified',async()=>{

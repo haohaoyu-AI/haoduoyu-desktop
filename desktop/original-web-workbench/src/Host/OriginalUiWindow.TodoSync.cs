@@ -2,8 +2,6 @@
 using System.Net.NetworkInformation;
 using System.Globalization;
 using System.Web;
-using System.Windows;
-using System.Windows.Controls;
 using System.Windows.Threading;
 using Haoduoyu.OriginalUi.Policy;
 using Microsoft.Web.WebView2.Core;
@@ -12,9 +10,6 @@ namespace Haoduoyu.OriginalUi;
 
 internal sealed partial class OriginalUiWindow
 {
-    private readonly TextBlock websiteSyncStatus = new() { Visibility = Visibility.Collapsed,
-        Margin = new Thickness(16, 3, 16, 5), TextWrapping = TextWrapping.Wrap, FontSize = 12,
-        Foreground = SystemColors.WindowTextBrush, Background = SystemColors.WindowBrush };
     private ReadOnlySyncTransport? websiteSyncTransport;
     private readonly DispatcherTimer websiteSyncTimer = new();
     private readonly CancellationTokenSource websiteSyncLifetime = new();
@@ -25,7 +20,7 @@ internal sealed partial class OriginalUiWindow
     private DateTime syncNotBefore;
     private string? selectedTodoDay, lastExactDay;
     private bool selectedDayChanged;
-    internal string WebsiteSyncStatus => websiteSyncStatus.Text;
+    internal string WebsiteSyncStatus { get; private set; } = "等待首次同步";
 
     internal void EnableWebsiteSync(ReadOnlySyncTransport transport)
     {
@@ -75,7 +70,7 @@ internal sealed partial class OriginalUiWindow
 
     private void SetWebsiteSyncStatus(string text)
     {
-        websiteSyncStatus.Text = text;
+        WebsiteSyncStatus = text;
         PostDesktopSyncStatus();
     }
 

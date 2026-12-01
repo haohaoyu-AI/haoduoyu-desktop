@@ -333,14 +333,18 @@ export async function rescheduleDesktopTodo(db, item, date) {
   return db.transaction(OFFLINE_STORES, 'readwrite', async tx => {
     requireValue(!await tx.get('conflicts', conflictKey(item.id)), 'CONFLICT_CHANGED');
     const api = createLocalApi({db:{transaction:(_stores,_mode,run)=>run(tx)}});
+    const source = await api('/todos/'+item.id);
+    const previous = (await tx.get('meta',moveKey(item.id)))?.value;
+    if (source.deleted_at && previous?.sourceVersion === item.version && previous.date === date) return previous.id;
+    if (source.deleted_at || source.version !== item.version) throw Object.assign(new Error('待办已变化，请重新选择。'),{status:409});
     const id = crypto.randomUUID();
-    const body = {id,date,text:item.text};
+    const body = {id,date,text:source.text};
     if (item.template_id) body.template_id = item.template_id;
     let copy = await api('/todos',{method:'POST',body});
     if (item.note) copy = await api('/todos/'+id+'/note',{method:'PATCH',body:{note:item.note,version:copy.version}});
     if (item.completed) copy = await api('/todos/'+id,{method:'PATCH',body:{completed:true,version:copy.version}});
     await api('/todos/'+item.id,{method:'DELETE',body:{date:item.date,version:item.version}});
-    await tx.put('meta',{key:moveKey(item.id),value:{id,date,version:copy.version}});
+    await tx.put('meta',{key:moveKey(item.id),value:{id,date,version:copy.version,sourceVersion:item.version}});
     return id;
   });
 }

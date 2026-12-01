@@ -22,7 +22,10 @@ await api('/todos/'+first.id+'/note',{method:'PATCH',body:{version:first.version
 await api('/note-entries/'+crypto.randomUUID(),{method:'PUT',body:{version:0,save_id:crypto.randomUUID(),date,category:'life',text:'晨间读完了上周的采访稿，圈出三处想追问的细节。'}});
 at=Date.parse('2026-12-01T08:43:00Z');
 await api('/note-entries/'+crypto.randomUUID(),{method:'PUT',body:{version:0,save_id:crypto.randomUUID(),date,category:'life',text:'散步时想到，下次访谈可以从读者的一天聊起。'}});
-await db.transaction(['entities'],'readwrite',async tx=>{
+const dated=(await api('/todos?date='+date)).items;
+await db.transaction(['entities','meta'],'readwrite',async tx=>{
+  for(const row of dated.filter(row=>row.text!=='安排明天的访谈'))
+    await tx.put('meta',{key:JSON.stringify([LOCAL_SCOPE,'desktop-auto-todos-v1','row',row.id]),value:{through:row.version,server:row}});
   for(const [kind,value] of [
     ['review:articles',{id:'article-1',account:'V字',platform:'头条',title:'十二月访谈手记',published_at:date+'T05:00:00Z'}],
     ['review:snapshots',{id:'snapshot-1',article_id:'article-1',snapshot_date:date,reads:2680,likes:36,ctr:4.2}]
@@ -53,6 +56,21 @@ try {
     await page.clock.setFixedTime(new Date('2026-12-01T09:00:00Z'));
     await page.goto(origin+'/?page=todos');await page.addScriptTag({url:origin+'/seed.js'});await page.evaluate(()=>globalThis.seed());
     const dir=resolve(out,version,theme);await mkdir(dir,{recursive:true});
+    async function checkContrast(selector) {
+      const ratio=await page.locator(selector).first().evaluate(node=>{
+        const luminance=rgb=>{
+          const channels=rgb.match(/[0-9.]+/g).slice(0,3).map(Number).map(v=>{
+            const s=v/255;return s<=.04045?s/12.92:((s+.055)/1.055)**2.4;
+          });
+          return channels[0]*.2126+channels[1]*.7152+channels[2]*.0722;
+        };
+        let bg=node;
+        while(bg && getComputedStyle(bg).backgroundColor==='rgba(0, 0, 0, 0)')bg=bg.parentElement;
+        const x=luminance(getComputedStyle(node).color),y=luminance(getComputedStyle(bg).backgroundColor);
+        return (Math.max(x,y)+.05)/(Math.min(x,y)+.05);
+      });
+      assert.ok(ratio>=4.5,selector+' contrast '+ratio);
+    }
     const shot=name=>page.screenshot({path:dir+'/'+name+'.png',animations:'disabled'});
     for(const route of ['todos','notes','review']){
       await page.goto(origin+'/?page='+route);
@@ -64,6 +82,9 @@ try {
         await page.locator('.desk-edit-title').waitFor();
         assert.equal(await row.evaluate(el=>el.getBoundingClientRect().height),38);
         assert.equal(await page.locator('#todo-date').isVisible(),false);
+        assert.equal(await row.locator('.desktop-row-status').count(),0);
+        await page.locator('#todo-items .desktop-row-status[title*="待传"]').waitFor();
+        for(const selector of ['.desk-search','.desk-properties dt','#site-nav .nav-item.active','.desktop-selected .desk-open-task'])await checkContrast(selector);
         await page.mouse.move(2,2);await shot('today');
         await page.keyboard.press('Control+k');
         const palette=page.getByRole('dialog',{name:'命令面板'});
@@ -79,8 +100,11 @@ try {
         await shot('today-1100');
         await row.getByRole('button',{name:'核对本周复盘指标',exact:true}).click();
         const note=page.getByRole('textbox',{name:'备注',exact:true});
+        await page.getByRole('textbox',{name:'待办标题'}).fill('核对本周复盘指标（已编辑）');
         await note.fill('已核对合成备注');await page.getByRole('button',{name:'保存修改'}).click();
         await page.getByText('修改已保存到本机',{exact:true}).waitFor();
+        await page.getByRole('button',{name:'更多操作'}).click();
+        await page.getByRole('menuitem',{name:'删除',exact:true}).waitFor();await page.keyboard.press('Escape');
         await page.locator('.desk-back').click();
         await row.click({button:'right'});await page.getByRole('menuitem',{name:'修改文字'}).waitFor();await page.keyboard.press('Escape');
         await page.setViewportSize({width:1536,height:960});
@@ -97,7 +121,7 @@ try {
         await page.locator('.desk-fold').click();
       } else if(route==='notes'){
         await page.getByText('散步时想到，下次访谈可以从读者的一天聊起。',{exact:true}).waitFor();
-        await page.locator('.desk-score-status').waitFor();await shot('notes');
+        await page.locator('.desk-score-status').waitFor();await checkContrast('#notes-entry-list .note-entry-time');await shot('notes');
         assert.equal(await page.getByRole('slider').isDisabled(),true);
         await page.getByRole('textbox',{name:'写一条碎碎念'}).focus();
         assert.ok(await page.locator('#notes-active-entry textarea').evaluate(el=>el===document.activeElement));
