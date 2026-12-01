@@ -20,6 +20,7 @@ internal sealed partial class OriginalUiWindow
         Child=new TextBlock { Text="好多鱼工作台",FontSize=22,Foreground=new SolidColorBrush(Color.FromRgb(36,50,63)),
             VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Center } };
     private bool revealed;
+    private bool surfaceClosed;
     private int userZoom=100;
     private static readonly int[] ZoomLevels=[75,85,100,110,125,150,175,200];
     private string WindowFile => Path.Combine(Path.GetDirectoryName(profileDirectory)!,"window-placement.json");
@@ -56,7 +57,10 @@ internal sealed partial class OriginalUiWindow
         };
         Closing+=(_,_)=>SavePlacement();
         SystemParameters.StaticPropertyChanged+=OnSystemLookChanged;
-        Closed+=(_,_)=>SystemParameters.StaticPropertyChanged-=OnSystemLookChanged;
+        Closed += (_, _) => {
+            surfaceClosed = true;
+            SystemParameters.StaticPropertyChanged -= OnSystemLookChanged;
+        };
     }
     private void OnSystemLookChanged(object? sender,System.ComponentModel.PropertyChangedEventArgs e)=>Dispatcher.InvokeAsync(ApplyCaptionMaterial);
     private void ApplyCaptionMaterial(){
@@ -101,7 +105,8 @@ internal sealed partial class OriginalUiWindow
         if (IsWorkbenchBundle) {
             ConnectCloseState(core);
             browser.MouseLeave += (_, _) => {
-                if (ready.Task.IsCompletedSuccessfully && !failed && RequestPolicy.IsDocumentNavigation(core.Source))
+                if (!surfaceClosed && !flushingClose && IsVisible && !Dispatcher.HasShutdownStarted &&
+                    ready.Task.IsCompletedSuccessfully && !failed && RequestPolicy.IsDocumentNavigation(core.Source))
                     core.PostWebMessageAsJson("{\"kind\":\"app-pointer-left\"}");
             };
         }
