@@ -173,7 +173,7 @@ export function createDesktopImportController({openDatabase = openDesktopDatabas
           if (body.version !== current.version) fail('VERSION_CONFLICT');
           const note = todoCountChange(current.note, 'add');
           if (note === null) fail('VALIDATION_ERROR');
-          return await api(itemPath, {method:'PATCH', body:{version:body.version,note}});
+          return await api(itemPath+'/note', {method:'PATCH', body:{version:body.version,note}});
         }
         return await api(path, method === 'GET' ? {method} : {method, body});
       } catch (error) {

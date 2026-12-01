@@ -16,8 +16,8 @@ internal static class Program
         if (args.Length != 1 || !Path.IsPathFullyQualified(args[0])) throw new ArgumentException("Provide a fresh absolute output directory.");
         if (Directory.Exists(args[0])) throw new IOException("Output directory already exists; nothing overwritten.");
         Directory.CreateDirectory(args[0]);
-        foreach (var name in new[] { "light", "dark", "hover", "note" })
-            Render(args[0], name, 356, 456, completed: false, contrast: false);
+        foreach (var name in new[] { "light", "dark", "hover", "note", "count" })
+            Render(args[0], name, 356, name=="count" ? 365 : 456, completed: false, contrast: false);
         return 0;
     }
     private static int CheckDwm()
@@ -52,6 +52,10 @@ internal static class Program
         if (completed) view.FindName("CompletedTab").As<System.Windows.Controls.RadioButton>().IsChecked = true;
         view.SetSurface(acrylic: true, highContrast: contrast, dark: name == "dark");
         view.SetNoteMode(name == "note");
+        if (name=="note") {
+            var labels=(System.Windows.Controls.ListBox)view.FindName("Labels");
+            labels.ItemsSource=new[]{"散步","灵感"}; labels.SelectedIndex=0;
+        }
         var scene = new System.Windows.Controls.Grid { Width = width+100, Height = height+80 };
         var sky = new LinearGradientBrush { StartPoint=new Point(0,0), EndPoint=new Point(.65,1) };
         sky.GradientStops.Add(new GradientStop(Color.FromRgb(66,113,132),0));

@@ -19,7 +19,7 @@ public sealed class StickyViewModel(LocalTodoClient client, DateOnly date, bool 
     public int CompletedCount => day?.Items.Count(row => row.Completed) ?? 0;
     public string PendingLabel => "未完成  " + PendingCount;
     public string CompletedLabel => "已完成  " + CompletedCount;
-    public string RemainingLabel => day is null ? "等待本机资料" : PendingCount == 0 ? "今天的待办已完成" : "还有 " + PendingCount + " 项待完成";
+    public string RemainingLabel => day is null ? "等待本机资料" : PendingCount == 0 ? "今天的待办已完成" : "还剩 " + PendingCount + " 件";
     public string DateLabel => Date.ToString("M月d日") + " " + new[] { "周日", "周一", "周二", "周三", "周四", "周五", "周六" }[(int)Date.DayOfWeek];
     public bool ShowCompleted { get => showCompleted; set { showCompleted = value; NotifyAll(); } }
     public IReadOnlyList<NativeTodo> VisibleItems => day?.Items.Where(row => row.Completed == showCompleted).ToArray() ?? [];
@@ -45,9 +45,9 @@ public sealed class StickyViewModel(LocalTodoClient client, DateOnly date, bool 
         Merge(saved); status = "已保存到本机";
     });
     public Task<string[]> AvailableLabelsAsync() => client.AvailableLabelsAsync();
-    public Task AddNoteAsync(string category, string? label) => RunAsync(async () => {
+    public Task AddNoteAsync(string category, string[] selectedLabels) => RunAsync(async () => {
         var original = draft;
-        await client.CreateNoteAsync(Date, original, category, label);
+        await client.CreateNoteAsync(Date, original, category, selectedLabels);
         if (draft == original) draft="";
         status="碎碎念已保存到本机";
     });

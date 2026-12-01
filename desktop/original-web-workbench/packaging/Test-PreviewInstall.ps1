@@ -39,11 +39,11 @@ $wxs=Join-Path $Evidence 'stable-family.wxs'
 if ($LASTEXITCODE) {throw 'Stable-family fixture build failed'}
 Invoke-Installer i $fixture
 # Reuse the published preview without starting either desktop client.
-$previousName='Haoduoyu.DesktopPreview-3.2.0-preview-win-x64.msi'
+$previousName='Haoduoyu.DesktopPreview-3.3.0-preview-win-x64.msi'
 $previous=Join-Path $env:RUNNER_TEMP $previousName
-gh release download v3.2.0-preview --repo $env:GITHUB_REPOSITORY --pattern $previousName --dir $env:RUNNER_TEMP
+gh release download v3.3.0-preview --repo $env:GITHUB_REPOSITORY --pattern $previousName --dir $env:RUNNER_TEMP
 if ($LASTEXITCODE) {throw 'Could not download the previous preview from this repository'}
-if ((Get-FileHash $previous -Algorithm SHA256).Hash -ine '7e40734b88dd827045a5e4c8cae788372967637d434bb572311a8013c6b52e1a') {
+if ((Get-FileHash $previous -Algorithm SHA256).Hash -ine 'decb357aab5e8aacdcbfa38c31beff34edd546162e64c5504463e622bbc95879') {
     throw 'Previous preview checksum mismatch'
 }
 Invoke-Installer i $previous

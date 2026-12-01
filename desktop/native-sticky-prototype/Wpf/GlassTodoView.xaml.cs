@@ -11,6 +11,7 @@ public partial class GlassTodoView : UserControl
     internal bool IsDraftFocused => DraftBox.IsKeyboardFocusWithin;
     public event EventHandler? CloseRequested;
     public event EventHandler? OpenRequested;
+    public string AnimationTag => SystemParameters.ClientAreaAnimation ? "animate" : "";
     public bool NoteMode { get; private set; }
     private void OpenClicked(object sender, RoutedEventArgs e) => OpenRequested?.Invoke(this, EventArgs.Empty);
     private void PinClicked(object sender, RoutedEventArgs e)
@@ -24,9 +25,8 @@ public partial class GlassTodoView : UserControl
     {
         SetNoteMode(!NoteMode);
         if (!NoteMode) return;
-        Labels.ItemsSource = new[] {"无标签"};
-        Labels.SelectedIndex=0;
-        try { Labels.ItemsSource = new[] {"无标签"}.Concat(await Model.AvailableLabelsAsync()).ToArray(); Labels.SelectedIndex=0; }
+        Labels.ItemsSource = Array.Empty<string>();
+        try { Labels.ItemsSource = await Model.AvailableLabelsAsync(); }
         catch { /* A note can be saved without an optional label. */ }
     }
     public void SetNoteMode(bool enabled)
@@ -52,7 +52,7 @@ public partial class GlassTodoView : UserControl
         UpdateHints();
     }
     private Task SaveDraftAsync() => NoteMode
-        ? Model.AddNoteAsync(Category.SelectedIndex==1 ? "work" : "life", Labels.SelectedIndex>0 ? Labels.SelectedItem as string : null)
+        ? Model.AddNoteAsync(WorkCategory.IsChecked==true ? "work" : "life", Labels.SelectedItems.Cast<string>().ToArray())
         : Model.AddAsync();
     private async void IncrementClicked(object sender, RoutedEventArgs e)
     {
@@ -78,12 +78,14 @@ public partial class GlassTodoView : UserControl
     private void CloseClicked(object sender, RoutedEventArgs e) => CloseRequested?.Invoke(this, EventArgs.Empty);
     public void SetSurface(bool acrylic, bool highContrast, bool dark = false)
     {
+        Resources["AccentBrush"] = highContrast ? SystemColors.HighlightBrush : Brush(dark ? "#F1AA93" : "#A44E38");
+        Resources["CheckBrush"] = highContrast ? SystemColors.HighlightBrush : Brush("#A44E38");
         Resources["SurfaceBrush"] = highContrast ? SystemColors.WindowBrush : Brush(dark ? (acrylic ? "#CC1C302F" : "#20302F") : (acrylic ? "#BBFCFAF4" : "#F6F6F4"));
         Resources["InkBrush"] = highContrast ? SystemColors.WindowTextBrush : Brush(dark ? "#F1F5F2" : "#1D201E");
         Resources["MutedBrush"] = highContrast ? SystemColors.WindowTextBrush : Brush(dark ? "#C2D1CB" : "#505851");
         Resources["StrokeBrush"] = highContrast ? SystemColors.WindowTextBrush : Brush(dark ? "#556E68" : "#C5D3CD");
         Resources["InputBrush"] = highContrast ? SystemColors.WindowBrush : Brush(dark ? "#2658867D" : "#66FFFFFF");
-        Resources["SelectionBrush"] = highContrast ? SystemColors.HighlightBrush : Brush(dark ? "#66568379" : "#C4E7F2F0");
+        Resources["SelectionBrush"] = highContrast ? SystemColors.HighlightBrush : Brush(dark ? "#50889F99" : "#F8FFFEF9");
         Resources["SelectedInkBrush"] = highContrast ? SystemColors.HighlightTextBrush : Brush(dark ? "#F1F5F2" : "#1D201E");
         Surface.BorderBrush = highContrast ? SystemColors.WindowTextBrush : Brush(dark ? "#6485A49D" : "#CAFFFFFF");
     }

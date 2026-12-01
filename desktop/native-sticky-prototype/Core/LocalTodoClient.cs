@@ -87,11 +87,11 @@ public sealed class LocalTodoClient(ILocalTodoTransport transport)
         return data.GetProperty("labels").EnumerateArray().Select(row => row.GetProperty("name").GetString()!)
             .Where(name => !archived.Contains(name)).ToArray();
     }
-    public async Task CreateNoteAsync(DateOnly date, string text, string category, string? label)
+    public async Task CreateNoteAsync(DateOnly date, string text, string category, string[] selectedLabels)
     {
         var id=Guid.NewGuid().ToString("D");
         var builtin=category=="work" ? "工作" : "生活";
-        var labels=label is null ? new[]{builtin} : new[]{builtin,label};
+        var labels=new[]{builtin}.Concat(selectedLabels).Distinct().ToArray();
         text=ValidateText(text);
         var payload=JsonSerializer.SerializeToElement(new {version=0,save_id=id,date=Day(date),text,category,labels});
         await ConfirmWrite("/note-entries/"+id,"PUT",payload,json =>
