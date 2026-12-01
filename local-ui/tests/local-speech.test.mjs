@@ -466,6 +466,63 @@ test('a cloud result during an IME composition waits for compositionend', async 
   assert.deepEqual(fixture.toasts, [['已填入语音文字']]);
 });
 
+test('a host stop after dictation ended but before compositionend discards the pending final phrase', async (t) => {
+  const {bridge, page, target, fixture, start, hostStop} = await setup(t, {type:'note'});
+  const id = await start();
+  bridge.speech(id, 'ready');
+  bridge.speech(id, 'hypothesis', {text:'你好'});
+  target.dispatchEvent(new Event('compositionstart'));
+  target.type('ni', 4, 4, 'insertCompositionText');
+  bridge.speech(id, 'result', {text:'你好啊'});
+  bridge.speech(id, 'end', {reason:'silence'});
+  await fixture.finished;
+  assert.ok(page.find('voice-cloud-retry'), 'the session has ended and is waiting for the composition');
+  hostStop();
+  assert.equal(page.find('voice-cloud-retry'), null);
+  target.type('呢', 4, 6, 'insertCompositionText');
+  target.dispatchEvent(new Event('compositionend'));
+  await later();
+  assert.equal(target.value, '原稿你好呢', 'the hidden window writes nothing that was not already shown');
+});
+
+test('a host stop after a website result but before compositionend discards that result', async (t) => {
+  const {bridge, target, fixture, start, upload, hostStop} = await setup(t, {mode:'cloud'});
+  await start();
+  await start();
+  const send = await upload();
+  target.dispatchEvent(new Event('compositionstart'));
+  target.type('ni', 2, 2, 'insertCompositionText');
+  bridge.reply(send[1], 200, '云端');
+  await fixture.finished;
+  hostStop();
+  target.type('你', 2, 4, 'insertCompositionText');
+  target.dispatchEvent(new Event('compositionend'));
+  await later();
+  assert.equal(target.value, '原稿你');
+  assert.deepEqual(fixture.toasts, [], 'no 已填入语音文字');
+});
+
+test('a host stop after a finished cloud retry but before compositionend discards that result', async (t) => {
+  const {bridge, page, target, fixture, start, upload, hostStop} = await setup(t, {type:'note'});
+  const id = await start();
+  bridge.speech(id, 'result', {text:'本地'});
+  await start();
+  bridge.speech(id, 'end', {reason:'stopped'});
+  await fixture.finished;
+  const cloud = page.find('voice-cloud-retry').onclick();
+  const send = await upload();
+  target.dispatchEvent(new Event('compositionstart'));
+  target.type('ni', 4, 4, 'insertCompositionText');
+  bridge.reply(send[1], 200, '云端结果');
+  await cloud;
+  hostStop();
+  target.type('呢', 4, 6, 'insertCompositionText');
+  target.dispatchEvent(new Event('compositionend'));
+  await later();
+  assert.equal(target.value, '原稿本地呢', 'the local text on screen stays; the cloud text is not written');
+  assert.deepEqual(fixture.toasts, []);
+});
+
 test('a start the host refuses because the window is hidden drops the recording', async (t) => {
   const {bridge, page, fixture, start, leaked} = await setup(t);
   const id = await start();

@@ -179,6 +179,8 @@ export function writeSpeech(value, anchor, text, {selectionStart = null, selecti
 }
 
 let writing = false;
+/** Every anchor still tracking a field, including finished sessions whose last write waits for compositionend. */
+const liveAnchors = new Set();
 /**
  * Consumes every user edit of `target` into the anchor and tracks IME composition. Writes queued
  * with `whenIdle` run after compositionend. Released with releaseAnchor.
@@ -206,7 +208,11 @@ function trackAnchor(anchor, target) {
   for (const [type, handler] of listeners) target.addEventListener(type, handler);
   anchor.composing = false;
   anchor.deferred = null;
-  anchor.untrack = () => { for (const [type, handler] of listeners) target.removeEventListener(type, handler); };
+  liveAnchors.add(anchor);
+  anchor.untrack = () => {
+    liveAnchors.delete(anchor);
+    for (const [type, handler] of listeners) target.removeEventListener(type, handler);
+  };
 }
 
 /** Runs `write` now, or after the open composition ends (the latest queued write wins). */
@@ -583,12 +589,16 @@ export function dismissCloudRetry() {
   releaseAnchor(local);
 }
 
-/** Page change or host stop: cancel an in-flight cloud retry and drop the retry offer. */
+/**
+ * Page change or host stop (tray hide, closing): cancel an in-flight cloud retry, drop the retry offer
+ * and discard every write not yet on screen, including a finished session's final phrase or a website
+ * result still waiting for compositionend. Only text already shown is kept.
+ */
 export function cancelCloudWork() {
   inflightCloud?.abort.abort();
-  if (inflightCloud) releaseAnchor(inflightCloud.local, {drop: true});
   inflightCloud = null;
   dismissCloudRetry();
+  for (const anchor of [...liveAnchors]) releaseAnchor(anchor, {drop: true});
 }
 
 /** Adds a temporary “用云端重新识别” button that sends the same clip through the existing website flow. */
