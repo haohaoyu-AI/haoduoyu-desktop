@@ -26,6 +26,7 @@ internal sealed partial class OriginalUiWindow
             var raw = e.WebMessageAsJson;
             if (raw == "\"app-open-close-drafts\"") {
                 try {
+                    FileSystemTrust.RejectLinksInExistingPath(DraftFolder);
                     Directory.CreateDirectory(DraftFolder);
                     Process.Start(new ProcessStartInfo(DraftFolder) { UseShellExecute = true });
                 } catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception) {
@@ -100,6 +101,7 @@ internal sealed partial class OriginalUiWindow
                 } catch (Exception ex) { CloseFailure = ex.Message; }
                 var recovery = flushed ? saved.Where(field => !field.Journaled).ToArray() : saved;
                 if (recovery.Length > 0) {
+                    FileSystemTrust.RejectLinksInExistingPath(DraftFolder);
                     Directory.CreateDirectory(DraftFolder);
                     var path = Path.Combine(DraftFolder, DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + id + ".txt");
                     var text = string.Join(Environment.NewLine + Environment.NewLine,

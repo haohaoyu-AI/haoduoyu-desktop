@@ -50,6 +50,8 @@ internal static class Scenario
         var profile=FileSystemTrust.PrepareProfile(data);
         if(phase=="close")return CloseEvidence.Run(app,assets,profile,directory);
         var window=new OriginalUiWindow(assets,profile,Path.Combine(data,"Recovery"),false){Title="好多鱼工作台 体验版"};
+        using var appIcon=System.Drawing.Icon.ExtractAssociatedIcon(Path.Combine(installed,"Haoduoyu.OriginalUi.exe"));
+        if(appIcon is not null)window.Icon=System.Windows.Interop.Imaging.CreateBitmapSourceFromHIcon(appIcon.Handle,Int32Rect.Empty,System.Windows.Media.Imaging.BitmapSizeOptions.FromEmptyOptions());
         window.EnableWebsiteSync(new ReadOnlySyncTransport(new NoNetwork()));
         int code=1;
         window.Loaded+=async(_,_)=>{

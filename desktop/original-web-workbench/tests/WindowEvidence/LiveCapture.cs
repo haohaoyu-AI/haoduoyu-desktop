@@ -139,7 +139,15 @@ internal sealed class LiveCapture(OriginalUiWindow window,string directory)
     [DllImport("user32.dll",CharSet=CharSet.Unicode)]
     private static extern IntPtr SendMessage(IntPtr hwnd,uint msg,IntPtr wParam,string lParam);
     internal async Task Matrix(CoreWebView2 core){
-        pointer=null;using(var live=await Capture())live.Save(Path.Combine(directory,"actual-maximized.png"));
+        pointer=null;
+        using(var live=await Capture()){
+            GetWindowRect(Handle,out var outer);
+            var work=Screen.FromHandle(Handle).WorkingArea;
+            var visible=Drawing.Rectangle.Intersect(new Drawing.Rectangle(outer.Left,outer.Top,live.Width,live.Height),work);
+            visible.Offset(-outer.Left,-outer.Top);
+            using var cropped=live.Clone(visible,PixelFormat.Format24bppRgb);
+            cropped.Save(Path.Combine(directory,"actual-maximized.png"));
+        }
         var monitor=Screen.FromHandle(Handle);
         using var settings=Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
         var previousTheme=settings.GetValue("AppsUseLightTheme");
