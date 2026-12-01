@@ -366,7 +366,7 @@ internal sealed partial class OriginalUiWindow : Window
         if (tray is not null && preferences.Resident && !exiting && !failed && !closeAuthorized) { args.Cancel=true; Hide(); return; }
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
         if(preferences.KeepWidget && stickyWindow!=null && !closeAuthorized && !failed) {
-            args.Cancel=true; exiting=false; Hide(); return;
+            args.Cancel=true; closeWhenWidgetCloses=true; exiting=false; Hide(); return;
         }
 #endif
         StopDesktopVoice(VoiceEnabled && !failed && ready.Task.IsCompletedSuccessfully ? Core : null);

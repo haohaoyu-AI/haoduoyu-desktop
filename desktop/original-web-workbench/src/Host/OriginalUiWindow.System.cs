@@ -21,7 +21,7 @@ internal sealed partial class OriginalUiWindow
     private Forms.ContextMenuStrip? trayMenu;
     private Preferences preferences = new();
     private Dictionary<string,Notice> notices = new();
-    private bool systemBusy, exiting;
+    private bool systemBusy, exiting, closeWhenWidgetCloses;
     private string SystemData => Path.Combine(Path.GetDirectoryName(profileDirectory)!,"System");
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
 
@@ -37,6 +37,7 @@ internal sealed partial class OriginalUiWindow
         File.Move(temp,path,true);
     }
     private void ShowWorkspace() {
+        closeWhenWidgetCloses=false;
         Show(); if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         Activate();
     }

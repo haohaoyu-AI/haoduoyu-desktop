@@ -112,6 +112,9 @@ internal sealed partial class OriginalUiWindow
         var model = new StickyViewModel(new LocalTodoClient(transport), today);
         var window = new GlassTodoWindow(model) { Title = "好多鱼 · 桌面便签" };
         window.OpenRequested += async (_, row) => {
+#if DESKTOP_PRODUCTION
+            closeWhenWidgetCloses=false;
+#endif
             Show(); if (WindowState==WindowState.Minimized) WindowState=WindowState.Normal; Activate();
             if (row is null || !IsCurrent()) return;
             var detail=JsonSerializer.Serialize(new { id=row.Id, date=row.Date.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture) });
@@ -147,7 +150,10 @@ internal sealed partial class OriginalUiWindow
         window.Closed += (_, _) => {
             timer.Stop(); stickyWindow = null;
 #if DESKTOP_PRODUCTION
-            if (!IsVisible && !preferences.Resident && !exiting) { ShowWorkspace(); }
+            if (closeWhenWidgetCloses && !IsVisible) {
+                closeWhenWidgetCloses=false; exiting=true;
+                Dispatcher.InvokeAsync(Close);
+            }
 #endif
         };
         try

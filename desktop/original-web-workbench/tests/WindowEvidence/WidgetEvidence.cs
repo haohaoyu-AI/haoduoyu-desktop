@@ -31,7 +31,16 @@ internal static class WidgetEvidence
         var view=(FrameworkElement)window.Content;
         T Find<T>(string name) where T:FrameworkElement => (T)view.FindName(name);
         var rows=Find<ItemsControl>("TodoRows");
-        await Wait(()=>rows.Items.Count>0 && rows.IsEnabled,"loaded tasks");
+        try { await Wait(()=>rows.Items.Count>0 && rows.IsEnabled,"loaded tasks"); }
+        catch (InvalidDataException) {
+            var model=view.DataContext;
+            Console.Error.WriteLine($"Widget projection count={rows.Items.Count}, enabled={rows.IsEnabled}, date={model.GetType().GetProperty("Date")?.GetValue(model)}, status={model.GetType().GetProperty("Status")?.GetValue(model)}");
+            var bridge=main.GetType().GetMethod("GetDataBridge",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance)!.Invoke(main,null)!;
+            var day=DateTime.UtcNow.AddHours(8).ToString("yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture);
+            var payload=await (Task<JsonElement>)bridge.GetType().GetMethod("CallStickyTodoAsync",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance)!.Invoke(bridge,new object?[]{"/todos?date="+day,"GET",null})!;
+            Console.Error.WriteLine("Synthetic bridge returned "+payload.GetProperty("items").GetArrayLength()+" rows");
+            throw;
+        }
         var path=Path.Combine(directory,"widget-frames");
         Directory.CreateDirectory(path);
         var timer=new DispatcherTimer {Interval=TimeSpan.FromMilliseconds(140)};
