@@ -16,7 +16,7 @@ internal sealed partial class OriginalUiWindow
 {
     // The system owns the entire non-client area, including resize, drag, snap and caption buttons.
     private readonly Grid windowSurface = new();
-    private readonly Border splash = new() { IsHitTestVisible=false, Background=new SolidColorBrush(Color.FromRgb(246,242,238)),
+    private readonly Border splash = new() { Background=new SolidColorBrush(Color.FromRgb(246,242,238)),
         Child=new TextBlock { Text="好多鱼工作台",FontSize=22,Foreground=new SolidColorBrush(Color.FromRgb(36,50,63)),
             VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Center } };
     private bool revealed;
@@ -93,6 +93,17 @@ internal sealed partial class OriginalUiWindow
         if(IsWorkbenchBundle)core.Settings.IsWebMessageEnabled=true;
         core.Settings.IsZoomControlEnabled=false;core.Settings.IsPinchZoomEnabled=false;
         browser.ZoomFactor=userZoom/100d;
+        if (IsWorkbenchBundle) {
+            browser.MouseLeave += (_, _) => {
+                if (ready.Task.IsCompletedSuccessfully && !failed && RequestPolicy.IsDocumentNavigation(core.Source))
+                    core.PostWebMessageAsJson("{\"kind\":\"app-pointer-left\"}");
+            };
+        }
+#if DEBUG
+        PreviewKeyDown += (_, e) => {
+            if (e.Key == System.Windows.Input.Key.F12) { core.OpenDevToolsWindow(); e.Handled = true; }
+        };
+#endif
         core.ContextMenuRequested+=(_,e)=>{
             if(!e.ContextMenuTarget.IsEditable){e.Handled=true;return;}
             for(int i=e.MenuItems.Count-1;i>=0;i--)

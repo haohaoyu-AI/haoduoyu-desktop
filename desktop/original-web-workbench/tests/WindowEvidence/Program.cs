@@ -19,6 +19,7 @@ internal static class Program
     [STAThread] static int Main(string[] args){
         if(args.Length!=4 || Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true")return 2;
         var installed=Path.GetFullPath(args[0]);
+        AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY",installed+Path.DirectorySeparatorChar);
         AssemblyLoadContext.Default.Resolving+=(_,name)=>{
             var path=Path.Combine(installed,name.Name+".dll");return File.Exists(path)?AssemblyLoadContext.Default.LoadFromAssemblyPath(path):null;
         };

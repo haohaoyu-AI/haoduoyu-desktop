@@ -25,6 +25,7 @@ html #app .workspace {min-width:0}
 #app #daily-todos .daily-todo-row {border-radius:0;transition:none}
 #app #daily-todos .daily-todo-row:not(:hover) {background:transparent}
 #app #daily-todos .daily-todo-row:hover {background:var(--site-surface-warm)}
+.desktop-pointer-out #app #daily-todos .daily-todo-row:hover {background:transparent;outline:none}
 #app :is(button,a,input,textarea,select,[tabindex]):focus-visible {outline:2px solid var(--color-focus);outline-offset:2px}
 #app :is(button,a):focus:not(:focus-visible) {outline:none}
 #app :is(button,[data-nav],[role=tab]) {transition:transform 100ms ease-out;user-select:none}
