@@ -22,7 +22,7 @@ internal static class CloseEvidence
         app.Dispatcher.InvokeAsync(async () => {
             try {
                 await VerifyStartupFallback();
-                foreach (var page in new[] {"speech-close","todos", "future", "history", "templates", "notes", "ideas", "ai-reports", "review", "settings",
+                foreach (var page in new[] {"speech-close","speech-reopen","todos", "future", "history", "templates", "notes", "ideas", "ai-reports", "review", "settings",
                                              "stalled-clean", "stalled-edited", "cancel-discard", "local-queue"})
                     await Verify(page);
                 code = 0;
@@ -67,7 +67,10 @@ internal static class CloseEvidence
         }
 
         async Task Verify(string page) {
-            var window = new OriginalUiWindow(assets,page=="speech-close"?FileSystemTrust.PrepareProfile(profile+"-dictation"):profile,null,false);
+            var currentProfile=page is "speech-close" or "speech-reopen"
+                ? FileSystemTrust.PrepareProfile(Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"evidence-profile-dictation"))
+                : profile;
+            var window = new OriginalUiWindow(assets,currentProfile,null,false);
             window.EnableWebsiteSync(new ReadOnlySyncTransport(new NoNetwork()));
             var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             window.Closed += (_,_) => closed.TrySetResult();
@@ -102,6 +105,10 @@ internal static class CloseEvidence
                 }
             }
             if(page=="speech-close")await InstalledDictationEvidence.Run(window,directory,Until);
+            if(page=="speech-reopen"){
+                await Until("document.querySelector('#todo-text').value==='听写中的合成草稿，继续'");
+                await Until("window.haoduoyuDesktopClose.snapshot().length===0");
+            }
             if(page.StartsWith("stalled",StringComparison.Ordinal)){
                 await core.ExecuteScriptAsync("window.haoduoyuLocalLifecycle={requestFlush:()=> 'pending',status:()=> 'pending',resume(){}};");
                 // Also stall the first inspect call so the test exercises the last edit held by WPF.
