@@ -147,6 +147,7 @@ var seenRow = queuedModel.VisibleItems[0];
 queued.NextRead = gate.Task;
 var refreshing = queuedModel.RefreshAsync();
 Check(queuedModel.Busy && queuedModel.CanInteract && !queuedModel.CanWrite, "rows stay usable while a refresh runs");
+Check(!queuedModel.Writing && queuedModel.TryClose(), "a background refresh never blocks closing");
 var click = queuedModel.CompleteAsync(seenRow, true);
 gate.SetResult(Day(Row(version: 9)));
 await refreshing; await click;

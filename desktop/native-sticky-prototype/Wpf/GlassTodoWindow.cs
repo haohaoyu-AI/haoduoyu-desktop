@@ -13,6 +13,7 @@ public sealed class GlassTodoWindow : Window
     private readonly StickyViewModel model;
     private readonly GlassTodoView view;
     private HwndSource? source;
+    private bool closeAfterWrite;
     public event EventHandler<NativeTodo?>? OpenRequested;
     public event EventHandler? AppearanceChanged;
     /// <summary>A move, resize or pin change finished; the host saves placement right away.</summary>
@@ -54,10 +55,18 @@ public sealed class GlassTodoWindow : Window
             SystemParameters.StaticPropertyChanged += SystemSettingsChanged;
             ApplyBackdrop();
         };
-        Closing += (_, e) => {
+        Closing += async (_, e) => {
             if (model.TryClose()) return;
             e.Cancel=true;
-            if (model.Busy) return;
+            if (model.Writing) {
+                // Close as soon as the pending local receipt lands instead of ignoring the click.
+                if (closeAfterWrite) return;
+                closeAfterWrite = true;
+                try { for (var waited = 0; model.Writing && waited < 200; waited++) await Task.Delay(25); }
+                finally { closeAfterWrite = false; }
+                if (!model.Writing && IsLoaded) Close();
+                return;
+            }
             var question=model.HasDraft ? "输入框还有内容。放弃这次输入并关闭挂件？" : "上次保存的结果需要在主窗口核对。关闭挂件？";
             if (MessageBox.Show(this,question,"桌面挂件",MessageBoxButton.YesNo,MessageBoxImage.Question,
                 MessageBoxResult.No)==MessageBoxResult.Yes) e.Cancel=false;

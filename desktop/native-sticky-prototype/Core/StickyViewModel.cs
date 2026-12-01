@@ -6,11 +6,13 @@ namespace Haoduoyu.NativeSticky;
 public sealed class StickyViewModel(LocalTodoClient client, DateOnly date, bool syntheticPreview = false) : INotifyPropertyChanged
 {
     private TodoDay? day;
-    private bool busy, showCompleted;
+    private bool busy, writing, showCompleted;
     private string draft = "", status = "尚未读取本机待办";
     public event PropertyChangedEventHandler? PropertyChanged;
     public DateOnly Date { get; private set; } = date;
     public bool Busy => busy;
+    /// <summary>A user write is waiting for its local receipt. A background read never blocks closing.</summary>
+    public bool Writing => writing;
     public bool CanWrite => day is not null && !busy && !client.WriteOutcomeUnknown;
     /// <summary>Controls stay usable during a background refresh; user actions queue behind it.</summary>
     public bool CanInteract => day is not null && !client.WriteOutcomeUnknown;
@@ -34,8 +36,8 @@ public sealed class StickyViewModel(LocalTodoClient client, DateOnly date, bool 
             status = "保存结果尚未确认，便签已保留。请核对主界面，暂不关闭。";
             NotifyAll(); return false;
         }
-        if (!busy && !HasDraft) return true;
-        status = busy ? "正在确认本机操作，请稍候。" : "输入尚未添加，请先添加或清空后关闭。";
+        if (!writing && !HasDraft) return true;
+        status = writing ? "正在确认本机操作，请稍候。" : "输入尚未添加，请先添加或清空后关闭。";
         NotifyAll(); return false;
     }
 
@@ -92,7 +94,7 @@ public sealed class StickyViewModel(LocalTodoClient client, DateOnly date, bool 
                 nameof(CompletedCount), nameof(PendingLabel), nameof(CompletedLabel), nameof(RemainingLabel), nameof(VisibleItems) })
                 Changed(property);
         }
-        busy = true; Notify();
+        busy = true; writing = queue; Notify();
         try { await work(); return true; }
         catch (LocalTodoApiException error)
         {
@@ -105,7 +107,7 @@ public sealed class StickyViewModel(LocalTodoClient client, DateOnly date, bool 
         }
         catch (ArgumentException error) { status = error.Message; }
         catch { status = "未能读取或确认本机资料，输入仍保留。"; }
-        finally { busy = false; Notify(); }
+        finally { busy = false; writing = false; Notify(); }
         return false;
     }
     private void NotifyAll() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(null));
