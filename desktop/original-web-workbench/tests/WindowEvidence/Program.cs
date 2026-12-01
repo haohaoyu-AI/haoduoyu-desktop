@@ -1,0 +1,121 @@
+// Load the signed-off MSI's exact managed host and embedded asset manifest. No production transport.
+using System;
+using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Runtime.Loader;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using Haoduoyu.OriginalUi;
+using Haoduoyu.OriginalUi.Policy;
+using Microsoft.Web.WebView2.Core;
+
+internal static class Program
+{
+    [STAThread] static int Main(string[] args){
+        if(args.Length!=4 || Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true")return 2;
+        var installed=Path.GetFullPath(args[0]);
+        AssemblyLoadContext.Default.Resolving+=(_,name)=>{
+            var path=Path.Combine(installed,name.Name+".dll");return File.Exists(path)?AssemblyLoadContext.Default.LoadFromAssemblyPath(path):null;
+        };
+        NativeLibrary.Load(Path.Combine(installed,"WebView2Loader.dll"));
+        return Scenario.Run(installed,args[1],args[2],args[3]);
+    }
+}
+internal sealed class NoNetwork : HttpMessageHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken cancellation) =>
+        Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable){Content=new StringContent("{\"error\":{\"code\":\"FIXTURE_OFFLINE\"}}")});
+}
+internal static class Scenario
+{
+    internal static int Run(string installed,string phase,string directory,string seed){
+        Directory.CreateDirectory(directory);
+        var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
+        using var manifest=typeof(App).Assembly.GetManifestResourceStream("HostAssetManifest")!;
+        using var bytes=new MemoryStream();manifest.CopyTo(bytes);
+        var assets=AssetCatalog.Load(Path.Combine(installed,"site"),bytes.ToArray());
+        var data=Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"evidence-profile-"+phase);
+        var profile=FileSystemTrust.PrepareProfile(data);
+        var window=new OriginalUiWindow(assets,profile,Path.Combine(data,"Recovery"),false){Title="好多鱼工作台 体验版"};
+        window.EnableWebsiteSync(new ReadOnlySyncTransport(new NoNetwork()));
+        int code=1;
+        window.Loaded+=async(_,_)=>{
+            var capture=new LiveCapture(window,directory);
+            var recording=capture.Record();
+            try{
+                await window.Ready.WaitAsync(TimeSpan.FromSeconds(90));
+                var core=window.Core;
+                async Task<JsonElement> Js(string expression){
+                    var reply=await core.CallDevToolsProtocolMethodAsync("Runtime.evaluate",JsonSerializer.Serialize(new{expression,awaitPromise=true,returnByValue=true}));
+                    using var doc=JsonDocument.Parse(reply);
+                    if(doc.RootElement.TryGetProperty("exceptionDetails",out var ex))throw new InvalidDataException(ex.ToString());
+                    var result=doc.RootElement.GetProperty("result");
+                    return result.TryGetProperty("value",out var v)?v.Clone():default;
+                }
+                async Task Until(string expr){for(int i=0;i<80;i++){if((await Js("Boolean("+expr+")")).GetBoolean())return;await Task.Delay(100);}throw new Exception("Page did not reach "+expr);}
+                async Task Click(string sel){var q=JsonSerializer.Serialize(sel);await Until("document.querySelector("+q+")");await Js("document.querySelector("+q+").click()");}
+                async Task Key(string key,bool shift=false){
+                    var mods=2+(shift?8:0);
+                    foreach(var type in new[]{"keyDown","keyUp"})await core.CallDevToolsProtocolMethodAsync("Input.dispatchKeyEvent",
+                        JsonSerializer.Serialize(new{type,key,code=key.Length==1&&char.IsDigit(key[0])?"Digit"+key:"Key"+key.ToUpperInvariant(),modifiers=mods,windowsVirtualKeyCode=(int)char.ToUpperInvariant(key[0])}));
+                    await Task.Delay(330);
+                }
+                await Until("document.querySelector('#todo-text')");
+                await Js(File.ReadAllText(seed));await Js("window.seedEvidence()");
+                core.Reload();await Task.Delay(500);await Until("document.querySelectorAll('#todo-items .daily-todo-row').length>=24");
+                capture.Mark("启动及合成资料就绪");await Task.Delay(750);
+                window.WindowState=WindowState.Maximized;await Task.Delay(500);capture.Mark("最大化");capture.Geometry("maximized",phase=="after");
+                window.WindowState=WindowState.Normal;await Task.Delay(450);capture.Mark("还原");
+                if(phase=="after")capture.CheckSnap();
+                window.WindowState=WindowState.Maximized;await Task.Delay(400);
+                async Task Scroll(string label){
+                    await Js("window.scrollTo({top:document.scrollingElement.scrollHeight,behavior:'instant'})");
+                    await Task.Delay(390);
+                    var info=await Js("(()=>{const e=document.scrollingElement;return {position:e.scrollTop,height:e.scrollHeight,viewport:e.clientHeight}})()");
+                    capture.Mark(label+" "+info);
+                    if(info.GetProperty("height").GetInt32()-info.GetProperty("viewport").GetInt32()-info.GetProperty("position").GetDouble()>2)
+                        throw new Exception("Document did not reach bottom: "+label);
+                    await Js("window.scrollTo({top:0,behavior:'instant'})");await Task.Delay(200);
+                }
+                foreach(var panel in new[]{"","future","history","templates"}){
+                    await Click("[data-action=todo-panel][data-panel='"+panel+"']");await Task.Delay(320);await Scroll("待办 "+panel);
+                }
+                await Click("[data-action=todo-panel][data-panel='']");
+                await Until("document.querySelectorAll('#todo-items .daily-todo-row').length>=24");
+                foreach(var index in new[]{0,1,2,1,0,-1}){
+                    var p=await Js(index<0?"({x:3,y:4})":"(()=>{const r=document.querySelectorAll('#todo-items .daily-todo-row')["+index+"].getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()");
+                    double x=p.GetProperty("x").GetDouble(),y=p.GetProperty("y").GetDouble();
+                    capture.MoveCursor(x,y);
+                    await core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent",JsonSerializer.Serialize(new{type="mouseMoved",x,y}));
+                    await Task.Delay(180);
+                    var active=await Js("Array.from(document.querySelectorAll('#todo-items .daily-todo-row')).findIndex(n=>n.matches(':hover'))");
+                    if(phase=="after" && active.GetInt32()!=index)throw new Exception("Hover did not follow the pointer: "+index+" / "+active);
+                }
+                capture.Mark("鼠标逐行移动、离开列表");
+                foreach(var (page,key) in new[]{("notes","2"),("ideas","3"),("ai-reports","4"),("review","5"),("settings","")}){
+                    if(phase=="after"&&key!="")await Key(key);else await Click("#site-nav .nav-item[data-nav='"+page+"']");
+                    await Until("document.querySelector('#site-nav .active[data-nav="+page+"]')");
+                    await Task.Delay(480);await Scroll(page);
+                }
+                if(phase=="after"){
+                    await Key("n");await Until("document.activeElement?.id==='todo-text'");
+                    await Key("n",true);await Until("document.activeElement?.matches('#notes-active-entry textarea')");
+                    capture.Mark("Ctrl+N、Ctrl+Shift+N");
+                }
+                await Key("k");await Until("document.querySelector('#desktop-command-query')");
+                await Task.Delay(430);await core.CallDevToolsProtocolMethodAsync("Input.dispatchKeyEvent","{\"type\":\"keyDown\",\"key\":\"Escape\",\"windowsVirtualKeyCode\":27}");
+                await Click("#site-nav .nav-item[data-nav=todos]");await Task.Delay(450);
+                await capture.Stop(recording);
+                if(phase=="after")await capture.Matrix(core);
+                code=0;
+            }catch(Exception e){Console.Error.WriteLine(e);File.WriteAllText(Path.Combine(directory,"error.txt"),e.ToString());}
+            finally{await capture.Stop(recording);app.Shutdown(code);}
+        };
+        window.Show();app.Run();return code;
+    }
+}

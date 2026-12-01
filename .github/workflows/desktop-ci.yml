@@ -64,6 +64,10 @@ jobs:
           dotnet tool install wix --version 4.0.6 --tool-path "$env:RUNNER_TEMP/wix"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./desktop/original-web-workbench/packaging/Build-ReadOnlyInstaller.ps1 -Production -Preview -OutputRoot "$env:RUNNER_TEMP/desktop-package" -WixPath "$env:RUNNER_TEMP/wix/wix.exe"
+      - name: Prepare the Windows recorder and isolated synthetic data
+        run: |
+          python -m pip install imageio-ffmpeg==0.6.0
+          ./local-ui/node_modules/.bin/esbuild.cmd desktop/screenshots/seed-window.mjs --bundle "--outfile=$env:RUNNER_TEMP/window-seed.js"
       - name: Upgrade the released preview, verify coexistence and data retention, and try a shell toast
         env:
           GH_TOKEN: ${{ github.token }}
@@ -76,6 +80,16 @@ jobs:
             ${{ runner.temp }}/install-evidence/*.txt
             ${{ runner.temp }}/install-evidence/*.png
             ${{ runner.temp }}/install-evidence/*.xml
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-app-feel
+          path: |
+            ${{ runner.temp }}/window-evidence/**/*.mp4
+            ${{ runner.temp }}/window-evidence/**/*.png
+            ${{ runner.temp }}/window-evidence/**/*.txt
+            !${{ runner.temp }}/window-evidence/**/frames/**
           if-no-files-found: warn
       - name: Validate the Release assets and changelog against the built MSI
         run: ./desktop/original-web-workbench/packaging/Prepare-GitHubRelease.ps1 -BuildRoot "$env:RUNNER_TEMP/desktop-package" -Bundle "$env:RUNNER_TEMP/release-assets"

@@ -47,7 +47,9 @@ if ((Get-FileHash $previous -Algorithm SHA256).Hash -ine '7e40734b88dd827045a5e4
     throw 'Previous preview checksum mismatch'
 }
 Invoke-Installer i $previous
+& (Join-Path $PSScriptRoot 'Capture-WindowEvidence.ps1') -Phase before -Evidence "$env:RUNNER_TEMP/window-evidence" -Link $link
 Invoke-Installer i
+& (Join-Path $PSScriptRoot 'Capture-WindowEvidence.ps1') -Phase after -Evidence "$env:RUNNER_TEMP/window-evidence" -Link $link
 $windowsInstaller=New-Object -ComObject WindowsInstaller.Installer
 $related=@($windowsInstaller.RelatedProducts('{'+$info.upgrade_code.Trim('{}').ToUpperInvariant()+'}'))
 if ($related.Count -ne 1 -or $windowsInstaller.ProductInfo($related[0],'VersionString') -ne $info.version) {

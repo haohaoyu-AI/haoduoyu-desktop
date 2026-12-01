@@ -1,0 +1,124 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Forms;
+using Haoduoyu.OriginalUi;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.Wpf;
+using Drawing=System.Drawing;
+using PixelFormat=System.Drawing.Imaging.PixelFormat;
+using WpfPoint=System.Windows.Point;
+
+internal sealed class LiveCapture(OriginalUiWindow window,string directory)
+{
+    [StructLayout(LayoutKind.Sequential)] private struct Rect { public int Left,Top,Right,Bottom; }
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr h,out Rect r);
+    [DllImport("user32.dll")] private static extern bool PrintWindow(IntPtr h,IntPtr hdc,uint flags);
+    [DllImport("user32.dll")] private static extern bool SetCursorPos(int x,int y);
+    [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr h);
+    private IntPtr Handle=>new WindowInteropHelper(window).Handle;
+    private WebView2CompositionControl Browser=>Find<WebView2CompositionControl>(window)??throw new Exception("Missing installed WebView2");
+    private static T? Find<T>(DependencyObject parent) where T:DependencyObject{
+        if(parent is T match)return match;
+        for(int i=0;i<VisualTreeHelper.GetChildrenCount(parent);i++){var child=Find<T>(VisualTreeHelper.GetChild(parent,i));if(child!=null)return child;}
+        return null;
+    }
+    private readonly Stopwatch time=Stopwatch.StartNew();
+    private readonly List<(long time,string name)> frames=[];
+    private bool stop;
+    internal void Mark(string message)=>File.AppendAllText(Path.Combine(directory,"timeline.txt"),time.ElapsedMilliseconds+" ms  "+message+Environment.NewLine);
+    internal void Geometry(string state,bool check){
+        var browser=Browser;var start=browser.PointToScreen(new WpfPoint(0,0));var end=browser.PointToScreen(new WpfPoint(browser.ActualWidth,browser.ActualHeight));
+        var work=Screen.FromHandle(Handle).WorkingArea;
+        Mark($"{state}: WebView2 {start}..{end}; monitor work area {work}; native DPI {GetDpiForWindow(Handle)}");
+        if(check && (start.X<work.Left-1||start.Y<=work.Top||end.X>work.Right+1||end.Y>work.Bottom+1))
+            throw new Exception("Maximized client crosses work area or native caption");
+    }
+    internal void CheckSnap(){
+        var work=SystemParameters.WorkArea;
+        window.Left=work.Left;window.Top=work.Top;window.Width=work.Width/2;window.Height=work.Height;
+        Geometry("half-width work area",false);
+    }
+    private WpfPoint? pointer;
+    internal void MoveCursor(double x,double y){
+        var p=Browser.PointToScreen(new WpfPoint(x,y));SetCursorPos((int)p.X,(int)p.Y);pointer=p;
+    }
+    // PrintWindow supplies the real nonclient surface. WebView2 supplies its composited pixels.
+    // GDI desktop grabbing alone is unreliable on a hosted runner without a visible desktop.
+    private async Task<Bitmap> Capture(){
+        GetWindowRect(Handle,out var r);int w=Math.Max(1,r.Right-r.Left),h=Math.Max(1,r.Bottom-r.Top);
+        var result=new Bitmap(w,h,PixelFormat.Format32bppRgb);
+        using var g=Graphics.FromImage(result);
+        var hdc=g.GetHdc();try{PrintWindow(Handle,hdc,2);}finally{g.ReleaseHdc(hdc);}
+        if(window.Content is FrameworkElement root && root.ActualWidth>0 && root.ActualHeight>0){
+            var location=root.PointToScreen(new WpfPoint());var dpi=VisualTreeHelper.GetDpi(root);
+            var paint=new RenderTargetBitmap(Math.Max(1,(int)Math.Round(root.ActualWidth*dpi.DpiScaleX)),Math.Max(1,(int)Math.Round(root.ActualHeight*dpi.DpiScaleY)),
+                dpi.PixelsPerInchX,dpi.PixelsPerInchY,PixelFormats.Pbgra32);
+            paint.Render(root);
+            var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(paint));using var stream=new MemoryStream();encoder.Save(stream);stream.Position=0;
+            using var native=new Bitmap(stream);g.DrawImageUnscaled(native,(int)location.X-r.Left,(int)location.Y-r.Top);
+        }
+        if(window.Ready.IsCompletedSuccessfully && Browser.Opacity>=.98){
+            using var stream=new MemoryStream();
+            await window.Core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,stream);stream.Position=0;
+            using var web=new Bitmap(stream);
+            var browser=Browser;var start=browser.PointToScreen(new WpfPoint());var end=browser.PointToScreen(new WpfPoint(browser.ActualWidth,browser.ActualHeight));
+            g.DrawImage(web,new Drawing.Rectangle((int)start.X-r.Left,(int)start.Y-r.Top,(int)Math.Round(end.X-start.X),(int)Math.Round(end.Y-start.Y)));
+        }
+        if(pointer is {} p)Cursors.Default.Draw(g,new Drawing.Rectangle((int)p.X-r.Left,(int)p.Y-r.Top,24,24));
+        return result;
+    }
+    internal async Task Record(){
+        var frameDir=Path.Combine(directory,"frames");Directory.CreateDirectory(frameDir);
+        while(!stop){
+            var started=time.ElapsedMilliseconds;
+            using var shot=await Capture();
+            using var video=new Bitmap(1366,768,PixelFormat.Format24bppRgb);using var g=Graphics.FromImage(video);
+            g.Clear(Drawing.Color.FromArgb(52,55,58));
+            var screen=Screen.FromHandle(Handle).Bounds;double scale=Math.Min(1366d/screen.Width,768d/screen.Height);
+            GetWindowRect(Handle,out var r);
+            var dest=new Drawing.Rectangle((int)((r.Left-screen.Left)*scale),(int)((r.Top-screen.Top)*scale),(int)(shot.Width*scale),(int)(shot.Height*scale));
+            g.InterpolationMode=InterpolationMode.HighQualityBilinear;g.DrawImage(shot,dest);
+            var name=$"f{frames.Count:D5}.jpg";video.Save(Path.Combine(frameDir,name),ImageFormat.Jpeg);
+            frames.Add((started,name));await Task.Delay(75);
+        }
+        if(frames.Count<12)throw new Exception("Too few live frames");
+        using var list=File.CreateText(Path.Combine(frameDir,"list.txt"));
+        for(int i=0;i<frames.Count;i++){
+            list.WriteLine($"file '{frames[i].name}'");
+            list.WriteLine(FormattableString.Invariant($"duration {((i+1<frames.Count?frames[i+1].time:time.ElapsedMilliseconds)-frames[i].time)/1000d:F3}"));
+        }
+        list.WriteLine($"file '{frames[^1].name}'");
+    }
+    internal async Task Stop(Task recording){stop=true;await recording;}
+    internal async Task Matrix(CoreWebView2 core){
+        pointer=null;using(var live=await Capture())live.Save(Path.Combine(directory,"actual-maximized.png"));
+        // The runner owns a single display. Exercise CSS viewport and device pixel ratio in its real
+        // maximized WebView2; record the actual native monitor separately, without inventing DPI evidence.
+        foreach(var theme in new[]{"light","dark"})foreach(var size in new[]{(1366,768),(1920,1080)})foreach(var scale in new[]{1.25,1.5}){
+            core.Profile.PreferredColorScheme=theme=="dark"?CoreWebView2PreferredColorScheme.Dark:CoreWebView2PreferredColorScheme.Light;
+            await core.CallDevToolsProtocolMethodAsync("Emulation.setEmulatedMedia",JsonSerializer.Serialize(new{features=new[]{new{name="prefers-color-scheme",value=theme}}}));
+            await core.CallDevToolsProtocolMethodAsync("Emulation.setDeviceMetricsOverride",JsonSerializer.Serialize(new{
+                width=(int)Math.Ceiling(size.Item1/scale),height=(int)Math.Ceiling(size.Item2/scale),deviceScaleFactor=scale,mobile=false}));
+            await Task.Delay(180);
+            var data=await core.CallDevToolsProtocolMethodAsync("Page.captureScreenshot",JsonSerializer.Serialize(new{
+                format="png",captureBeyondViewport=true,clip=new{x=0,y=0,width=size.Item1/scale,height=size.Item2/scale,scale=1}}));
+            using var doc=JsonDocument.Parse(data);var png=Convert.FromBase64String(doc.RootElement.GetProperty("data").GetString()!);
+            using var image=new Bitmap(new MemoryStream(png));
+            if(image.Width!=size.Item1 || image.Height!=size.Item2)throw new InvalidDataException($"Unexpected matrix dimensions {image.Width}x{image.Height}");
+            File.WriteAllBytes(Path.Combine(directory,$"client-{size.Item1}x{size.Item2}-{scale*100}-{theme}.png"),png);
+        }
+        await core.CallDevToolsProtocolMethodAsync("Emulation.clearDeviceMetricsOverride","{}");
+    }
+}
