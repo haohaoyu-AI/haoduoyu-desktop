@@ -67,25 +67,25 @@ internal static class Program
         scene.Children.Add(view);
         width+=100; height+=80;
         scene.Measure(new Size(width, height)); scene.Arrange(new Rect(0, 0, width, height)); scene.UpdateLayout();
-        if (name == "hover") {
-            var button = FirstButton(view.FindName("TodoRows") as DependencyObject);
-            if (button != null) button.Background = (Brush)view.Resources["InputBrush"];
+        RenderTargetBitmap Paint()
+        {
+            var frame=new RenderTargetBitmap(width,height,96,96,PixelFormats.Pbgra32);
+            frame.Render(scene);
+            return frame;
         }
-        var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
-        bitmap.Render(scene);
+        var bitmap=Paint();
+        if (name == "hover") {
+            var rows=(System.Windows.Controls.ItemsControl)view.FindName("TodoRows");
+            var item=(System.Windows.Controls.ContentPresenter)rows.ItemContainerGenerator.ContainerFromIndex(0);
+            var row=(System.Windows.Controls.Border)item.ContentTemplate.FindName("RowHighlight",item);
+            row.Background=(Brush)view.Resources["InputBrush"];
+            var hint=(FrameworkElement)item.ContentTemplate.FindName("OpenHint",item);
+            hint.Visibility=Visibility.Visible;
+            scene.UpdateLayout(); bitmap=Paint();
+        }
         var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
         using var file = new FileStream(Path.Combine(directory, name+".png"), FileMode.CreateNew, FileAccess.Write);
         encoder.Save(file);
-    }
-    private static System.Windows.Controls.Button? FirstButton(DependencyObject? parent)
-    {
-        if (parent == null) return null;
-        for (int i=0;i<VisualTreeHelper.GetChildrenCount(parent);i++) {
-            var child=VisualTreeHelper.GetChild(parent,i);
-            if (child is System.Windows.Controls.Button button) return button;
-            if (FirstButton(child) is { } nested) return nested;
-        }
-        return null;
     }
     private static T As<T>(this object value) => (T)value;
     private sealed class PreviewTransport : ILocalTodoTransport

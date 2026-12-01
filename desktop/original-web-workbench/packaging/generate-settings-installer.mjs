@@ -121,6 +121,7 @@ export function generate({packageRoot, outputRoot}) {
     '    <Launch Condition="NOT ALLUSERS" Message="This package supports current-user installation only." />',
     '    <Launch Condition="VersionNT64" Message="64-bit Windows is required." />',
     ...(production ? [`    <Property Id="EXISTINGLOGIN"><RegistrySearch Id="ReadLoginChoice" Root="HKCU" Key="${runKey}" Name="${appId}" Type="raw" Bitness="always64" /></Property>`] : []),
+    ...(preview ? [`    <Property Id="EXISTINGWIDGETLOGIN"><RegistrySearch Id="ReadWidgetLoginChoice" Root="HKCU" Key="${runKey}" Name="${appId}.Widget" Type="raw" Bitness="always64" /></Property>`] : []),
     '    <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />',
     '    <Property Id="REBOOT" Value="ReallySuppress" />',
     '    <Property Id="ARPNOMODIFY" Value="1" />',
@@ -144,6 +145,7 @@ export function generate({packageRoot, outputRoot}) {
     `          <Shortcut Id="LaunchCandidate" Name="${title}" Target="${production ? '[#'+identifier('F_','App/Haoduoyu.OriginalUi.exe')+']' : '[CandidateInstallFolder]Open-Settings-Candidate.cmd'}" WorkingDirectory="CandidateInstallFolder"${production ? '><ShortcutProperty Key="System.AppUserModel.ID" Value="'+appId+'" /><ShortcutProperty Key="System.AppUserModel.ToastActivatorCLSID" Value="{'+guid('protocol-toast:'+appId)+'}" /></Shortcut>' : ' />'}`,
     ...(production ? [
       `          <RegistryValue Root="HKCU" Key="${runKey}" Name="${appId}" Type="string" Value="[EXISTINGLOGIN]" />`,
+      ...(preview ? [`          <RegistryValue Root="HKCU" Key="${runKey}" Name="${appId}.Widget" Type="string" Value="[EXISTINGWIDGETLOGIN]" />`] : []),
       `          <RegistryValue Root="HKCU" Key="${protocolKey}" Type="string" Value="URL:${appId}" />`,
       `          <RegistryValue Root="HKCU" Key="${protocolKey}" Name="URL Protocol" Type="string" Value="" />`,
       `          <RegistryValue Root="HKCU" Key="${commandKey}" Type="string" Value="&quot;[#${identifier('F_','App/Haoduoyu.OriginalUi.exe')}]&quot; &quot;%1&quot;" />`
