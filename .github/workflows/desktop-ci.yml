@@ -57,12 +57,12 @@ jobs:
           $addon = Join-Path $env:RUNNER_TEMP desktop-import.js
           node ../../local-ui/scripts/build-desktop-import-addon.mjs $addon
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          dotnet build src/Host -c Release -p:DesktopProduction=true -p:DesktopNativeStickyCandidate=true "-p:DesktopImportAddonPath=$addon"
+          dotnet build src/Host -c Release -p:DesktopProduction=true -p:DesktopPreview=true -p:DesktopNativeStickyCandidate=true "-p:DesktopImportAddonPath=$addon"
       - name: Install WiX and package unsigned MSI
         run: |
           dotnet tool install wix --version 4.0.6 --tool-path "$env:RUNNER_TEMP/wix"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          ./desktop/original-web-workbench/packaging/Build-ReadOnlyInstaller.ps1 -Production -OutputRoot "$env:RUNNER_TEMP/desktop-package" -WixPath "$env:RUNNER_TEMP/wix/wix.exe"
+          ./desktop/original-web-workbench/packaging/Build-ReadOnlyInstaller.ps1 -Production -Preview -OutputRoot "$env:RUNNER_TEMP/desktop-package" -WixPath "$env:RUNNER_TEMP/wix/wix.exe"
       - uses: actions/upload-artifact@v4
         with:
           name: windows-x64-unsigned-msi

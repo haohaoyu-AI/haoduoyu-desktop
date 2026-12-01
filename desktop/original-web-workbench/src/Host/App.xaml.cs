@@ -8,7 +8,13 @@ namespace Haoduoyu.OriginalUi;
 public partial class App : Application
 {
 #if DESKTOP_PRODUCTION
-    private const string ProductionWorkspaceName = "HaoduoyuDesktop";
+#if DESKTOP_PREVIEW
+    internal const string ProductionWorkspaceName = "HaoduoyuDesktopPreview";
+    internal const string ProductTitle = "好多鱼工作台 体验版";
+#else
+    internal const string ProductionWorkspaceName = "HaoduoyuDesktop";
+    internal const string ProductTitle = "好多鱼工作台";
+#endif
     // A single owner opens the profile and runs its sync loop.
     private Mutex? productionInstance;
     private EventWaitHandle? showRequested;
@@ -40,7 +46,7 @@ public partial class App : Application
             }
             FileSystemTrust.RejectLinksInExistingPath(root);
             window = new OriginalUiWindow(assets, FileSystemTrust.PrepareProfile(root), Path.Combine(root, "Recovery"))
-                { Title = "好多鱼工作台" };
+                { Title = ProductTitle };
             void ShowWindow()
             {
                 if (window.WindowState == WindowState.Minimized) window.WindowState = WindowState.Normal;
