@@ -40,13 +40,29 @@ internal static class Scenario
         using var manifest=typeof(App).Assembly.GetManifestResourceStream("HostAssetManifest")!;
         using var bytes=new MemoryStream();manifest.CopyTo(bytes);
         var assets=AssetCatalog.Load(Path.Combine(installed,"site"),bytes.ToArray());
-        var data=Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"evidence-profile-"+phase);
+        var data=Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"evidence-profile-"+(phase=="reopen"?"after":phase));
         var profile=FileSystemTrust.PrepareProfile(data);
         var window=new OriginalUiWindow(assets,profile,Path.Combine(data,"Recovery"),false){Title="好多鱼工作台 体验版"};
         window.EnableWebsiteSync(new ReadOnlySyncTransport(new NoNetwork()));
         int code=1;
         window.Loaded+=async(_,_)=>{
             var capture=new LiveCapture(window,directory);
+            if(phase=="reopen"){
+                try{
+                    await window.Ready.WaitAsync(TimeSpan.FromSeconds(90));
+                    var stateFile=Path.Combine(Path.GetDirectoryName(profile)!,"window-placement.json");
+                    using var state=JsonDocument.Parse(File.ReadAllText(stateFile));
+                    if(!state.RootElement.GetProperty("Maximized").GetBoolean() || window.WindowState!=WindowState.Maximized ||
+                        Math.Abs(capture.Zoom-1.25)>.001) throw new Exception("Failed to restore maximized state or user zoom.");
+                    window.WindowState=WindowState.Normal;
+                    await Task.Delay(400);
+                    capture.VerifyRestoredPosition(state.RootElement);
+                    capture.Mark("新进程成功恢复最大化、普通窗口位置和 125% 软件缩放");
+                    code=0;
+                }catch(Exception e){Console.Error.WriteLine(e);File.WriteAllText(Path.Combine(directory,"error.txt"),e.ToString());}
+                app.Shutdown(code);
+                return;
+            }
             var recording=capture.Record();
             try{
                 await window.Ready.WaitAsync(TimeSpan.FromSeconds(90));
@@ -114,10 +130,19 @@ internal static class Scenario
                 await Task.Delay(430);await core.CallDevToolsProtocolMethodAsync("Input.dispatchKeyEvent","{\"type\":\"keyDown\",\"key\":\"Escape\",\"windowsVirtualKeyCode\":27}");
                 await Click("#site-nav .nav-item[data-nav=todos]");await Task.Delay(450);
                 await capture.Stop(recording);
-                if(phase=="after")await capture.Matrix(core);
+                if(phase=="after"){
+                    await capture.Matrix(core);
+                    await Js("chrome.webview.postMessage('app-zoom:125')");
+                    await Until("Math.abs(devicePixelRatio-1.25*"+capture.NativeScale.ToString(System.Globalization.CultureInfo.InvariantCulture)+")<0.02");
+                    capture.Mark("更改内容缩放为 125%，下一次启动验证恢复");
+                }
                 code=0;
             }catch(Exception e){Console.Error.WriteLine(e);File.WriteAllText(Path.Combine(directory,"error.txt"),e.ToString());}
-            finally{await capture.Stop(recording);app.Shutdown(code);}
+            finally{
+                try{await capture.Stop(recording);}
+                catch(Exception e){Console.Error.WriteLine(e);code=1;}
+                app.Shutdown(code);
+            }
         };
         window.Show();app.Run();return code;
     }

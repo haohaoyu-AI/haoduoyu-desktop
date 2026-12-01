@@ -38,6 +38,19 @@ internal sealed class LiveCapture(OriginalUiWindow window,string directory)
     private readonly List<(long time,string name)> frames=[];
     private bool stop;
     internal void Mark(string message)=>File.AppendAllText(Path.Combine(directory,"timeline.txt"),time.ElapsedMilliseconds+" ms  "+message+Environment.NewLine);
+    internal double Zoom => Browser.ZoomFactor;
+    internal double NativeScale => GetDpiForWindow(Handle)/96d;
+    [StructLayout(LayoutKind.Sequential)] private struct Pt { public int X,Y; }
+    [StructLayout(LayoutKind.Sequential)] private struct Placement { public int Length, Flags, Show; public Pt Min, Max; public Rect Normal; }
+    [DllImport("user32.dll")] private static extern bool GetWindowPlacement(IntPtr window,ref Placement placement);
+    internal void VerifyRestoredPosition(JsonElement saved){
+        var p=new Placement{Length=Marshal.SizeOf<Placement>()};
+        if(!GetWindowPlacement(Handle,ref p) || Math.Abs(p.Normal.Left-saved.GetProperty("Left").GetInt32())>2 ||
+            Math.Abs(p.Normal.Top-saved.GetProperty("Top").GetInt32())>2 ||
+            Math.Abs(p.Normal.Right-saved.GetProperty("Right").GetInt32())>2 ||
+            Math.Abs(p.Normal.Bottom-saved.GetProperty("Bottom").GetInt32())>2)
+            throw new InvalidDataException("Restored window bounds differ from saved workspace coordinates");
+    }
     internal void Geometry(string state,bool check){
         var browser=Browser;var start=browser.PointToScreen(new WpfPoint(0,0));var end=browser.PointToScreen(new WpfPoint(browser.ActualWidth,browser.ActualHeight));
         var work=Screen.FromHandle(Handle).WorkingArea;

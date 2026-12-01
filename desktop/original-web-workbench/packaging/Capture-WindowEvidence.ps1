@@ -2,12 +2,19 @@
 $ErrorActionPreference='Stop'
 $dir=Join-Path $Evidence $Phase
 New-Item -ItemType Directory -Force $dir | Out-Null
-$shortcut=(New-Object -ComObject WScript.Shell).CreateShortcut($Link)
-$appDir=Split-Path $shortcut.TargetPath
+if(!(Test-Path -LiteralPath $Link)){throw "Missing installed shortcut: $Link"}
+$handler=Get-Item 'HKCU:\Software\Classes\haoduoyudesktoppreview\shell\open\command'
+$command=$handler.GetValue('')
+if($command -notmatch '^"(?<exe>[^"]+Haoduoyu\.OriginalUi\.exe)" "%1"$'){throw 'Invalid preview activation command'}
+$appDir=Split-Path -LiteralPath $Matches.exe
 if(!(Test-Path (Join-Path $appDir 'Haoduoyu.OriginalUi.dll'))){throw "Cannot find installed preview at $appDir"}
 $project=Join-Path $PSScriptRoot '../tests/WindowEvidence/WindowEvidence.csproj'
 dotnet run --project $project -c Release "-p:AppDir=$appDir" -- $appDir $Phase $dir "$env:RUNNER_TEMP/window-seed.js"
 if($LASTEXITCODE){throw "Live $Phase window scenario failed"}
+if($Phase -eq 'after'){
+    dotnet run --no-build --project $project -c Release "-p:AppDir=$appDir" -- $appDir reopen $dir "$env:RUNNER_TEMP/window-seed.js"
+    if($LASTEXITCODE){throw 'Reopened preview lost its window placement or zoom'}
+}
 $ffmpeg=python -c "import imageio_ffmpeg;print(imageio_ffmpeg.get_ffmpeg_exe())"
 & $ffmpeg -y -hide_banner -loglevel error -f concat -safe 0 -i "$dir/frames/list.txt" -vf fps=24 -c:v libx264 -pix_fmt yuv420p -preset veryfast -crf 21 -movflags +faststart "$dir/$Phase.mp4"
 if($LASTEXITCODE -or !(Test-Path "$dir/$Phase.mp4")){throw 'H.264 capture encoding failed'}
