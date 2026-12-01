@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Data;
+using Microsoft.Win32;
 using System.Windows.Media;
 
 namespace Haoduoyu.OriginalUi;
@@ -56,7 +57,30 @@ internal sealed class QuickCaptureWindow : Window
         };
         Closing += (_,e) => { if (!shuttingDown) { e.Cancel = true; if (!saving) Hide(); } };
     }
-    internal void ShowEditor() { if (input.Text.Length == 0) date = Today(); if (!IsVisible) Show(); Activate(); input.Focus(); }
+    internal void ShowEditor(bool? darkOverride = null)
+    {
+        if (input.Text.Length == 0) date = Today();
+        bool dark = darkOverride ?? (Registry.GetValue(
+            @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+            "AppsUseLightTheme",1) is int light && light == 0);
+        var highContrast = SystemParameters.HighContrast;
+        Background = highContrast ? SystemColors.WindowBrush : new SolidColorBrush(dark
+            ? Color.FromRgb(40,44,51) : Color.FromRgb(251,248,246));
+        Foreground = highContrast ? SystemColors.WindowTextBrush : new SolidColorBrush(dark
+            ? Color.FromRgb(249,241,237) : Color.FromRgb(36,50,63));
+        var panel = (StackPanel)Content;
+        foreach (var label in panel.Children.OfType<StackPanel>().Single().Children.OfType<Label>())
+            label.Foreground = Foreground;
+        // Standard selectors remain light, solid and legible in either backdrop.
+        foreach (var control in panel.Children.OfType<Control>().Concat(
+            panel.Children.OfType<StackPanel>().SelectMany(p => p.Children.OfType<ComboBox>()))) {
+            if (control is TextBox) continue;
+            control.Background = highContrast ? SystemColors.ControlBrush : Brushes.WhiteSmoke;
+            control.Foreground = highContrast ? SystemColors.ControlTextBrush : Brushes.Black;
+        }
+        if (!IsVisible) Show();
+        Activate(); input.Focus();
+    }
     internal void Shutdown() { shuttingDown = true; Close(); }
     private async Task Submit()
     {

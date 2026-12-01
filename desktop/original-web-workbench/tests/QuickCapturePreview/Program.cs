@@ -21,7 +21,7 @@ internal static class Program
 #pragma warning disable WPF0001 // ThemeMode is available in the pinned .NET 10 desktop runtime.
             window.ThemeMode = theme == "light" ? ThemeMode.Light : ThemeMode.Dark;
 #pragma warning restore WPF0001
-            window.ShowEditor();
+            window.ShowEditor(theme == "dark");
             var panel = (StackPanel)window.Content;
             var input = panel.Children.OfType<TextBox>().Single();
             input.Text = "把访谈中的三个问题整理出来";
