@@ -25,6 +25,7 @@ internal sealed class TodoImportBridge(CoreWebView2 core, Func<bool> currentDocu
     private const string ResourceName = "DesktopImportAddon";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private int? contextId;
+    private string? contextLoader;
     private readonly SemaphoreSlim serial = new(1);
     private bool stateUnknown;
 
@@ -136,17 +137,21 @@ internal sealed class TodoImportBridge(CoreWebView2 core, Func<bool> currentDocu
 
     private async Task<int> GetWorldAsync(CancellationToken cancellation)
     {
-        if (contextId is int world) return world;
+        // A reload of the same pinned document (the same IndexedDB workspace) destroys every
+        // isolated world. Rebind to the new document instead of evaluating in a stale context.
         var tree = await CallAsync("Page.getFrameTree", new { }, cancellation);
         var frame = tree.GetProperty("frameTree").GetProperty("frame");
         if (!RequestPolicy.IsDocumentNavigation(frame.GetProperty("url").GetString()) ||
             frame.TryGetProperty("parentId", out _))
             throw new TodoImportException("IMPORT_DOCUMENT_CHANGED");
         var frameId = frame.GetProperty("id").GetString();
+        var loader = frame.TryGetProperty("loaderId", out var loaderValue) ? loaderValue.GetString() : frameId;
+        if (contextId is int cached && loader == contextLoader) return cached;
+        contextId = null;
         var result = await CallAsync("Page.createIsolatedWorld", new {
             frameId, worldName = "haoduoyu-native-todo-import"
         }, cancellation);
-        world = result.GetProperty("executionContextId").GetInt32();
+        var world = result.GetProperty("executionContextId").GetInt32();
         using var resource = typeof(TodoImportBridge).Assembly.GetManifestResourceStream(ResourceName)
             ?? throw new TodoImportException("IMPORT_UNAVAILABLE");
         if (resource.Length is <= 0 or > 512 * 1024) throw new TodoImportException("IMPORT_UNAVAILABLE");
@@ -164,6 +169,7 @@ internal sealed class TodoImportBridge(CoreWebView2 core, Func<bool> currentDocu
 #endif
         await EvaluateAsync(script, world, cancellation);
         contextId = world;
+        contextLoader = loader;
         return world;
     }
 

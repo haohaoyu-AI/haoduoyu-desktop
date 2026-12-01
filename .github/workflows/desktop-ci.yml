@@ -72,6 +72,9 @@ jobs:
       - name: Test desktop sync transport
         working-directory: desktop/original-web-workbench
         run: dotnet run --project tests/DesktopTodoTransport -c Release
+      - name: Test the native data bridge (queueing, lost receipts, reloads)
+        working-directory: desktop/original-web-workbench
+        run: dotnet run --project tests/TodoBridgeTests -c Release
       - name: Render and exercise the actual WPF capture window
         working-directory: desktop/original-web-workbench
         run: dotnet run --project tests/QuickCapturePreview -c Release -- "$env:RUNNER_TEMP/capture-preview"
