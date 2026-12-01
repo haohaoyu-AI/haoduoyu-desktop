@@ -172,43 +172,68 @@ internal sealed class LiveCapture(OriginalUiWindow window,string directory)
         var previousTheme=settings.GetValue("AppsUseLightTheme");
         var originalDpi=GetDpiForWindow(Handle);
         Browser.ZoomFactor=1;
-        try {
-        foreach(var size in new[]{(1366,768),(1920,1080)}){
-            var restore=RunnerDisplay.TrySize(monitor.DeviceName,size.Item1,size.Item2);
-            if(restore is null){Mark("Native display mode unavailable: "+size);continue;}
-            try{
-                await Task.Delay(600);
-                Geometry("native display "+size,true);
-                foreach(var theme in new[]{"light","dark"}){
-                    settings.SetValue("AppsUseLightTheme",theme=="light"?1:0);
-                    SendMessage(Handle,0x1A,IntPtr.Zero,"ImmersiveColorSet");
-                    core.Profile.PreferredColorScheme=theme=="dark"?CoreWebView2PreferredColorScheme.Dark:CoreWebView2PreferredColorScheme.Light;
-                    foreach(var scale in new[]{125,150}){
-                        await RunnerDisplay.SetScale(scale);
-                        var expected=scale*96/100;
-                        for(int i=0;i<35 && GetDpiForWindow(Handle)!=expected;i++)await Task.Delay(100);
-                        var wpfDpi=VisualTreeHelper.GetDpi(Browser).PixelsPerInchX;
-                        var dpr=await core.ExecuteScriptAsync("devicePixelRatio");
-                        Mark($"Native {size} {theme}: Win32={GetDpiForWindow(Handle)}, WPF={wpfDpi}, WebView2 DPR={dpr}, app zoom={Browser.ZoomFactor}");
-                        if(GetDpiForWindow(Handle)!=expected || Math.Abs(wpfDpi-expected)>1 || Math.Abs(JsonSerializer.Deserialize<double>(dpr)-scale/100d)>.02)
-                            throw new Exception($"Windows did not apply {scale}% system scaling to the whole window");
-                        Geometry($"native {scale}% {theme}",true);
-                        await Task.Delay(250);
-                        using var whole=await Capture();
-                        var bounds=Screen.FromHandle(Handle).Bounds;
-                        if(bounds.Width!=size.Item1||bounds.Height!=size.Item2)throw new Exception("Windows display mode did not take effect");
-                        using var screen=new Bitmap(bounds.Width,bounds.Height,PixelFormat.Format24bppRgb);
-                        using var g=Graphics.FromImage(screen);
-                        g.CopyFromScreen(bounds.Location,Drawing.Point.Empty,bounds.Size);
-                        var work=Screen.FromHandle(Handle).WorkingArea;
-                        g.SetClip(new Drawing.Rectangle(work.Left-bounds.Left,work.Top-bounds.Top,work.Width,work.Height));
-                        GetWindowRect(Handle,out var r);
-                        g.DrawImageUnscaled(whole,r.Left-bounds.Left,r.Top-bounds.Top);
-                        screen.Save(Path.Combine(directory,$"native-{size.Item1}x{size.Item2}-system{scale}-{theme}-{GetDpiForWindow(Handle)}dpi.png"));
-                    }
+        async Task<bool> ApplyScale(int scale) {
+            await RunnerDisplay.SetScale(scale);
+            var expected=scale*96/100;
+            for(int i=0;i<24;i++){
+                var wpfDpi=VisualTreeHelper.GetDpi(Browser).PixelsPerInchX;
+                var dpr=JsonSerializer.Deserialize<double>(await core.ExecuteScriptAsync("devicePixelRatio"));
+                if(GetDpiForWindow(Handle)==expected && Math.Abs(wpfDpi-expected)<1 && Math.Abs(dpr-scale/100d)<.02){
+                    Mark($"System scale {scale}%: Win32={expected}, WPF={wpfDpi}, WebView2 DPR={dpr}, app zoom={Browser.ZoomFactor}");
+                    return true;
                 }
-            }finally{restore();await Task.Delay(400);}
+                await Task.Delay(100);
+            }
+            return false;
         }
+        try {
+            foreach(var (width,height) in new[]{(1366,768),(1920,1080)})
+            foreach(var scale in new[]{125,150}){
+                var restoreMode=RunnerDisplay.TrySize(monitor.DeviceName,width,height)
+                    ?? throw new Exception($"Windows does not offer {width}x{height}");
+                Action? restoreLargerMode=null,restoreWorkArea=null;
+                try{
+                    await Task.Delay(600);
+                    var kind="native";
+                    if(!await ApplyScale(scale)){
+                        // Windows clamps this runner's 768-line monitor to 125%. Keep real 144 DPI
+                        // throughout the HWND, its nonclient frame, WPF and WebView2. Only constrain
+                        // the available desktop area on the larger Windows display.
+                        if((width,height,scale)!=(1366,768,150))
+                            throw new Exception($"Windows did not apply {scale}% to the {width}x{height} window");
+                        restoreLargerMode=RunnerDisplay.TrySize(monitor.DeviceName,1920,1080)
+                            ?? throw new Exception("A larger display mode is required for real 144 DPI");
+                        await Task.Delay(600);
+                        if(!await ApplyScale(scale))throw new Exception("Windows failed to reach native 144 DPI");
+                        restoreWorkArea=RunnerDisplay.ConstrainWorkArea(width,height);
+                        window.WindowState=WindowState.Normal;
+                        window.WindowState=WindowState.Maximized;
+                        kind="workarea";
+                    }
+                    foreach(var theme in new[]{"light","dark"}){
+                        settings.SetValue("AppsUseLightTheme",theme=="light"?1:0);
+                        SendMessage(Handle,0x1A,IntPtr.Zero,"ImmersiveColorSet");
+                        core.Profile.PreferredColorScheme=theme=="dark"?CoreWebView2PreferredColorScheme.Dark:CoreWebView2PreferredColorScheme.Light;
+                        await Task.Delay(350);
+                        var current=Screen.FromHandle(Handle);
+                        var area=kind=="native"?current.Bounds:current.WorkingArea;
+                        if(area.Width!=width || area.Height!=height)throw new Exception($"Expected {width}x{height} {kind}, got {area}");
+                        Geometry($"{kind} {width}x{height} {scale}% {theme}",true);
+                        using var whole=await Capture();
+                        using var screen=new Bitmap(width,height,PixelFormat.Format24bppRgb);
+                        using var g=Graphics.FromImage(screen);
+                        g.CopyFromScreen(area.Location,Drawing.Point.Empty,area.Size);
+                        var work=current.WorkingArea;
+                        g.SetClip(new Drawing.Rectangle(work.Left-area.Left,work.Top-area.Top,work.Width,work.Height));
+                        GetWindowRect(Handle,out var r);
+                        g.DrawImageUnscaled(whole,r.Left-area.Left,r.Top-area.Top);
+                        screen.Save(Path.Combine(directory,$"{kind}-{width}x{height}-system{scale}-{theme}-{GetDpiForWindow(Handle)}dpi.png"));
+                    }
+                }finally{
+                    restoreWorkArea?.Invoke();restoreLargerMode?.Invoke();restoreMode();
+                    await Task.Delay(400);
+                }
+            }
         }finally{
             await RunnerDisplay.SetScale((int)Math.Round(originalDpi*100d/96));
             for(int i=0;i<35 && GetDpiForWindow(Handle)!=originalDpi;i++)await Task.Delay(100);
