@@ -138,10 +138,18 @@ internal static class Scenario
                     capture.MoveCursor(point.GetProperty("x").GetDouble(),point.GetProperty("y").GetDouble());
                     await Task.Delay(200);
                     var entered=await Js($"document.querySelector({query}).matches(':hover')");
+                    var rowPaint=await Js("""
+                        (()=>{const rows=[...document.querySelectorAll('#todo-items .daily-todo-row')];
+                          const sample=document.createElement('span');
+                          sample.style.backgroundColor=getComputedStyle(rows[0]).getPropertyValue('--site-surface-warm');
+                          return rows.every(el=>getComputedStyle(el).backgroundColor===(el.matches(':hover')?sample.style.backgroundColor:'rgba(0, 0, 0, 0)'));
+                        })()
+                        """);
                     if(exit!=0){capture.LeaveClient(exit==2);await Task.Delay(200);}
                     var paint=await Js($"(()=>{{const el=document.querySelector({query}),s=getComputedStyle(el);return {{hover:el.matches(':hover'),background:s.backgroundColor,filter:s.filter}}}})()");
-                    capture.Mark($"Windows pointer: {label} entered={entered} final={paint}");
-                    if(phase=="after" && (!entered.GetBoolean() || paint.GetProperty("hover").GetBoolean()!=(exit==0)))
+                    capture.Mark($"Windows pointer: {label} entered={entered} rowPaint={rowPaint} final={paint}");
+                    if(phase=="after" && (!entered.GetBoolean() || !rowPaint.GetBoolean() || paint.GetProperty("hover").GetBoolean()!=(exit==0) ||
+                        (exit!=0 && selector.StartsWith("#todo-items") && paint.GetProperty("background").GetString()!="rgba(0, 0, 0, 0)")))
                         throw new Exception("Windows mouse hit test failed: "+label);
                 }
                 foreach(var n in new[]{1,2,3,2,1})await CheckPointer($"#todo-items .daily-todo-row:nth-child({n})","row "+n);

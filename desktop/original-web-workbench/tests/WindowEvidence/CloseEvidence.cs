@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
 using System.Windows;
@@ -10,6 +11,8 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using Haoduoyu.OriginalUi;
 using Haoduoyu.OriginalUi.Policy;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.Wpf;
 
 internal static class CloseEvidence
 {
@@ -18,6 +21,7 @@ internal static class CloseEvidence
         var code = 1;
         app.Dispatcher.InvokeAsync(async () => {
             try {
+                await VerifyStartupFallback();
                 foreach (var page in new[] {"todos", "future", "history", "templates", "notes", "ideas", "ai-reports", "review", "settings",
                                              "stalled-clean", "stalled-edited", "cancel-discard", "local-queue"})
                     await Verify(page);
@@ -30,6 +34,37 @@ internal static class CloseEvidence
         });
         app.Run();
         return code;
+
+        async Task VerifyStartupFallback() {
+            var window = new OriginalUiWindow(assets,profile,null,false);
+            window.EnableWebsiteSync(new ReadOnlySyncTransport(new NoNetwork()));
+            var layers=(Grid)window.Content;
+            var browser=layers.Children.OfType<DockPanel>().Single().Children.OfType<WebView2CompositionControl>().Single();
+            var splash=layers.Children.OfType<Border>().Single();
+            browser.CoreWebView2InitializationCompleted+=(_,args)=>{
+                if(!args.IsSuccess)return;
+                var core=browser.CoreWebView2;
+                // The installed host serves its local page normally. Substitute a loaded page whose
+                // markup no longer matches the app-ready selector, as a future website might do.
+                core.NavigationStarting+=(_,_)=>core.WebResourceRequested+=(_,request)=>{
+                    if(request.ResourceContext!=CoreWebView2WebResourceContext.Document)return;
+                    var body=new MemoryStream(Encoding.UTF8.GetBytes("<html><body><p id='fixture-loaded'>Local page loaded</p></body></html>"));
+                    request.Response=core.Environment.CreateWebResourceResponse(body,200,"OK","Content-Type: text/html; charset=utf-8");
+                };
+            };
+            var closed=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            window.Closed+=(_,_)=>closed.TrySetResult();
+            window.Show();
+            await window.Ready.WaitAsync(TimeSpan.FromSeconds(30));
+            if(await window.Core.ExecuteScriptAsync("!!document.querySelector('#fixture-loaded')")!="true" || !layers.Children.Contains(splash))
+                throw new Exception("Could not reproduce missing app-ready signal");
+            var elapsed=Stopwatch.StartNew();
+            while(layers.Children.Contains(splash) && elapsed.ElapsedMilliseconds<5000)await Task.Delay(80);
+            if(layers.Children.Contains(splash))throw new Exception("Loaded workbench stayed behind startup screen");
+            File.WriteAllText(Path.Combine(directory,"startup-fallback.txt"),$"Local page visible after {elapsed.ElapsedMilliseconds} ms without app-ready.");
+            window.Close();
+            await closed.Task.WaitAsync(TimeSpan.FromSeconds(8));
+        }
 
         async Task Verify(string page) {
             var window = new OriginalUiWindow(assets,profile,null,false);
