@@ -1,4 +1,4 @@
-import {api, setDesktopScoreReader} from './client.mjs';
+import {api, setDesktopPageRequest} from './client.mjs';
 import {LOCAL_DATABASE_NAME,LOCAL_SCOPE} from './common.mjs';
 import {openOfflineDB} from '../offline/db.mjs';
 import {openModal,closeModal} from '../ui/modal.mjs';
@@ -16,14 +16,14 @@ import {element,button} from './desktop-controls.mjs';
 const nav = page => document.querySelector('#site-nav [data-nav="'+page+'"]')?.click();
 
 export function installDesktopWorkspace() {
-  let database,checking=false,hotkey='Space',status='';
+  let database,checking=false,deferredConflict=false,hotkey='Space',status='';
   const dismissed=new Set();
   const bridge=globalThis.chrome?.webview;
   const db=()=>database??=openOfflineDB({name:LOCAL_DATABASE_NAME});
   const boundScope=async()=>(await db()).transaction(['meta'],'readonly',async tx=>
     (await tx.get('meta',JSON.stringify([LOCAL_SCOPE,'desktop-auto-todos-v1','binding'])))?.value.scope);
   const request=websiteRequest(bridge);
-  if(bridge)setDesktopScoreReader(async(path,options)=>{
+  if(bridge)setDesktopPageRequest(async(path,options)=>{
     const scope=await boundScope();
     if(!scope)throw Error('请等待网站工作区完成核对。');
     return request(scope,options.method||'GET',path,options.body);
@@ -57,7 +57,9 @@ export function installDesktopWorkspace() {
     bridge?.postMessage('haoduoyu:capture-key:get');
   }
   async function conflicts(manual=false){
-    if(checking || document.querySelector('#overlay > *,dialog[open]'))return;
+    if(checking)return;
+    if(document.querySelector('#overlay > *,dialog[open]')){deferredConflict=true;return;}
+    deferredConflict=false;
     checking=true;
     try {
       const store=await db(),scope=await boundScope();
@@ -65,7 +67,7 @@ export function installDesktopWorkspace() {
       const row=rows.find(r=>r.protocol==='desktop-auto-todos-v1' && r.scope===scope && r.local &&
         (manual || !r.decision && !dismissed.has(JSON.stringify([r.id,r.local.version,(r.remote??r.responseCurrent)?.version]))));
       if(!row){if(manual)toast(status||'暂无待处理冲突');return;}
-      if(document.querySelector('#overlay > *,dialog[open]'))return;
+      if(document.querySelector('#overlay > *,dialog[open]')){deferredConflict=true;return;}
       const remote=row.remote??row.responseCurrent;
       dismissed.add(JSON.stringify([row.id,row.local.version,remote?.version]));
       openModal('待办同步冲突','<div class="offline-conflict" id="desktop-conflict"></div>');
@@ -134,6 +136,10 @@ export function installDesktopWorkspace() {
   });
   window.addEventListener('haoduoyu:open-desktop-conflicts',()=>conflicts(true));
   window.addEventListener('haoduoyu:desktop-status',()=>conflicts());
+  const overlay=document.getElementById('overlay');
+  if(overlay)new MutationObserver(()=>{if(deferredConflict&&!overlay.firstChild)void conflicts();})
+    .observe(overlay,{childList:true});
+  document.addEventListener('close',()=>{if(deferredConflict)void conflicts();},true);
   // A retained conflict can also be reopened after a restart from Ctrl+K.
   void conflicts();
 }

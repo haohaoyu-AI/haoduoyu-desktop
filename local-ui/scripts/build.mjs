@@ -114,15 +114,13 @@ if (stickyRefresh) transforms.push(
   ['offline/ui.mjs', "'h2', '本机保存状态'", "'h2', '同步状态'"],
   ['offline/ui.mjs', "details.append(textNode(document, 'p', '这是独立本机版本，没有线上同步或上传。'));",
     `details.append(textNode(document, 'h3', '待提交队列'));
-    const summary = textNode(document, 'p', state.pending ? '待同步（' + state.pending + ' 条）' : '没有待提交内容');
-    details.append(summary);
     if (state.conflicts) {
       const open = textNode(document, 'button', '查看待处理冲突', 'btn secondary');
       open.type = 'button'; open.onclick = () => window.dispatchEvent(new Event('haoduoyu:open-desktop-conflicts'));
       details.append(open);
     }`],
   ['offline/ui.mjs', 'panel.replaceChildren(title, details, queueRows(document, queue, runtime, refreshQueue, requests));',
-    'panel.replaceChildren(title, details);'],
+    'panel.replaceChildren(title, details); if (queue.operations.length || !queue.desktopConflicts) panel.append(queueRows(document, queue, runtime, refreshQueue, requests));'],
   ['review-controller.mjs', "import {currentPrompts} from './core/review-rule-scopes.mjs';",
     "import {currentPrompts} from './core/review-rule-scopes.mjs';\nimport {websiteReviewReader} from './local/website-review-cache.mjs';"],
   ['review-controller.mjs', 'const result = await readContentReviewDataWithRetry(read,requested.account,current);',

@@ -71,6 +71,19 @@ export function createStandaloneRuntime({db, now = Date.now, uuid = () => crypto
   };
   const token = () => ({scope:LOCAL_SCOPE, generation:0, localOnly:true});
   const emit = () => { for (const listener of listeners) listener({...state}); };
+  async function desktopQueue() {
+    const protocol='desktop-auto-todos-v1', key=(...parts)=>JSON.stringify([LOCAL_SCOPE,...parts]);
+    return db.transaction(['meta','outbox','conflicts','entities'],'readonly',async tx=>{
+      const binding=await tx.get('meta',key(protocol,'binding'));
+      const matches=row=>binding && row.protocol===protocol && row.scope===binding.value.scope;
+      const operations=[];
+      for(const item of (await tx.getAll('outbox')).filter(matches)){
+        const entity=await tx.get('entities',key('todo',item.operation.id));
+        operations.push({status:item.status,local:entity?.value??item.operation.body});
+      }
+      return {operations,conflicts:[],desktopConflicts:(await tx.getAll('conflicts')).filter(matches).length};
+    });
+  }
   const unavailable = () => { throw Object.assign(new Error('这是独立本机版本，没有线上同步队列。原内容保留。'), {code:'LOCAL_ONLY',status:409}); };
   return {
     state, composerDrafts, composerReady,
@@ -108,19 +121,14 @@ export function createStandaloneRuntime({db, now = Date.now, uuid = () => crypto
       return service(path, clean);
     },
     async refreshDesktopStatus() {
-      const counts=await db.transaction(['meta','outbox','conflicts'],'readonly',async tx=>{
-        const binding=await tx.get('meta',JSON.stringify([LOCAL_SCOPE,'desktop-auto-todos-v1','binding']));
-        const match=row=>binding && row.protocol==='desktop-auto-todos-v1' && row.scope===binding.value.scope;
-        return {pending:(await tx.getAll('outbox')).filter(match).length,
-          conflicts:(await tx.getAll('conflicts')).filter(match).length};
-      });
-      Object.assign(state,counts);emit();
+      const {operations,desktopConflicts}=await desktopQueue();
+      Object.assign(state,{pending:operations.length,conflicts:desktopConflicts});emit();
     },
     async sync() { await flushAllDrafts(); return {...state}; },
     async refresh() { await flushAllDrafts(); emit(); return {...state}; },
     start() { return () => {}; }, stop() {},
     captureRateLimitContext:token, async recordRateLimit() {},
-    async queue() { return {operations:[],conflicts:[]}; },
+    async queue() { return globalThis.__haoduoyuDesktopTodoSync ? desktopQueue() : {operations:[],conflicts:[]}; },
     resolve:unavailable, invalidate:unavailable,
     readMemo:path => service(path), localRead:path => service(path),
     // Original month UI safely falls back to local per-day reads.

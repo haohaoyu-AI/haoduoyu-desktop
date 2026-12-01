@@ -30,6 +30,9 @@ internal static class WorkspaceContract
         using var handler=new Handler();using var transport=new ReadOnlySyncTransport(handler);var token=CancellationToken.None;
         var body=JsonSerializer.SerializeToElement(new {operation_id=Scope,metrics=new {reads=0}});
         Assert(ReadOnlySyncTransport.WorkspaceRoute("GET","/daily-metrics?from=2026-12-01&to=2026-12-01"));
+        Assert(ReadOnlySyncTransport.WorkspaceRoute("GET","/review/ai?account=V%E5%AD%97"));
+        Assert(!ReadOnlySyncTransport.WorkspaceRoute("PUT","/review/ai/settings"));
+        Assert(!ReadOnlySyncTransport.WorkspaceRoute("GET","/review/ai?account=other"));
         Assert(ReadOnlySyncTransport.WorkspaceRoute("GET","/daily-scores?date=2026-12-01"));
         Assert(ReadOnlySyncTransport.WorkspaceRoute("GET","/daily-scores?month=2026-12"));
         Assert(ReadOnlySyncTransport.WorkspaceRoute("PUT","/daily-scores/2026-12-01"));

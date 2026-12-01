@@ -1,10 +1,10 @@
-// Both historical API entry points terminate in the same local transaction
-// service. No fetch, server fallback, cookie, login or upload path exists.
+// The installed app delegates scoped online-only page reads and daily scores to its host.
+// Ordinary local edits continue to use the transactional local store.
 import {runtime,state} from '../core/state.mjs';
 import {getLocalRuntime} from './runtime.mjs';
 import {desktopNoteSuggestionsEnabled,requestDesktopNoteSuggestion} from './note-suggestions.mjs';
-let readDesktopScore;
-export function setDesktopScoreReader(handler){readDesktopScore=handler;}
+let requestDesktopPage;
+export function setDesktopPageRequest(handler){requestDesktopPage=handler;}
 async function localRequest(path,options = {}) {
   const epoch = runtime.sessionEpoch, identity = state.me?.id ?? null;
   const active = () => {
@@ -12,8 +12,9 @@ async function localRequest(path,options = {}) {
       options.context?.controller?.signal.aborted) throw new DOMException('请求已取消','AbortError');
   };
   const local = await getLocalRuntime(); active();
-  if(readDesktopScore && /^\/daily-scores(?:[?/]|$)/.test(path)){
-    const data=await readDesktopScore(path,options);active();return options.envelope?{data}:data;
+  const reviewRead=(options.method??'GET')==='GET' && ['/review/ai?account=V%E5%AD%97','/review/ai/tags?account=V%E5%AD%97'].includes(path);
+  if(requestDesktopPage && (reviewRead || /^\/daily-scores(?:[?/]|$)/.test(path))){
+    const data=await requestDesktopPage(path,options);active();return options.envelope?{data}:data;
   }
   if (options.method === 'POST' && (path === '/note-suggest' || path === '/ideas/todo-text') && desktopNoteSuggestionsEnabled()) {
     const signals = [options.signal, options.context?.controller?.signal].filter(Boolean);

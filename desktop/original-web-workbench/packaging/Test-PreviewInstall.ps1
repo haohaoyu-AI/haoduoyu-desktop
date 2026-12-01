@@ -38,7 +38,21 @@ $wxs=Join-Path $Evidence 'stable-family.wxs'
 & "$env:RUNNER_TEMP/wix/wix.exe" build $wxs -arch x64 -o $fixture
 if ($LASTEXITCODE) {throw 'Stable-family fixture build failed'}
 Invoke-Installer i $fixture
+# Reuse the published preview without starting either desktop client.
+$previousName='Haoduoyu.DesktopPreview-3.1.0-preview-win-x64.msi'
+$previous=Join-Path $env:RUNNER_TEMP $previousName
+$assetUri="https://github.com/haohaoyu-AI/haoduoyu-desktop/releases/download/v3.1.0-preview/$previousName"
+Invoke-WebRequest -Uri $assetUri -OutFile $previous
+if ((Get-FileHash $previous -Algorithm SHA256).Hash -ine 'e9937cf38b85174abf0d8560355c5665eb123e21aa8467b159a8ecffeb32cf58') {
+    throw 'Previous preview checksum mismatch'
+}
+Invoke-Installer i $previous
 Invoke-Installer i
+$windowsInstaller=New-Object -ComObject WindowsInstaller.Installer
+$related=@($windowsInstaller.RelatedProducts('{'+$info.upgrade_code.Trim('{}')+'}'))
+if ($related.Count -ne 1 -or $windowsInstaller.ProductInfo($related[0],'VersionString') -ne $info.version) {
+    throw 'Expected exactly one upgraded preview of the current version'
+}
 try {
     if (!(Test-Path -LiteralPath $link)) {throw 'Start menu entry missing'}
     $handler='HKCU:\Software\Classes\haoduoyudesktoppreview\shell\open\command'
@@ -56,4 +70,4 @@ Invoke-Installer x $fixture
 foreach ($file in $markers) {
     if ([IO.File]::ReadAllText($file) -cne 'synthetic queue/draft marker') {throw 'A data marker changed'}
 }
-'Preview installed and uninstalled with msiexec. The installed synthetic 3.0.5 family survived, and both user-data roots kept their synthetic markers.' | Set-Content (Join-Path $Evidence 'install-result.txt')
+'Preview installed and uninstalled with msiexec. The released 3.1.0 preview upgraded in place, the installed synthetic 3.0.5 family survived, and both user-data roots kept their synthetic markers.' | Set-Content (Join-Path $Evidence 'install-result.txt')
