@@ -1,0 +1,58 @@
+name: Desktop CI
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: haohaoyu-AI/haoduoyu-web
+          ref: 287b0b9b2d9accef774595f27af0d1b8fb08c613
+          path: website-fixture
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: desktop/original-web-workbench/global.json
+      - run: npm ci
+        working-directory: website-fixture
+      - run: npm run build
+        working-directory: website-fixture
+      - run: npm ci
+        working-directory: local-ui
+      - run: npm run build
+        working-directory: local-ui
+      - name: Shared local-ui tests with isolated Worker and D1
+        working-directory: local-ui
+        env:
+          HAODUOYU_DESKTOP_TODO_WORKER: ${{ github.workspace }}/website-fixture
+        run: npm run test:shared
+      - name: Test desktop sync transport
+        working-directory: desktop/original-web-workbench
+        run: dotnet run --project tests/DesktopTodoTransport -c Release
+      - name: Build Windows host and native sticky window
+        working-directory: desktop/original-web-workbench
+        run: |
+          $addon = Join-Path $env:RUNNER_TEMP desktop-import.js
+          node ../../local-ui/scripts/build-desktop-import-addon.mjs $addon
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet build src/Host -c Release -p:DesktopProduction=true -p:DesktopNativeStickyCandidate=true "-p:DesktopImportAddonPath=$addon"
+      - name: Install WiX and package unsigned MSI
+        run: |
+          dotnet tool install wix --version 4.0.6 --tool-path "$env:RUNNER_TEMP/wix"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./desktop/original-web-workbench/packaging/Build-ReadOnlyInstaller.ps1 -Production -OutputRoot "$env:RUNNER_TEMP/desktop-package" -WixPath "$env:RUNNER_TEMP/wix/wix.exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64-unsigned-msi
+          path: ${{ runner.temp }}/desktop-package/msi/*.msi
+          if-no-files-found: error
