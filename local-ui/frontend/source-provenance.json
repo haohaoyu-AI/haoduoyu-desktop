@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "website": "https://haoduoyu.xyz",
-  "sourceCommit": "287b0b9b2d9accef774595f27af0d1b8fb08c613",
-  "sourceTree": "fb254f4569e3bfc66ff3e7e51943faf65e07e341",
+  "sourceCommit": "c5e87bb8c018aa430792a03249cc6e4440e7b42e",
+  "sourceTree": "f69a2f1c81951f9b97c7f9ec90b52942a55b7c85",
   "originalShell": "231d9a06ec754d98d4ff898e43cb38c3185e993f747f65646d97d12642a589b6",
   "releaseRun": "https://github.com/haohaoyu-AI/haoduoyu-web/actions/runs/46371389875",
   "workerVersion": "ac615f4d-e7ed-42a0-9851-a0cc97dc9ecc",
@@ -68,5 +68,6 @@
   "generatedAssets": [
     "index.html",
     "sw.js"
-  ]
+  ],
+  "assetReleaseCommit": "287b0b9b2d9accef774595f27af0d1b8fb08c613"
 }

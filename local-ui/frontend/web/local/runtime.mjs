@@ -107,6 +107,15 @@ export function createStandaloneRuntime({db, now = Date.now, uuid = () => crypto
       }
       return service(path, clean);
     },
+    async refreshDesktopStatus() {
+      const counts=await db.transaction(['meta','outbox','conflicts'],'readonly',async tx=>{
+        const binding=await tx.get('meta',JSON.stringify([LOCAL_SCOPE,'desktop-auto-todos-v1','binding']));
+        const match=row=>binding && row.protocol==='desktop-auto-todos-v1' && row.scope===binding.value.scope;
+        return {pending:(await tx.getAll('outbox')).filter(match).length,
+          conflicts:(await tx.getAll('conflicts')).filter(match).length};
+      });
+      Object.assign(state,counts);emit();
+    },
     async sync() { await flushAllDrafts(); return {...state}; },
     async refresh() { await flushAllDrafts(); emit(); return {...state}; },
     start() { return () => {}; }, stop() {},

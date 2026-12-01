@@ -3,7 +3,6 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
-using Microsoft.Win32;
 
 namespace Haoduoyu.OriginalUi;
 
@@ -44,17 +43,13 @@ internal sealed partial class QuickCaptureWindow : Window
     internal void ShowEditor(bool? darkOverride = null)
     {
         if (Input.Text.Length == 0) date = Today();
-        bool dark = darkOverride ?? (Registry.GetValue(
-            @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
-            "AppsUseLightTheme",1) is int light && light == 0);
-        Brush Tone(string light, string night, Brush contrast) => SystemParameters.HighContrast ? contrast :
-            new SolidColorBrush((Color)ColorConverter.ConvertFromString(dark ? night : light));
-        Plate.Background = Tone("#F8F7F5","#292929",SystemColors.WindowBrush);
-        Plate.BorderBrush = Tone("#CEC9C6","#50504F",SystemColors.WindowTextBrush);
-        Foreground = Input.Foreground = Kind.Foreground = Tone("#272625","#F3F1EF",SystemColors.WindowTextBrush);
-        Kind.Background = Tone("#E7E5E1","#3A3938",SystemColors.ControlBrush);
-        Hint.Foreground = Placeholder.Foreground = Tone("#62605E","#BBB8B5",SystemColors.GrayTextBrush);
-        Input.CaretBrush = Tone("#A44E38","#EFAA93",SystemColors.HighlightBrush);
+        Brush Tone(string color, Brush contrast) => SystemParameters.HighContrast ? contrast :
+            new SolidColorBrush((Color)ColorConverter.ConvertFromString(color));
+        Plate.Background = Tone("#fffcf8",SystemColors.WindowBrush);
+        Foreground = Kind.Foreground = Input.Foreground = Tone("#322b27",SystemColors.WindowTextBrush);
+        Input.Background = Tone("#ffffff",SystemColors.WindowBrush);
+        Hint.Foreground = Placeholder.Foreground = Tone("#70645e",SystemColors.GrayTextBrush);
+        Input.CaretBrush = Tone("#a44e38",SystemColors.HighlightBrush);
         if (!IsVisible) Show();
         Activate(); Input.Focus();
     }

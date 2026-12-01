@@ -133,11 +133,9 @@ internal sealed partial class OriginalUiWindow
         var fallback=SystemParameters.HighContrast?SystemColors.WindowColor:dark==1?Color.FromRgb(31,31,31):Color.FromRgb(243,241,239);
         Background=nativeMaterial?Brushes.Transparent:new SolidColorBrush(fallback);
         if(chromeSource.CompositionTarget is {} target)target.BackgroundColor=nativeMaterial?Colors.Transparent:fallback;
-        WindowChrome.GetWindowChrome(this).GlassFrameThickness=new Thickness(nativeMaterial?-1:0);
-        browser.DefaultBackgroundColor=nativeMaterial?System.Drawing.Color.Transparent:System.Drawing.Color.FromArgb(fallback.R,fallback.G,fallback.B);
-        if(ready.Task.IsCompletedSuccessfully && !failed && Core.Settings.IsWebMessageEnabled)PostMaterial();
+        WindowChrome.GetWindowChrome(this).GlassFrameThickness=new Thickness(0,nativeMaterial?1:0,0,0);
+        browser.DefaultBackgroundColor=System.Drawing.Color.White;
     }
-    private void PostMaterial() => Core.PostWebMessageAsJson(JsonSerializer.Serialize(new {kind="desktop-material",mica=nativeMaterial}));
 
     private void ToggleChromeMaximize()
     {

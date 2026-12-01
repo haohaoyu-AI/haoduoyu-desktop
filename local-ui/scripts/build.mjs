@@ -109,12 +109,20 @@ if (stickyRefresh) transforms.push(
     "    if (weeklyRead !== request) return;\n    weeklyRead = null;\n    if (current()) document.querySelector"],
   ['ai-reports-controller.mjs', '  registered = true;',
     "  registered = true;\n  window.addEventListener('haoduoyu:website-read-refreshed', () => {\n    weeklyRead = null;\n    const page = document.querySelector('#ai-reports');\n    if (state.page === 'ai-reports' && page && !page.contains(document.activeElement) &&\n        !document.querySelector('#overlay > *')) void loadAiReports();\n  });"],
-  ['controller.mjs', '内容只保存在本机，不会上传网站。',
-    "' + (globalThis.__haoduoyuDesktopTodoSync === true ? '日期待办会在这台电脑和网站之间自动同步。' : '内容只保存在本机，不会上传网站。') + '"],
-  ['offline/ui.mjs', "textNode(document, 'p', '这是独立本机版本，没有线上同步或上传。')",
-    "textNode(document, 'p', globalThis.__haoduoyuDesktopTodoSync === true ? '日期待办在联网后自动同步。发生冲突时，工作台会提示，并保留两边的修改。' : '这是独立本机版本，没有线上同步或上传。')"],
+  ['controller.mjs', "' + desktopNoteSuggestionSetting() : ", "' : "],
+  ['controller.mjs', '内容只保存在本机，不会上传网站。', '后台会自动同步；如有冲突，可在这里查看和处理。'],
+  ['offline/ui.mjs', "'h2', '本机保存状态'", "'h2', '同步状态'"],
+  ['offline/ui.mjs', "details.append(textNode(document, 'p', '这是独立本机版本，没有线上同步或上传。'));",
+    `details.append(textNode(document, 'h3', '待提交队列'));
+    const summary = textNode(document, 'p', state.pending ? '待同步（' + state.pending + ' 条）' : '没有待提交内容');
+    details.append(summary);
+    if (state.conflicts) {
+      const open = textNode(document, 'button', '查看待处理冲突', 'btn secondary');
+      open.type = 'button'; open.onclick = () => window.dispatchEvent(new Event('haoduoyu:open-desktop-conflicts'));
+      details.append(open);
+    }`],
   ['offline/ui.mjs', 'panel.replaceChildren(title, details, queueRows(document, queue, runtime, refreshQueue, requests));',
-    'if (globalThis.__haoduoyuDesktopTodoSync === true) panel.replaceChildren(title, details);\n    else panel.replaceChildren(title, details, queueRows(document, queue, runtime, refreshQueue, requests));'],
+    'panel.replaceChildren(title, details);'],
   ['review-controller.mjs', "import {currentPrompts} from './core/review-rule-scopes.mjs';",
     "import {currentPrompts} from './core/review-rule-scopes.mjs';\nimport {websiteReviewReader} from './local/website-review-cache.mjs';"],
   ['review-controller.mjs', 'const result = await readContentReviewDataWithRetry(read,requested.account,current);',

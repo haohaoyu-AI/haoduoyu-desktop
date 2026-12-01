@@ -1,194 +1,115 @@
-import {reviewEditor} from './review-edit.mjs';
+import {api, setDesktopScoreReader} from './client.mjs';
+import {LOCAL_DATABASE_NAME,LOCAL_SCOPE} from './common.mjs';
+import {openOfflineDB} from '../offline/db.mjs';
+import {openModal,closeModal} from '../ui/modal.mjs';
+import {openIdeaTodo} from '../pages/ideas.mjs';
+import {desktopNoteSuggestionSetting} from './note-suggestions.mjs';
+import {getLocalRuntime} from './runtime.mjs';
+import {toast} from '../ui/toast.mjs';
+import {resolveDesktopTodo} from '../../../desktop-sync/desktop-todo-sync.mjs';
 import {ideaTransfers} from './idea-transfer.mjs';
 import {systemIntegration} from './desktop-system.mjs';
 import {installWriteback,websiteRequest} from './workspace-writeback.mjs';
-import {api} from './client.mjs';
-import {LOCAL_DATABASE_NAME,LOCAL_SCOPE,beijingDay} from './common.mjs';
-import {openOfflineDB} from '../offline/db.mjs';
-import {button,element,glyph,setText,chooseDay,shiftDay,dayName} from './desktop-controls.mjs';
-import {desktopTasks} from './desktop-tasks.mjs';
-import {commandPalette} from './desktop-commands.mjs';
+import {reviewEditor} from './review-edit.mjs';
+import {element,button} from './desktop-controls.mjs';
 
-const modules=[['todos','每日待办','check'],['notes','碎碎念','edit'],['ideas','想法池','bulb'],
-  ['ai-reports','AI 日报','calendar'],['review','内容复盘','chart'],['settings','设置','settings']];
-const nav=id=>document.querySelector('#site-nav .nav-item[data-nav="'+id+'"]')?.click();
-const bridge=()=>globalThis.chrome?.webview;
-const activeDate=()=>document.querySelector('#desk-system-day')??document.querySelector('#todo-date,#notes-date');
-function goDate(date) {
-  if(!activeDate())nav('todos');
-  const field=activeDate();
-  if(field){field.value=date;field.dispatchEvent(new Event('change',{bubbles:true}));}
-}
-function notesDesign(root) {
-  // Reuse the real editor, draft journal, labels and IME handlers.
-  if(!root.querySelector('.desk-notes-title'))root.prepend(element('h1','desk-notes-title','碎碎念'));
-  const newEntry=root.querySelector('[data-notes-action="new"]');
-  if(newEntry && !newEntry.nextElementSibling?.classList.contains('desk-note-start')){
-    const start=element('label','desk-note-start');
-    const input=element('textarea');
-    input.rows=2;input.placeholder='写下一点想说的话…';input.setAttribute('aria-label','写一条碎碎念');
-    // Focusing the writing surface opens the journal's real editor synchronously,
-    // before any typing or IME composition, with its ordinary draft identity.
-    input.onfocus=()=>newEntry.click();
-    start.append(glyph('edit',20),input);newEntry.classList.add('desk-new-entry');newEntry.after(start);
-  }
-  const score=root.querySelector('#daily-score');
-  if(!score)return;
-  let range=score.querySelector('.desk-score-range');
-  if(!range){
-    const wrapper=element('div','desk-score');
-    range=element('input','desk-score-range');range.type='range';range.min='1';range.max='10';
-    range.setAttribute('aria-label','今日打分，1 至 10 分');
-    range.onchange=()=>score.querySelector('[data-daily-score="'+range.value+'"]')?.click();
-    wrapper.append(element('small','','1'),range,element('small','','10'));
-    score.querySelector('.daily-score-scale').after(wrapper);
-  }
-  const pressed=score.querySelector('[data-daily-score][aria-pressed="true"]');
-  range.disabled=score.querySelector('[data-daily-score]').disabled;
-  const value=pressed?.dataset.dailyScore;
-  if(document.activeElement!==range)range.value=value??'1';
-  range.dataset.unset=String(!value);
-  range.setAttribute('aria-valuetext',value?value+' 分':'尚未打分');
-  const status=score.querySelector('#daily-score-status'),message=status.textContent.trim();
-  status.title=message;status.classList.toggle('desk-score-status',Boolean(message));
-  if(message)status.tabIndex=0;else status.removeAttribute('tabindex');
-}
+const nav = page => document.querySelector('#site-nav [data-nav="'+page+'"]')?.click();
+
 export function installDesktopWorkspace() {
-  document.documentElement.classList.add('desktop-workspace');
-  let database,scheduled=false,key='Space',statusText='同步状态待确认',settingsKeyRead=false;
+  let database,checking=false,hotkey='Space',status='';
+  const dismissed=new Set();
+  const bridge=globalThis.chrome?.webview;
   const db=()=>database??=openOfflineDB({name:LOCAL_DATABASE_NAME});
-  const boundScope=async()=>{
-    const store=await db();
-    return store.transaction(['meta'],'readonly',async tx=>(await tx.get('meta',JSON.stringify([LOCAL_SCOPE,'desktop-auto-todos-v1','binding'])))?.value.scope);
-  };
-  const transfer=installWriteback(boundScope,db);
-  async function openSystemTodo(date){
+  const boundScope=async()=>(await db()).transaction(['meta'],'readonly',async tx=>
+    (await tx.get('meta',JSON.stringify([LOCAL_SCOPE,'desktop-auto-todos-v1','binding'])))?.value.scope);
+  const request=websiteRequest(bridge);
+  if(bridge)setDesktopScoreReader(async(path,options)=>{
+    const scope=await boundScope();
+    if(!scope)throw Error('请等待网站工作区完成核对。');
+    return request(scope,options.method||'GET',path,options.body);
+  });
+  const writeback=installWriteback(boundScope,db);
+  const review=reviewEditor(request,boundScope);
+  const links=ideaTransfers(api,request,boundScope,db,()=>{});
+  if(bridge){
+    window.addEventListener('online',()=>links.check());
+    window.addEventListener('haoduoyu:idea-committed',e=>links.check(true,e.detail));
+    setTimeout(()=>links.check(),5000);
+  }
+  async function openTodo(date){
     nav('todos');
-    for(let tries=0;tries<40;tries++){
+    for(let i=0;i<40;i++){
       const field=document.querySelector('#todo-date');
       if(field){if(field.value!==date){field.value=date;field.dispatchEvent(new Event('change',{bubbles:true}));}return true;}
       await new Promise(done=>setTimeout(done,50));
     }
     return false;
   }
-  const system=systemIntegration(api,bridge(),boundScope,websiteRequest(bridge()),openSystemTodo);
-  function schedule(){
-    if(scheduled)return;
-    scheduled=true;requestAnimationFrame(()=>{scheduled=false;void update().catch(err=>console.error('桌面工作台更新失败',err));});
+  const system=systemIntegration(api,bridge,boundScope,request,openTodo);
+  function settings(){
+    openModal('Windows 设置','<div id="desktop-options" class="form-grid"></div>');
+    const host=document.querySelector('#desktop-options');
+    const field=element('label','field','快速记录快捷键'),select=element('select'),message=element('small','muted');
+    for(const key of ['Space','J','N'])select.add(new Option('Ctrl + Alt + '+key,key));
+    select.value=hotkey;select.disabled=!bridge;select.id='desktop-capture-key';
+    select.onchange=()=>bridge?.postMessage('haoduoyu:capture-key:'+select.value);
+    field.append(select,message);host.append(field);system.preferences(host);host.insertAdjacentHTML("beforeend",desktopNoteSuggestionSetting());
+    bridge?.postMessage('haoduoyu:capture-key:get');
   }
-  const editReview=reviewEditor(websiteRequest(bridge()),boundScope);
-  const links=ideaTransfers(api,websiteRequest(bridge()),boundScope,db,schedule);
-  if(bridge()){
-    window.addEventListener('online',links.check);
-    window.addEventListener('haoduoyu:idea-committed',e=>links.check(true,e.detail));
-    setTimeout(links.check,5000);
-  }
-  const tasks=desktopTasks(db,schedule);
-  const commands=()=>[
-    ...modules.map(([id,name,icon])=>['跳转',name,icon,'',()=>nav(id)]),
-    ['操作','文章指标与复盘','edit','',editReview],
-    ['跳转','工作提醒','calendar','',()=>system.showReminders()],
-    ['跳转','AI 待拍板','bulb','',()=>system.showReminders(true)],
-    ['操作','添加待办','plus','N',()=>{nav('todos');document.querySelector('#todo-text')?.focus();}],
-    ['操作','快速记录','edit','Ctrl Alt '+key,()=>bridge()?.postMessage('haoduoyu:quick-capture')],
-    ['操作','与网站核对并写回','refresh','',transfer],
-    ['操作','快捷键帮助','key','?',()=>openCommands(true)],
-    ...Array.from(document.querySelectorAll('#todo-items .daily-todo-row[data-id]'),r=>
-      ['待办',r.querySelector('.daily-todo-text').textContent,'check','',()=>tasks.select(r)])];
-  const openCommands=commandPalette(commands,()=>key);
-  const bar=element('header','desk-toolbar');
-  const dates=element('div','desk-date-nav');
-  const getDate=()=>activeDate()?.value||beijingDay(Date.now());
-  const day=button('',e=>chooseDay(e.currentTarget,getDate(),goDate,activeDate()?.max),null,'desk-date-name');
-  day.title='打开月历';day.setAttribute('aria-label','打开月历');
-  const earlier=button('‹',()=>goDate(shiftDay(getDate(),-1)),null,'desk-icon');
-  const later=button('›',()=>goDate(shiftDay(getDate(),1)),null,'desk-icon');
-  earlier.setAttribute('aria-label','前一天');later.setAttribute('aria-label','后一天');
-  dates.append(earlier,day,later);
-  const search=button('搜索或输入命令 Ctrl K',()=>openCommands(),'search','desk-search');
-  search.append(element('span','','搜索或输入命令'),element('kbd','','Ctrl K'));
-  const sync=button('同步状态 · 与网站核对',transfer,'refresh','desk-sync');
-  bar.append(dates,search,sync);
-  const fold=button('折叠导航',()=>{
-    const root=document.documentElement, folded=root.classList.toggle('desk-folded');
-    try{localStorage.setItem('desktop-nav-folded',String(folded));}catch{}
-    fold.setAttribute('aria-expanded',String(!folded));fold.title=folded?'展开导航':'折叠导航';fold.setAttribute('aria-label',fold.title);
-  },'menu','desk-fold');
-  try{document.documentElement.classList.toggle('desk-folded',localStorage.getItem('desktop-nav-folded')==='true');}catch{}
-  fold.setAttribute('aria-expanded',String(!document.documentElement.classList.contains('desk-folded')));
-  const subnav=element('nav','desk-subnav');subnav.setAttribute('aria-label','当前模块视图');
-  let subnavKey='';
-  function updateSubnav() {
-    const active=document.querySelector('#site-nav .nav-list .active');
-    const section=active?.dataset.nav;
-    const targets=section==='todos'?'#todo-heading .todo-page-tab':section==='notes'?'#daily-notes [data-notes-view]':null;
-    const controls=targets?[...document.querySelectorAll(targets)]:[];
-    if(!controls.length){subnav.remove();subnavKey='';return;}
-    const signature=section+controls.map(c=>c.textContent+c.getAttribute('aria-pressed')+c.getAttribute('aria-current')).join();
-    if(signature!==subnavKey){
-      subnavKey=signature;subnav.replaceChildren(...controls.map((c,i)=>{
-        const link=button(c.textContent,()=>document.querySelectorAll(targets)[i]?.click(),null,'desk-subview');
-        link.setAttribute('aria-current',c.getAttribute('aria-pressed')==='true'||c.getAttribute('aria-current')==='page'?'page':'false');
-        return link;
+  async function conflicts(manual=false){
+    if(checking || document.querySelector('#overlay > *,dialog[open]'))return;
+    checking=true;
+    try {
+      const store=await db(),scope=await boundScope();
+      const rows=await store.transaction(['conflicts'],'readonly',tx=>tx.getAll('conflicts'));
+      const row=rows.find(r=>r.protocol==='desktop-auto-todos-v1' && r.scope===scope && r.local &&
+        (manual || !r.decision && !dismissed.has(JSON.stringify([r.id,r.local.version,(r.remote??r.responseCurrent)?.version]))));
+      if(!row){if(manual)toast(status||'暂无待处理冲突');return;}
+      if(document.querySelector('#overlay > *,dialog[open]'))return;
+      const remote=row.remote??row.responseCurrent;
+      dismissed.add(JSON.stringify([row.id,row.local.version,remote?.version]));
+      openModal('待办同步冲突','<div class="offline-conflict" id="desktop-conflict"></div>');
+      const host=document.getElementById('desktop-conflict');
+      host.append(element('h3','','两份内容已保留'),element('p','','本机内容'),element('pre','',row.local.text),
+        element('p','','网站内容'),element('pre','',remote?.deleted_at?'已删除':remote?.text??'等待核对网站记录'));
+      if(!remote)return;
+      if(row.decision)host.append(element('p','muted','选择已保存在本机，等待核对网站记录。'));
+      const actions=element('div','offline-conflict-actions');
+      const choices=[['website','用线上'],['copy','两份都留']];
+      if(row.reason==='text-version'&&!remote.deleted_at)choices.unshift(['mine','用本机文字']);
+      for(const [value,label] of choices)actions.append(button(label,async()=>{
+        try {await resolveDesktopTodo(store,row,value);closeModal();bridge?.postMessage('haoduoyu:todo-local-change');
+          window.dispatchEvent(new Event('haoduoyu:native-todo-committed'));void conflicts();}
+        catch{closeModal();toast('内容已变化，请重新核对。',true);void conflicts(true);}
       }));
-    }
-    if(active.nextElementSibling!==subnav)active.after(subnav);
+      host.append(actions);
+    }finally{checking=false;}
   }
-  function settings(main) {
-    const host=main.querySelector('.todo-settings')??(document.querySelector('#site-nav .active[data-nav=settings]')?main.querySelector('#page-content'):null);
-    if(!host){settingsKeyRead=false;return;}
-    if(host.querySelector('.desk-hotkey-setting'))return;
-    const label=element('label','desk-hotkey-setting','快速记录快捷键');
-    const input=element('select'),message=element('small');
-    for(const k of ['Space','J','N']){const option=element('option','','Ctrl + Alt + '+k);option.value=k;input.append(option);}
-    input.value=key;input.disabled=!bridge();
-    input.setAttribute('aria-label','快速记录快捷键');
-    input.onchange=()=>bridge()?.postMessage('haoduoyu:capture-key:'+input.value);
-    message.setAttribute('role','status');label.append(input,message);host.append(label);
-    system.preferences(host);
-    if(!settingsKeyRead){settingsKeyRead=true;bridge()?.postMessage('haoduoyu:capture-key:get');}
-  }
-  bridge()?.addEventListener('message',e=>{
-    if(e.data?.kind==='desktop-material')document.documentElement.classList.toggle('desk-native-mica',e.data.mica===true);
-    if(e.data?.kind==='capture-key'){
-      key=e.data.key;
-      const box=document.querySelector('.desk-hotkey-setting');
-      if(box){box.querySelector('select').value=key;setText(box.querySelector('small'),e.data.message||'');}
+  function commands(){
+    openModal('命令面板','<label class="field">搜索命令或待办<input id="desktop-command-query" type="search"></label><div id="desktop-command-list" class="form-grid"></div>');
+    const input=document.getElementById('desktop-command-query'),list=document.getElementById('desktop-command-list');
+    const commands=[...Array.from(document.querySelectorAll('#site-nav .nav-item[data-nav]'),node=>[node.textContent.trim(),()=>node.click()]),
+      ['快速记录',()=>bridge?.postMessage('haoduoyu:quick-capture')],['Windows 设置',settings],
+      ['与网站核对并写回',writeback],['处理待办冲突',()=>conflicts(true)],['文章指标与复盘',review],
+      ['核对待办关联',async()=>{await links.check(true);toast(links.status()||'暂无待核对关联');}],
+      ['工作提醒',()=>system.showReminders()],['AI 待拍板',()=>system.showReminders(true)],
+      ...Array.from(document.querySelectorAll('.idea-card[data-status=idea]'),card=>['转成待办 · '+card.querySelector('.idea-title-text').textContent,()=>openIdeaTodo(card.dataset.idea)]),
+      ...Array.from(document.querySelectorAll('#todo-items .daily-todo-row'),row=>[row.querySelector('.daily-todo-text')?.textContent,
+        ()=>{row.scrollIntoView({block:'center'});row.querySelector('input,button')?.focus();}])];
+    function render(){
+      const found=commands.filter(([label])=>label && label.toLowerCase().includes(input.value.trim().toLowerCase()));
+      list.replaceChildren(...found.map(([label,action])=>button(label,()=>{closeModal();action();})));
+      if(!found.length)list.append(element('p','muted','没有匹配的命令或待办'));
     }
-    if(e.data?.kind==='desktop-sync-status'){statusText=e.data.text||'已同步';schedule();}
-  });
-  bridge()?.postMessage('haoduoyu:capture-key:get');
-  bridge()?.postMessage('haoduoyu:sync-status:get');
-  bridge()?.postMessage('haoduoyu:material:get');
-  async function update() {
-    const main=document.querySelector('main#main'),shell=main?.closest('.shell');if(!shell)return;
-    const workspace=main.parentElement;
-    if(bar.parentElement!==workspace)workspace.prepend(bar);
-    const brand=shell.querySelector('.sidebar-brand');if(!brand.contains(fold))brand.append(fold);
-    const navList=shell.querySelector('#site-nav .nav-list');
-    if(navList&&!navList.querySelector('.desk-reminders')){
-      for(const [title,icon,decisions] of [['工作提醒','calendar',false],['AI 待拍板','bulb',true]]){
-        const link=button(title,()=>system.showReminders(decisions),icon,'nav-item desk-reminders');
-        link.dataset.deskView=decisions?'decisions':'work';link.append(element('span','nav-label',title));navList.append(link);
-      }
-    }
-    if(system.active()){subnav.remove();subnavKey='';}else updateSubnav();
-    setText(day,dayName(getDate()));later.disabled=Boolean(activeDate()?.max && getDate()>=activeDate().max);
-    sync.title=(navigator.onLine?statusText:'离线，数据保存在本机')+' · 与网站核对';sync.setAttribute('aria-label',sync.title);
-    sync.dataset.alert=String(!navigator.onLine||/失败|暂停|冲突|重试/.test(statusText));
-    const ideaPage=document.querySelector('#site-nav .active[data-nav=ideas]') ? main.querySelector('#page-content') : null;
-    if(ideaPage){
-      let action=ideaPage.querySelector('.desk-idea-check');
-      if(!action){action=button('核对并写回待办关联',()=>links.check(true),null,'desk-idea-check');ideaPage.prepend(action);}
-      setText(action,links.status()||'核对并写回待办关联');
-    }
-    const notes=main.querySelector('#daily-notes');if(notes)notesDesign(notes);
-    for(const hint of main.querySelectorAll('#ai-report-list-status,#ai-onepage-status,#todo-future-status,#notes-history-status')){
-      hint.classList.toggle('desk-empty-message',/^(暂无|还没有|这个月还没有|这个月没有|这一天还没有)/.test(hint.textContent));
-    }
-    const reviewPage=document.querySelector('#site-nav .active[data-nav=review]')?main.querySelector('#page-content'):null;
-    if(reviewPage&&!reviewPage.querySelector('.desk-review-edit'))reviewPage.prepend(button('文章指标与复盘',editReview,null,'desk-review-edit'));
-    settings(main);await tasks.update(main);
+    render();input.oninput=render;
+    input.closest('[role=dialog]').addEventListener('keydown',e=>{
+      if(e.isComposing||e.keyCode===229)return;
+      const buttons=[...list.querySelectorAll('button')],i=buttons.indexOf(document.activeElement);
+      if(!buttons.length)return;
+      if(e.key==='Enter'&&document.activeElement===input){e.preventDefault();buttons[0].click();}
+      if(e.key==='ArrowUp'||e.key==='ArrowDown'){e.preventDefault();buttons[(i<0?(e.key==='ArrowDown'?0:buttons.length-1):(i+(e.key==='ArrowDown'?1:-1)+buttons.length)%buttons.length)].focus();}
+    });
+    requestAnimationFrame(()=>input.focus());
   }
   globalThis.haoduoyuCapture=async({kind,text,id,date})=>{
     if(kind==='todo')await api('/todos',{method:'POST',body:{id,date,text}});
@@ -197,17 +118,22 @@ export function installDesktopWorkspace() {
     window.dispatchEvent(new Event('haoduoyu:native-todo-committed'));if(kind==='note')nav('notes');return true;
   };
   document.addEventListener('keydown',e=>{
-    if(e.isComposing||e.keyCode===229)return;
-    if(e.ctrlKey&&!e.altKey&&e.key.toLowerCase()==='k'){e.preventDefault();openCommands();return;}
-    if(document.querySelector('dialog[open],#overlay > *,.popover'))return;
-    if(e.key==='Escape'){if(system.active())system.close();else tasks.close();return;}
-    if(e.ctrlKey||e.altKey||e.metaKey||e.target.closest?.('input,textarea,select,[contenteditable=true]'))return;
-    if(e.key.toLowerCase()==='n' && document.querySelector('#todo-form')?.offsetWidth){e.preventDefault();document.querySelector('#todo-text').focus();}
-    if(e.key==='?'){e.preventDefault();openCommands(true);}
+    if(e.ctrlKey&&!e.altKey&&!e.metaKey&&!e.isComposing&&e.keyCode!==229&&e.key.toLowerCase()==='k'&&
+      !document.querySelector('#overlay > *,dialog[open]')){e.preventDefault();commands();}
   });
-  new MutationObserver(records=>{
-    if(records.some(r=>!r.target.closest?.('.desktop-inspector,.desk-toolbar,.desk-subnav,.desk-hotkey-setting')))schedule();
-  }).observe(document.querySelector('#app'),{childList:true,subtree:true});
-  for(const event of ['online','offline','haoduoyu:desktop-status'])window.addEventListener(event,schedule);
-  schedule();
+  bridge?.addEventListener('message',e=>{
+    if(e.data?.kind==='capture-key'){
+      hotkey=e.data.key;const select=document.getElementById('desktop-capture-key');
+      if(select){select.value=hotkey;select.nextElementSibling.textContent=e.data.message||'';}
+    }
+    if(e.data?.kind==='desktop-sync-status'){
+      status=e.data.text||'';
+      void getLocalRuntime().then(local=>local.refreshDesktopStatus());
+      if(status.includes('冲突'))void conflicts();
+    }
+  });
+  window.addEventListener('haoduoyu:open-desktop-conflicts',()=>conflicts(true));
+  window.addEventListener('haoduoyu:desktop-status',()=>conflicts());
+  // A retained conflict can also be reopened after a restart from Ctrl+K.
+  void conflicts();
 }

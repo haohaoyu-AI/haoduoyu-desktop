@@ -21,12 +21,12 @@
 ## 构建和验证
 
 - **所有构建和测试都在 GitHub Actions 上运行。** 本机可读改源码、核对接口、检查差异、提交分支、用 `gh` 查看日志和下载成品。不在开发服务器上装 SDK、WiX 或浏览器测试环境，不在本机跑 .NET、npm 构建、单元测试、截图测试或打包。
-- **Desktop CI**（`.github/workflows/desktop-ci.yml`）随 PR 运行。Windows 作业安装 `global.json` 固定的 .NET SDK，使用 Node 24 构建 local-ui，运行 `npm run test:shared` 和 C# 传输测试，构建 WPF 宿主并用 WiX 4.0.6 打包。它在临时机器上实际安装、卸载 MSI 并检查数据目录。Linux 作业生成浅深色截图，比较图在 `desktop-ux-before-after`。用 `gh pr checks` 看结果，用 `gh run view <run-id> --log-failed` 查失败步骤。
+- **Desktop CI**（`.github/workflows/desktop-ci.yml`）随 PR 运行。Windows 作业安装 `global.json` 固定的 .NET SDK，使用 Node 24 构建 local-ui，运行 `npm run test:shared` 和 C# 传输测试，构建 WPF 宿主并用 WiX 4.0.6 打包。它在临时机器上实际安装、卸载 MSI 并检查数据目录。Linux 作业以同一份合成数据并排对比网站 main 的固定版本和桌面页面，比较图在 `desktop-website-parity`。用 `gh pr checks` 看结果，用 `gh run view <run-id> --log-failed` 查失败步骤。
 - **Desktop Release**（`.github/workflows/release.yml`）在推送 `v*` 标签时从对应提交构建。先为实际产品版本写好 CHANGELOG，PR 全绿并经主人批准后才推送同版本标签。含 `-preview` 的标签创建预发布。安装包的固定下载入口在 GitHub Release，附件包括未签名 x64 MSI 和 `SHA256SUMS.txt`。[安装与回退](docs/install-preview.md)
 
 ## 分支、提交和数据
 
-- 从最新工作分支拉 `codex/<主题>` 或 `claude/<主题>`，叠加式 PR 的 base 选上一层工作分支。这次体验版为 `codex/desktop-v4-parity-ux` → `codex/windows-3.0.6-website-parity`。不直接推 main。合并、打发布标签和发布只由主人决定。
+- 从最新工作分支拉 `codex/<主题>` 或 `claude/<主题>`，叠加式 PR 的 base 选上一层工作分支。3.2.0-preview 为 `codex/desktop-web-parity-v2` → `codex/desktop-v4-parity-ux`。不直接推 main。合并、打发布标签和发布只由主人决定。
 - 提交信息格式为 `类型: 简述`，类型用 `feat`、`fix`、`docs`、`ci`、`refactor`、`test` 或 `chore`，例如 `ci: 校验体验版 MSI 的版本和摘要`。PR 使用仓库模板。
 - 签名证书、私钥、口令和 token 绝不进仓库或 Actions 日志。体验版使用未签名的 MSI，标签工作流使用 GitHub 临时令牌。
 - 客户端连接正式网站。用合成数据、模拟传输和隔离 Worker/D1 测试，不用生产数据测试，不写生产。同步变更须保留本机草稿、待传队列和冲突双方的文字。
