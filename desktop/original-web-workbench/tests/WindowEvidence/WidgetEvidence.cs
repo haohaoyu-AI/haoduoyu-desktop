@@ -115,6 +115,8 @@ internal static class WidgetEvidence
             Find<ListBox>("Labels").SelectedIndex=0;
             draft.Text="挂件录屏工作碎碎念";await Task.Delay(250);Snap(directory,"note");
             Press(save);await Wait(()=>draft.Text=="","note saved");
+            Press(Find<Button>("Kind"));
+            await Wait(()=>Find<FrameworkElement>("NoteOptions").Visibility!=Visibility.Visible,"back to todo capture");
             await Task.Delay(500);
             main.Show();
             var seen=await js("window.widgetEvidenceRead()");
@@ -122,7 +124,11 @@ internal static class WidgetEvidence
                 throw new Exception("Main local API did not observe widget records.");
             await js("window.haoduoyuCapture({kind:'todo',id:crypto.randomUUID(),date:new Date(Date.now()+8*3600000).toISOString().slice(0,10),text:'主窗口合成待办'})");
             await Wait(()=>rows.Items.Count==initial+2,"reverse sync");
-            Hover((FrameworkElement)RowView(rows,"主窗口合成待办"));await Task.Delay(300);Snap(directory,"hover");
+            async Task Reveal(string text){
+                var row=(FrameworkElement)RowView(rows,text);row.BringIntoView();await Task.Delay(250);
+                Hover(row);await Task.Delay(300);
+            }
+            await Reveal("主窗口合成待办");Snap(directory,"hover");
             object? model=view.DataContext;
             bool Idle()=>Equals(Prop(model,"Busy"),false);
             // Tick a row the way a mouse does; it leaves the pending tab and the main store sees it completed.
@@ -138,8 +144,7 @@ internal static class WidgetEvidence
             var counted=await js("window.widgetEvidenceRead()");
             if(!counted.GetProperty("completed").GetBoolean() || counted.GetProperty("counted").GetString()!="2/∞ 次")
                 throw new Exception("Main local API did not observe the widget's completion or +1.");
-            await Task.Delay(400);
-            Snap(directory,"count");
+            await Reveal("挂件录屏计次");Snap(directory,"count");
             var bounds=new Rect(window.Left,window.Top,window.ActualWidth,window.ActualHeight);
             window.Close(); await Wait(()=>Widget==null,"close");
             if(!main.IsVisible)throw new Exception("Closing widget hid the workbench");
