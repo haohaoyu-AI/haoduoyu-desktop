@@ -14,6 +14,8 @@ if($LASTEXITCODE){throw "Live $Phase window scenario failed"}
 if($Phase -eq 'after'){
     dotnet run --no-build --project $project -c Release "-p:AppDir=$appDir" -- $appDir reopen $dir "$env:RUNNER_TEMP/window-seed.js"
     if($LASTEXITCODE){throw 'Reopened preview lost its window placement or zoom'}
+    dotnet run --no-build --project $project -c Release "-p:AppDir=$appDir" -- $appDir close $dir "$env:RUNNER_TEMP/window-seed.js"
+    if($LASTEXITCODE){throw 'Native close scenarios failed'}
 }
 $ffmpeg=python -c "import imageio_ffmpeg;print(imageio_ffmpeg.get_ffmpeg_exe())"
 & $ffmpeg -y -hide_banner -loglevel error -f concat -safe 0 -i "$dir/frames/list.txt" -vf fps=24 -c:v libx264 -pix_fmt yuv420p -preset veryfast -crf 21 -movflags +faststart "$dir/$Phase.mp4"

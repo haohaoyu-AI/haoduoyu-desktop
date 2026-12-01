@@ -42,6 +42,7 @@ internal static class Scenario
         var assets=AssetCatalog.Load(Path.Combine(installed,"site"),bytes.ToArray());
         var data=Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"evidence-profile-"+(phase=="reopen"?"after":phase));
         var profile=FileSystemTrust.PrepareProfile(data);
+        if(phase=="close")return CloseEvidence.Run(app,assets,profile,directory);
         var window=new OriginalUiWindow(assets,profile,Path.Combine(data,"Recovery"),false){Title="好多鱼工作台 体验版"};
         window.EnableWebsiteSync(new ReadOnlySyncTransport(new NoNetwork()));
         int code=1;
