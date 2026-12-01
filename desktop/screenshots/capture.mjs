@@ -11,7 +11,7 @@ const [site,website,out]=process.argv.slice(2);
 const fixture=await comparisonFixture(website);
 const seed=await build({entryPoints:['desktop/screenshots/seed.mjs'],bundle:true,write:false});
 const hostCSS=await readFile('desktop/original-web-workbench/src/Host/DesktopWorkbench.css','utf8');
-const browser=await chromium.launch({args:['--disable-gpu','--force-color-profile=srgb','--deterministic-mode','--num-raster-threads=1']});
+const browser=await chromium.launch({args:['--disable-gpu','--force-color-profile=srgb','--num-raster-threads=1']});
 const mime={'.js':'text/javascript','.css':'text/css','.html':'text/html','.svg':'image/svg+xml','.webmanifest':'application/manifest+json'};
 const errors=[],results=[];
 async function session(theme,desktop){

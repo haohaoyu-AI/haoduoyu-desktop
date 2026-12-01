@@ -41,15 +41,15 @@ Invoke-Installer i $fixture
 # Reuse the published preview without starting either desktop client.
 $previousName='Haoduoyu.DesktopPreview-3.1.0-preview-win-x64.msi'
 $previous=Join-Path $env:RUNNER_TEMP $previousName
-$assetUri="https://github.com/haohaoyu-AI/haoduoyu-desktop/releases/download/v3.1.0-preview/$previousName"
-Invoke-WebRequest -Uri $assetUri -OutFile $previous
+gh release download v3.1.0-preview --repo $env:GITHUB_REPOSITORY --pattern $previousName --dir $env:RUNNER_TEMP
+if ($LASTEXITCODE) {throw 'Could not download the previous preview from this repository'}
 if ((Get-FileHash $previous -Algorithm SHA256).Hash -ine 'e9937cf38b85174abf0d8560355c5665eb123e21aa8467b159a8ecffeb32cf58') {
     throw 'Previous preview checksum mismatch'
 }
 Invoke-Installer i $previous
 Invoke-Installer i
 $windowsInstaller=New-Object -ComObject WindowsInstaller.Installer
-$related=@($windowsInstaller.RelatedProducts('{'+$info.upgrade_code.Trim('{}')+'}'))
+$related=@($windowsInstaller.RelatedProducts('{'+$info.upgrade_code.Trim('{}').ToUpperInvariant()+'}'))
 if ($related.Count -ne 1 -or $windowsInstaller.ProductInfo($related[0],'VersionString') -ne $info.version) {
     throw 'Expected exactly one upgraded preview of the current version'
 }
