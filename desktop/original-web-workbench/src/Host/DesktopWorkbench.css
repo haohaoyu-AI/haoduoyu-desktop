@@ -10,7 +10,9 @@ dialog.desktop-transfer button,dialog.desk-system-dialog button {margin:3px}
 #desktop-command-list button {text-align:left}
 
 /* Only the desktop host supplies this stylesheet. Keep the site's cards and typography. */
-html { scrollbar-color:auto;scrollbar-width:auto; }
+html, #app :is(.sidebar,.table-scroll,.notes-history,.sidebar .nav-list,.review-benchmark-table-wrap), #overlay .modal-body {
+  scrollbar-color:auto;scrollbar-width:auto;
+}
 html body { margin:0;padding:0 }
 html #app .shell { width:100%;max-width:none;min-height:100dvh;margin:0;border:0;border-radius:0;box-shadow:none;overflow:visible }
 @media (min-width:761px) {
@@ -23,10 +25,7 @@ html #app .workspace {min-width:0}
 ::-webkit-scrollbar-thumb {background:rgba(82,76,72,.32);border:2px solid transparent;background-clip:padding-box;border-radius:6px}
 ::-webkit-scrollbar-thumb:hover {background-color:rgba(82,76,72,.65)}
 #app #daily-todos .daily-todo-row {border-radius:0;transition:none}
-#app #daily-todos .daily-todo-row:not(:hover) {background:transparent}
-#app #daily-todos .daily-todo-row:hover {background:var(--site-surface-warm)}
-.desktop-pointer-out #app #daily-todos .daily-todo-row:hover {background:transparent;outline:none}
-#app :is(button,a,input,textarea,select,[tabindex]):focus-visible {outline:2px solid var(--color-focus);outline-offset:2px}
+:where(#app) :where(button,a,[role=tab],[data-nav]):focus-visible {outline:2px solid var(--color-focus);outline-offset:2px}
 #app :is(button,a):focus:not(:focus-visible) {outline:none}
 #app :is(button,[data-nav],[role=tab]) {transition:transform 100ms ease-out;user-select:none}
 #app :is(button,[data-nav],[role=tab]):hover:not(:disabled) {filter:brightness(.96)}

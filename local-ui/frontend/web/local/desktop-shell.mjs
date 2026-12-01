@@ -58,16 +58,17 @@ function animateNavigation(app) {
 }
 
 export function installDesktopShell(bridge) {
-  trackDesktopEdits(window, document, bridge);
+  const edits = trackDesktopEdits(window, document, bridge);
+  function mayReplacePage() {
+    if (!edits.snapshot().length) return true;
+    toast('当前页有未保存的输入，请先保存或撤销修改。');
+    return false;
+  }
   const overlay = () => document.querySelector('#overlay > *,dialog[open]');
   let refreshing = false;
   async function refresh() {
-    if (refreshing || overlay()) return;
+    if (refreshing || overlay() || !mayReplacePage()) return;
     bridge?.postMessage('app-refresh');
-    if (document.activeElement?.matches(editor)) {
-      toast('已请求同步，当前输入已保留');
-      return;
-    }
     refreshing = true;
     try {
       await renderPage();
@@ -93,10 +94,10 @@ export function installDesktopShell(bridge) {
     if (!event.ctrlKey || overlay() || event.repeat) return;
     if (!event.shiftKey && /^[1-5]$/.test(key)) {
       event.preventDefault();
-      navigate(modules[Number(key) - 1]);
+      if (mayReplacePage()) navigate(modules[Number(key) - 1]);
     } else if (key === 'n') {
       event.preventDefault();
-      focusNewRecord(event.shiftKey);
+      if (mayReplacePage()) focusNewRecord(event.shiftKey);
     }
   }, true);
   document.addEventListener('wheel', event => {

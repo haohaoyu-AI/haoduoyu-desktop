@@ -143,9 +143,16 @@ try{
     assert.equal(await page.locator('#todo-text').evaluate(el=>el===document.activeElement),true);
     await page.locator('#todo-text').fill('合成的未提交草稿');
     await page.evaluate(()=>{window.addEventListener('test-refresh-request',()=>window.refreshAcknowledged=true,{once:true});});
+    await page.locator('#page-header h1').click();
+    for (const chord of ['F5','Control+r','Control+1','Control+2','Control+3','Control+4','Control+5','Control+n','Control+Shift+n']) {
+      await page.keyboard.press(chord);
+      assert.equal(await page.locator('#todo-text').inputValue(),'合成的未提交草稿',chord);
+      await page.locator('#site-nav .nav-item.active[data-nav=todos]').waitFor();
+    }
+    assert.equal(await page.evaluate(()=>Boolean(window.refreshAcknowledged)),false);
+    await page.locator('#todo-text').fill('');
     await page.keyboard.press('F5');
     assert.equal(await page.evaluate(()=>window.refreshAcknowledged),true);
-    assert.equal(await page.locator('#todo-text').inputValue(),'合成的未提交草稿');
     await page.keyboard.press('Control+Shift+n');
     await page.waitForFunction(()=>document.activeElement?.matches('#notes-active-entry textarea'));
     await page.keyboard.press('Control+3');
