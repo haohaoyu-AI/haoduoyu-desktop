@@ -11,7 +11,7 @@ const [site,website,out]=process.argv.slice(2);
 const fixture=await comparisonFixture(website);
 const seed=await build({entryPoints:['desktop/screenshots/seed.mjs'],bundle:true,write:false});
 const hostCSS=await readFile('desktop/original-web-workbench/src/Host/DesktopWorkbench.css','utf8');
-const browser=await chromium.launch();
+const browser=await chromium.launch({args:['--disable-gpu','--force-color-profile=srgb']});
 const mime={'.js':'text/javascript','.css':'text/css','.html':'text/html','.svg':'image/svg+xml','.webmanifest':'application/manifest+json'};
 const errors=[],results=[];
 async function session(theme,desktop){
@@ -78,10 +78,11 @@ try{
       for(const [i,{page,origin}] of sessions.entries()){
         await page.goto(origin+'/?page='+route);
         try {
-          const locator=marker.startsWith('.')?page.locator(marker):page.getByText(marker,{exact:false});
+          if(route==='ai-reports')await page.getByRole('button',{name:'日报',exact:true}).click();
+          const locator=marker.startsWith('.')?page.locator(marker):page.getByText(marker,{exact:false}).filter({visible:true});
           await locator.first().waitFor();
           if(route==='todos')await page.locator('input[type=checkbox]:checked').first().waitFor({state:'attached'});
-          if(route==='notes')await page.locator('#notes-score-status').waitFor({state:'attached',timeout:1500}).catch(()=>{});
+          if(route==='notes')await page.locator('#daily-score-status').waitFor({state:'attached'});
         }catch(e){errors.push([theme,route,i?'desktop':'website',String(e)]);}
         await page.evaluate(()=>document.fonts.ready);
         await page.mouse.move(0,0);await page.waitForTimeout(500);
@@ -98,6 +99,21 @@ try{
     await dialog.getByRole('searchbox').fill('Windows 设置');await page.keyboard.press('Enter');
     await page.getByRole('dialog',{name:'Windows 设置'}).waitFor();
     await page.keyboard.press('Escape');assert.equal(await page.getByRole('dialog').count(),0);
+    await page.goto(sessions[1].origin+'/?page=todos');
+    const row=page.locator('.daily-todo-row').filter({hasText:'核对本周复盘指标'});
+    await row.getByRole('button',{name:'事项操作'}).click();
+    await page.getByText('修改文字',{exact:true}).click();
+    await page.getByLabel('待办内容',{exact:true}).fill('本机保留的待办原文');
+    await page.getByRole('dialog').getByRole('button',{name:'保存',exact:true}).click();
+    const edited=page.locator('.daily-todo-row').filter({hasText:'本机保留的待办原文'});
+    const id=await edited.getAttribute('data-id');
+    await page.addScriptTag({content:seed.outputFiles[0].text});
+    await page.evaluate(id=>window.seedConflict(id),id);
+    const conflict=page.getByRole('dialog',{name:'待办同步冲突'});
+    await conflict.getByText('本机保留的待办原文',{exact:true}).waitFor();
+    await conflict.getByText('网站保留的另一份原文',{exact:true}).waitFor();
+    await conflict.getByRole('button',{name:'用线上'}).click();
+    await page.getByText('网站保留的另一份原文',{exact:true}).waitFor();
     for(const {context} of sessions)await context.close();
   }
   await writeFile(resolve(out,'comparison.json'),JSON.stringify({website:'left',desktop:'right',results,errors},null,2));

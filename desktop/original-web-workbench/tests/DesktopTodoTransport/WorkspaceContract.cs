@@ -30,6 +30,11 @@ internal static class WorkspaceContract
         using var handler=new Handler();using var transport=new ReadOnlySyncTransport(handler);var token=CancellationToken.None;
         var body=JsonSerializer.SerializeToElement(new {operation_id=Scope,metrics=new {reads=0}});
         Assert(ReadOnlySyncTransport.WorkspaceRoute("GET","/daily-metrics?from=2026-12-01&to=2026-12-01"));
+        Assert(ReadOnlySyncTransport.WorkspaceRoute("GET","/daily-scores?date=2026-12-01"));
+        Assert(ReadOnlySyncTransport.WorkspaceRoute("GET","/daily-scores?month=2026-12"));
+        Assert(ReadOnlySyncTransport.WorkspaceRoute("PUT","/daily-scores/2026-12-01"));
+        Assert(!ReadOnlySyncTransport.WorkspaceRoute("PUT","/daily-scores?month=2026-12"));
+        Assert(!ReadOnlySyncTransport.WorkspaceRoute("GET","/daily-scores?date=2026-12-01&owner=other"));
         try{await transport.WorkspaceAsync(Scope,"POST","/daily-metrics",body,token);throw new Exception("Read-only metrics accepted a write");}
         catch(WebsiteReadException e) when(e.Message=="ROUTE_DENIED"){}
         await transport.WorkspaceAsync(Scope,"POST","/todos",JsonSerializer.SerializeToElement(new {id=Guid.NewGuid().ToString(),text="合成",date="2026-12-01"}),token);

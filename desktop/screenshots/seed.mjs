@@ -19,3 +19,17 @@ globalThis.seedDesktop=async({scope,window,notes,reports,review})=>{
     await saveWebsiteReview(review);
   }finally{db.close();}
 };
+
+globalThis.seedConflict=async id=>{
+  const db=await openOfflineDB({name:LOCAL_DATABASE_NAME});
+  try{
+    await db.transaction(['entities','meta','conflicts'],'readwrite',async tx=>{
+      const protocol='desktop-auto-todos-v1', key=(...parts)=>JSON.stringify([LOCAL_SCOPE,...parts]);
+      const {value:local}=await tx.get('entities',key('todo',id));
+      const {value:{scope}}=await tx.get('meta',key(protocol,'binding'));
+      await tx.put('conflicts',{key:key(protocol,'conflict',id),id,protocol,scope,local,
+        reason:'text-version',remote:{...local,text:'网站保留的另一份原文',version:local.version+1}});
+    });
+  }finally{db.close();}
+  window.dispatchEvent(new Event('haoduoyu:desktop-status'));
+};

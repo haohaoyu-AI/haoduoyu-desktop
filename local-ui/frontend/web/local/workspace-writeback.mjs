@@ -28,7 +28,7 @@ export async function verifiedWrite({read,write,path,method,body,seen}) {
 }
 const node=(tag,text)=>Object.assign(document.createElement(tag),{textContent:text??''});
 function control(text,fn) {
-  const btn=node('button',text);btn.type='button';btn.addEventListener('click',fn);return btn;
+  const btn=node('button',text);btn.type='button';btn.className='btn secondary';btn.addEventListener('click',fn);return btn;
 }
 function field(label,element) {const l=node('label',label);l.append(element);return l;}
 function select(options) {
