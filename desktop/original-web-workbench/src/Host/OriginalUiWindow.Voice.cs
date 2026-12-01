@@ -36,7 +36,7 @@ internal sealed partial class OriginalUiWindow
     private void StopDesktopVoice(CoreWebView2? core = null)
     {
         activeVoiceCancellation?.Cancel();
-        localSpeech?.Cancel();
+        _ = localSpeech?.Cancel();
         if (core is null || failed) return;
         try
         {

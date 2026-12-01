@@ -31,8 +31,13 @@ internal interface ILocalSpeechEngine : IDisposable
     event Action<string>? Hypothesis;
     event Action<string>? Result;
     event Action<LocalSpeechEnd>? Completed;
-    /// <summary>Returns null once listening has started, or the reason the engine cannot listen.</summary>
-    Task<LocalSpeechUnavailable?> StartAsync();
+    /// <summary>
+    /// Returns null once listening has started, or the reason the engine cannot listen. After
+    /// <paramref name="cancellation"/> is signalled it must not take further steps toward opening the
+    /// microphone; if it was already listening, its owner calls <see cref="CancelAsync"/> next.
+    /// </summary>
+    Task<LocalSpeechUnavailable?> StartAsync(CancellationToken cancellation);
+    /// <summary>Only called after <see cref="StartAsync"/> has finished.</summary>
     Task StopAsync();
     Task CancelAsync();
 }
@@ -96,92 +101,118 @@ internal static class LocalSpeechErrors
 
 /// <summary>
 /// Runs at most one Windows dictation session for the renderer and turns engine events into
-/// <c>haoduoyu:speech</c> web messages. Stale events from a replaced session are dropped.
+/// <c>haoduoyu:speech</c> web messages. Each session owns its engine: stop and cancel wait for a start
+/// that is still opening the microphone, and exactly one path disposes the engine.
+/// All members run on the UI thread; engine events are marshalled there by <c>dispatch</c>.
 /// </summary>
 internal sealed class LocalSpeechCoordinator(Func<ILocalSpeechEngine> createEngine, Action<string> post, Action<Action> dispatch)
 {
-    private ILocalSpeechEngine? engine;
-    private string? activeId;
-    private int generation;
+    private sealed class Session(string id, ILocalSpeechEngine engine)
+    {
+        internal readonly string Id = id;
+        internal readonly ILocalSpeechEngine Engine = engine;
+        internal readonly CancellationTokenSource Cancellation = new();
+        internal Task<LocalSpeechUnavailable?> Starting = Task.FromResult<LocalSpeechUnavailable?>(null);
+        private bool disposed;
 
-    internal string? ActiveId => activeId;
+        internal void Dispose()
+        {
+            if (disposed) return;
+            disposed = true;
+            Engine.Dispose();
+        }
+    }
+
+    private Session? active;
+
+    internal string? ActiveId => active?.Id;
+
+    /// <summary>The release of the most recently cancelled session (exposed for tests).</summary>
+    internal Task LastCancellation { get; private set; } = Task.CompletedTask;
 
     internal async Task StartAsync(string id)
     {
-        if (activeId is not null)
+        if (active is not null)
         {
             Send(id, "unavailable", reason: LocalSpeechErrors.Name(LocalSpeechUnavailable.Busy));
             return;
         }
-        var current = ++generation;
-        activeId = id;
-        ILocalSpeechEngine created;
-        try { created = createEngine(); }
+        ILocalSpeechEngine engine;
+        try { engine = createEngine(); }
         catch (Exception error)
         {
-            Release(current);
             Send(id, "unavailable", reason: LocalSpeechErrors.Name(LocalSpeechErrors.Classify(error)));
             return;
         }
-        engine = created;
-        created.Hypothesis += text => dispatch(() => { if (current == generation) Send(id, "hypothesis", text); });
-        created.Result += text => dispatch(() => { if (current == generation) Send(id, "result", text); });
-        created.Completed += reason => dispatch(() =>
+        var session = new Session(id, engine);
+        active = session;
+        engine.Hypothesis += text => dispatch(() => { if (active == session) Send(id, "hypothesis", text); });
+        engine.Result += text => dispatch(() => { if (active == session) Send(id, "result", text); });
+        engine.Completed += reason => dispatch(() =>
         {
-            if (current != generation) return;
-            Release(current);
+            if (active != session) return;
+            active = null;
+            session.Dispose();
             Send(id, "end", reason: LocalSpeechErrors.Name(reason));
         });
-        LocalSpeechUnavailable? unavailable;
-        try { unavailable = await created.StartAsync(); }
-        catch (Exception error) { unavailable = LocalSpeechErrors.Classify(error); }
-        if (current != generation) return;
+        session.Starting = StartEngineAsync(session);
+        var unavailable = await session.Starting;
+        // Cancelled while starting: ReleaseCancelledAsync owns the engine now.
+        if (active != session) return;
         if (unavailable is { } reason)
         {
-            Release(current);
+            active = null;
+            session.Dispose();
             Send(id, "unavailable", reason: LocalSpeechErrors.Name(reason));
             return;
         }
         Send(id, "ready");
     }
 
+    private static async Task<LocalSpeechUnavailable?> StartEngineAsync(Session session)
+    {
+        try { return await session.Engine.StartAsync(session.Cancellation.Token); }
+        catch (OperationCanceledException) when (session.Cancellation.IsCancellationRequested) { return null; }
+        catch (Exception error) { return LocalSpeechErrors.Classify(error); }
+    }
+
     internal async Task StopAsync(string id)
     {
-        if (id != activeId || engine is not { } running) return;
-        var current = generation;
-        try { await running.StopAsync(); }
+        if (active is not { } session || session.Id != id) return;
+        // Never report a stop for an engine that is still opening the microphone.
+        await session.Starting;
+        if (active != session) return;
+        try { await session.Engine.StopAsync(); }
         catch (Exception)
         {
-            if (current != generation) return;
-            Release(current);
+            if (active != session) return;
+            active = null;
+            session.Dispose();
             Send(id, "end", reason: LocalSpeechErrors.Name(LocalSpeechEnd.Error));
         }
     }
 
-    /// <summary>Drops the session without sending further events (the renderer already gave up on it).</summary>
-    internal void Cancel(string? id = null)
+    /// <summary>
+    /// Drops the session without sending further events (the renderer already gave up on it, or the
+    /// window is hiding or closing). The microphone is released even if the engine is still starting.
+    /// </summary>
+    internal Task Cancel(string? id = null)
     {
-        if (activeId is null || (id is not null && id != activeId)) return;
-        var running = Release(generation, dispose: false);
-        if (running is not null) _ = CancelQuietly(running);
+        if (active is not { } session || (id is not null && session.Id != id)) return Task.CompletedTask;
+        active = null;
+        session.Cancellation.Cancel();
+        return LastCancellation = ReleaseCancelledAsync(session);
     }
 
-    private static async Task CancelQuietly(ILocalSpeechEngine running)
+    private static async Task ReleaseCancelledAsync(Session session)
     {
-        try { await running.CancelAsync(); }
+        try
+        {
+            await session.Starting;
+            await session.Engine.CancelAsync();
+        }
         catch (Exception) { /* The session is already abandoned. */ }
-        finally { running.Dispose(); }
-    }
-
-    private ILocalSpeechEngine? Release(int current, bool dispose = true)
-    {
-        if (current != generation) return null;
-        var finished = engine;
-        engine = null;
-        activeId = null;
-        generation++;
-        if (dispose) finished?.Dispose();
-        return finished;
+        finally { session.Dispose(); }
     }
 
     private void Send(string id, string kind, string? text = null, string? reason = null) =>

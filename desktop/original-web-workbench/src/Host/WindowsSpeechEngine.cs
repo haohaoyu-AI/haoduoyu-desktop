@@ -23,16 +23,19 @@ internal sealed class WindowsSpeechEngine : ILocalSpeechEngine
             language.LanguageTag.Equals("zh-CN", StringComparison.OrdinalIgnoreCase) ||
             language.LanguageTag.StartsWith("zh-Hans", StringComparison.OrdinalIgnoreCase));
 
-    public async Task<LocalSpeechUnavailable?> StartAsync()
+    public async Task<LocalSpeechUnavailable?> StartAsync(CancellationToken cancellation)
     {
         var language = ChineseDictationLanguage();
         if (language is null) return LocalSpeechUnavailable.LanguagePack;
         var microphones = await DeviceInformation.FindAllAsync(DeviceClass.AudioCapture);
+        // Each await may outlast a stop, a hidden window or a page change: re-check before going further.
+        if (cancellation.IsCancellationRequested) return null;
         if (!microphones.Any(device => device.IsEnabled)) return LocalSpeechUnavailable.Microphone;
 
         recognizer = new SpeechRecognizer(language);
         recognizer.Constraints.Add(new SpeechRecognitionTopicConstraint(SpeechRecognitionScenario.Dictation, "dictation"));
         var compiled = await recognizer.CompileConstraintsAsync();
+        if (cancellation.IsCancellationRequested) return null;
         if (compiled.Status != SpeechRecognitionResultStatus.Success) return Unavailable(compiled.Status);
 
         recognizer.Timeouts.InitialSilenceTimeout = SilenceTimeout;
@@ -51,6 +54,7 @@ internal sealed class WindowsSpeechEngine : ILocalSpeechEngine
             Completed?.Invoke(End(args.Status));
         };
         await recognizer.ContinuousRecognitionSession.StartAsync(SpeechContinuousRecognitionMode.Default);
+        // If cancellation arrived during this last await, the owner sees listening and cancels the session.
         listening = true;
         return null;
     }
@@ -75,7 +79,7 @@ internal sealed class WindowsSpeechEngine : ILocalSpeechEngine
 
     public async Task StopAsync()
     {
-        // StopAsync waits for the last phrase; ResultGenerated and Completed follow.
+        // Called only after StartAsync finished. StopAsync waits for the last phrase; ResultGenerated and Completed follow.
         if (recognizer is not null && listening) await recognizer.ContinuousRecognitionSession.StopAsync();
         else Completed?.Invoke(LocalSpeechEnd.Stopped);
     }

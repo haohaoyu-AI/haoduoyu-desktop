@@ -8,15 +8,30 @@ internal static class LocalSpeechCoordinatorTests
     {
         internal LocalSpeechUnavailable? StartResult;
         internal Exception? StartError;
-        internal bool Stopped, Cancelled, Disposed;
+        // A pending gate models a slow step such as device enumeration.
+        internal TaskCompletionSource? Gate;
+        internal bool Listening, Stopped, Cancelled, Disposed, StoppedWhileStarting;
+        internal int DisposeCount;
+        private bool starting;
         public event Action<string>? Hypothesis;
         public event Action<string>? Result;
         public event Action<LocalSpeechEnd>? Completed;
-        public Task<LocalSpeechUnavailable?> StartAsync() =>
-            StartError is not null ? Task.FromException<LocalSpeechUnavailable?>(StartError) : Task.FromResult(StartResult);
-        public Task StopAsync() { Stopped = true; return Task.CompletedTask; }
-        public Task CancelAsync() { Cancelled = true; return Task.CompletedTask; }
-        public void Dispose() => Disposed = true;
+        public async Task<LocalSpeechUnavailable?> StartAsync(CancellationToken cancellation)
+        {
+            starting = true;
+            try
+            {
+                if (Gate is not null) await Gate.Task;
+                if (StartError is not null) throw StartError;
+                // Like WinRT, the last step can finish after cancellation; the owner must then cancel it.
+                if (StartResult is null) Listening = true;
+                return StartResult;
+            }
+            finally { starting = false; }
+        }
+        public Task StopAsync() { StoppedWhileStarting |= starting; Stopped = true; return Task.CompletedTask; }
+        public Task CancelAsync() { if (Listening) Cancelled = true; Listening = false; return Task.CompletedTask; }
+        public void Dispose() { Disposed = true; DisposeCount++; Listening = false; }
         internal void Hear(string text) => Hypothesis?.Invoke(text);
         internal void Commit(string text) => Result?.Invoke(text);
         internal void End(LocalSpeechEnd reason) => Completed?.Invoke(reason);
@@ -77,11 +92,44 @@ internal static class LocalSpeechCoordinatorTests
         await coordinator.StartAsync(first);
         engine = engines[^1];
         count = posted.Count;
-        coordinator.Cancel(first);
+        await coordinator.Cancel(first);
         engine.Hear("取消后");
         engine.End(LocalSpeechEnd.Stopped);
         Check(engine.Cancelled && engine.Disposed && posted.Count == count && coordinator.ActiveId is null,
             "cancel releases the engine without further messages");
+
+        // Cancel (page change, tray hide, close or the page's start timeout) while the engine is still starting.
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        factory = () => { var scripted = Next(); scripted.Gate = gate; return scripted; };
+        count = posted.Count;
+        var starting = coordinator.StartAsync(first);
+        engine = engines[^1];
+        var released = coordinator.Cancel();
+        Check(!engine.Disposed && coordinator.ActiveId is null, "a starting engine is not disposed under its own start");
+        gate.SetResult();
+        await starting;
+        await released;
+        Check(!engine.Listening && engine.Cancelled && engine.DisposeCount == 1 && posted.Count == count,
+            "a microphone opened after cancel is closed again, once, with no ready message");
+        await coordinator.StartAsync(second);
+        Check(posted[^1] == "haoduoyu:speech:ready:" && coordinator.ActiveId == second, "a new session can start after a cancelled start");
+        await coordinator.Cancel();
+
+        // Stop while the engine is still starting waits instead of reporting a false completion.
+        gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        factory = () => { var scripted = Next(); scripted.Gate = gate; return scripted; };
+        count = posted.Count;
+        starting = coordinator.StartAsync(first);
+        engine = engines[^1];
+        var stopping = coordinator.StopAsync(first);
+        Check(!engine.Stopped && posted.Count == count, "stop does not run before the start finishes");
+        gate.SetResult();
+        await starting;
+        await stopping;
+        Check(engine.Stopped && !engine.StoppedWhileStarting && posted[^1] == "haoduoyu:speech:ready:", "stop runs after the engine is listening");
+        engine.End(LocalSpeechEnd.Stopped);
+        Check(posted[^1] == "haoduoyu:speech:end:stopped" && engine.DisposeCount == 1, "the stopped session is released once");
+        factory = Next;
 
         factory = () => { var scripted = Next(); scripted.StartResult = LocalSpeechUnavailable.LanguagePack; return scripted; };
         await coordinator.StartAsync(first);

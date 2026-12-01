@@ -137,7 +137,7 @@ if (desktopVoiceAvailable()) globalThis.chrome.webview.addEventListener('message
   ["core/voice-input.mjs",
     "import { desktopVoiceAvailable, transcribeDesktopVoice } from '../local/voice-bridge.mjs';",
     `import { desktopVoiceAvailable, transcribeDesktopVoice } from '../local/voice-bridge.mjs';
-import { finishLocalSpeech, installLocalSpeech, startLocalSpeech } from '../local/local-speech.mjs';`],
+import { applyCloudText, cancelCloudWork, finishLocalSpeech, installLocalSpeech, showMicrophoneProblem, startLocalSpeech } from '../local/local-speech.mjs';`],
   ["core/voice-input.mjs",
     "let recordingRequest = null;",
     `let recordingRequest = null;
@@ -153,6 +153,24 @@ installLocalSpeech({ transcribeAndApply, restoreButton, finishRecording });`],
   bindRecorderSession(session);
   if (activeSession === session) startLocalSpeech(session);
 }`],
+  // Page change, tray hide or close also cancels an in-flight cloud retry.
+  ["core/voice-input.mjs",
+    `  recordingRequest = null;
+  const session = activeSession;`,
+    `  recordingRequest = null;
+  cancelCloudWork();
+  const session = activeSession;`],
+  // The page recorder could not start: say why and link the Windows settings page.
+  ["core/voice-input.mjs",
+    `      recordingRequest = null;
+      toast(micErrorMessage(error), true);`,
+    `      recordingRequest = null;
+      if (!showMicrophoneProblem(button, error)) toast(micErrorMessage(error), true);`],
+  // Website transcripts are placed by the edit-tracking anchor: no stale offsets, no replaced selection, no focus grab.
+  ["core/voice-input.mjs",
+    "  const maxLength = target.maxLength > 0 ? target.maxLength : session.targetType === 'todo' ? 500 : null;",
+    `  if (applyCloudText(session, target, spoken)) return;
+  const maxLength = target.maxLength > 0 ? target.maxLength : session.targetType === 'todo' ? 500 : null;`],
   ["local/desktop-workspace.mjs",
     "import {desktopNoteSuggestionSetting} from './note-suggestions.mjs';",
     `import {desktopNoteSuggestionSetting} from './note-suggestions.mjs';

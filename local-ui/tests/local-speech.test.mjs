@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import test from 'node:test';
 import {voiceTransforms} from '../scripts/voice-transforms.mjs';
-import {locateRegion, writeSpeech, SPEECH_HINTS} from '../frontend/web/local/local-speech.mjs';
+import {editRange, syncAnchor, writeSpeech, SPEECH_HINTS} from '../frontend/web/local/local-speech.mjs';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
+const later = () => new Promise(resolve => setTimeout(resolve, 5));
 const audio = new Blob(['synthetic fixture'], {type:'audio/webm'});
 
 function mockGlobal(t, name, value) {
@@ -58,6 +59,9 @@ class FakeElement {
 
 class FakeBridge extends EventTarget {
   messages = [];
+  listeners = 0;
+  addEventListener(type, ...rest) { if (type === 'message') this.listeners++; super.addEventListener(type, ...rest); }
+  removeEventListener(type, ...rest) { if (type === 'message') this.listeners--; super.removeEventListener(type, ...rest); }
   postMessage(message) { this.messages.push(message); }
   kinds() { return this.messages.map(message => Array.isArray(message) ? message[0] : message); }
   speech(id, event, extra = {}) {
@@ -75,12 +79,46 @@ class SyntheticFileReader {
   }
 }
 
+/** A text field with the parts of HTMLTextAreaElement the voice code uses. */
+class FakeField extends EventTarget {
+  constructor(document, value, selection) {
+    super();
+    Object.assign(this, {value, selectionStart:selection[0], selectionEnd:selection[1], maxLength:500, disabled:false,
+      readOnly:false, isConnected:true, ownerDocument:document, inputs:0, focused:0});
+    this.classList = new FakeElement('textarea').classList;
+  }
+  focus() { this.focused++; }
+  setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; }
+  matches() { return true; }
+  dispatchEvent(event) {
+    if (event.type === 'input') this.inputs++;
+    return super.dispatchEvent(event);
+  }
+  /** The user types: replaces [start, end) and leaves the caret after the new text. */
+  type(text, start = this.selectionStart, end = this.selectionEnd) {
+    this.value = this.value.slice(0, start) + text + this.value.slice(end);
+    this.setSelectionRange(start + text.length, start + text.length);
+  }
+}
+
+class FakeDocument extends EventTarget {
+  head = new FakeElement('head');
+  activeElement = null;
+  createElement(tag) { return new FakeElement(tag); }
+  /** Dispatches focusin as if `field` received focus. */
+  focus(field) {
+    const event = new Event('focusin');
+    Object.defineProperty(event, 'target', {value:field});
+    this.dispatchEvent(event);
+  }
+}
+
 let loads = 0;
 /** Loads a fresh copy of the website recorder with the desktop transforms, as the build does. */
-async function setup(t, {value = '原稿', selection = [value.length, value.length], type = 'todo', mode = null} = {}) {
+async function setup(t, {value = '原稿', selection = [value.length, value.length], type = 'todo', mode = null, microphone = null} = {}) {
   const bridge = new FakeBridge();
   const storage = new Map(mode ? [['haoduoyu.desktop.speechMode', mode]] : []);
-  const document = {head:new FakeElement('head'), createElement:tag => new FakeElement(tag), activeElement:null, addEventListener() {}};
+  const document = new FakeDocument();
   document.head.root = true;
   const page = new FakeElement('form');
   page.root = true;
@@ -88,16 +126,8 @@ async function setup(t, {value = '原稿', selection = [value.length, value.leng
   button.dataset.voiceTarget = type;
   button.innerHTML = '<svg></svg>';
   page.append(button);
-  let inputEvents = 0;
-  const target = {
-    value, selectionStart:selection[0], selectionEnd:selection[1], maxLength:500, disabled:false, readOnly:false,
-    isConnected:true, ownerDocument:document, classList:new FakeElement('textarea').classList,
-    focus() { document.activeElement = target; },
-    setSelectionRange(start, end) { target.selectionStart = start; target.selectionEnd = end; },
-    dispatchEvent(event) { assert.equal(event.type, 'input'); inputEvents++; },
-  };
+  const target = new FakeField(document, value, selection);
   page.querySelector = () => target;
-  document.activeElement = target;
   const fixture = {target, toasts:[], recorder:null, finished:null, releases:0};
   mockGlobal(t, 'chrome', {webview:bridge});
   mockGlobal(t, 'FileReader', SyntheticFileReader);
@@ -109,7 +139,10 @@ async function setup(t, {value = '原稿', selection = [value.length, value.leng
   mockGlobal(t, '__haoduoyuDesktopLocalSpeech', true);
   mockGlobal(t, 'voiceFixture', fixture);
   mockGlobal(t, 'navigator', {userActivation:{isActive:true}, mediaDevices:{
-    async getUserMedia() { return {getTracks:() => [{stop() { fixture.releases++; }}]}; },
+    async getUserMedia() {
+      if (microphone) throw Object.assign(new Error(microphone), {name:microphone});
+      return {getTracks:() => [{stop() { fixture.releases++; }}]};
+    },
   }});
   mockGlobal(t, 'MediaRecorder', class {
     static isTypeSupported() { return true; }
@@ -127,7 +160,8 @@ async function setup(t, {value = '原稿', selection = [value.length, value.leng
   const toastStub = "const toast = (...args) => globalThis.voiceFixture.toasts.push(args);";
   const speechSource = (await readFile(new URL('../frontend/web/local/local-speech.mjs', import.meta.url), 'utf8'))
     .replace("import { toast } from '../ui/toast.mjs';", toastStub) + tag;
-  const speech = await import('data:text/javascript;base64,' + Buffer.from(speechSource).toString('base64'));
+  const speechUrl = 'data:text/javascript;base64,' + Buffer.from(speechSource).toString('base64');
+  const speech = await import(speechUrl);
   let source = await readFile(new URL('../frontend/web/core/voice-input.mjs', import.meta.url), 'utf8');
   for (const [name, before, after] of voiceTransforms)
     if (name === 'core/voice-input.mjs') source = source.replace(before, after);
@@ -136,36 +170,57 @@ async function setup(t, {value = '原稿', selection = [value.length, value.leng
     .replace("import { state } from './state.mjs';", "const state = {me:{}};")
     .replace("import { toast } from '../ui/toast.mjs';", toastStub)
     .replace('../local/voice-bridge.mjs', new URL('../frontend/web/local/voice-bridge.mjs', import.meta.url).href)
-    .replace('../local/local-speech.mjs', 'data:text/javascript;base64,' + Buffer.from(speechSource).toString('base64')) + tag;
+    .replace('../local/local-speech.mjs', speechUrl) + tag;
   const voice = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
-  t.after(() => { voice.stopActiveVoiceRecording(); speech.dismissCloudRetry(); });
+  t.after(() => { voice.stopActiveVoiceRecording(); speech.cancelCloudWork(); });
+  const baseline = bridge.listeners;
   const start = async () => {
     await voice.toggleVoiceInput(button);
     const message = bridge.messages.find(([kind]) => kind === 'haoduoyu:speech-start');
     return message?.[1];
   };
-  return {bridge, button, page, target, fixture, voice, start, inputs:() => inputEvents};
+  /** The host stops capture (page change, hiding to the tray, closing) with haoduoyu:voice-stop. */
+  const hostStop = () => bridge.dispatchEvent(new MessageEvent('message', {data:{type:'haoduoyu:voice-stop'}}));
+  const upload = async () => {
+    await tick();
+    return bridge.messages.findLast(([kind]) => kind === 'haoduoyu:voice-send');
+  };
+  return {bridge, button, page, target, fixture, voice, start, hostStop, upload, document, leaked:() => bridge.listeners - baseline};
 }
 
-test('the region writer keeps text and selections outside the recognized phrase', () => {
-  let state = writeSpeech('前文后文', {start:2, written:''}, '你好', {selectionStart:2, selectionEnd:2});
-  assert.deepEqual([state.value, state.selectionStart], ['前文你好后文', 4]);
-  state = writeSpeech('前文你好后文', state.region, '你好啊', {selectionStart:5, selectionEnd:6});
-  assert.equal(state.value, '前文你好啊后文');
-  assert.deepEqual([state.selectionStart, state.selectionEnd], [6, 7], 'a selection after the phrase shifts with it');
-  state = writeSpeech('X前文你好啊后文', state.region, '你好啊。', {selectionStart:0, selectionEnd:1});
-  assert.equal(state.value, 'X前文你好啊。后文', 'text typed before the phrase is located and kept');
-  assert.deepEqual([state.selectionStart, state.selectionEnd], [0, 1], 'a selection before the phrase is untouched');
-  assert.equal(locateRegion('X前文您好啊。后文', state.region.start, state.region.written), null, 'a user edit detaches the phrase');
+test('edits are located conservatively and only a touched region is detached', () => {
+  assert.deepEqual(editRange('原稿你好', 'X原稿你好'), {start:0, oldEnd:0, delta:1});
+  assert.deepEqual(editRange('甲', '甲甲'), {start:0, oldEnd:1, delta:1}, 'a repeated character widens the range');
+  let anchor = {start:2, written:'你好', lastValue:'前文你好后文'};
+  assert.ok(syncAnchor(anchor, 'X前文你好后文'));
+  assert.equal(anchor.start, 3, 'typing before the phrase shifts it');
+  assert.ok(syncAnchor(anchor, 'X前文你好后文Y'));
+  assert.equal(anchor.start, 3, 'typing after it leaves it');
+  assert.equal(syncAnchor(anchor, 'X前文您好后文Y'), false, 'changing it detaches it');
+  assert.equal(anchor.after, 5, 'speech continues after the changed phrase');
+  anchor = {start:1, written:'甲', lastValue:'甲甲'};
+  assert.equal(syncAnchor(anchor, '甲乙'), false, 'the recognized copy of a repeated word is detached, not the original');
+  anchor = {start:1, written:'甲', lastValue:'甲甲'};
+  assert.equal(syncAnchor(anchor, '乙甲'), false, 'an ambiguous neighbouring edit is treated as touching');
+  anchor = {start:2, written:'', lastValue:'原稿'};
+  assert.ok(syncAnchor(anchor, '原稿X'));
+  assert.equal(anchor.start, 3, 'an empty insertion point moves after text typed there');
+
+  let result = writeSpeech('前文后文', {start:2, written:''}, '你好', {selectionStart:2, selectionEnd:2});
+  assert.deepEqual([result.value, result.selectionStart], ['前文你好后文', 4]);
+  result = writeSpeech('前文你好后文', {start:2, written:'你好'}, '你好啊', {selectionStart:5, selectionEnd:6});
+  assert.deepEqual([result.value, result.selectionStart, result.selectionEnd], ['前文你好啊后文', 6, 7]);
+  result = writeSpeech('前文你好后文', {start:2, written:'你好'}, '你好啊', {selectionStart:0, selectionEnd:1});
+  assert.deepEqual([result.selectionStart, result.selectionEnd], [0, 1], 'a selection before the phrase is untouched');
   assert.equal(writeSpeech('甲', {start:1, written:''}, '买菜。', {isTodo:true}).value, '甲买菜');
   assert.equal(writeSpeech('abc', {start:3, written:''}, 'OK', {}).value, 'abc OK');
   assert.equal(writeSpeech('12345', {start:5, written:''}, '六七八', {maxLength:6}).value, '12345六');
-  for (const reason of ['language-pack', 'speech-privacy', 'microphone-privacy', 'microphone'])
+  for (const reason of ['language-pack', 'speech-privacy', 'microphone-privacy', 'microphone', 'record-microphone-privacy', 'record-microphone'])
     assert.ok(SPEECH_HINTS[reason].settings && /[一-鿿]/.test(SPEECH_HINTS[reason].message), reason);
 });
 
 test('hypotheses stream into the field, a result finalizes it, and stop keeps the clip for a cloud pass', async (t) => {
-  const {bridge, button, page, target, fixture, start, inputs} = await setup(t);
+  const {bridge, button, page, target, fixture, start, upload, leaked} = await setup(t);
   const id = await start();
   assert.match(id, /^[a-f0-9-]{36}$/);
   bridge.speech(id, 'ready');
@@ -176,11 +231,10 @@ test('hypotheses stream into the field, a result finalizes it, and stop keeps th
   bridge.speech(crypto.randomUUID(), 'hypothesis', {text:'别的会话'});
   bridge.speech(id, 'hypothesis', {text:'今天下午'});
   assert.equal(target.value, '原稿今天下午');
-  assert.equal(inputs(), 0, 'hypotheses do not save drafts');
+  assert.equal(target.inputs, 2, 'every write fires input so drafts and the close snapshot see it');
   bridge.speech(id, 'result', {text:'今天下午开会。'});
   assert.equal(target.value, '原稿今天下午开会');
   assert.equal(page.find('voice-interim-badge'), null);
-  assert.equal(inputs(), 1);
 
   await start();
   assert.equal(bridge.kinds().at(-1), 'haoduoyu:speech-stop');
@@ -190,16 +244,17 @@ test('hypotheses stream into the field, a result finalizes it, and stop keeps th
   assert.ok(!bridge.kinds().includes('haoduoyu:voice-send'), 'local recognition sends nothing to the website');
   assert.ok(!target.classList.contains('voice-listening'));
   assert.deepEqual(fixture.toasts, []);
+  assert.equal(leaked(), 0, 'the session listener is removed');
 
   const retry = page.find('voice-cloud-retry');
   assert.equal(retry.textContent, '用云端重新识别');
   const cloud = retry.onclick();
-  await tick();
-  const send = bridge.messages.find(([kind]) => kind === 'haoduoyu:voice-send');
+  const send = await upload();
   assert.equal(Buffer.from(send[3], 'base64').toString(), 'synthetic fixture', 'the same clip goes to the website');
   bridge.reply(send[1], 200, '今天下午三点开会。');
   await cloud;
-  assert.equal(target.value, '原稿今天下午三点开会', 'the cloud text replaces the local phrase');
+  assert.equal(target.value, '原稿今天下午三点开会', 'the cloud text replaces the untouched local phrase');
+  assert.equal(target.focused, 0, 'focus is never taken');
   assert.equal(page.find('voice-cloud-retry'), null);
   assert.equal(button.disabled, false);
 });
@@ -209,8 +264,7 @@ test('typing during dictation is never overwritten', async (t) => {
   const id = await start();
   bridge.speech(id, 'hypothesis', {text:'你好'});
   assert.equal(target.value, '前文你好后文');
-  target.value = 'X' + target.value;
-  target.setSelectionRange(1, 1);
+  target.type('X', 0, 0);
   bridge.speech(id, 'hypothesis', {text:'你好啊'});
   assert.equal(target.value, 'X前文你好啊后文');
   assert.deepEqual([target.selectionStart, target.selectionEnd], [1, 1], 'the caret stays where the user typed');
@@ -218,10 +272,29 @@ test('typing during dictation is never overwritten', async (t) => {
   bridge.speech(id, 'result', {text:'你好啊。'});
   assert.equal(target.value, 'X前文你好啊。后文');
   assert.deepEqual([target.selectionStart, target.selectionEnd], [7, 9], 'the user selection still covers 后文');
-  target.value = 'X前文您好啊。后文';
+  target.type('您', 3, 4);
   target.setSelectionRange(7, 7);
   bridge.speech(id, 'hypothesis', {text:'再见'});
-  assert.equal(target.value, 'X前文您好啊。再见后文', 'the corrected phrase is kept and new speech continues at the caret');
+  assert.equal(target.value, 'X前文您好啊。再见后文', 'the corrected phrase is kept and new speech continues after it');
+});
+
+test('a repeated word is never confused with the user text', async (t) => {
+  const {bridge, target, start} = await setup(t, {value:'甲', type:'note'});
+  const id = await start();
+  bridge.speech(id, 'result', {text:'甲'});
+  assert.equal(target.value, '甲甲');
+  target.type('乙', 1, 2);
+  bridge.speech(id, 'hypothesis', {text:'丙'});
+  assert.equal(target.value, '甲乙丙', 'the original 甲 and the correction both survive');
+});
+
+test('a final result after the user edited the hypothesis is kept', async (t) => {
+  const {bridge, target, start} = await setup(t, {type:'note'});
+  const id = await start();
+  bridge.speech(id, 'hypothesis', {text:'你好'});
+  target.type('您', 2, 3);
+  bridge.speech(id, 'result', {text:'你好啊。'});
+  assert.equal(target.value, '原稿您好你好啊。', 'the edit stays and the finalized phrase follows it instead of being dropped');
 });
 
 test('a selection made before speaking is kept, not replaced', async (t) => {
@@ -232,49 +305,137 @@ test('a selection made before speaking is kept, not replaced', async (t) => {
   assert.deepEqual([target.selectionStart, target.selectionEnd], [3, 6], 'the selected 和面包 is still selected');
 });
 
-test('cancelling keeps finished phrases, drops the hypothesis and uploads nothing', async (t) => {
-  const {bridge, target, fixture, start, inputs} = await setup(t, {type:'note'});
+test('nothing is written into an open IME composition', async (t) => {
+  const {bridge, target, start} = await setup(t, {type:'note'});
+  const id = await start();
+  target.dispatchEvent(new Event('compositionstart'));
+  target.type('ni');
+  bridge.speech(id, 'hypothesis', {text:'你好'});
+  assert.equal(target.value, '原稿ni', 'the composition is left alone');
+  target.type('你', 2, 4);
+  target.dispatchEvent(new Event('compositionend'));
+  await later();
+  assert.equal(target.value, '原稿你你好', 'after commit, speech continues after the committed character');
+});
+
+test('moving to another text field ends dictation', async (t) => {
+  const {bridge, document, start} = await setup(t, {type:'note'});
+  await start();
+  document.focus(new FakeField(document, '', [0, 0]));
+  assert.equal(bridge.kinds().at(-1), 'haoduoyu:speech-stop');
+});
+
+test('a host stop (page change, tray hide, close) keeps the text on screen and releases everything', async (t) => {
+  const {bridge, target, fixture, start, hostStop, leaked} = await setup(t, {type:'note'});
   const id = await start();
   bridge.speech(id, 'result', {text:'保留。'});
-  bridge.speech(id, 'hypothesis', {text:'丢弃'});
-  assert.equal(target.value, '原稿保留。丢弃');
-  bridge.dispatchEvent(new MessageEvent('message', {data:{type:'haoduoyu:voice-stop'}}));
-  assert.equal(target.value, '原稿保留。');
+  bridge.speech(id, 'hypothesis', {text:'也保留'});
+  assert.equal(target.value, '原稿保留。也保留');
+  const inputs = target.inputs;
+  hostStop();
+  assert.equal(target.value, '原稿保留。也保留', 'the last hypothesis on screen is not dropped');
+  assert.equal(target.inputs, inputs, 'nothing changed, so the earlier input event already reported this text');
   assert.deepEqual(bridge.messages.at(-1), ['haoduoyu:speech-cancel', id]);
   assert.ok(!target.classList.contains('voice-listening'));
   bridge.speech(id, 'hypothesis', {text:'迟到的结果'});
-  assert.equal(target.value, '原稿保留。', 'late events after cancel are ignored');
+  assert.equal(target.value, '原稿保留。也保留', 'late events after cancel are ignored');
+  assert.equal(fixture.recorder.state, 'inactive');
+  assert.ok(fixture.releases >= 1, 'the page microphone is released');
   await fixture.finished;
   assert.ok(!bridge.kinds().includes('haoduoyu:voice-send'));
-  assert.equal(inputs(), 2);
+  assert.equal(leaked(), 0);
 });
 
-test('a missing language pack shows a settings link and falls back to the website', async (t) => {
-  const {bridge, page, target, fixture, start} = await setup(t);
+test('a host stop while dictation is still starting cancels it and ignores a late ready', async (t) => {
+  const {bridge, target, start, hostStop, leaked} = await setup(t);
+  const id = await start();
+  hostStop();
+  assert.deepEqual(bridge.messages.at(-1), ['haoduoyu:speech-cancel', id]);
+  bridge.speech(id, 'ready');
+  bridge.speech(id, 'hypothesis', {text:'迟到'});
+  assert.equal(target.value, '原稿');
+  assert.ok(!target.classList.contains('voice-listening'));
+  assert.equal(leaked(), 0);
+});
+
+test('a missing language pack shows a settings link and falls back to the website after the selection', async (t) => {
+  const {bridge, page, target, fixture, start, upload, hostStop, leaked} = await setup(t, {value:'买牛奶和面包', selection:[3, 6]});
   const id = await start();
   bridge.speech(id, 'unavailable', {reason:'language-pack'});
+  assert.equal(leaked(), 0, 'the host listener is released at once');
   const notice = page.find('voice-speech-notice');
   assert.match(notice.children[0].textContent, /中文.*语音包/);
   notice.children[1].onclick();
   assert.deepEqual(bridge.messages.at(-1), ['haoduoyu:speech-settings', 'speech']);
   await start();
-  await tick();
-  const send = bridge.messages.find(([kind]) => kind === 'haoduoyu:voice-send');
+  const send = await upload();
   assert.ok(send, 'the recording goes through the existing website flow');
-  bridge.reply(send[1], 200, '云端结果。');
+  target.type('X', 0, 0);
+  bridge.reply(send[1], 200, '鸡蛋。');
   await fixture.finished;
-  assert.equal(target.value, '原稿云端结果');
+  assert.equal(target.value, 'X买牛奶和面包鸡蛋', 'the selection is not replaced and typing during the upload is kept');
+  assert.equal(target.focused, 0);
   assert.deepEqual(fixture.toasts, [['已填入语音文字']]);
+  hostStop();
 });
 
-test('a network failure before any phrase also falls back to the website', async (t) => {
-  const {bridge, fixture, start} = await setup(t);
+test('a cloud retry never replaces text the user changed while it was uploading', async (t) => {
+  const {bridge, page, target, fixture, start, upload} = await setup(t, {type:'note'});
+  const id = await start();
+  bridge.speech(id, 'result', {text:'本地结果'});
+  await start();
+  bridge.speech(id, 'end', {reason:'stopped'});
+  await fixture.finished;
+  const cloud = page.find('voice-cloud-retry').onclick();
+  const send = await upload();
+  target.type('改', 2, 3);
+  target.setSelectionRange(0, 0);
+  bridge.reply(send[1], 200, '云端结果');
+  await cloud;
+  assert.equal(target.value, '原稿改地结果', 'the edited text is kept');
+  const notice = page.find('voice-speech-notice');
+  assert.match(notice.children[0].textContent, /云端识别结果：云端结果/);
+  notice.children[1].onclick();
+  assert.equal(target.value, '云端结果原稿改地结果', 'the user can insert it at the caret');
+});
+
+test('a page change cancels an in-flight cloud retry', async (t) => {
+  const {bridge, page, target, fixture, start, upload, hostStop} = await setup(t);
+  const id = await start();
+  bridge.speech(id, 'result', {text:'本地'});
+  await start();
+  bridge.speech(id, 'end', {reason:'stopped'});
+  await fixture.finished;
+  const cloud = page.find('voice-cloud-retry').onclick();
+  const send = await upload();
+  hostStop();
+  await cloud;
+  assert.deepEqual(bridge.messages.at(-1), ['haoduoyu:voice-cancel', send[1]]);
+  bridge.reply(send[1], 200, '迟到的云端结果');
+  assert.equal(target.value, '原稿本地');
+});
+
+test('a network drop after some text keeps it and says so', async (t) => {
+  const {bridge, page, target, fixture, start} = await setup(t);
+  const id = await start();
+  bridge.speech(id, 'ready');
+  bridge.speech(id, 'result', {text:'第一句'});
+  bridge.speech(id, 'hypothesis', {text:'第二'});
+  bridge.speech(id, 'end', {reason:'network'});
+  await fixture.finished;
+  assert.equal(target.value, '原稿第一句第二');
+  assert.match(fixture.toasts[0][0], /网络中断.*已保留/);
+  assert.ok(page.find('voice-cloud-retry'));
+  assert.ok(!bridge.kinds().includes('haoduoyu:voice-send'), 'nothing is uploaded without the user asking');
+});
+
+test('a network failure before any text falls back to the website', async (t) => {
+  const {bridge, fixture, start, upload} = await setup(t);
   const id = await start();
   bridge.speech(id, 'ready');
   bridge.speech(id, 'end', {reason:'network'});
   assert.equal(fixture.recorder.state, 'inactive', 'the recorder stops with the failed session');
-  await tick();
-  assert.ok(bridge.messages.find(([kind]) => kind === 'haoduoyu:voice-send'));
+  assert.ok(await upload());
   assert.match(fixture.toasts[0][0], /联网/);
 });
 
@@ -291,15 +452,24 @@ test('silence ends the session and the recorder together', async (t) => {
   assert.ok(!bridge.kinds().includes('haoduoyu:speech-stop'), 'the host already ended the session');
 });
 
-test('the cloud setting keeps the original website flow', async (t) => {
-  const {bridge, fixture, target, start} = await setup(t, {mode:'cloud'});
+test('the cloud setting keeps the website flow and still protects typing', async (t) => {
+  const {bridge, fixture, target, start, upload} = await setup(t, {mode:'cloud'});
   assert.equal(await start(), undefined, 'no Windows dictation is started');
   await start();
-  await tick();
-  const send = bridge.messages.find(([kind]) => kind === 'haoduoyu:voice-send');
+  const send = await upload();
+  target.type('前', 0, 0);
   bridge.reply(send[1], 200, '云端');
   await fixture.finished;
-  assert.equal(target.value, '原稿云端');
+  assert.equal(target.value, '前原稿云端');
+});
+
+test('a microphone the page cannot open shows the settings link and records nothing', async (t) => {
+  const {bridge, page, start} = await setup(t, {microphone:'NotAllowedError'});
+  assert.equal(await start(), undefined);
+  const notice = page.find('voice-speech-notice');
+  assert.match(notice.children[0].textContent, /没有麦克风权限/);
+  notice.children[1].onclick();
+  assert.deepEqual(bridge.messages, [['haoduoyu:speech-settings', 'microphone-privacy']]);
 });
 
 test('the Windows settings dialog offers 本地（默认）and 云端', async (t) => {

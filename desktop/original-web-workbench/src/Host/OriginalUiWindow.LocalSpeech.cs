@@ -22,8 +22,11 @@ internal sealed partial class OriginalUiWindow
             },
             action => Dispatcher.InvokeAsync(action));
         core.WebMessageReceived += OnLocalSpeechMessage;
-        core.SourceChanged += (_, _) => localSpeech?.Cancel();
-        Closed += (_, _) => localSpeech?.Cancel();
+        core.SourceChanged += (_, _) => _ = localSpeech?.Cancel();
+        Closed += (_, _) => _ = localSpeech?.Cancel();
+        // Hiding to the tray must not leave either capture (WinRT or the page recorder) running.
+        // The page keeps the text already on screen; see local-speech.mjs.
+        IsVisibleChanged += (_, _) => { if (!IsVisible) StopDesktopVoice(core); };
     }
 
     private async void OnLocalSpeechMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs args)
@@ -52,7 +55,7 @@ internal sealed partial class OriginalUiWindow
             {
                 case "haoduoyu:speech-start": await localSpeech.StartAsync(value); break;
                 case "haoduoyu:speech-stop": await localSpeech.StopAsync(value); break;
-                case "haoduoyu:speech-cancel": localSpeech.Cancel(value); break;
+                case "haoduoyu:speech-cancel": _ = localSpeech.Cancel(value); break;
             }
         }
         catch (JsonException) { }
