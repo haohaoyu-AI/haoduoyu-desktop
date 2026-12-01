@@ -44,6 +44,8 @@ internal sealed partial class OriginalUiWindow
             ? System.Drawing.SystemColors.Window : System.Drawing.Color.FromArgb(255,238,231,226);
         SourceInitialized+=(_,_)=>{
             ApplyCaptionMaterial();
+            var source = HwndSource.FromHwnd(new WindowInteropHelper(this).Handle);
+            source?.AddHook(OnCaptionSettingsChanged);
             if(recoveryWorkspace is not null || !File.Exists(WindowFile))return;
             try {
                 var saved=JsonSerializer.Deserialize<SavedWindow>(File.ReadAllText(WindowFile));
@@ -62,6 +64,13 @@ internal sealed partial class OriginalUiWindow
             SystemParameters.StaticPropertyChanged -= OnSystemLookChanged;
         };
     }
+    private IntPtr OnCaptionSettingsChanged(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        const int settingChanged = 0x001A, themeChanged = 0x031A;
+        if (message is settingChanged or themeChanged) ApplyCaptionMaterial();
+        return IntPtr.Zero;
+    }
+
     private void OnSystemLookChanged(object? sender,System.ComponentModel.PropertyChangedEventArgs e)=>Dispatcher.InvokeAsync(ApplyCaptionMaterial);
     private void ApplyCaptionMaterial(){
         var hwnd=new WindowInteropHelper(this).Handle;

@@ -136,18 +136,47 @@ internal sealed class LiveCapture(OriginalUiWindow window,string directory)
         list.WriteLine($"file '{frames[^1].name}'");
     }
     internal async Task Stop(Task recording){stop=true;await recording;}
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)]
+    private static extern IntPtr SendMessage(IntPtr hwnd,uint msg,IntPtr wParam,string lParam);
     internal async Task Matrix(CoreWebView2 core){
         pointer=null;using(var live=await Capture())live.Save(Path.Combine(directory,"actual-maximized.png"));
         var monitor=Screen.FromHandle(Handle);
+        using var settings=Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+        var previousTheme=settings.GetValue("AppsUseLightTheme");
+        try {
         foreach(var size in new[]{(1366,768),(1920,1080)}){
             var restore=RunnerDisplay.TrySize(monitor.DeviceName,size.Item1,size.Item2);
             if(restore is null){Mark("Native display mode unavailable: "+size);continue;}
             try{
                 await Task.Delay(600);
                 Geometry("native display "+size,true);
-                using var whole=await Capture();
-                whole.Save(Path.Combine(directory,$"native-{size.Item1}x{size.Item2}-{GetDpiForWindow(Handle)}dpi.png"));
+                foreach(var theme in new[]{"light","dark"}){
+                    settings.SetValue("AppsUseLightTheme",theme=="light"?1:0);
+                    SendMessage(Handle,0x1A,IntPtr.Zero,"ImmersiveColorSet");
+                    core.Profile.PreferredColorScheme=theme=="dark"?CoreWebView2PreferredColorScheme.Dark:CoreWebView2PreferredColorScheme.Light;
+                    foreach(var zoom in new[]{125,150}){
+                        Browser.ZoomFactor=zoom/100d;
+                        await Task.Delay(220);
+                        using var whole=await Capture();
+                        var bounds=Screen.FromHandle(Handle).Bounds;
+                        if(bounds.Width!=size.Item1||bounds.Height!=size.Item2)throw new Exception("Windows display mode did not take effect");
+                        using var screen=new Bitmap(bounds.Width,bounds.Height,PixelFormat.Format24bppRgb);
+                        using var g=Graphics.FromImage(screen);
+                        g.CopyFromScreen(bounds.Location,Drawing.Point.Empty,bounds.Size);
+                        var work=Screen.FromHandle(Handle).WorkingArea;
+                        g.SetClip(new Drawing.Rectangle(work.Left-bounds.Left,work.Top-bounds.Top,work.Width,work.Height));
+                        GetWindowRect(Handle,out var r);
+                        g.DrawImageUnscaled(whole,r.Left-bounds.Left,r.Top-bounds.Top);
+                        screen.Save(Path.Combine(directory,$"native-{size.Item1}x{size.Item2}-zoom{zoom}-{theme}-{GetDpiForWindow(Handle)}dpi.png"));
+                    }
+                }
             }finally{restore();await Task.Delay(400);}
+        }
+        }finally{
+            Browser.ZoomFactor=1;
+            if(previousTheme is null)settings.DeleteValue("AppsUseLightTheme",false);
+            else settings.SetValue("AppsUseLightTheme",previousTheme);
+            SendMessage(Handle,0x1A,IntPtr.Zero,"ImmersiveColorSet");
         }
         // The runner owns a single display. Exercise CSS viewport and device pixel ratio in its real
         // maximized WebView2; record the actual native monitor separately, without inventing DPI evidence.
