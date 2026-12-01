@@ -14,6 +14,19 @@ public partial class GlassTodoView : UserControl
     public string AnimationTag => SystemParameters.ClientAreaAnimation ? "animate" : "";
     public bool NoteMode { get; private set; }
     private void OpenClicked(object sender, RoutedEventArgs e) => OpenRequested?.Invoke(this, (sender as FrameworkElement)?.DataContext as NativeTodo);
+    private void AppearanceClicked(object sender, RoutedEventArgs e)
+    {
+        if (Window.GetWindow(this) is not GlassTodoWindow window) return;
+        var menu=new ContextMenu { PlacementTarget=AppearanceMenu, Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom };
+        foreach (var (mode,label) in new[] {(WidgetAppearance.System,"跟随系统"),(WidgetAppearance.Light,"浅色"),(WidgetAppearance.Dark,"深色")})
+        {
+            var item=new MenuItem {Header=label,IsCheckable=true,IsChecked=window.Appearance==mode};
+            item.Click+=(_,_)=>window.SetAppearance(mode);
+            menu.Items.Add(item);
+        }
+        AppearanceMenu.ContextMenu=menu;
+        menu.IsOpen=true;
+    }
     private void PinClicked(object sender, RoutedEventArgs e)
     {
         if (Window.GetWindow(this) is { } window) {
@@ -69,7 +82,6 @@ public partial class GlassTodoView : UserControl
     private void PendingChecked(object sender, RoutedEventArgs e) { if (Model is not null) Model.ShowCompleted = false; }
     private void CompletedChecked(object sender, RoutedEventArgs e) { if (Model is not null) Model.ShowCompleted = true; }
     private async void AddClicked(object sender, RoutedEventArgs e) => await SaveDraftAsync();
-    private async void RefreshClicked(object sender, RoutedEventArgs e) => await Model.RefreshAsync();
     private async void CompletionClicked(object sender, RoutedEventArgs e)
     {
         if (sender is CheckBox { DataContext: NativeTodo row } check)

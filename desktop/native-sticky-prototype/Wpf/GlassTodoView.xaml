@@ -78,6 +78,7 @@
      <StackPanel.Resources><Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}"><Setter Property="Opacity" Value=".62"/><Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Opacity" Value="1"/></Trigger></Style.Triggers></Style></StackPanel.Resources>
      <Button x:Name="Pin" Content="&#xE718;" ToolTip="置顶" AutomationProperties.Name="置顶" Padding="6" Click="PinClicked"/>
      <Button Content="&#xE8A7;" ToolTip="打开主窗口" AutomationProperties.Name="打开主窗口" Padding="6" Click="OpenClicked"/>
+     <Button x:Name="AppearanceMenu" Content="&#xE712;" ToolTip="挂件外观" AutomationProperties.Name="挂件外观" Padding="6" Click="AppearanceClicked"/>
      <Button Content="&#xE711;" ToolTip="关闭挂件" AutomationProperties.Name="关闭挂件" Padding="6" Click="CloseClicked"/>
     </StackPanel>
    </Grid>

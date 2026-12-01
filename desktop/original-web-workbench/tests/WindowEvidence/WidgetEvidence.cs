@@ -49,6 +49,12 @@ internal static class WidgetEvidence
             window.Left=105;window.Top=90;window.Width=350;window.Height=430;
             Press(Find<Button>("Pin"));await Wait(()=>window.Topmost,"pinned");
             await Task.Delay(450);
+            var appearance=Find<Button>("AppearanceMenu");
+            Press(appearance);await Wait(()=>appearance.ContextMenu?.IsOpen==true,"appearance choices");
+            var dark=appearance.ContextMenu.Items.OfType<MenuItem>().Single(item=>Equals(item.Header,"深色"));
+            ((IInvokeProvider)new MenuItemAutomationPeer(dark).GetPattern(PatternInterface.Invoke)).Invoke();
+            await Wait(()=>Equals(window.GetType().GetProperty("Appearance")?.GetValue(window)?.ToString(),"Dark"),"dark theme");
+            await Task.Delay(300);
             var initial=rows.Items.Count;
             var draft=Find<TextBox>("DraftBox");
             var save=Find<Button>("SaveDraft");
@@ -72,6 +78,7 @@ internal static class WidgetEvidence
             await js(toggle);await Wait(()=>Widget!=null,"reopen");
             await Task.Delay(350);
             var reopened=Widget!;
+            if(!Equals(reopened.GetType().GetProperty("Appearance")?.GetValue(reopened)?.ToString(),"Dark"))throw new Exception("Widget appearance was lost.");
             if(!reopened.Topmost || Math.Abs(reopened.Left-bounds.Left)>3 || Math.Abs(reopened.Top-bounds.Top)>3 ||
                 Math.Abs(reopened.ActualWidth-bounds.Width)>3 || Math.Abs(reopened.ActualHeight-bounds.Height)>3)
                 throw new Exception("Widget bounds or pin did not survive reopening.");

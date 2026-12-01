@@ -7,13 +7,23 @@ using System.Windows.Shell;
 
 namespace Haoduoyu.NativeSticky;
 
-/// <summary>Unwired component only. Construction never calls Show or opens a database.</summary>
+public enum WidgetAppearance { System, Light, Dark }
 public sealed class GlassTodoWindow : Window
 {
     private readonly StickyViewModel model;
     private readonly GlassTodoView view;
     private HwndSource? source;
     public event EventHandler<NativeTodo?>? OpenRequested;
+    public event EventHandler? AppearanceChanged;
+    public WidgetAppearance Appearance {get; private set;}
+    public void SetAppearance(WidgetAppearance appearance)
+    {
+        if (!Enum.IsDefined(appearance) || appearance==Appearance) return;
+        Appearance=appearance; ApplyBackdrop();
+        if (IsVisible && !SystemParameters.HighContrast && SystemParameters.ClientAreaAnimation)
+            view.BeginAnimation(OpacityProperty,new System.Windows.Media.Animation.DoubleAnimation(.68,1,TimeSpan.FromMilliseconds(160)));
+        AppearanceChanged?.Invoke(this,EventArgs.Empty);
+    }
     public bool AcrylicRequestAccepted { get; private set; }
     public bool CanRefreshFromHost => !view.IsDraftFocused;
     public bool AllowAcrylic { get; init; } = true;
@@ -63,11 +73,14 @@ public sealed class GlassTodoWindow : Window
     private void ApplyBackdrop()
     {
         var highContrast = SystemParameters.HighContrast;
+        var dark = Appearance==WidgetAppearance.Dark || Appearance==WidgetAppearance.System && Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1) is 0;
         var enabled = false;
         if (source is not null && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621))
         {
             try
             {
+                var darkValue=dark && !highContrast ? 1 : 0;
+                _=DwmSetWindowAttribute(source.Handle,20,ref darkValue,sizeof(int));
                 var composition = DwmIsCompositionEnabled(out var available) >= 0 && available;
                 var request = BackdropPolicy.CanRequestAcrylic(true, highContrast, composition, AllowAcrylic && !SystemParameters.IsRemoteSession);
                 var material = request ? 3 : 1; // DWMSBT_TRANSIENTWINDOW (Desktop Acrylic) or NONE.
@@ -81,10 +94,9 @@ public sealed class GlassTodoWindow : Window
             catch (Exception error) when (error is DllNotFoundException or EntryPointNotFoundException) { enabled = false; }
         }
         AcrylicRequestAccepted = enabled;
-        var fallback = highContrast ? SystemColors.WindowColor : Solid().Color;
+        var fallback = highContrast ? SystemColors.WindowColor : dark ? Color.FromRgb(32,48,47) : Solid().Color;
         if (source?.CompositionTarget is { } target) target.BackgroundColor = enabled ? Colors.Transparent : fallback;
         Background = enabled ? Brushes.Transparent : new SolidColorBrush(fallback);
-        var dark = Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1) is 0;
         view.SetSurface(enabled, highContrast, dark);
     }
     [DllImport("wtsapi32.dll")] private static extern bool WTSRegisterSessionNotification(IntPtr window,uint flags);

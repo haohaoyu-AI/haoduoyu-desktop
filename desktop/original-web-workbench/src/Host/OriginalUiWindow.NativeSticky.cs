@@ -16,7 +16,7 @@ namespace Haoduoyu.OriginalUi;
 internal sealed partial class OriginalUiWindow
 {
     private GlassTodoWindow? stickyWindow;
-    private sealed record WidgetPlacement(int Left,int Top,int Right,int Bottom,bool Pinned);
+    private sealed record WidgetPlacement(int Left,int Top,int Right,int Bottom,bool Pinned, WidgetAppearance Appearance=WidgetAppearance.System);
     private void RememberWidget(GlassTodoWindow window)
     {
         var file=Path.Combine(Path.GetDirectoryName(profileDirectory)!,"widget-placement.json");
@@ -33,12 +33,13 @@ internal sealed partial class OriginalUiWindow
         {
             if (!GetWindowPlacement(handle.Handle,ref placement)) return null;
             var r=placement.Normal;
-            return new(r.Left,r.Top,r.Right,r.Bottom,window.Topmost);
+            return new(r.Left,r.Top,r.Right,r.Bottom,window.Topmost,window.Appearance);
         }
         window.SourceInitialized+=(_,_)=>{
             try {
                 if(File.Exists(file) && JsonSerializer.Deserialize<WidgetPlacement>(File.ReadAllText(file)) is {} saved) {
                     window.Topmost=saved.Pinned;
+                    window.SetAppearance(saved.Appearance);
                     Restore(saved);
                 }
             } catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException) {}
@@ -50,13 +51,16 @@ internal sealed partial class OriginalUiWindow
             if(message==0x007E) window.Dispatcher.InvokeAsync(()=>{if(window.IsVisible && ReadPlacement() is {} current) Restore(current);});
             return IntPtr.Zero;
         }
-        window.Closing+=(_,_)=>{
+        void Save()
+        {
             if (ReadPlacement() is not {} saved) return;
             try {
                 File.WriteAllText(file+".tmp",JsonSerializer.Serialize(saved));
                 File.Move(file+".tmp",file,true);
             } catch(Exception e) when(e is IOException or UnauthorizedAccessException) {}
-        };
+        }
+        window.Closing+=(_,_)=>Save();
+        window.Loaded+=(_,_)=>window.AppearanceChanged+=(_,_)=>Save();
     }
     private void EnableNativeStickyEntry(CoreWebView2 core)
     {
