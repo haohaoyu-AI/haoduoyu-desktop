@@ -117,3 +117,17 @@
   .desktop-workspace #content-review .review-tabs>button {background:transparent;color:var(--desktop-text)}
   .desktop-workspace #content-review .review-tabs>[aria-selected=true] {background:#493a35;color:var(--desktop-accent)}
 }
+html.desktop-workspace {
+  --desktop-accent-hover:var(--color-primary-hover);--desktop-secondary:var(--desktop-muted);
+  --desktop-success:var(--color-success);--desktop-warning:var(--color-warning);--desktop-danger:var(--color-danger);
+  --desktop-row-radius:var(--radius-8);--desktop-panel-radius:var(--radius-12);--desktop-motion:var(--duration-180);
+}
+.desktop-workspace .daily-todo-row {border-radius:var(--desktop-row-radius);transition-duration:var(--desktop-motion)}
+.desktop-workspace .desktop-commands {border-radius:var(--desktop-panel-radius)}
+.desktop-workspace .desktop-command-trigger:hover {border-color:var(--desktop-accent-hover)}
+.desktop-row-status {color:var(--desktop-secondary)}
+.desktop-row-status[data-state="冲突"] {color:var(--desktop-danger)}
+.desktop-row-status[data-state="已同步"] {color:var(--desktop-success)}
+.desktop-row-status[data-state="本机已存 · 待传"] {color:var(--desktop-warning)}
+@media(prefers-color-scheme:dark){html.desktop-workspace {--desktop-success:#98d6b4;--desktop-warning:#eec797;--desktop-danger:#ffb3ae;--desktop-accent-hover:#ffc6b2}}
+@media(prefers-reduced-motion:reduce){html.desktop-workspace {--desktop-motion:var(--duration-0)}}

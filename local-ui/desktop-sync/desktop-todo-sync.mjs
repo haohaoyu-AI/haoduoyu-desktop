@@ -1,4 +1,5 @@
 import {LOCAL_SCOPE, canonical, plain} from '../frontend/web/local/common.mjs';
+import {createLocalApi} from '../frontend/web/local/api.mjs';
 import {OFFLINE_STORES} from '../frontend/web/offline/db.mjs';
 import {verifyWorkbenchWindow} from './engine/window-sync.mjs';
 
@@ -301,12 +302,10 @@ export async function resolveDesktopTodo(db, displayed, keepCopy) {
     await tx.put('meta',{key:stateKey(id),value:{through:version,server:remote}});
     await tx.put('meta',{key:key(protocol,'resolved',copyId),value:current});
     if(keepCopy) {
-      const stamp=new Date().toISOString();
-      const request={method:'POST',path:'/todos',id:copyId,date:local.date,text:local.text};
-      const copy={id:copyId,date:local.date,text:local.text,completed:false,note:'',deleted_at:null,created_at:stamp,updated_at:stamp,version:1};
-      await tx.put('entities',{...entry,key:key('todo',copyId),id:copyId,value:copy});
-      await tx.put('meta',{key:key('receipt:todo','POST:/todos:create:'+copyId),fingerprint:canonical(request),
-        response:copy,checks:[{kind:'todo',id:copyId,version:1}],created_at:stamp});
+      const api=createLocalApi({db:{transaction:(_stores,_mode,run)=>run(tx)}});
+      let copy=await api('/todos',{method:'POST',body:{id:copyId,date:local.date,text:local.text}});
+      if(local.note)copy=await api('/todos/'+copyId+'/note',{method:'PATCH',body:{note:local.note,version:copy.version}});
+      if(local.completed)await api('/todos/'+copyId,{method:'PATCH',body:{completed:true,version:copy.version}});
     }
     await tx.delete('conflicts',conflictKey(id));
   });
