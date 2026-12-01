@@ -36,7 +36,6 @@ internal sealed partial class OriginalUiWindow
         windowSurface.Children.Add(content);windowSurface.Children.Add(splash);Content=windowSurface;
         Background=splash.Background;
         browser.DefaultBackgroundColor=System.Drawing.Color.FromArgb(255,246,242,238);
-        browser.Opacity=0;
         SourceInitialized+=(_,_)=>{
             ApplyCaptionMaterial();
             if(recoveryWorkspace is not null || !File.Exists(WindowFile))return;
@@ -75,8 +74,14 @@ internal sealed partial class OriginalUiWindow
     }
     private void RevealContent(){
         if(revealed || failed)return;
-        revealed=true;windowSurface.Children.Remove(splash);browser.Opacity=1;
-        if(SystemParameters.ClientAreaAnimation)browser.BeginAnimation(OpacityProperty,new DoubleAnimation(0,1,TimeSpan.FromMilliseconds(160)));
+        revealed=true;
+        if (!SystemParameters.ClientAreaAnimation) {
+            windowSurface.Children.Remove(splash);
+            return;
+        }
+        var fade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(160));
+        fade.Completed += (_, _) => windowSurface.Children.Remove(splash);
+        splash.BeginAnimation(OpacityProperty, fade);
     }
     private void ShowChromeFailureContent(UIElement content){windowSurface.Children.Clear();windowSurface.Children.Add(content);}
     private static void OpenExternal(string url){

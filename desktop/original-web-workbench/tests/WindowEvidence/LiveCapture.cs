@@ -69,7 +69,7 @@ internal sealed class LiveCapture(OriginalUiWindow window,string directory)
             var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(paint));using var stream=new MemoryStream();encoder.Save(stream);stream.Position=0;
             using var native=new Bitmap(stream);g.DrawImageUnscaled(native,(int)location.X-r.Left,(int)location.Y-r.Top);
         }
-        if(window.Ready.IsCompletedSuccessfully && Browser.Opacity>=.98){
+        if(window.Ready.IsCompletedSuccessfully && !(window.Content is System.Windows.Controls.Grid layers && layers.Children.Count>1 && layers.Children[^1] is System.Windows.Controls.Border)){
             using var stream=new MemoryStream();
             await window.Core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,stream);stream.Position=0;
             using var web=new Bitmap(stream);

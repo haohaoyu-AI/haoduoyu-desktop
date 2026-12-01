@@ -97,6 +97,7 @@ try{
           if(route==='ai-reports')await page.getByRole('button',{name:'日报',exact:true}).click();
           const locator=marker.startsWith('.')?page.locator(marker):page.getByText(marker,{exact:false}).filter({visible:true});
           await locator.first().waitFor();
+          if(route==='ai-reports')await page.getByText('历史周报',{exact:true}).waitFor();
           if(route==='todos')await page.locator('input[type=checkbox]:checked').first().waitFor({state:'attached'});
           if(route==='notes')await page.locator('#daily-score-status').waitFor({state:'attached'});
         }catch(e){errors.push([theme,route,i?'desktop':'website',String(e)]);}

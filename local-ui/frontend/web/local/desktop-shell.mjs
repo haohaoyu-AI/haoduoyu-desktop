@@ -22,11 +22,12 @@ export function installDesktopShell(bridge){
   let refreshing=false;
   async function refresh(){
     if(refreshing||overlay())return;
+    bridge?.postMessage('app-refresh');
     if(document.activeElement?.matches('textarea,input:not([type=button]),[contenteditable=true]')){
-      toast('请先完成当前输入，再刷新数据。');return;
+      toast('已请求同步，当前输入已保留');return;
     }
     refreshing=true;
-    try{bridge?.postMessage('app-refresh');await renderPage();toast('已重新读取当前页面');}
+    try{await renderPage();toast('已重新读取当前页面');}
     catch{toast('读取失败，本机内容已保留。',true);}finally{refreshing=false;}
   }
   document.addEventListener('keydown',e=>{
