@@ -19,7 +19,7 @@ internal sealed partial class OriginalUiWindow
         core.WebMessageReceived += async (_, message) =>
         {
             if (RequestPolicy.IsNativeStickyOpenRequest(message.WebMessageAsJson, message.Source, core.Source))
-                await OpenNativeStickyAsync();
+                await ToggleWidgetAsync();
         };
     }
 
@@ -30,8 +30,15 @@ internal sealed partial class OriginalUiWindow
         item.Click += async (_, _) =>
         {
             if (ready.Task.IsCompletedSuccessfully && !failed && RequestPolicy.IsSettingsDocument(Core.Source))
-                await OpenNativeStickyAsync();
+                await ToggleWidgetAsync();
         };
+    }
+
+    private Task ToggleWidgetAsync()
+    {
+        if (stickyWindow is null) return OpenNativeStickyAsync();
+        stickyWindow.Close();
+        return Task.CompletedTask;
     }
 
     private async Task OpenNativeStickyAsync()
@@ -41,18 +48,22 @@ internal sealed partial class OriginalUiWindow
         if (stickyWindow is not null) { stickyWindow.Activate(); return; }
         var epoch = importDocumentEpoch;
         var bridge = GetDataBridge();
-        bool IsCurrent() => !failed && !flushingClose && importDocumentEpoch == epoch && IsVisible;
+        bool IsCurrent() => !failed && !flushingClose && importDocumentEpoch == epoch && RequestPolicy.IsDocumentNavigation(Core.Source);
         var transport = new StickyTransport(bridge, IsCurrent, profileDirectory, async () =>
         {
             if (!IsCurrent()) return;
+#if DESKTOP_PRODUCTION
+            WakeWebsiteSync();
+#endif
             await Core.ExecuteScriptAsync("window.dispatchEvent(new Event('haoduoyu:native-todo-committed'))")
                 .WaitAsync(TimeSpan.FromSeconds(2));
         });
         var today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(8));
         var model = new StickyViewModel(new LocalTodoClient(transport), today);
         var window = new GlassTodoWindow(model) { Title = "好多鱼 · 桌面便签" };
+        window.OpenRequested += (_, _) => { Show(); if (WindowState==WindowState.Minimized) WindowState=WindowState.Normal; Activate(); };
         stickyWindow = window;
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(750) };
         var polling = false;
         string? observed = null;
         var date = today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);

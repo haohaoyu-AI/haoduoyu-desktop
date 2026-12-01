@@ -66,8 +66,8 @@
     <StackPanel>
      <ItemsControl x:Name="TodoRows" ItemsSource="{Binding VisibleItems}">
       <ItemsControl.ItemTemplate><DataTemplate>
-       <Grid Margin="0,0,9,0" MinHeight="54">
-        <Grid.ColumnDefinitions><ColumnDefinition Width="29"/><ColumnDefinition/></Grid.ColumnDefinitions>
+       <Grid x:Name="Row" Margin="0,0,9,0" MinHeight="54">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="29"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
         <CheckBox IsChecked="{Binding Completed, Mode=OneWay}" VerticalAlignment="Top" Margin="2,16,0,0" Click="CompletionClicked" AutomationProperties.Name="{Binding Text}"/>
         <Button Grid.Column="1" HorizontalContentAlignment="Left" Padding="0" Click="OpenClicked"><StackPanel Margin="0,9" Width="{Binding ActualWidth, RelativeSource={RelativeSource AncestorType=Button}}">
          <TextBlock Text="{Binding Text}" TextWrapping="Wrap" LineHeight="22">
@@ -75,7 +75,14 @@
          </TextBlock>
          <TextBlock Text="{Binding Note}" TextWrapping="Wrap" MaxHeight="40" FontSize="11" Foreground="{DynamicResource MutedBrush}" Margin="0,4,0,0"/>
         </StackPanel></Button>
-        <Border Grid.ColumnSpan="2" Height="1" VerticalAlignment="Bottom" Background="{DynamicResource StrokeBrush}" Opacity="0.42"/>
+        <Button Grid.Column="2" Content="+1" Padding="5" Click="IncrementClicked" AutomationProperties.Name="记录一次">
+         <Button.Style><Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+          <Setter Property="Visibility" Value="Collapsed"/>
+          <Style.Triggers><DataTrigger Binding="{Binding Counted}" Value="True"><Setter Property="Visibility" Value="Visible"/><Setter Property="Opacity" Value=".62"/></DataTrigger>
+          <Trigger Property="IsMouseOver" Value="True"><Setter Property="Opacity" Value="1"/></Trigger></Style.Triggers>
+         </Style></Button.Style>
+        </Button>
+        <Border Grid.ColumnSpan="3" Height="1" VerticalAlignment="Bottom" Background="{DynamicResource StrokeBrush}" Opacity="0.42"/>
        </Grid>
       </DataTemplate></ItemsControl.ItemTemplate>
      </ItemsControl>

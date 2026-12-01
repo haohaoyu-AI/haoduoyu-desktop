@@ -1,5 +1,6 @@
 import {LOCAL_DATABASE_NAME, LOCAL_OWNER_ID, dateOf, digest} from '../frontend/web/local/common.mjs';
 import {openOfflineDB} from '../frontend/web/offline/db.mjs';
+import {todoCountChange} from '../frontend/web/core/todo-count.mjs';
 import {createLocalApi} from '../frontend/web/local/api.mjs';
 import {exportDesktopBackup, inspectDesktopBackupText, restoreDesktopBackupToRecoveryProfile} from './logical-backup.mjs';
 import {ImportPlanningError, planTodoImport, TODO_TARGET_FORMAT} from './todos.mjs';
@@ -153,12 +154,28 @@ export function createDesktopImportController({openDatabase = openDesktopDatabas
       if (typeof path !== 'string') fail('IMPORT_BAD_REQUEST');
       if (method === 'GET' && /^\/todos\?date=\d{4}-\d{2}-\d{2}$/.test(path) && body === null) {
         // The ordinary dated list has no request body.
+      } else if (method === 'GET' && path === '/note-entries/labels' && body === null) {
+        // Read existing labels through the shared local API.
+      } else if (method === 'PUT' && /^\/note-entries\/[a-f0-9-]{36}$/.test(path)) {
+        requireFields(body, ['category','date','text','version','save_id','labels']);
+        if (body.version !== 0 || path !== '/note-entries/'+body.save_id) fail('IMPORT_BAD_REQUEST');
+      } else if (method === 'POST' && /^\/todos\/[a-f0-9-]{36}\/count$/.test(path)) {
+        requireFields(body, ['version']);
       } else if (method === 'POST' && path === '/todos') requireFields(body, ['id', 'date', 'text']);
       else if (method === 'PATCH' && /^\/todos\/[a-f0-9-]{36}$/.test(path)) requireFields(body, ['completed', 'version']);
       else fail('IMPORT_BAD_REQUEST');
       const db = await openDatabase();
       try {
-        return await createLocalApi({db})(path, method === 'GET' ? {method} : {method, body});
+        const api = createLocalApi({db});
+        if (path.endsWith('/count')) {
+          const itemPath = path.slice(0,-6);
+          const current = await api(itemPath);
+          if (body.version !== current.version) fail('VERSION_CONFLICT');
+          const note = todoCountChange(current.note, 'add');
+          if (note === null) fail('VALIDATION_ERROR');
+          return await api(itemPath, {method:'PATCH', body:{version:body.version,note}});
+        }
+        return await api(path, method === 'GET' ? {method} : {method, body});
       } catch (error) {
         if (error?.localNotSaved === true && stickyErrors.has(error.code)) fail(error.code);
         throw error;

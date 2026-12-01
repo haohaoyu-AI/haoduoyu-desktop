@@ -24,7 +24,10 @@ public sealed class LocalTodoApiException(string code, bool localNotSaved) : Exc
 }
 
 public sealed record NativeTodo(string Id, DateOnly Date, string Text, bool Completed, long Version,
-    string? Note, JsonElement Original);
+    string? Note, JsonElement Original)
+{
+    public bool Counted => Regex.IsMatch(Note ?? "", @"^\s*[0-9]{1,3}/(?:[0-9]{1,3}|∞) ?次");
+}
 public sealed record TodoDay(DateOnly Date, DateOnly Today, IReadOnlyList<NativeTodo> Items);
 
 public sealed class LocalTodoClient(ILocalTodoTransport transport)
@@ -71,8 +74,43 @@ public sealed class LocalTodoClient(ILocalTodoTransport transport)
             cancellation);
     }
 
-    private async Task<NativeTodo> WriteAsync(string path, string method, JsonElement body,
-        Func<NativeTodo, bool> matches, CancellationToken cancellation)
+    public Task<NativeTodo> IncrementAsync(NativeTodo row) =>
+        WriteAsync("/todos/" + row.Id + "/count", "POST", JsonSerializer.SerializeToElement(new {version=row.Version}),
+            saved => saved.Id == row.Id && saved.Version == row.Version+1, default);
+
+    public async Task<string[]> AvailableLabelsAsync()
+    {
+        RequireWorkspace();
+        var data = await transport.CallAsync("/note-entries/labels", "GET", null, default);
+        RequireWorkspace();
+        var archived = data.GetProperty("archived_labels").EnumerateArray().Select(row => row.GetProperty("name").GetString()).ToHashSet();
+        return data.GetProperty("labels").EnumerateArray().Select(row => row.GetProperty("name").GetString()!)
+            .Where(name => !archived.Contains(name)).ToArray();
+    }
+    public async Task CreateNoteAsync(DateOnly date, string text, string category, string? label)
+    {
+        var id=Guid.NewGuid().ToString("D");
+        var builtin=category=="work" ? "工作" : "生活";
+        var labels=label is null ? new[]{builtin} : new[]{builtin,label};
+        text=ValidateText(text);
+        var payload=JsonSerializer.SerializeToElement(new {version=0,save_id=id,date=Day(date),text,category,labels});
+        await ConfirmWrite("/note-entries/"+id,"PUT",payload,json =>
+        {
+            if (json.GetProperty("id").GetString()!=id || json.GetProperty("version").GetInt64()!=1 ||
+                json.GetProperty("text").GetString()!=text || json.GetProperty("category").GetString()!=category)
+                throw new InvalidDataException("Unexpected note receipt.");
+            return true;
+        }, default);
+    }
+    private Task<NativeTodo> WriteAsync(string path, string method, JsonElement body,
+        Func<NativeTodo, bool> matches, CancellationToken cancellation) =>
+        ConfirmWrite(path, method, body, json => {
+            var saved=ParseRow(json);
+            if (!matches(saved)) throw new InvalidDataException("Unexpected todo receipt.");
+            return saved;
+        }, cancellation);
+
+    private async Task<T> ConfirmWrite<T>(string path, string method, JsonElement body, Func<JsonElement,T> confirm, CancellationToken cancellation)
     {
         await serial.WaitAsync(cancellation);
         try
@@ -84,9 +122,7 @@ public sealed class LocalTodoClient(ILocalTodoTransport transport)
             {
                 var json = await transport.CallAsync(path, method, body, cancellation);
                 RequireWorkspace(mayHaveWritten: true);
-                var saved = ParseRow(json);
-                if (!matches(saved)) throw new InvalidDataException("The local write reply does not match its request.");
-                return saved;
+                return confirm(json);
             }
             catch (LocalTodoApiException error) when (error.LocalNotSaved) { throw; }
             catch

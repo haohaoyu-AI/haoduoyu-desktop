@@ -20,7 +20,15 @@ public partial class GlassTodoView : UserControl
             Pin.ToolTip = window.Topmost ? "取消置顶" : "置顶";
         }
     }
-    private void KindClicked(object sender, RoutedEventArgs e) => SetNoteMode(!NoteMode);
+    private async void KindClicked(object sender, RoutedEventArgs e)
+    {
+        SetNoteMode(!NoteMode);
+        if (!NoteMode) return;
+        Labels.ItemsSource = new[] {"无标签"};
+        Labels.SelectedIndex=0;
+        try { Labels.ItemsSource = new[] {"无标签"}.Concat(await Model.AvailableLabelsAsync()).ToArray(); Labels.SelectedIndex=0; }
+        catch { /* A note can be saved without an optional label. */ }
+    }
     public void SetNoteMode(bool enabled)
     {
         NoteMode = enabled;
@@ -36,7 +44,19 @@ public partial class GlassTodoView : UserControl
         Loaded += (_, _) => model.PropertyChanged += ModelChanged;
         Unloaded += (_, _) => model.PropertyChanged -= ModelChanged;
         DraftBox.TextChanged += (_, _) => UpdateHints();
+        DraftBox.KeyDown += async (_, e) => {
+            if (e.Key != System.Windows.Input.Key.Return) return;
+            e.Handled = true;
+            await SaveDraftAsync();
+        };
         UpdateHints();
+    }
+    private Task SaveDraftAsync() => NoteMode
+        ? Model.AddNoteAsync(Category.SelectedIndex==1 ? "work" : "life", Labels.SelectedIndex>0 ? Labels.SelectedItem as string : null)
+        : Model.AddAsync();
+    private async void IncrementClicked(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: NativeTodo row }) await Model.IncrementAsync(row);
     }
     private void ModelChanged(object? sender, PropertyChangedEventArgs e) => UpdateHints();
     private void UpdateHints()
@@ -48,7 +68,7 @@ public partial class GlassTodoView : UserControl
     }
     private void PendingChecked(object sender, RoutedEventArgs e) { if (Model is not null) Model.ShowCompleted = false; }
     private void CompletedChecked(object sender, RoutedEventArgs e) { if (Model is not null) Model.ShowCompleted = true; }
-    private async void AddClicked(object sender, RoutedEventArgs e) => await Model.AddAsync();
+    private async void AddClicked(object sender, RoutedEventArgs e) => await SaveDraftAsync();
     private async void RefreshClicked(object sender, RoutedEventArgs e) => await Model.RefreshAsync();
     private async void CompletionClicked(object sender, RoutedEventArgs e)
     {

@@ -94,7 +94,7 @@ internal static class Program
                 date = "2026-12-02", today = "2026-12-02",
                 items = new[] {
                     Row("1", "整理今天的阅读笔记", false, "把值得留下的想法记下来"),
-                    Row("2", "给桌上的绿植浇水", false, ""),
+                    Row("2", "给桌上的绿植浇水", false, "2/∞ 次"),
                     Row("3", "傍晚留半小时散步，顺便看看街角的新书店", false, ""),
                     Row("4", "完成晨间拉伸", true, "")
                 }

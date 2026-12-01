@@ -86,7 +86,7 @@ try {
     RequireSuccess 'Shared frontend adoption'
     & python (Join-Path $toolsDir 'verify-shared-bundle.py') $pin
     RequireSuccess 'Host assets verification'
-    $productVersion = if ($Preview) { '3.3.0-preview' } elseif ($Production) { '3.0.6' } else { '3.0.2' }
+    $productVersion = if ($Preview) { '3.4.0-preview' } elseif ($Production) { '3.0.6' } else { '3.0.2' }
     $flags = @('-p:DesktopNativeStickyCandidate=true', "-p:Version=$productVersion",
         "-p:DesktopImportAddonPath=$stickyAddon","-p:PathMap=$native=/_/native")
     if ($Preview) { $flags += '-p:DesktopPreview=true' }

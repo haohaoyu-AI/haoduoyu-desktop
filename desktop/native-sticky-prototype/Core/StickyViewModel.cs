@@ -44,6 +44,16 @@ public sealed class StickyViewModel(LocalTodoClient client, DateOnly date, bool 
         if (draft == originalDraft) draft = "";
         Merge(saved); status = "已保存到本机";
     });
+    public Task<string[]> AvailableLabelsAsync() => client.AvailableLabelsAsync();
+    public Task AddNoteAsync(string category, string? label) => RunAsync(async () => {
+        var original = draft;
+        await client.CreateNoteAsync(Date, original, category, label);
+        if (draft == original) draft="";
+        status="碎碎念已保存到本机";
+    });
+    public Task IncrementAsync(NativeTodo row) => RunAsync(async () => {
+        Merge(await client.IncrementAsync(row)); status="已记录一次";
+    });
     public Task CompleteAsync(NativeTodo row, bool completed) => day is null ? Task.CompletedTask : RunAsync(async () =>
     {
         var saved = await client.SetCompletedAsync(row, completed);

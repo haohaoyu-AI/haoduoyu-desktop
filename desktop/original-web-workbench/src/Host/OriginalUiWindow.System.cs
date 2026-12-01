@@ -84,6 +84,9 @@ internal sealed partial class OriginalUiWindow
                     if(data is null)return;
                     trayMenu?.Dispose();
                     trayMenu=TrayMenu.Build(data,row=>_ = RunTrayAction("toggle",row),ShowWorkspace,()=>{exiting=true;Close();});
+#if DESKTOP_NATIVE_STICKY_CANDIDATE
+                    trayMenu.Items.Insert(0,new Forms.ToolStripMenuItem(stickyWindow == null ? "打开桌面挂件" : "关闭桌面挂件", null, async (_,_)=>await ToggleWidgetAsync()));
+#endif
                     trayMenu.Show(Forms.Cursor.Position);
                 }catch{ShowWorkspace();}
             };

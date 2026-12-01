@@ -94,7 +94,7 @@ export function installDesktopWorkspace() {
     openModal('命令面板','<label class="field">搜索命令或待办<input id="desktop-command-query" type="search"></label><div id="desktop-command-list" class="form-grid"></div>');
     const input=document.getElementById('desktop-command-query'),list=document.getElementById('desktop-command-list');
     const commands=[...Array.from(document.querySelectorAll('#site-nav .nav-item[data-nav]'),node=>[node.textContent.trim(),()=>node.click()]),
-      ['快速记录',()=>bridge?.postMessage('haoduoyu:quick-capture')],['Windows 设置',settings],['快捷键帮助',showShortcutHelp],
+      ['快速记录',()=>bridge?.postMessage('haoduoyu:quick-capture')],['打开或关闭桌面挂件',()=>bridge?.postMessage('haoduoyu-open-native-sticky')],['Windows 设置',settings],['快捷键帮助',showShortcutHelp],
       ['与网站核对并写回',writeback],['处理待办冲突',()=>conflicts(true)],['文章指标与复盘',review],
       ['核对待办关联',async()=>{await links.check(true);toast(links.status()||'暂无待核对关联');}],
       ['工作提醒',()=>system.showReminders()],['AI 待拍板',()=>system.showReminders(true)],
