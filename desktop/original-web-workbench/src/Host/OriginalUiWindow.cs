@@ -203,8 +203,17 @@ internal sealed partial class OriginalUiWindow : Window
                 InstallCapture();
                 core.WebMessageReceived += OnWorkspaceRequest;
                 core.WebMessageReceived += (_, args) => {
-                    if (args.WebMessageAsJson == "\"haoduoyu:quick-capture\"" && RequestPolicy.IsDocumentNavigation(args.Source)
-                        && RequestPolicy.IsDocumentNavigation(core.Source)) OpenCapture();
+                    if (args.Source != core.Source || !RequestPolicy.IsDocumentNavigation(core.Source)) return;
+                    var message = args.WebMessageAsJson;
+                    if (message == "\"haoduoyu:quick-capture\"") OpenCapture();
+                    else if (message == "\"haoduoyu:sync-status:get\"") PostDesktopSyncStatus();
+                    else if (message.StartsWith("\"haoduoyu:capture-key:", StringComparison.Ordinal)) {
+                        var requested = QuickCaptureWindow.Keys.FirstOrDefault(k => message == $"\"haoduoyu:capture-key:{k}\"");
+                        var result = "";
+                        if (requested != System.Windows.Input.Key.None)
+                            result = ChangeCaptureKey(requested) ? "快捷键已保存" : "快捷键不可用，原设置已保留";
+                        core.PostWebMessageAsJson(JsonSerializer.Serialize(new {kind="capture-key", key=captureKey.ToString(), message=result}));
+                    }
                 };
                 // A UI capability hint. All privileged operations remain in the isolated controller.
                 var origin = new Uri(RequestPolicy.StartUrl).GetLeftPart(UriPartial.Authority);

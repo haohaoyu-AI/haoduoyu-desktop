@@ -76,7 +76,13 @@ internal sealed partial class OriginalUiWindow
     private void SetWebsiteSyncStatus(string text)
     {
         websiteSyncStatus.Text = text;
-        websiteSyncStatus.Visibility = text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        PostDesktopSyncStatus();
+    }
+
+    private void PostDesktopSyncStatus()
+    {
+        if (ready.Task.IsCompletedSuccessfully && !failed && !flushingClose && RequestPolicy.IsDocumentNavigation(Core.Source))
+            Core.PostWebMessageAsJson(System.Text.Json.JsonSerializer.Serialize(new {kind="desktop-sync-status",text=WebsiteSyncStatus}));
     }
 
     private async void WakeWebsiteSync()

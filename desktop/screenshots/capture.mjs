@@ -12,8 +12,15 @@ import {createLocalApi,LOCAL_DATABASE_NAME,LOCAL_SCOPE} from './api.mjs';
 import {openOfflineDB} from '../offline/db.mjs';
 import {beijingDay} from './common.mjs';
 globalThis.seed=async()=>{
-const db=await openOfflineDB({name:LOCAL_DATABASE_NAME}),api=createLocalApi({db}),date=beijingDay(Date.now());
+let at=Date.parse('2026-12-01T01:20:00Z');
+const db=await openOfflineDB({name:LOCAL_DATABASE_NAME}),api=createLocalApi({db,now:()=>at}),date=beijingDay(at);
 for(const text of ['核对本周复盘指标','整理十二月的阅读笔记','安排明天的访谈'])await api('/todos',{method:'POST',body:{id:crypto.randomUUID(),date,text}});
+const finished=await api('/todos',{method:'POST',body:{id:crypto.randomUUID(),date,text:'汇总本周的讨论记录'}});
+await api('/todos/'+finished.id,{method:'PATCH',body:{version:finished.version,completed:true}});
+const first=(await api('/todos?date='+date)).items.find(row=>row.text==='核对本周复盘指标');
+await api('/todos/'+first.id+'/note',{method:'PATCH',body:{version:first.version,note:'0/3 次 · 核对阅读量、收藏和访谈反馈。'}});
+await api('/note-entries/'+crypto.randomUUID(),{method:'PUT',body:{version:0,save_id:crypto.randomUUID(),date,category:'life',text:'晨间读完了上周的采访稿，圈出三处想追问的细节。'}});
+at=Date.parse('2026-12-01T08:43:00Z');
 await api('/note-entries/'+crypto.randomUUID(),{method:'PUT',body:{version:0,save_id:crypto.randomUUID(),date,category:'life',text:'散步时想到，下次访谈可以从读者的一天聊起。'}});
 await db.transaction(['entities'],'readwrite',async tx=>{
   for(const [kind,value] of [
@@ -42,43 +49,62 @@ try {
     await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
     await context.addInitScript(css=>{const sheet=new CSSStyleSheet();sheet.replaceSync(css);document.adoptedStyleSheets=[sheet];},css);
     const page=await context.newPage();
-    await page.goto(origin+'/?page=todos'); await page.addScriptTag({url:origin+'/seed.js'});await page.evaluate(()=>globalThis.seed());
+    const errors=[];page.on('pageerror',e=>errors.push(e.message));
+    await page.clock.setFixedTime(new Date('2026-12-01T09:00:00Z'));
+    await page.goto(origin+'/?page=todos');await page.addScriptTag({url:origin+'/seed.js'});await page.evaluate(()=>globalThis.seed());
     const dir=resolve(out,version,theme);await mkdir(dir,{recursive:true});
-    for(const [route,name] of [['todos','today'],['notes','notes'],['review','review']]){
+    const shot=name=>page.screenshot({path:dir+'/'+name+'.png',animations:'disabled'});
+    for(const route of ['todos','notes','review']){
       await page.goto(origin+'/?page='+route);
-      await page.locator('#page-content').waitFor();
-      await page.getByText(route==='todos'?'核对本周复盘指标':route==='notes'?'散步时想到，下次访谈可以从读者的一天聊起。':'内容复盘',{exact:false}).first().waitFor();
+      await page.locator('.desk-toolbar').waitFor();
       await page.evaluate(()=>document.fonts.ready);
-      if(route==='review') {
-        const stat=page.locator('.review-stat').first();
-        await stat.waitFor();
-        if(version==='after'&&theme==='dark'){
-          assert.equal(await stat.evaluate(node=>getComputedStyle(node).backgroundColor),'rgb(57, 62, 70)');
-        }
-      }
-      if(route==='todos'&&version==='after')await page.locator('.desktop-inspector h3').waitFor();
-      await page.screenshot({path:dir+'/'+name+'.png',animations:'disabled'});
       if(route==='todos'){
+        const row=page.locator('#todo-items .daily-todo-row').filter({hasText:'核对本周复盘指标'});
+        await row.getByRole('button',{name:'核对本周复盘指标',exact:true}).click();
+        await page.locator('.desk-edit-title').waitFor();
+        assert.equal(await row.evaluate(el=>el.getBoundingClientRect().height),38);
+        assert.equal(await page.locator('#todo-date').isVisible(),false);
+        await page.mouse.move(2,2);await shot('today');
         await page.keyboard.press('Control+k');
-        if(version==='after'){
-          await page.getByRole('dialog',{name:'命令面板'}).waitFor();
-          await page.keyboard.press('ArrowDown');
-          assert.equal(await page.evaluate(()=>document.activeElement.tagName),'BUTTON');
-        }
-        await page.screenshot({path:dir+'/ctrl-k.png',animations:'disabled'});await page.keyboard.press('Escape');
+        const palette=page.getByRole('dialog',{name:'命令面板'});
+        await palette.getByRole('heading',{name:'待办',exact:true}).waitFor();
+        await page.keyboard.press('ArrowDown');await shot('ctrl-k');
+        await palette.getByRole('textbox').fill('阅读');
+        assert.equal(await palette.locator('mark').textContent(),'阅读');
+        await page.keyboard.press('Escape');
+        await page.setViewportSize({width:1100,height:800});
+        await page.locator('.desk-back').click();
+        await shot('today-1100');
+        await row.getByRole('button',{name:'核对本周复盘指标',exact:true}).click();
+        const note=page.getByRole('textbox',{name:'备注',exact:true});
+        await note.fill('已核对合成备注');await page.getByRole('button',{name:'保存修改'}).click();
+        await page.getByText('修改已保存到本机',{exact:true}).waitFor();
+        await page.locator('.desk-back').click();
+        await row.click({button:'right'});await page.getByRole('menuitem',{name:'修改文字'}).waitFor();await page.keyboard.press('Escape');
+        await page.setViewportSize({width:1536,height:960});
+        await page.getByRole('button',{name:/已完成 \(1\)/}).click();
+        await page.getByRole('button',{name:'汇总本周的讨论记录',exact:true}).waitFor();
+        await page.locator('.desk-open-task').first().focus();await page.keyboard.press('n');
+        assert.equal(await page.locator('#todo-text').evaluate(el=>el===document.activeElement),true);
+        await page.locator('#todo-text').fill('合成键盘待办');await page.keyboard.press('Enter');
+        await page.getByRole('button',{name:'合成键盘待办',exact:true}).waitFor();
+        await page.getByRole('button',{name:'打开月历'}).click();
+        await page.getByRole('button',{name:'2026-12-02',exact:true}).click();
+        await page.locator('.desk-task-empty:visible').waitFor();
+        await page.locator('.desk-fold').click();assert.equal(await page.locator('#site-nav .nav-label').first().isVisible(),false);
+        await page.locator('.desk-fold').click();
+      } else if(route==='notes'){
+        await page.getByText('散步时想到，下次访谈可以从读者的一天聊起。',{exact:true}).waitFor();
+        await page.locator('.desk-score-status').waitFor();await shot('notes');
+        assert.equal(await page.getByRole('slider').isDisabled(),true);
+        await page.getByRole('button',{name:'写一条碎碎念'}).click();
+        await page.locator('#notes-active-entry textarea').fill('合成时间轴记录');
+        await page.getByRole('button',{name:'发送',exact:true}).click();
+        await page.getByText('合成时间轴记录',{exact:true}).first().waitFor();
+      } else {
+        await page.locator('.review-stat').first().waitFor();await shot('review');
       }
     }
-    if(version==='after'){
-      await page.goto(origin+'/?page=todos');
-      const row=page.locator('.daily-todo-row').first();
-      await row.click({button:'right'});
-      await page.getByRole('menuitem',{name:'修改文字'}).waitFor();
-      await page.keyboard.press('Escape');
-      await page.setViewportSize({width:900,height:800});
-      await row.getByRole('button',{name:'详情'}).click();
-      await page.locator('.desktop-inspector').getByRole('button',{name:'返回列表'}).click();
-      await row.waitFor();
-    }
-    await context.close();
+    assert.deepEqual(errors,[]);await context.close();
   }
 } finally {await browser.close();server.close();}

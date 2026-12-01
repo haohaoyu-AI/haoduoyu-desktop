@@ -29,7 +29,7 @@ internal sealed partial class OriginalUiWindow
             if (File.Exists(CaptureSetting) && Enum.TryParse<Key>(File.ReadAllText(CaptureSetting), out var key)
                 && QuickCaptureWindow.Keys.Contains(key)) captureKey = key;
         } catch (IOException) { }
-        if (!BindCapture(captureKey)) SetWebsiteSyncStatus("快速记录快捷键已被占用。可从 Ctrl+K 打开快速记录并更换快捷键。");
+        if (!BindCapture(captureKey)) SetWebsiteSyncStatus("快速记录快捷键已被占用。可从 Ctrl+K 打开快速记录，在设置页更换快捷键。");
         Closed += (_, _) => {
             UnregisterHotKey(captureSource.Handle, CaptureId);
             captureSource.RemoveHook(CaptureHook);
@@ -57,7 +57,7 @@ internal sealed partial class OriginalUiWindow
     private void OpenCapture()
     {
         if (failed || flushingClose || !ready.Task.IsCompletedSuccessfully) return;
-        captureWindow ??= new QuickCaptureWindow(SaveCaptureAsync, ChangeCaptureKey, captureKey);
+        captureWindow ??= new QuickCaptureWindow(SaveCaptureAsync);
         captureWindow.ShowEditor();
     }
     private async Task<bool> SaveCaptureAsync(string kind, string text, Guid id, string date)

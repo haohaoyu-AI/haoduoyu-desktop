@@ -245,3 +245,16 @@ test('choosing both alternatives archives the conflict and uploads only the new 
   assert.equal(next.operations[0].body.text,'保留这个本机版本');
   assert.notEqual(next.operations[0].id,id);
 });
+
+test('rescheduling atomically preserves counted notes and completion, and a stale source leaves no copy',async()=>{
+  const {rescheduleDesktopTodo}=await import('../desktop-sync/desktop-todo-sync.mjs');
+  const db=createMemoryDB(),api=createLocalApi({db}),date='2026-11-19';
+  const first=await make(api,added);
+  await api('/todos/'+added+'/note',{method:'PATCH',body:{note:'1/3 次 · 合成备注',version:first.version}});
+  const completed=await toggle(api,added,2,true);
+  await assert.rejects(rescheduleDesktopTodo(db,first,date),{status:409});
+  assert.equal((await api('/todos?date='+date)).items.length,0);
+  const id=await rescheduleDesktopTodo(db,completed,date), row=await api('/todos/'+id);
+  assert.deepEqual([row.note,row.completed,row.date,row.text],['1/3 次 · 合成备注',true,date,first.text]);
+  assert.equal((await items(api)).length,0);
+});

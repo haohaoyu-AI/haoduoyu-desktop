@@ -272,7 +272,7 @@ export async function desktopTodoDetail(db, id) {
     const state=(await tx.get('meta',stateKey(id)))?.value;
     const conflict=await tx.get('conflicts',conflictKey(id));
     const pending=item && await tx.get('outbox',queueKey(id+':'+((state?.through ?? 0)+1)));
-    const status=conflict?'冲突':pending?.status==='sending'?'同步中':
+    const status=conflict?'冲突':['unknown','retry'].includes(pending?.status)?'同步失败 · 等待重试':pending?.status==='sending'?'同步中':
       item && state?.through>=item.version && equivalent(state.server,item)?'已同步':'本机已存 · 待传';
     return {item,conflict,status};
   });
@@ -308,5 +308,23 @@ export async function resolveDesktopTodo(db, displayed, keepCopy) {
       if(local.completed)await api('/todos/'+copyId,{method:'PATCH',body:{completed:true,version:copy.version}});
     }
     await tx.delete('conflicts',conflictKey(id));
+  });
+}
+
+// The website models a date change as a replacement. Commit both rows and all
+// ordinary sync receipts together so a stale source cannot leave a second copy.
+export async function rescheduleDesktopTodo(db, item, date) {
+  if (item.date === date) return item.id;
+  return db.transaction(OFFLINE_STORES, 'readwrite', async tx => {
+    requireValue(!await tx.get('conflicts', conflictKey(item.id)), 'CONFLICT_CHANGED');
+    const api = createLocalApi({db:{transaction:(_stores,_mode,run)=>run(tx)}});
+    const id = crypto.randomUUID();
+    const body = {id,date,text:item.text};
+    if (item.template_id) body.template_id = item.template_id;
+    let copy = await api('/todos',{method:'POST',body});
+    if (item.note) copy = await api('/todos/'+id+'/note',{method:'PATCH',body:{note:item.note,version:copy.version}});
+    if (item.completed) await api('/todos/'+id,{method:'PATCH',body:{completed:true,version:copy.version}});
+    await api('/todos/'+item.id,{method:'DELETE',body:{date:item.date,version:item.version}});
+    return id;
   });
 }
