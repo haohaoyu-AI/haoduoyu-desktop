@@ -63,10 +63,10 @@ internal sealed class TodoImportBridge(CoreWebView2 core, Func<bool> currentDocu
                 canWriteText = source.CanWriteText, requestedDate = source.RequestedDate }, mayWrite: true);
     }
 
-    internal Task<JsonElement> FinishDesktopTodoSyncAsync(string scope, string operationId, string outcome)
+    internal Task<JsonElement> FinishDesktopTodoSyncAsync(string scope, string operationId, string outcome, DesktopTextVersion? current=null)
     {
         if (!allowWebsiteReview || allowRestore) throw new TodoImportException("REVIEW_PRIMARY_ONLY");
-        return InvokeAsync<JsonElement>("finishDesktopTodoSync", new { scope, operationId, outcome }, mayWrite: true);
+        return InvokeAsync<JsonElement>("finishDesktopTodoSync", new { scope, operationId, outcome, current }, mayWrite: true);
     }
 
     internal Task<WebsiteWorkbenchReceipt> ImportWebsiteWorkbenchAsync(string scope, JsonElement[] windows, List<JsonElement> aiReports)

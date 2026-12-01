@@ -69,10 +69,6 @@ internal sealed partial class OriginalUiWindow : Window
         Left = bounds.Left; Top = bounds.Top;
         WindowStartupLocation = WindowStartupLocation.Manual;
         var layout = new DockPanel();
-#if DESKTOP_PRODUCTION
-        DockPanel.SetDock(websiteSyncStatus, Dock.Bottom);
-        layout.Children.Add(websiteSyncStatus);
-#endif
         if (showLocalDataTools)
         {
             localDataMenu = new ContextMenu();
@@ -200,6 +196,25 @@ internal sealed partial class OriginalUiWindow : Window
             if (websiteSyncTransport is not null)
             {
                 ConnectWebsiteSyncWake(core);
+                InstallCapture();
+                InstallSystemTray();
+                core.WebMessageReceived += OnWorkspaceRequest;
+                core.WebMessageReceived += (_, args) => {
+                    if (args.Source != core.Source || !RequestPolicy.IsDocumentNavigation(core.Source)) return;
+                    var message = args.WebMessageAsJson;
+                    if (message.StartsWith("\"haoduoyu:system:",StringComparison.Ordinal) && message.Length < 80)
+                        SystemSetting(JsonSerializer.Deserialize<string>(message)!);
+                    else if (message == "\"haoduoyu:material:get\"") PostMaterial();
+                    else if (message == "\"haoduoyu:quick-capture\"") OpenCapture();
+                    else if (message == "\"haoduoyu:sync-status:get\"") PostDesktopSyncStatus();
+                    else if (message.StartsWith("\"haoduoyu:capture-key:", StringComparison.Ordinal)) {
+                        var requested = QuickCaptureWindow.Keys.FirstOrDefault(k => message == $"\"haoduoyu:capture-key:{k}\"");
+                        var result = "";
+                        if (requested != System.Windows.Input.Key.None)
+                            result = ChangeCaptureKey(requested) ? "快捷键已保存" : "快捷键不可用，原设置已保留";
+                        core.PostWebMessageAsJson(JsonSerializer.Serialize(new {kind="capture-key", key=captureKey.ToString(), message=result}));
+                    }
+                };
                 // A UI capability hint. All privileged operations remain in the isolated controller.
                 var origin = new Uri(RequestPolicy.StartUrl).GetLeftPart(UriPartial.Authority);
                 await core.AddScriptToExecuteOnDocumentCreatedAsync(
@@ -320,6 +335,7 @@ internal sealed partial class OriginalUiWindow : Window
     private async void OnClosing(object? sender, CancelEventArgs args)
     {
 #if DESKTOP_PRODUCTION
+        if (tray is not null && preferences.Resident && !exiting && !failed && !closeAuthorized) { args.Cancel=true; Hide(); return; }
         StopDesktopVoice(VoiceEnabled && !failed && ready.Task.IsCompletedSuccessfully ? Core : null);
 #endif
 #if DESKTOP_NATIVE_STICKY_CANDIDATE

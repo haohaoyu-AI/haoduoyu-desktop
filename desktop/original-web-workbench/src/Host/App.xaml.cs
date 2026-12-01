@@ -8,11 +8,19 @@ namespace Haoduoyu.OriginalUi;
 public partial class App : Application
 {
 #if DESKTOP_PRODUCTION
-    private const string ProductionWorkspaceName = "HaoduoyuDesktop";
+#if DESKTOP_PREVIEW
+    internal const string ProductionWorkspaceName = "HaoduoyuDesktopPreview";
+    internal const string ProductTitle = "好多鱼工作台 体验版";
+#else
+    internal const string ProductionWorkspaceName = "HaoduoyuDesktop";
+    internal const string ProductTitle = "好多鱼工作台";
+#endif
+    internal static string ActivationDirectory => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),ProductionWorkspaceName,"v1","NotificationActions");
     // A single owner opens the profile and runs its sync loop.
     private Mutex? productionInstance;
     private EventWaitHandle? showRequested;
-    private RegisteredWaitHandle? showListener;
+    private RegisteredWaitHandle? showListener, actionListener;
+    private EventWaitHandle? actionRequested;
 #endif
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -31,23 +39,34 @@ public partial class App : Application
             var rootKey = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(root.ToUpperInvariant()));
             var sessionName = @"Local\HaoduoyuDesktop." + Convert.ToHexString(rootKey) + ".";
             showRequested = new EventWaitHandle(false, EventResetMode.AutoReset, sessionName + "Show");
+            actionRequested=new EventWaitHandle(false,EventResetMode.AutoReset,sessionName+"Action");
             productionInstance = new Mutex(false, sessionName + "Instance", out var firstInstance);
+            var prefix=OriginalUiWindow.Protocol+":";
+            var isAction=false;
+            if(e.Args.Length==1 && e.Args[0].StartsWith(prefix,StringComparison.OrdinalIgnoreCase) &&
+                Guid.TryParseExact(e.Args[0][prefix.Length..],"N",out var token) && token!=Guid.Empty){
+                isAction=true;
+                Directory.CreateDirectory(ActivationDirectory);
+                File.WriteAllText(Path.Combine(ActivationDirectory,token.ToString("N")+".action"),"");
+            }
             if (!firstInstance)
             {
-                showRequested.Set();
+                (isAction?actionRequested:showRequested).Set();
                 Shutdown();
                 return;
             }
             FileSystemTrust.RejectLinksInExistingPath(root);
             window = new OriginalUiWindow(assets, FileSystemTrust.PrepareProfile(root), Path.Combine(root, "Recovery"))
-                { Title = "好多鱼工作台" };
+                { Title = ProductTitle };
             void ShowWindow()
             {
                 if (window.WindowState == WindowState.Minimized) window.WindowState = WindowState.Normal;
-                window.Activate();
+                window.Show(); window.Activate();
             }
             showListener = ThreadPool.RegisterWaitForSingleObject(showRequested,
                 (_, _) => Dispatcher.InvokeAsync(ShowWindow), null, Timeout.Infinite, false);
+            actionListener=ThreadPool.RegisterWaitForSingleObject(actionRequested,(_,_)=>Dispatcher.InvokeAsync(window.WakeSystem),null,Timeout.Infinite,false);
+            _ = window.Ready.ContinueWith(_ => Dispatcher.InvokeAsync(window.WakeSystem),TaskScheduler.Default);
             window.EnableWebsiteSync(new ReadOnlySyncTransport());
 #else
             if (SyntheticTrial.Enabled)
@@ -74,6 +93,8 @@ public partial class App : Application
     {
         showListener?.Unregister(null);
         showRequested?.Dispose();
+        actionListener?.Unregister(null);
+        actionRequested?.Dispose();
         productionInstance?.Dispose();
         base.OnExit(e);
     }

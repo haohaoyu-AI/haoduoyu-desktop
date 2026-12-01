@@ -125,7 +125,11 @@ export function createLocalApi({db, now = Date.now, uuid = () => globalThis.cryp
     if (writing && globalThis.__haoduoyuDesktopTodoSync === true &&
         (/^\/todos(?:\/|$)/.test(url.pathname) || /^\/ideas\/[^/]+\/convert$/.test(url.pathname) ||
           /^\/unscheduled-todos\/[^/]+\/extra$/.test(url.pathname))) {
-      try { globalThis.chrome?.webview?.postMessage('haoduoyu:todo-local-change'); }
+      try {
+        globalThis.chrome?.webview?.postMessage('haoduoyu:todo-local-change');
+        if(url.pathname.startsWith('/ideas/'))globalThis.dispatchEvent(new CustomEvent('haoduoyu:idea-committed',
+          {detail:{ideaId:value.id,todoId:options.body?.todo_id}}));
+      }
       catch { /* The native timer also picks up the durable receipt. */ }
     }
     return options.envelope ? {data: value} : value;

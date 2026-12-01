@@ -1,20 +1,17 @@
 # 好多鱼 Windows 桌面客户端
 
-2026-11-17 从现有家庭电脑开发工程建立的源码快照，包含当时未提交的源代码改动；原工程未修改。
+在 Windows 上记录待办和碎碎念、整理想法、查看日报与内容复盘。工作台使用 C#、WPF、WebView2 和本地 JS 界面，日常记录可离线保存。
 
-## 协作
-- Claude、Codex、Gemini 各用独立分支，通过 Pull Request 汇合，不直接覆盖其他人的修改。
-- 代码与技术说明放本仓库，进展与决定放 Google Drive「AI共享记忆/更新日志」，安装包另存 Drive。
-- 各 AI 需由所有者分别授予本私有仓库访问权限。仓库创建本身不等于接入已验证。
-- 本次仅上传源码，没有开启自动打包、部署或外部 AI 授权。
-
-## 安全与验证范围
-不含原 Git 历史、签名私钥/证书、登录凭据、设备数据库、APK/MSI、缓存和依赖目录。上传前进行了文件类型排除及常见密钥模式检查，不等同于完整安全审计。
-本次未重新编译或执行完整测试；已有说明里的历史测试结果应按日期和范围理解。
+**当前体验版为 3.1.0-preview，可与 3.0.5 并存。** 从发布页的 Assets 下载 x64 MSI 和校验文件。[下载体验版](https://github.com/haohaoyu-AI/haoduoyu-desktop/releases/tag/v3.1.0-preview) · [安装与回退](docs/install-preview.md) · [更新日志](CHANGELOG.md)
 
 ## 项目入口
-- `desktop/original-web-workbench`：当前原网页风格的 Windows 宿主。
-- `desktop/windows`：共享业务、API、领域模型及相关测试（也含历史原生界面）。
-- `desktop/native-sticky-prototype`：桌面便签组件。
-- `local-ui`：本地前端、适配层及测试。
-先阅读各目录 README 和项目依赖。仓库保留了当前开发源代码，并非将历史原生 UI 重新指定为默认界面。最新 MSI 为 3.0.2 只读同步候选；完整本机打包还依赖独立的发布暂存和 SDK，不能把源码已上传等同于可直接一键发布。
+
+| 位置 | 内容 |
+| --- | --- |
+| [AGENTS.md](AGENTS.md) | 接手项目、分支协作、CI、发布和阶段交接 |
+| [架构与设计总纲](docs/design-principles.md) | 跨端数据规则和 Windows 交互方向 |
+| [桌面宿主](desktop/original-web-workbench/) | 当前 WPF 主程序与 WiX 安装器 |
+| [local-ui](local-ui/) | 本地工作台、离线数据与同步契约 |
+| [共享 C# 代码](desktop/windows/) 和[桌面便签](desktop/native-sticky-prototype/) | 共享 API、领域模型及原生便签 |
+
+本仓库于 2026-11-17 从家庭电脑工程建立源码快照，来源见 [SOURCE-SNAPSHOT.json](SOURCE-SNAPSHOT.json)。

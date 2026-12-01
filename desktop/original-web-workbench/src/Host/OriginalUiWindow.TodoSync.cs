@@ -2,8 +2,6 @@
 using System.Net.NetworkInformation;
 using System.Globalization;
 using System.Web;
-using System.Windows;
-using System.Windows.Controls;
 using System.Windows.Threading;
 using Haoduoyu.OriginalUi.Policy;
 using Microsoft.Web.WebView2.Core;
@@ -12,9 +10,6 @@ namespace Haoduoyu.OriginalUi;
 
 internal sealed partial class OriginalUiWindow
 {
-    private readonly TextBlock websiteSyncStatus = new() { Visibility = Visibility.Collapsed,
-        Margin = new Thickness(16, 3, 16, 5), TextWrapping = TextWrapping.Wrap, FontSize = 12,
-        Foreground = SystemColors.WindowTextBrush, Background = SystemColors.WindowBrush };
     private ReadOnlySyncTransport? websiteSyncTransport;
     private readonly DispatcherTimer websiteSyncTimer = new();
     private readonly CancellationTokenSource websiteSyncLifetime = new();
@@ -25,7 +20,7 @@ internal sealed partial class OriginalUiWindow
     private DateTime syncNotBefore;
     private string? selectedTodoDay, lastExactDay;
     private bool selectedDayChanged;
-    internal string WebsiteSyncStatus => websiteSyncStatus.Text;
+    internal string WebsiteSyncStatus { get; private set; } = "等待首次同步";
 
     internal void EnableWebsiteSync(ReadOnlySyncTransport transport)
     {
@@ -75,8 +70,15 @@ internal sealed partial class OriginalUiWindow
 
     private void SetWebsiteSyncStatus(string text)
     {
-        websiteSyncStatus.Text = text;
-        websiteSyncStatus.Visibility = text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        WebsiteSyncStatus = text;
+        if(tray is not null){var tip=App.ProductTitle+" · "+text;tray.Text=tip.Length<=63?tip:tip[..62]+"…";}
+        PostDesktopSyncStatus();
+    }
+
+    private void PostDesktopSyncStatus()
+    {
+        if (ready.Task.IsCompletedSuccessfully && !failed && !flushingClose && RequestPolicy.IsDocumentNavigation(Core.Source))
+            Core.PostWebMessageAsJson(System.Text.Json.JsonSerializer.Serialize(new {kind="desktop-sync-status",text=WebsiteSyncStatus}));
     }
 
     private async void WakeWebsiteSync()
@@ -146,16 +148,17 @@ internal sealed partial class OriginalUiWindow
                     {
                         RequireCurrent();
                         var item = plan.Operations[next++];
-                        string outcome;
-                        try { outcome = await transport.WriteTodoAsync(window, item, token); }
-                        catch (WebsiteReadException error) when (error.Status == 429)
+                        DesktopWriteResult result;
+                        try { result = await transport.WriteTodoAsync(window, item, token); }
+                        catch (WebsiteReadException error) when (error.Status is 412 or 429 || error.Message=="OFFLINE_SCOPE_CHANGED")
                         {
                             RequireCurrent();
                             await bridge.FinishDesktopTodoSyncAsync(window.Scope, item.OperationId, "retry");
                             throw;
                         }
                         RequireCurrent();
-                        await bridge.FinishDesktopTodoSyncAsync(window.Scope, item.OperationId, outcome);
+                        var outcome=result.Outcome;
+                        await bridge.FinishDesktopTodoSyncAsync(window.Scope, item.OperationId, outcome,result.Current);
                         conflict |= outcome == "conflict";
                         retrySoon |= outcome == "accepted";
                         if (outcome is "retry" or "unknown") { waiting = true; break; }
@@ -193,6 +196,7 @@ internal sealed partial class OriginalUiWindow
                 confirming ? "正在核对待办是否已同步。" :
                 textWaiting ? "待办文字已保存在本机，网站更新后会自动同步。" :
                 bootstrapWaiting ? "部分网站资料仍待下载，将在后台重试。" : "");
+            await Core.ExecuteScriptAsync("window.dispatchEvent(new Event('haoduoyu:desktop-status'))");
             if (bootstrapChecked && !retrySoon)
                 _ = RefreshWebsiteReadMirrorAsync(transport, recent, latestDate, epoch, token);
             syncFailures = waiting ? Math.Min(syncFailures + 1, 4) : 0;

@@ -1,0 +1,135 @@
+name: Desktop CI
+on:
+  pull_request:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: haohaoyu-AI/haoduoyu-web
+          # Isolated Worker fixture for the desktop text contract in website PR #231.
+          ref: ce6ffcbbea863c902f0511882ecc96e31236cbe2
+          path: website-fixture
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: desktop/original-web-workbench/global.json
+      - run: npm ci
+        working-directory: website-fixture
+      - run: npm run build
+        working-directory: website-fixture
+      - run: npm ci
+        working-directory: local-ui
+      - run: npm run build
+        working-directory: local-ui
+      - name: Shared local-ui tests with isolated Worker and D1
+        working-directory: local-ui
+        env:
+          HAODUOYU_DESKTOP_TODO_WORKER: ${{ github.workspace }}/website-fixture
+        run: npm run test:shared
+      - name: Test desktop sync transport
+        working-directory: desktop/original-web-workbench
+        run: dotnet run --project tests/DesktopTodoTransport -c Release
+      - name: Render and exercise the actual WPF capture window
+        working-directory: desktop/original-web-workbench
+        run: dotnet run --project tests/QuickCapturePreview -c Release -- "$env:RUNNER_TEMP/capture-preview"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-quick-capture
+          path: ${{ runner.temp }}/capture-preview/
+          if-no-files-found: error
+      - name: Build Windows host and native sticky window
+        working-directory: desktop/original-web-workbench
+        run: |
+          $addon = Join-Path $env:RUNNER_TEMP desktop-import.js
+          node ../../local-ui/scripts/build-desktop-import-addon.mjs $addon
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet build src/Host -c Release -p:DesktopProduction=true -p:DesktopPreview=true -p:DesktopNativeStickyCandidate=true "-p:DesktopImportAddonPath=$addon"
+      - name: Install WiX and package unsigned MSI
+        run: |
+          dotnet tool install wix --version 4.0.6 --tool-path "$env:RUNNER_TEMP/wix"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./desktop/original-web-workbench/packaging/Build-ReadOnlyInstaller.ps1 -Production -Preview -OutputRoot "$env:RUNNER_TEMP/desktop-package" -WixPath "$env:RUNNER_TEMP/wix/wix.exe"
+      - name: Install and remove the preview, verify data retention and try a real shell toast
+        run: ./desktop/original-web-workbench/packaging/Test-PreviewInstall.ps1 -Package "$env:RUNNER_TEMP/desktop-package/msi" -Evidence "$env:RUNNER_TEMP/install-evidence" -ToastXml "$env:RUNNER_TEMP/capture-preview/light/toast-todo.xml"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-install-toast-evidence
+          path: |
+            ${{ runner.temp }}/install-evidence/*.txt
+            ${{ runner.temp }}/install-evidence/*.png
+            ${{ runner.temp }}/install-evidence/*.xml
+          if-no-files-found: warn
+      - name: Validate the Release assets and changelog against the built MSI
+        run: ./desktop/original-web-workbench/packaging/Prepare-GitHubRelease.ps1 -BuildRoot "$env:RUNNER_TEMP/desktop-package" -Bundle "$env:RUNNER_TEMP/release-assets"
+  screenshots:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Prepare screenshot runner
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y fonts-noto-cjk
+          npm install --prefix desktop/screenshots --no-save playwright@1.56.1
+          desktop/screenshots/node_modules/.bin/playwright install --with-deps chromium
+      - name: Render current local-ui and exercise desktop interactions
+        run: |
+          npm ci --prefix local-ui
+          node local-ui/scripts/build.mjs --desktop-sticky-refresh "$RUNNER_TEMP/current"
+          node desktop/screenshots/capture.mjs "$RUNNER_TEMP/current/site" "$GITHUB_WORKSPACE" screenshots after
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: desktop-local-ui
+          path: screenshots/
+          if-no-files-found: error
+  comparison:
+    needs: [desktop, screenshots]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: desktop/screenshots/before
+          persist-credentials: false
+      - run: mkdir -p comparison && cp -R desktop/screenshots/before comparison/before
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-local-ui
+          path: comparison
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-quick-capture
+          path: comparison/after
+      - name: Verify all comparison images
+        run: |
+          for theme in light dark; do
+            for page in today notes ctrl-k review quick-capture; do
+              test -s comparison/before/$theme/$page.png && test -s comparison/after/$theme/$page.png || exit 1
+            done
+            for page in today-1100 ideas tray decisions work-reminders; do test -s comparison/after/$theme/$page.png || exit 1; done
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-ux-before-after
+          path: comparison/
+          if-no-files-found: error

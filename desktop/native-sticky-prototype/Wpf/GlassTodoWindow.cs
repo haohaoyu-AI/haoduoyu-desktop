@@ -36,6 +36,7 @@ public sealed class GlassTodoWindow : Window
         SourceInitialized += (_, _) =>
         {
             source = HwndSource.FromHwnd(new WindowInteropHelper(this).Handle);
+            if(source is not null)WTSRegisterSessionNotification(source.Handle,0);
             source?.AddHook(WindowMessage);
             SystemParameters.StaticPropertyChanged += SystemSettingsChanged;
             ApplyBackdrop();
@@ -44,6 +45,7 @@ public sealed class GlassTodoWindow : Window
         Closed += (_, _) =>
         {
             SystemParameters.StaticPropertyChanged -= SystemSettingsChanged;
+            if(source is not null)WTSUnRegisterSessionNotification(source.Handle);
             source?.RemoveHook(WindowMessage);
             source = null;
         };
@@ -53,7 +55,7 @@ public sealed class GlassTodoWindow : Window
     private nint WindowMessage(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
     {
         // WM_SETTINGCHANGE, WM_THEMECHANGED, WM_DWMCOMPOSITIONCHANGED. No settings are changed.
-        if (message is 0x001A or 0x031A or 0x031E) Dispatcher.InvokeAsync(ApplyBackdrop);
+        if (message is 0x001A or 0x031A or 0x031E or 0x02B1) Dispatcher.InvokeAsync(ApplyBackdrop);
         return 0;
     }
     private void ApplyBackdrop()
@@ -65,7 +67,7 @@ public sealed class GlassTodoWindow : Window
             try
             {
                 var composition = DwmIsCompositionEnabled(out var available) >= 0 && available;
-                var request = BackdropPolicy.CanRequestAcrylic(true, highContrast, composition, AllowAcrylic);
+                var request = BackdropPolicy.CanRequestAcrylic(true, highContrast, composition, AllowAcrylic && !SystemParameters.IsRemoteSession);
                 var material = request ? 3 : 1; // DWMSBT_TRANSIENTWINDOW (Desktop Acrylic) or NONE.
                 enabled = DwmSetWindowAttribute(source.Handle, 38, ref material, sizeof(int)) >= 0 && request;
                 var margins = new Margins { Left = enabled ? -1 : 0, Right = enabled ? -1 : 0,
@@ -82,6 +84,8 @@ public sealed class GlassTodoWindow : Window
         Background = enabled ? Brushes.Transparent : new SolidColorBrush(fallback);
         view.SetSurface(enabled, highContrast);
     }
+    [DllImport("wtsapi32.dll")] private static extern bool WTSRegisterSessionNotification(IntPtr window,uint flags);
+    [DllImport("wtsapi32.dll")] private static extern bool WTSUnRegisterSessionNotification(IntPtr window);
     private static SolidColorBrush Solid() => new(Color.FromRgb(244, 242, 237));
     [StructLayout(LayoutKind.Sequential)] private struct Margins { public int Left, Right, Top, Bottom; }
     [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(nint hwnd, int attribute, ref int value, int size);
