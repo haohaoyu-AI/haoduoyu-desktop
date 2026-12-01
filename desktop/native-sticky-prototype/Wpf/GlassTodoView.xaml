@@ -31,6 +31,24 @@
     </ControlTemplate></Setter.Value>
    </Setter>
   </Style>
+  <!-- The whole row already highlights on hover; the row's open button adds only a keyboard focus ring. -->
+  <Style x:Key="RowButton" TargetType="Button">
+   <Setter Property="Foreground" Value="{DynamicResource InkBrush}"/>
+   <Setter Property="Background" Value="Transparent"/>
+   <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+   <Setter Property="Template">
+    <Setter.Value><ControlTemplate TargetType="Button">
+     <Border x:Name="RowFocus" CornerRadius="8" Background="Transparent" BorderThickness="0" Padding="{TemplateBinding Padding}">
+      <ContentPresenter HorizontalAlignment="Left" VerticalAlignment="Center"/>
+     </Border>
+     <ControlTemplate.Triggers>
+      <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="RowFocus" Property="BorderBrush" Value="{DynamicResource InkBrush}"/><Setter TargetName="RowFocus" Property="BorderThickness" Value="1"/></Trigger>
+      <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.5"/></Trigger>
+     </ControlTemplate.Triggers>
+    </ControlTemplate></Setter.Value>
+   </Setter>
+  </Style>
   <Style x:Key="StatusTab" TargetType="RadioButton">
    <Setter Property="Foreground" Value="{DynamicResource MutedBrush}"/>
    <Setter Property="Padding" Value="14,9"/>
@@ -96,7 +114,7 @@
         <Border x:Name="RowHighlight" Grid.ColumnSpan="3" CornerRadius="8" IsHitTestVisible="False" Background="Transparent"/>
         <TextBlock x:Name="OpenHint" Grid.Column="2" VerticalAlignment="Center" Margin="4" Text="↗" Foreground="{DynamicResource MutedBrush}" Visibility="Hidden" IsHitTestVisible="False"/>
         <CheckBox IsChecked="{Binding Completed, Mode=OneWay}" VerticalAlignment="Top" Margin="0,4,0,0" Tag="{Binding AnimationTag, RelativeSource={RelativeSource AncestorType=UserControl}}" Click="CompletionClicked" AutomationProperties.Name="{Binding Text}"/>
-        <Button Grid.Column="1" HorizontalContentAlignment="Left" Padding="0" Click="OpenClicked"><StackPanel Margin="0,9" Width="{Binding ActualWidth, RelativeSource={RelativeSource AncestorType=Button}}">
+        <Button Grid.Column="1" Style="{StaticResource RowButton}" Padding="0" Click="OpenClicked" AutomationProperties.Name="{Binding Text, StringFormat='在主窗口打开：{0}'}"><StackPanel Margin="0,9" Width="{Binding ActualWidth, RelativeSource={RelativeSource AncestorType=Button}}">
          <TextBlock Text="{Binding Text}" TextWrapping="Wrap" LineHeight="22">
           <TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers><DataTrigger Binding="{Binding Completed}" Value="True"><Setter Property="TextDecorations" Value="Strikethrough"/><Setter Property="Foreground" Value="{DynamicResource MutedBrush}"/></DataTrigger></Style.Triggers></Style></TextBlock.Style>
          </TextBlock>
