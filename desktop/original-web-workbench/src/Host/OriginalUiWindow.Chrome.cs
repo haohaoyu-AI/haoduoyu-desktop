@@ -34,24 +34,33 @@ internal sealed partial class OriginalUiWindow
     [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd,int attr,ref int value,int size);
 
     private bool loadingOffscreen;
+    /// <summary>The workbench has not been on screen this session (widget-only sign-in), so there is
+    /// no new position, size or maximized state to remember.</summary>
+    private bool workbenchUnseen;
     private Placement? deferredPlacement;
     private System.Windows.Point? visibleOrigin;
     /// <summary>Load the workbench unseen: off-screen, without a taskbar button or focus. Its page,
     /// local database and sync start as usual; the window itself appears only when asked for.</summary>
     internal void LoadOffscreen()
     {
-        loadingOffscreen=true; ShowActivated=false; ShowInTaskbar=false;
+        loadingOffscreen=true; workbenchUnseen=true; ShowActivated=false; ShowInTaskbar=false;
         visibleOrigin=new System.Windows.Point(Left,Top);
         Left=SystemParameters.VirtualScreenLeft-Width-400; Top=SystemParameters.VirtualScreenTop-Height-400;
     }
-    /// <summary>Hide the loaded off-screen workbench and put it back where its first show belongs.</summary>
-    private void ParkOffscreenWindow()
+    /// <summary>Leave the off-screen load: back where its first show belongs, with a taskbar button.</summary>
+    private void EndOffscreen()
     {
         if(!loadingOffscreen)return;
         loadingOffscreen=false;
-        Hide();
         if(visibleOrigin is {} origin){Left=origin.X;Top=origin.Y;visibleOrigin=null;}
         ShowActivated=true; ShowInTaskbar=true;
+    }
+    /// <summary>Hide the loaded off-screen workbench until it is asked for.</summary>
+    private void ParkOffscreenWindow()
+    {
+        if(!loadingOffscreen)return;
+        Hide();
+        EndOffscreen();
     }
     private void ApplyDeferredPlacement()
     {
@@ -120,7 +129,8 @@ internal sealed partial class OriginalUiWindow
         }
     }
     private void SavePlacement(){
-        if(recoveryWorkspace is not null)return;
+        // A session that never showed the workbench must not overwrite its remembered placement.
+        if(recoveryWorkspace is not null || workbenchUnseen || loadingOffscreen || deferredPlacement is not null)return;
         var p=new Placement{Length=Marshal.SizeOf<Placement>()};
         if(!GetWindowPlacement(new WindowInteropHelper(this).Handle,ref p))return;
         try{

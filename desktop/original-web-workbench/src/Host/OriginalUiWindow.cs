@@ -292,7 +292,7 @@ internal sealed partial class OriginalUiWindow : Window
                 {
                     var firstReady=ready.TrySetResult();
 #if DESKTOP_PRODUCTION && DESKTOP_NATIVE_STICKY_CANDIDATE
-                    if(firstReady && widgetLaunch) _=FinishWidgetLaunchAsync();
+                    if(firstReady) _=OpenWidgetWhenReadyAsync();
 #endif
                     if (!IsWorkbenchBundle) RevealContent();
                     else if (!revealed) _ = RevealLoadedPageAfterTimeoutAsync();
@@ -373,7 +373,12 @@ internal sealed partial class OriginalUiWindow : Window
         StopDesktopVoice(VoiceEnabled && !failed && ready.Task.IsCompletedSuccessfully ? Core : null);
 #endif
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
-        if (!TryCloseNativeSticky()) { args.Cancel = true; return; }
+        if (!TryCloseNativeSticky()) {
+#if DESKTOP_PRODUCTION
+            exiting = false; // the widget kept the program open: a later × follows the tray/keep-widget settings again
+#endif
+            args.Cancel = true; return;
+        }
 #endif
         if (closeAuthorized) return;
         if (IsWorkbenchBundle) {
@@ -408,6 +413,9 @@ internal sealed partial class OriginalUiWindow : Window
         catch (Exception ex)
         {
             CloseFailure = ex.Message;
+#if DESKTOP_PRODUCTION
+            exiting = false;
+#endif
             // Resume is narrowly scoped to this request token. Queue it even after a renderer timeout.
             try { await Core.ExecuteScriptAsync("window.haoduoyuLocalLifecycle?.resume('" + id + "')").WaitAsync(TimeSpan.FromSeconds(2)); }
             catch { /* A failed renderer may be unreachable. Never clear its profile to recover. */ }
@@ -430,7 +438,7 @@ internal sealed partial class OriginalUiWindow : Window
         StopDesktopVoice();
 #endif
 #if DESKTOP_PRODUCTION && DESKTOP_NATIVE_STICKY_CANDIDATE
-        if (widgetLaunch) Dispatcher.InvokeAsync(RevealAfterWidgetLaunch); // never fail unseen
+        if (loadingOffscreen) Dispatcher.InvokeAsync(ShowWorkspace); // never fail unseen
 #endif
         UpdateLocalDataTools(null);
         ready.TrySetException(new InvalidOperationException(message));

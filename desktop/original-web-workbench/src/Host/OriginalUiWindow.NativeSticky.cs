@@ -177,40 +177,39 @@ internal sealed partial class OriginalUiWindow
     }
 
 #if DESKTOP_PRODUCTION
-    private bool widgetLaunch;
+    /// <summary>Open the widget as soon as the page is ready (a widget-only launch, or its signal arriving
+    /// before the page finished loading).</summary>
+    private bool openWidgetWhenReady;
     /// <summary>Started by 「登录 Windows 时只显示桌面挂件」: the workbench loads unseen and only the
     /// widget appears. Closing the widget then exits, unless the tray keeps the workbench resident.</summary>
     internal void LaunchForWidget()
     {
-        widgetLaunch = true;
+        openWidgetWhenReady = true;
         LoadOffscreen();
-        // A page that never becomes ready must not leave an invisible process behind.
+        // A page that is slow or never ready must not leave an invisible process behind: show the
+        // workbench, and still open the widget once the page is ready.
         var fallback = new DispatcherTimer { Interval = TimeSpan.FromSeconds(45) };
-        fallback.Tick += (_, _) => { fallback.Stop(); if (widgetLaunch) RevealAfterWidgetLaunch(); };
+        fallback.Tick += (_, _) => { fallback.Stop(); if (loadingOffscreen && !ready.Task.IsCompleted) ShowWorkspace(); };
         fallback.Start();
     }
-    private void RevealAfterWidgetLaunch()
+    private async Task OpenWidgetWhenReadyAsync()
     {
-        widgetLaunch = false;
-        ParkOffscreenWindow();
-        ShowWorkspace();
-    }
-    private async Task FinishWidgetLaunchAsync()
-    {
-        if (!widgetLaunch) return;
+        if (!openWidgetWhenReady) return;
+        openWidgetWhenReady = false;
         try { await OpenNativeStickyAsync(); }
         catch (Exception) { /* Falls back to the workbench below. */ }
-        if (!widgetLaunch) return;
-        if (stickyWindow is null || failed) { RevealAfterWidgetLaunch(); return; }
-        widgetLaunch = false;
+        // The owner asked for the workbench meanwhile (start menu, tray, the other sign-in entry): keep it.
+        if (!loadingOffscreen) return;
+        if (stickyWindow is null || failed) { ShowWorkspace(); return; }
         ParkOffscreenWindow();
         closeWhenWidgetCloses = !(tray is not null && preferences.Resident);
     }
-    /// <summary>A second widget-only launch while running: show the widget, leave the workbench as it is.</summary>
+    /// <summary>A widget-only launch while running: show the widget, leave the workbench as it is.</summary>
     internal void OpenWidgetFromLaunch()
     {
         if (stickyWindow is not null) stickyWindow.Activate();
         else if (ready.Task.IsCompletedSuccessfully) _ = OpenNativeStickyAsync();
+        else if (!ready.Task.IsCompleted) openWidgetWhenReady = true;
     }
 #endif
 

@@ -48,7 +48,17 @@ if ((Get-FileHash $previous -Algorithm SHA256).Hash -ine 'decb357aab5e8aacdcbfa3
 }
 Invoke-Installer i $previous
 & (Join-Path $PSScriptRoot 'Capture-WindowEvidence.ps1') -Phase before -Evidence "$env:RUNNER_TEMP/window-evidence" -Link $link
+# An owner who turned on 「登录 Windows 时只显示桌面挂件」 keeps it across updates, although every
+# build installs into its own versioned folder and the old one is removed.
+$runPath='HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$staleWidget='"' + (Join-Path $env:LOCALAPPDATA 'Programs\Haoduoyu\DesktopPreview\3.4.0-preview-000000000000\App\Haoduoyu.OriginalUi.exe') + '" --widget'
+Set-ItemProperty -LiteralPath $runPath -Name 'HaoduoyuDesktopPreview.Widget' -Value $staleWidget
 Invoke-Installer i
+$widgetLogin=(Get-Item -LiteralPath $runPath).GetValue('HaoduoyuDesktopPreview.Widget')
+if ($widgetLogin -notmatch '^"([^"]+\\App\\Haoduoyu\.OriginalUi\.exe)" --widget$' -or !(Test-Path -LiteralPath $Matches[1] -PathType Leaf) -or
+    $Matches[1].IndexOf($info.identity,[StringComparison]::OrdinalIgnoreCase) -lt 0) {
+    throw "The widget sign-in entry did not follow the update: $widgetLogin"
+}
 & (Join-Path $PSScriptRoot 'Capture-WindowEvidence.ps1') -Phase after -Evidence "$env:RUNNER_TEMP/window-evidence" -Link $link
 $windowsInstaller=New-Object -ComObject WindowsInstaller.Installer
 $related=@($windowsInstaller.RelatedProducts('{'+$info.upgrade_code.Trim('{}').ToUpperInvariant()+'}'))
@@ -67,6 +77,7 @@ try {
 } finally {Invoke-Installer x}
 $remaining=Get-Item -LiteralPath $handler -ErrorAction SilentlyContinue
 if ((Test-Path -LiteralPath $link) -or ($remaining -and $remaining.GetValue(''))) {throw 'Preview shell registration remains'}
+if ((Get-Item -LiteralPath $runPath).GetValue('HaoduoyuDesktopPreview.Widget')) {throw 'The widget sign-in entry remains after uninstall'}
 if ((Get-Item -LiteralPath 'HKCU:\Software\HaoduoyuCiFixture').GetValue('Stable305') -ne 1) {throw 'The old MSI family was removed'}
 Invoke-Installer x $fixture
 foreach ($file in $markers) {

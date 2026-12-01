@@ -74,11 +74,13 @@ if (@($directories | Where-Object { $_.GetAttribute('Name') -in @('v1','Haoduoyu
 $familyNode = $xml.SelectSingleNode('//w:Directory[@Id="CandidateFamilyFolder"]',$ns)
 if ($familyNode.GetAttribute('Name') -cne $family) { throw 'Unexpected installation directory.' }
 $registryKey = "Software\Haoduoyu\$family\Installer\" + $candidateInput.identity
+$appTarget = '[#F_' + [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes('app/haoduoyu.originalui.exe'))).ToLowerInvariant().Substring(0,32) + ']'
 foreach ($entry in $xml.SelectNodes('//w:RegistryValue',$ns)) {
     if ($production -and $entry.GetAttribute('Root') -eq 'HKCU' -and $entry.GetAttribute('Key') -ceq 'Software\Microsoft\Windows\CurrentVersion\Run' -and
         $entry.GetAttribute('Name') -ceq ('Haoduoyu' + $family) -and $entry.GetAttribute('Value') -ceq '[EXISTINGLOGIN]') { continue }
     if ($preview -and $entry.GetAttribute('Root') -eq 'HKCU' -and $entry.GetAttribute('Key') -ceq 'Software\Microsoft\Windows\CurrentVersion\Run' -and
-        $entry.GetAttribute('Name') -ceq ('Haoduoyu' + $family + '.Widget') -and $entry.GetAttribute('Value') -ceq '[EXISTINGWIDGETLOGIN]') { continue }
+        $entry.GetAttribute('Name') -ceq ('Haoduoyu' + $family + '.Widget') -and $entry.GetAttribute('Value') -ceq ('"' + $appTarget + '" --widget') -and
+        $entry.ParentNode.LocalName -ceq 'Component' -and $entry.ParentNode.GetAttribute('Condition') -ceq 'EXISTINGWIDGETLOGIN') { continue }
     $protocol = 'Software\Classes\haoduoyu' + $family.ToLowerInvariant()
     if ($production -and $entry.GetAttribute('Root') -eq 'HKCU' -and $entry.GetAttribute('Key') -cin @($protocol, "$protocol\shell\open\command")) { continue }
     if ($entry.GetAttribute('Root') -ne 'HKCU' -or $entry.GetAttribute('Key') -cne $registryKey) {

@@ -56,6 +56,7 @@ internal static class WidgetEvidence
         SendMessage(hwnd,0x0112,(IntPtr)0xF030,IntPtr.Zero); // WM_SYSCOMMAND SC_MAXIMIZE
         var caption=widget.PointToScreen(new Point(60,20));
         SendMessage(hwnd,0x00A3,(IntPtr)2,(IntPtr)((((int)caption.Y)<<16)|(((int)caption.X)&0xFFFF))); // WM_NCLBUTTONDBLCLK, HTCAPTION
+        SendMessage(hwnd,0x00A3,(IntPtr)12,(IntPtr)((((int)caption.Y)<<16)|(((int)caption.X)&0xFFFF))); // WM_NCLBUTTONDBLCLK, HTTOP: no full-height stretch
         widget.WindowState=WindowState.Maximized;
         await Task.Delay(400);
         if(widget.WindowState!=WindowState.Normal || IsZoomed(hwnd) || ((long)GetWindowLongPtr(hwnd,-16)&0x00010000)!=0 ||
@@ -85,6 +86,36 @@ internal static class WidgetEvidence
         widget.Close();await Wait(()=>Widget==null,"widget closed");
         await Task.Delay(500);
         if(!main.IsVisible)throw new Exception("Closing the widget closed the workbench the owner had opened.");
+    }
+    /// <summary>The workbench was asked for before the widget came up: it stays on screen with its taskbar
+    /// button, the widget still opens, and closing the widget leaves the workbench open.</summary>
+    internal static async Task StaysOpen(Window main,string directory,string name)
+    {
+        await Wait(()=>Widget!=null,"widget after an early request");
+        var widget=Widget!;
+        var rows=(ItemsControl)((FrameworkElement)widget.Content).FindName("TodoRows");
+        await Wait(()=>rows.Items.Count>0,"widget tasks");
+        await Task.Delay(1500);
+        if(!main.IsVisible || !main.ShowInTaskbar)
+            throw new Exception($"The workbench was hidden again or lost its taskbar button: visible={main.IsVisible}, taskbar={main.ShowInTaskbar}");
+        if(main.Left+main.ActualWidth<SystemParameters.VirtualScreenLeft+100 || main.Top+main.ActualHeight<SystemParameters.VirtualScreenTop+100)
+            throw new Exception($"The workbench stayed off-screen at {main.Left},{main.Top}.");
+        area=System.Windows.Forms.Screen.PrimaryScreen!.Bounds;
+        Snap(directory,name);
+        widget.Close();await Wait(()=>Widget==null,"widget closed");
+        await Task.Delay(500);
+        if(!main.IsVisible)throw new Exception("Closing the widget closed the workbench the owner had asked for.");
+    }
+
+    /// <summary>A widget-only session: close the widget without ever opening the workbench.</summary>
+    internal static async Task CloseUnopened(Window main)
+    {
+        await Wait(()=>Widget!=null,"widget-only launch");
+        var widget=Widget!;
+        var rows=(ItemsControl)((FrameworkElement)widget.Content).FindName("TodoRows");
+        await Wait(()=>rows.Items.Count>0,"widget-only tasks");
+        await Wait(()=>!main.IsVisible,"workbench kept out of sight");
+        widget.Close();
     }
     // The real screen around the widget: Desktop Acrylic, shadow and whatever lies behind it.
     private static System.Drawing.Rectangle area;

@@ -176,6 +176,20 @@ var patched = queued.Calls.Last();
 Check(patched.Method == "PATCH" && patched.Body!.Value.GetProperty("version").GetInt64() == 9 &&
     queuedModel.CompletedCount == 1 && queuedModel.PendingCount == 0, "queued completion is applied to the refreshed version");
 
+// A click that gives up waiting (about 5 s) says so, and the refresh it waited for does not wipe that hint.
+var slowGate = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+var slowTransport = new GatedTransport(Day(Row()));
+var slowModel = new StickyViewModel(new LocalTodoClient(slowTransport), date);
+await slowModel.RefreshAsync();
+var slowRow = slowModel.VisibleItems[0];
+slowTransport.NextRead = slowGate.Task;
+var slowRefresh = slowModel.RefreshAsync();
+await slowModel.CompleteAsync(slowRow, true);
+slowGate.SetResult(Day(Row()));
+await slowRefresh;
+Check(slowModel.Status.Contains("请再点一次", StringComparison.Ordinal) && slowModel.PendingCount == 1 &&
+    !slowTransport.Calls.Any(call => call.Method == "PATCH"), "a click that gave up waiting keeps its hint after the refresh ends");
+
 for (var mask = 0; mask < 16; mask++)
 {
     var supported = (mask & 1) != 0; var highContrast = (mask & 2) != 0;

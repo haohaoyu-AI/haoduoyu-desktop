@@ -145,14 +145,21 @@ export function generate({packageRoot, outputRoot}) {
     `          <Shortcut Id="LaunchCandidate" Name="${title}" Target="${production ? '[#'+identifier('F_','App/Haoduoyu.OriginalUi.exe')+']' : '[CandidateInstallFolder]Open-Settings-Candidate.cmd'}" WorkingDirectory="CandidateInstallFolder"${production ? '><ShortcutProperty Key="System.AppUserModel.ID" Value="'+appId+'" /><ShortcutProperty Key="System.AppUserModel.ToastActivatorCLSID" Value="{'+guid('protocol-toast:'+appId)+'}" /></Shortcut>' : ' />'}`,
     ...(production ? [
       `          <RegistryValue Root="HKCU" Key="${runKey}" Name="${appId}" Type="string" Value="[EXISTINGLOGIN]" />`,
-      ...(preview ? [`          <RegistryValue Root="HKCU" Key="${runKey}" Name="${appId}.Widget" Type="string" Value="[EXISTINGWIDGETLOGIN]" />`] : []),
       `          <RegistryValue Root="HKCU" Key="${protocolKey}" Type="string" Value="URL:${appId}" />`,
       `          <RegistryValue Root="HKCU" Key="${protocolKey}" Name="URL Protocol" Type="string" Value="" />`,
       `          <RegistryValue Root="HKCU" Key="${commandKey}" Type="string" Value="&quot;[#${identifier('F_','App/Haoduoyu.OriginalUi.exe')}]&quot; &quot;%1&quot;" />`
     ] : []),
     '          <RemoveFolder Id="RemoveCandidateMenu" On="uninstall" />',
     `          <RegistryValue Root="HKCU" Key="${xml(registryKey)}" Name="Shortcut" Type="integer" Value="1" KeyPath="yes" />`,
-    '        </Component>','      </Directory>','    </StandardDirectory>',
+    '        </Component>',
+    // The widget's sign-in entry names the versioned program folder, which this install replaces.
+    // Keep the owner's choice, but point it at this build's program.
+    ...(production && preview ? [
+      `        <Component Id="WidgetLogin" Guid="${guid('widget-login:'+identity)}" Condition="EXISTINGWIDGETLOGIN" Bitness="always64">`,
+      `          <RegistryValue Root="HKCU" Key="${runKey}" Name="${appId}.Widget" Type="string" Value="&quot;[#${identifier('F_','App/Haoduoyu.OriginalUi.exe')}]&quot; --widget" />`,
+      `          <RegistryValue Root="HKCU" Key="${xml(registryKey)}" Name="WidgetLogin" Type="integer" Value="1" KeyPath="yes" />`,
+      '        </Component>'] : []),
+    '      </Directory>','    </StandardDirectory>',
     ...(production ? [
       '    <StandardDirectory Id="DesktopFolder">',
       `      <Component Id="DesktopShortcut" Guid="${guid('desktop-shortcut:'+identity)}" Bitness="always64">`,
@@ -162,7 +169,8 @@ export function generate({packageRoot, outputRoot}) {
     ] : []),
     `    <Feature Id="SettingsCandidate" Title="${production ? title : 'Synthetic settings candidate'}" Level="1">`,
     '      <ComponentGroupRef Id="CandidatePayload" />','      <ComponentRef Id="CandidateShortcut" />',
-    ...(production ? ['      <ComponentRef Id="DesktopShortcut" />'] : []),'    </Feature>',
+    ...(production ? ['      <ComponentRef Id="DesktopShortcut" />'] : []),
+    ...(production && preview ? ['      <ComponentRef Id="WidgetLogin" />'] : []),'    </Feature>',
     '  </Package>','  <Fragment>','    <ComponentGroup Id="CandidatePayload">');
   for (const file of files) {
     const dir = file.path.includes('/') ? file.path.slice(0,file.path.lastIndexOf('/')) : '';

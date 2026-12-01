@@ -70,6 +70,7 @@ public partial class App : Application
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
             widgetListener=ThreadPool.RegisterWaitForSingleObject(widgetRequested,(_,_)=>Dispatcher.InvokeAsync(window.OpenWidgetFromLaunch),null,Timeout.Infinite,false);
             if (widgetLaunch) window.LaunchForWidget();
+            window.RepairWidgetLogin();
 #else
             widgetListener=ThreadPool.RegisterWaitForSingleObject(widgetRequested,(_,_)=>Dispatcher.InvokeAsync(ShowWindow),null,Timeout.Infinite,false);
 #endif

@@ -35,7 +35,7 @@ public sealed class GlassTodoWindow : Window
         this.model = model;
         Title = "好多鱼 · 桌面挂件";
         // A widget is never a full-screen window: no maximize, and a width cap that also bounds snapping.
-        Width = 356; Height = 456; MinWidth = 320; MinHeight = 330; MaxWidth = 560;
+        Width = 356; Height = 456; MinWidth = 320; MinHeight = 330; MaxWidth = 560; MaxHeight = 720;
         WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.CanResize;
         WindowState = WindowState.Normal; ShowInTaskbar = true; Topmost = false;
         AllowsTransparency = false;
@@ -103,7 +103,8 @@ public sealed class GlassTodoWindow : Window
         if (message is 0x001A or 0x031A or 0x031E or 0x02B1) Dispatcher.InvokeAsync(ApplyBackdrop);
         if (message == 0x0232) PlacementChanged?.Invoke(this, EventArgs.Empty); // WM_EXITSIZEMOVE
         // WM_SYSCOMMAND SC_MAXIMIZE, and WM_NCLBUTTONDBLCLK on the caption (HTCAPTION): stay a widget.
-        if (message == 0x0112 && ((long)wParam & 0xFFF0) == 0xF030 || message == 0x00A3 && (long)wParam == 2)
+        // Also a double-click on the top or bottom border (HTTOP, HTBOTTOM), which would stretch it to full height.
+        if (message == 0x0112 && ((long)wParam & 0xFFF0) == 0xF030 || message == 0x00A3 && (long)wParam is 2 or 12 or 15)
             handled = true;
         return 0;
     }

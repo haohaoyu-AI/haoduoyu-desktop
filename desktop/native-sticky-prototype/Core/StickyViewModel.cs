@@ -8,6 +8,8 @@ public sealed class StickyViewModel(LocalTodoClient client, DateOnly date, bool 
     private TodoDay? day;
     private bool busy, writing, showCompleted;
     private string draft = "", status = "尚未读取本机待办";
+    /// <summary>A hint for a click that gave up waiting; the running operation shows it again when it ends.</summary>
+    private string? deferredNotice;
     public event PropertyChangedEventHandler? PropertyChanged;
     public DateOnly Date { get; private set; } = date;
     public bool Busy => busy;
@@ -100,7 +102,8 @@ public sealed class StickyViewModel(LocalTodoClient client, DateOnly date, bool 
         {
             if (!queue) return false;
             // Say so instead of silently dropping the click; repainting also resets a ticked box.
-            status = "主窗口正忙，这次没有保存，请再点一次。";
+            const string busyNotice = "主窗口正忙，这次没有保存，请再点一次。";
+            status = busyNotice; deferredNotice = busyNotice;
             Notify(); return false;
         }
         var reload = false;
@@ -126,7 +129,13 @@ public sealed class StickyViewModel(LocalTodoClient client, DateOnly date, bool 
         }
         catch (ArgumentException error) { status = error.Message; }
         catch { status = "未能读取或确认本机资料，输入仍保留。"; }
-        finally { busy = false; writing = false; Notify(); }
+        finally
+        {
+            busy = false; writing = false;
+            // Keep a waiting click's hint visible: the operation it waited for must not overwrite it.
+            if (deferredNotice is not null) { status = deferredNotice; deferredNotice = null; }
+            Notify();
+        }
         // Show the newest local state; the message above stays so the owner knows what to do next.
         if (reload) _ = RunAsync(async () => {
             var target = moveTo ?? Date;

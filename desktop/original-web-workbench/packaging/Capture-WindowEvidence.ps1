@@ -38,4 +38,8 @@ if($Phase -eq 'after'){
     if($LASTEXITCODE){throw 'Native close scenarios failed'}
     dotnet run --no-build --project $project -c Release "-p:AppDir=$appDir" -- $appDir widget $dir "$env:RUNNER_TEMP/window-seed.js"
     if($LASTEXITCODE){throw 'Widget-only sign-in launch failed'}
+    foreach($widgetPhase in @('widget-early','widget-signal','widget-close')){
+        dotnet run --no-build --project $project -c Release "-p:AppDir=$appDir" -- $appDir $widgetPhase $dir "$env:RUNNER_TEMP/window-seed.js"
+        if($LASTEXITCODE){throw "Widget sign-in scenario $widgetPhase failed"}
+    }
 }

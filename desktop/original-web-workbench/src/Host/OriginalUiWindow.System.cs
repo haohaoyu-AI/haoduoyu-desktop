@@ -40,9 +40,24 @@ internal sealed partial class OriginalUiWindow
     /// widget-only launch restores the remembered position; closing the widget no longer exits.</summary>
     internal void ShowWorkspace() {
         closeWhenWidgetCloses=false;
+        // Asked for while still loading unseen: end that load here, so the widget's readiness never hides it again.
+        EndOffscreen(); workbenchUnseen=false;
         Show(); ApplyDeferredPlacement();
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         Activate();
+    }
+    private static string WidgetLoginCommand() =>
+        $"\"{Environment.ProcessPath ?? throw new InvalidOperationException("无法确定程序位置。")}\" --widget";
+    /// <summary>The widget's sign-in entry names this program's versioned install folder, which every
+    /// update replaces. While the setting is on, point the entry at the running program.</summary>
+    internal void RepairWidgetLogin() {
+        try {
+            if (!LoadSystem("preferences.json",new Preferences()).WidgetStartup) return;
+            using var key=Registry.CurrentUser.CreateSubKey(RunKey);
+            var name=App.ProductionWorkspaceName+".Widget";
+            var command=WidgetLoginCommand();
+            if (!string.Equals(key.GetValue(name) as string,command,StringComparison.Ordinal)) key.SetValue(name,command);
+        } catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException or JsonException or InvalidOperationException) { }
     }
     private bool AutoStarts() {
         using var key = Registry.CurrentUser.OpenSubKey(RunKey);
@@ -59,8 +74,7 @@ internal sealed partial class OriginalUiWindow
                     var name=App.ProductionWorkspaceName+(widget?".Widget":"");
                     if (enabled && widget) {
                         // Only the widget appears at sign-in; the workbench loads in the background.
-                        var exe=Environment.ProcessPath ?? throw new InvalidOperationException("无法确定程序位置。");
-                        key.SetValue(name,$"\"{exe}\" --widget");
+                        key.SetValue(name,WidgetLoginCommand());
                     }
                     else if (enabled) {
                         var explorer=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"explorer.exe");
