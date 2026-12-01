@@ -59,18 +59,30 @@ async function session(theme,desktop){
     await page.evaluate(data=>window.seedDesktop(data),fixture.data);}
   return {context,page,origin};
 }
-function compare(left,right){
+// Subpixel coverage is only meaningful along the boundary of a rounded DOM box.
+function onRoundedEdge(x,y,layout){
+  return layout.some(([,left,top,width,height,,,,radius])=>{
+    const r=Math.min(parseFloat(radius),width/2,height/2);
+    if(!r)return false;
+    const dx=Math.min(x-left,left+width-x),dy=Math.min(y-top,top+height-y);
+    return dx>=-2 && dy>=-2 && dx<=r+2 && dy<=r+2 && Math.abs(Math.hypot(r-dx,r-dy)-r)<=2;
+  });
+}
+function compare(left,right,layout){
   const a=PNG.sync.read(left),b=PNG.sync.read(right);
   assert.equal(a.width,b.width);assert.equal(a.height,b.height);
   const pair=new PNG({width:a.width*2,height:a.height});
   PNG.bitblt(a,pair,0,0,a.width,a.height,0,0);PNG.bitblt(b,pair,0,0,b.width,b.height,a.width,0);
-  let differences=0,maxChannelDelta=0;
+  let differences=0,maxChannelDelta=0,offEdgePixels=0;
   for(let i=0;i<a.data.length;i+=4){
     let delta=0;
     for(let channel=0;channel<4;channel++)delta=Math.max(delta,Math.abs(a.data[i+channel]-b.data[i+channel]));
-    if(delta){differences++;maxChannelDelta=Math.max(maxChannelDelta,delta);}
+    if(delta){
+      differences++;maxChannelDelta=Math.max(maxChannelDelta,delta);
+      if(!onRoundedEdge((i/4)%a.width+0.5,Math.floor(i/4/a.width)+0.5,layout))offEdgePixels++;
+    }
   }
-  return {image:PNG.sync.write(pair),differences,maxChannelDelta};
+  return {image:PNG.sync.write(pair),differences,maxChannelDelta,offEdgePixels};
 }
 try{
   for(const theme of ['light','dark']){
@@ -80,7 +92,7 @@ try{
       ['ai-reports','整理了访谈提纲'],['review','.review-stat']]){
       const images=[],layouts=[],texts=[];
       for(const [i,{page,origin}] of sessions.entries()){
-        await page.goto(origin+'/?page='+route);
+        await page.bringToFront();await page.goto(origin+'/?page='+route);
         try {
           if(route==='ai-reports')await page.getByRole('button',{name:'日报',exact:true}).click();
           const locator=marker.startsWith('.')?page.locator(marker):page.getByText(marker,{exact:false}).filter({visible:true});
@@ -103,9 +115,9 @@ try{
         await writeFile(resolve(dir,route+(i?'-desktop':'-website')+'.txt'),texts[i]);
         images.push(await page.screenshot({animations:'disabled',caret:'hide'}));
       }
-      const {image,differences,maxChannelDelta}=compare(...images);
+      const {image,differences,maxChannelDelta,offEdgePixels}=compare(...images,layouts[0]);
       const sameLayout=JSON.stringify(layouts[0])===JSON.stringify(layouts[1]),sameText=texts[0]===texts[1];
-      results.push({theme,route,differences,maxChannelDelta,sameLayout,sameText});
+      results.push({theme,route,differences,maxChannelDelta,offEdgePixels,sameLayout,sameText});
       if(!sameLayout)await writeFile(resolve(dir,route+'-layout.json'),JSON.stringify(layouts,null,2));
       await writeFile(resolve(dir,route+'.png'),image);
       console.log(theme,route,differences,'differing pixels');
@@ -137,6 +149,6 @@ try{
   assert.deepEqual(errors,[]);
   // Chromium can round individual color channels differently along antialiased glass edges.
   // Keep the raw PNGs, pixel counts and largest delta, with exact geometry, styles and copy.
-  assert.ok(results.every(r=>r.sameLayout && r.sameText && r.differences<=32 && r.maxChannelDelta<=1),
+  assert.ok(results.every(r=>r.sameLayout && r.sameText && !r.offEdgePixels && r.differences<=32 && r.maxChannelDelta<255*0.01),
     'Website and desktop differ; inspect the paired PNGs, text and layout.');
 }finally{await browser.close();await fixture.dispose();}
