@@ -72,4 +72,4 @@ Invoke-Installer x $fixture
 foreach ($file in $markers) {
     if ([IO.File]::ReadAllText($file) -cne 'synthetic queue/draft marker') {throw 'A data marker changed'}
 }
-'Preview installed and uninstalled with msiexec. The released 3.2.0 preview upgraded in place, the installed synthetic 3.0.5 family survived, and both user-data roots kept their synthetic markers.' | Set-Content (Join-Path $Evidence 'install-result.txt')
+'Preview installed and uninstalled with msiexec. The released 3.3.0 preview upgraded in place, the installed synthetic 3.0.5 family survived, and both user-data roots kept their synthetic markers.' | Set-Content (Join-Path $Evidence 'install-result.txt')

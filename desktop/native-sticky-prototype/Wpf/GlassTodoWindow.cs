@@ -13,7 +13,7 @@ public sealed class GlassTodoWindow : Window
     private readonly StickyViewModel model;
     private readonly GlassTodoView view;
     private HwndSource? source;
-    public event EventHandler? OpenRequested;
+    public event EventHandler<NativeTodo?>? OpenRequested;
     public bool AcrylicRequestAccepted { get; private set; }
     public bool CanRefreshFromHost => !view.IsDraftFocused;
     public bool AllowAcrylic { get; init; } = true;
@@ -32,7 +32,7 @@ public sealed class GlassTodoWindow : Window
             GlassFrameThickness = new Thickness(0), UseAeroCaptionButtons = false
         });
         view = new GlassTodoView(model);
-        view.OpenRequested += (_, _) => OpenRequested?.Invoke(this, EventArgs.Empty);
+        view.OpenRequested += (_, row) => OpenRequested?.Invoke(this, row);
         view.CloseRequested += (_, _) => Close();
         Content = view;
         SourceInitialized += (_, _) =>

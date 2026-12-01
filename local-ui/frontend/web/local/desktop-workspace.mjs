@@ -74,6 +74,16 @@ export function installDesktopWorkspace() {
     }
     return false;
   }
+  window.addEventListener('haoduoyu:open-widget-row',async event=>{
+    const {date,id}=event.detail;
+    if(!await openTodo(date))return;
+    document.querySelector('[data-action="todo-panel"][data-panel=""]')?.click();
+    for(let attempt=0;attempt<30;attempt++){
+      const row=document.querySelector('.daily-todo-row[data-id="'+CSS.escape(id)+'"]');
+      if(row){row.scrollIntoView({block:'center'});row.querySelector('.todo-row-menu')?.focus();return;}
+      await new Promise(done=>setTimeout(done,75));
+    }
+  });
   const system=systemIntegration(api,bridge,boundScope,request,openTodo);
   function settings(){
     openModal('Windows 设置','<div id="desktop-options" class="form-grid"></div>');

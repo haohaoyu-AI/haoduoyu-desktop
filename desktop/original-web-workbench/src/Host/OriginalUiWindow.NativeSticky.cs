@@ -107,7 +107,13 @@ internal sealed partial class OriginalUiWindow
         var today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(8));
         var model = new StickyViewModel(new LocalTodoClient(transport), today);
         var window = new GlassTodoWindow(model) { Title = "好多鱼 · 桌面便签" };
-        window.OpenRequested += (_, _) => { Show(); if (WindowState==WindowState.Minimized) WindowState=WindowState.Normal; Activate(); };
+        window.OpenRequested += async (_, row) => {
+            Show(); if (WindowState==WindowState.Minimized) WindowState=WindowState.Normal; Activate();
+            if (row is null || !IsCurrent()) return;
+            var detail=JsonSerializer.Serialize(new { id=row.Id, date=row.Date.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture) });
+            try { await Core.ExecuteScriptAsync($"window.dispatchEvent(new CustomEvent('haoduoyu:open-widget-row',{{detail:{detail}}}))"); }
+            catch (InvalidOperationException) { /* Main window may be closing. */ }
+        };
         RememberWidget(window);
         stickyWindow = window;
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(750) };

@@ -10,10 +10,10 @@ public partial class GlassTodoView : UserControl
     public StickyViewModel Model { get; }
     internal bool IsDraftFocused => DraftBox.IsKeyboardFocusWithin;
     public event EventHandler? CloseRequested;
-    public event EventHandler? OpenRequested;
+    public event EventHandler<NativeTodo?>? OpenRequested;
     public string AnimationTag => SystemParameters.ClientAreaAnimation ? "animate" : "";
     public bool NoteMode { get; private set; }
-    private void OpenClicked(object sender, RoutedEventArgs e) => OpenRequested?.Invoke(this, EventArgs.Empty);
+    private void OpenClicked(object sender, RoutedEventArgs e) => OpenRequested?.Invoke(this, (sender as FrameworkElement)?.DataContext as NativeTodo);
     private void PinClicked(object sender, RoutedEventArgs e)
     {
         if (Window.GetWindow(this) is { } window) {
