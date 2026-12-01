@@ -1,6 +1,6 @@
 import {installWriteback} from './workspace-writeback.mjs';
 import {api} from './client.mjs';
-import {LOCAL_DATABASE_NAME} from './common.mjs';
+import {LOCAL_DATABASE_NAME,LOCAL_SCOPE} from './common.mjs';
 import {openOfflineDB} from '../offline/db.mjs';
 import {desktopTodoDetail,resolveDesktopTodo} from '../../../desktop-sync/desktop-todo-sync.mjs';
 
@@ -16,13 +16,17 @@ function button(label,action) {
 }
 export function installDesktopWorkspace() {
   document.documentElement.classList.add('desktop-workspace');
-  const transfer=installWriteback();
   let database,selected=null,generation=0,focusBack, scheduled=false;
   const db=()=>database??=openOfflineDB({name:LOCAL_DATABASE_NAME});
+  const transfer=installWriteback(async()=>{
+    const store=await db();
+    return store.transaction(['meta'],'readonly',async tx=>(await tx.get('meta',JSON.stringify([LOCAL_SCOPE,'desktop-auto-todos-v1','binding'])))?.value.scope);
+  });
   const pane=el('aside',null,'desktop-inspector');
   pane.setAttribute('aria-label','事项详情');
   const openCommand=button('搜索命令  Ctrl K',()=>showCommands());
   openCommand.className='desktop-command-trigger';
+  const sync=button('与网站核对',transfer); sync.className='desktop-command-trigger';
   const dialog=el('dialog',null,'desktop-commands');
   dialog.setAttribute('aria-label','命令面板');
   const query=el('input'); query.placeholder='搜索命令或跳转到模块'; query.setAttribute('aria-label','搜索命令');
@@ -92,7 +96,7 @@ export function installDesktopWorkspace() {
     const main=document.querySelector('main#main');
     if(!main || !document.querySelector('.shell'))return;
     const header=document.querySelector('#page-header');
-    if(header && !header.contains(openCommand))header.append(openCommand);
+    if(header && !header.contains(openCommand))header.append(sync,openCommand);
     const rows=[...main.querySelectorAll('.daily-todo-row')];
     if(!main.querySelector('#todo-form')&&!rows.length){pane.remove();closePane();main.classList.remove('desktop-split');return;}
     main.classList.add('desktop-split'); if(pane.parentNode!==main) main.append(pane);

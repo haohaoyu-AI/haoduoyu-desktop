@@ -193,6 +193,7 @@ internal sealed partial class OriginalUiWindow
                 confirming ? "正在核对待办是否已同步。" :
                 textWaiting ? "待办文字已保存在本机，网站更新后会自动同步。" :
                 bootstrapWaiting ? "部分网站资料仍待下载，将在后台重试。" : "");
+            await Core.ExecuteScriptAsync("window.dispatchEvent(new Event('haoduoyu:desktop-status'))");
             if (bootstrapChecked && !retrySoon)
                 _ = RefreshWebsiteReadMirrorAsync(transport, recent, latestDate, epoch, token);
             syncFailures = waiting ? Math.Min(syncFailures + 1, 4) : 0;

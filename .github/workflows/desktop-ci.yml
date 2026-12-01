@@ -1,5 +1,9 @@
 name: Desktop CI
-on: [push, pull_request, workflow_dispatch]
+on:
+  pull_request:
+  workflow_dispatch:
+  push:
+    branches: [main]
 permissions:
   contents: read
 jobs:
@@ -65,7 +69,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 0bf5633
+          ref: 0bf56332ac2b0f3a7c79b3c2f0f356e53681a088
           path: baseline
           persist-credentials: false
       - uses: actions/setup-node@v4

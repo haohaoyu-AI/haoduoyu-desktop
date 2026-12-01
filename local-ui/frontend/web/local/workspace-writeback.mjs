@@ -36,7 +36,7 @@ function select(options) {
 const headers={'X-Note-Labels-Version':'3','X-Note-Labels-Archive':'1'};
 const display=row=>row?.text??row?.title??row?.name??'';
 const today=()=>beijingDay(Date.now());
-export function installWriteback() {
+export function installWriteback(boundScope) {
   const dialog=node('dialog');dialog.className='desktop-transfer';dialog.setAttribute('aria-label','与网站核对');
   const kind=select([['future','未来与重复待办'],['life','生活碎碎念'],['work','工作碎碎念'],['diary','日记小标题'],['labels','碎碎念标签']]);
   const date=node('input');date.type='date';date.value=today();
@@ -87,11 +87,18 @@ export function installWriteback() {
     detail.replaceChildren();items.replaceChildren();status.textContent='正在读取…';
     const checkpoint=await request('','GET','/workbench-snapshot/scope');
     if(!checkpoint.scope_id || scope && scope!==checkpoint.scope_id)throw Object.assign(new Error(),{status:412});
+    const bound=await boundScope();
+    if(bound && bound!==checkpoint.scope_id)throw Object.assign(new Error(),{status:412});
     scope=checkpoint.scope_id;
     const path=collection();
     const [a,b]=await Promise.all([api(path,{headers}),send('GET',path)]);
     const all=new Map(rows(b).map(r=>[r.id,r]));for(const r of rows(a))all.set(r.id,r);
-    for(const r of all.values())items.append(control(display(r)||date.value,()=>run(()=>inspect(r.id))));
+    const onWeb=new Map(rows(b).map(r=>[r.id,r])),onDevice=new Map(rows(a).map(r=>[r.id,r]));
+    for(const r of all.values()){
+      const label=!onWeb.has(r.id)?'仅本机':!onDevice.has(r.id)?'仅网站':
+        summary(onDevice.get(r.id))===summary(onWeb.get(r.id))?'内容一致':'内容不同';
+      items.append(control((display(r)||date.value)+' · '+label,()=>run(()=>inspect(r.id))));
+    }
     if(!all.size)items.append(node('p','这一天还没有记录。可先在工作台本机保存，再来核对。'));
     status.textContent='选择一条记录，比较后写回。';
   }
@@ -126,13 +133,17 @@ export function installWriteback() {
   async function upload(){
     if(canonical(await localRead())!==canonical(local))throw Object.assign(new Error(),{status:409});
     if(kind.value==='future'){
-      if(!remote)remote=await checked('POST','/unscheduled-todos',{id,text:local.text});
+      if(!remote){
+        const created=await checked('POST','/unscheduled-todos',{id,text:local.text});
+        remote=await webRead();
+        if(remote?.version!==created.version||remote.text!==local.text)throw Object.assign(new Error(),{status:409});
+      }
       if(remote.text!==local.text)throw new Error('改已有文字需要网站授权；桌面公开身份不能调用 /todos/{id}/text。');
       if(remote.deleted_at||local.deleted_at)throw new Error('删除状态不同，请先核对回收站。');
       const timing=row=>({period:row.period??null,recurrence:row.recurrence??null,due_date:row.due_date??null});
       if(canonical(timing(local))!==canonical(timing(remote))){
-        await checked('PATCH',source+'/period',{...timing(local),version:remote.version});
-        remote=await webRead();
+        remote=await checked('PATCH',source+'/period',{...timing(local),version:remote.version});
+
       }
       if(local.completed!==remote.completed)await checked('PATCH',source,{completed:local.completed,version:remote.version});
     } else if(kind.value==='labels'){
