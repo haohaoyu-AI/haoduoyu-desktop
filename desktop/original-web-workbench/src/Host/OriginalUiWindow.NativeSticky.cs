@@ -16,6 +16,7 @@ namespace Haoduoyu.OriginalUi;
 internal sealed partial class OriginalUiWindow
 {
     private GlassTodoWindow? stickyWindow;
+    private Action? refreshWidget;
     private sealed record WidgetPlacement(int Left,int Top,int Right,int Bottom,bool Pinned, WidgetAppearance Appearance=WidgetAppearance.System);
     private void RememberWidget(GlassTodoWindow window)
     {
@@ -69,6 +70,8 @@ internal sealed partial class OriginalUiWindow
         {
             if (RequestPolicy.IsNativeStickyOpenRequest(message.WebMessageAsJson, message.Source, core.Source))
                 await ToggleWidgetAsync();
+            else if (message.WebMessageAsJson=="\"haoduoyu:todo-local-change\"" && message.Source==core.Source &&
+                RequestPolicy.IsDocumentNavigation(core.Source)) refreshWidget?.Invoke();
         };
     }
 
@@ -92,13 +95,11 @@ internal sealed partial class OriginalUiWindow
 
     private async Task OpenNativeStickyAsync()
     {
-            if (!SupportsNativeData || recoveryStaging || failed || flushingClose || !ready.Task.IsCompletedSuccessfully ||
+        if (!SupportsNativeData || recoveryStaging || failed || flushingClose || !ready.Task.IsCompletedSuccessfully ||
                 !RequestPolicy.IsDocumentNavigation(Core.Source)) return;
         if (stickyWindow is not null) { stickyWindow.Activate(); return; }
-        var epoch = importDocumentEpoch;
-        var bridge = GetDataBridge();
-        bool IsCurrent() => !failed && !flushingClose && importDocumentEpoch == epoch && RequestPolicy.IsDocumentNavigation(Core.Source);
-        var transport = new StickyTransport(bridge, IsCurrent, profileDirectory, async path =>
+        bool IsCurrent() => !failed && !flushingClose && !recoveryStaging && RequestPolicy.IsDocumentNavigation(Core.Source);
+        var transport = new StickyTransport(GetDataBridge, IsCurrent, profileDirectory, async path =>
         {
             if (!IsCurrent()) return;
 #if DESKTOP_PRODUCTION
@@ -110,7 +111,7 @@ internal sealed partial class OriginalUiWindow
         });
         var today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(8));
         var model = new StickyViewModel(new LocalTodoClient(transport), today);
-        var window = new GlassTodoWindow(model) { Title = "好多鱼 · 桌面便签" };
+        var window = new GlassTodoWindow(model) { Title = "好多鱼 · 桌面挂件" };
         window.OpenRequested += async (_, row) => {
 #if DESKTOP_PRODUCTION
             closeWhenWidgetCloses=false;
@@ -123,13 +124,13 @@ internal sealed partial class OriginalUiWindow
         };
         RememberWidget(window);
         stickyWindow = window;
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(750) };
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         var polling = false;
         string? observed = null;
 
-        timer.Tick += async (_, _) =>
+        async void RefreshIfChanged()
         {
-            if (polling || model.Busy || !IsCurrent() || !window.IsVisible || !window.CanRefreshFromHost) return;
+            if (polling || model.Busy || !IsCurrent() || !window.IsVisible) return;
             polling = true;
             try
             {
@@ -139,16 +140,18 @@ internal sealed partial class OriginalUiWindow
                     if (!await model.ChangeDateAsync(day)) return;
                     observed=null;
                 }
-                var token = await bridge.TryReadStickyDayTokenAsync(date);
+                var token = await GetDataBridge().TryReadStickyDayTokenAsync(date);
                 if (token is null || token == observed || stickyWindow != window ||
-                    !IsCurrent() || !window.CanRefreshFromHost) return;
+                    !IsCurrent()) return;
                 if (await model.RefreshAsync()) observed = token;
             }
             catch (Exception) { /* An unavailable read probe is retried on a later tick. */ }
             finally { polling = false; }
-        };
+        }
+        timer.Tick+=(_,_)=>RefreshIfChanged();
+        refreshWidget=RefreshIfChanged;
         window.Closed += (_, _) => {
-            timer.Stop(); stickyWindow = null;
+            timer.Stop(); stickyWindow = null; refreshWidget=null;
 #if DESKTOP_PRODUCTION
             if (closeWhenWidgetCloses && !IsVisible) {
                 closeWhenWidgetCloses=false; exiting=true;
@@ -178,7 +181,7 @@ internal sealed partial class OriginalUiWindow
         return false;
     }
 
-    private sealed class StickyTransport(TodoImportBridge bridge, Func<bool> isCurrent, string profile, Func<string,Task> notifyCommitted)
+    private sealed class StickyTransport(Func<TodoImportBridge> getBridge, Func<bool> isCurrent, string profile, Func<string,Task> notifyCommitted)
         : ILocalTodoTransport
     {
         private readonly string binding = profile + "|" + Guid.NewGuid().ToString("N");
@@ -190,7 +193,7 @@ internal sealed partial class OriginalUiWindow
             if (!isCurrent()) throw new LocalTodoApiException("WORKSPACE_CHANGED", true);
             try
             {
-                var value = await bridge.CallStickyTodoAsync(path, method, body);
+                var value = await getBridge().CallStickyTodoAsync(path, method, body);
                 if (method != "GET")
                 {
                     try { await notifyCommitted(path); }

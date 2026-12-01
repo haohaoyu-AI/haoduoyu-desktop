@@ -25,13 +25,12 @@ public sealed class GlassTodoWindow : Window
         AppearanceChanged?.Invoke(this,EventArgs.Empty);
     }
     public bool AcrylicRequestAccepted { get; private set; }
-    public bool CanRefreshFromHost => !view.IsDraftFocused;
     public bool AllowAcrylic { get; init; } = true;
 
     public GlassTodoWindow(StickyViewModel model)
     {
         this.model = model;
-        Title = "好多鱼 · 桌面便签原型";
+        Title = "好多鱼 · 桌面挂件";
         Width = 356; Height = 456; MinWidth = 320; MinHeight = 330;
         WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.CanResize;
         WindowState = WindowState.Normal; ShowInTaskbar = true; Topmost = false;

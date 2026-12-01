@@ -8,7 +8,6 @@ namespace Haoduoyu.NativeSticky;
 public partial class GlassTodoView : UserControl
 {
     public StickyViewModel Model { get; }
-    internal bool IsDraftFocused => DraftBox.IsKeyboardFocusWithin;
     public event EventHandler? CloseRequested;
     public event EventHandler<NativeTodo?>? OpenRequested;
     public string AnimationTag => SystemParameters.ClientAreaAnimation ? "animate" : "";
