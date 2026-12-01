@@ -1,0 +1,81 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+
+internal static class WidgetEvidence
+{
+    private static Window? Widget => Application.Current.Windows.OfType<Window>().FirstOrDefault(w=>w.GetType().Name=="GlassTodoWindow");
+    private static async Task Wait(Func<bool> condition,string description)
+    {
+        for(int n=0;n<120;n++){if(condition())return;await Task.Delay(100);}
+        throw new InvalidDataException("Widget did not reach "+description);
+    }
+    private static void Press(Button button) =>
+        ((IInvokeProvider)new ButtonAutomationPeer(button).GetPattern(PatternInterface.Invoke)).Invoke();
+
+    internal static async Task Run(Window main,Func<string,Task<JsonElement>> js,string directory)
+    {
+        const string toggle="chrome.webview.postMessage('haoduoyu-open-native-sticky')";
+        await js(toggle);
+        await Wait(()=>Widget!=null,"open");
+        var window=Widget!;
+        var view=(FrameworkElement)window.Content;
+        T Find<T>(string name) where T:FrameworkElement => (T)view.FindName(name);
+        var rows=Find<ItemsControl>("TodoRows");
+        await Wait(()=>rows.Items.Count>0 && rows.IsEnabled,"loaded tasks");
+        var path=Path.Combine(directory,"widget-frames");
+        Directory.CreateDirectory(path);
+        var timer=new DispatcherTimer {Interval=TimeSpan.FromMilliseconds(140)};
+        int frames=0;
+        timer.Tick+=(_,_)=>{
+            var paint=new RenderTargetBitmap(380,500,96,96,PixelFormats.Pbgra32);
+            var visible=Widget?.Content as FrameworkElement;
+            if(visible!=null && visible.ActualWidth>0)paint.Render(visible);
+            var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(paint));
+            using var file=File.Create(Path.Combine(path,($"frame-{frames++:D4}.png")));
+            encoder.Save(file);
+        };
+        timer.Start();
+        try{
+            window.Left=105;window.Top=90;window.Width=350;window.Height=430;
+            Press(Find<Button>("Pin"));await Wait(()=>window.Topmost,"pinned");
+            await Task.Delay(450);
+            var initial=rows.Items.Count;
+            var draft=Find<TextBox>("DraftBox");
+            var save=Find<Button>("SaveDraft");
+            main.Hide(); // the same visibility state as closing the workbench to its tray
+            draft.Text="挂件录屏合成待办";Press(save);
+            await Wait(()=>draft.Text=="" && rows.Items.Count==initial+1,"saved while workbench hidden");
+            Press(Find<Button>("Kind"));await Wait(()=>Find<ListBox>("Labels").Items.Count>0,"labels from the main store");
+            Find<RadioButton>("WorkCategory").IsChecked=true;
+            Find<ListBox>("Labels").SelectedIndex=0;
+            draft.Text="挂件录屏工作碎碎念";Press(save);await Wait(()=>draft.Text=="","note saved");
+            await Task.Delay(500);
+            main.Show();
+            var seen=await js("window.widgetEvidenceRead()");
+            if(seen.GetProperty("note").GetString()!="挂件录屏工作碎碎念" || !seen.GetProperty("todo").GetBoolean())
+                throw new Exception("Main local API did not observe widget records.");
+            await js("window.haoduoyuCapture({kind:'todo',id:crypto.randomUUID(),date:new Date(Date.now()+8*3600000).toISOString().slice(0,10),text:'主窗口合成待办'})");
+            await Wait(()=>rows.Items.Count==initial+2,"reverse sync");
+            var bounds=new Rect(window.Left,window.Top,window.ActualWidth,window.ActualHeight);
+            window.Close(); await Wait(()=>Widget==null,"close");
+            if(!main.IsVisible)throw new Exception("Closing widget hid the workbench");
+            await js(toggle);await Wait(()=>Widget!=null,"reopen");
+            await Task.Delay(350);
+            var reopened=Widget!;
+            if(!reopened.Topmost || Math.Abs(reopened.Left-bounds.Left)>3 || Math.Abs(reopened.Top-bounds.Top)>3 ||
+                Math.Abs(reopened.ActualWidth-bounds.Width)>3 || Math.Abs(reopened.ActualHeight-bounds.Height)>3)
+                throw new Exception("Widget bounds or pin did not survive reopening.");
+            reopened.Close();
+        }finally{timer.Stop();main.Show();}
+    }
+}

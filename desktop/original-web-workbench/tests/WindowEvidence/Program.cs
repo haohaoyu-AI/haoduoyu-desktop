@@ -186,6 +186,9 @@ internal static class Scenario
                 await Click("#site-nav .nav-item[data-nav=todos]");await Task.Delay(450);
                 await capture.Stop(recording);
                 if(phase=="after"){
+                    await Js(File.ReadAllText(seed));
+                    await WidgetEvidence.Run(window,Js,directory);
+                    capture.Mark("挂件离线写入、工作区双向可见、位置和置顶恢复");
                     await capture.Matrix(core);
                     await Js("chrome.webview.postMessage('app-zoom:125')");
                     await Until("Math.abs(devicePixelRatio-1.25*"+capture.NativeScale.ToString(System.Globalization.CultureInfo.InvariantCulture)+")<0.02");

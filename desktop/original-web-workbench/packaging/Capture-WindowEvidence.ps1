@@ -25,6 +25,9 @@ $stride=[Math]::Max(1,[Math]::Floor(([int]$frameCount - 1)/7))
 if($LASTEXITCODE){throw 'Could not extract video contact sheet'}
 if($scenarioExit){throw "Live $Phase window scenario failed with exit $scenarioExit"}
 if($Phase -eq 'after'){
+    & $ffmpeg -y -hide_banner -loglevel error -framerate 7 -i "$dir/widget-frames/frame-%04d.png" -c:v libx264 -pix_fmt yuv420p "$dir/widget.mp4"
+    if($LASTEXITCODE){throw 'Widget recording encoding failed'}
+    Remove-Item "$dir/widget-frames" -Recurse -Force
     dotnet run --no-build --project $project -c Release "-p:AppDir=$appDir" -- $appDir reopen $dir "$env:RUNNER_TEMP/window-seed.js"
     if($LASTEXITCODE){throw 'Reopened preview lost its window placement or zoom'}
     dotnet run --no-build --project $project -c Release "-p:AppDir=$appDir" -- $appDir close $dir "$env:RUNNER_TEMP/window-seed.js"

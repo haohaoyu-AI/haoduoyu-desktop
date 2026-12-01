@@ -16,3 +16,13 @@ window.seedEvidence=async()=>{
     return true;
   }finally{db.close();}
 };
+
+// Only bundled into the isolated Windows evidence harness.
+window.widgetEvidenceRead=async()=>{
+  const db=await openOfflineDB({name:LOCAL_DATABASE_NAME}),api=createLocalApi({db}),date=beijingDay(Date.now());
+  try{
+    const todos=await api('/todos?date='+date),notes=await api('/note-entries?category=work&date='+date);
+    return {todo:todos.items.some(row=>row.text==='挂件录屏合成待办'),
+      note:notes.entries.find(row=>row.text==='挂件录屏工作碎碎念')?.text};
+  }finally{db.close();}
+};
