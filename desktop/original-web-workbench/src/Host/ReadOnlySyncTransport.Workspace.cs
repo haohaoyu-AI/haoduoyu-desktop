@@ -38,7 +38,13 @@ internal sealed partial class ReadOnlySyncTransport
         var current = await ReadVerifiedScopeAsync(token);
         if (path == "/workbench-snapshot/scope") return current;
         if (ReadText(current,"scope_id") != scope) throw new WebsiteReadException("OFFLINE_SCOPE_CHANGED",412);
-        using var request = new HttpRequestMessage(new HttpMethod(method), Origin+"/api/v1"+path);
+        var target=path;
+        if(path=="/todos" && method=="POST"){
+            if(ReadText(current,"write_scope_guard")!=TodoScopeGuard)throw new WebsiteReadException("DESKTOP_SCOPE_GUARD_MISSING",412);
+            target="/desktop-sync/v1"+path;
+        }
+        using var request = new HttpRequestMessage(new HttpMethod(method), Origin+"/api/v1"+target);
+        if(target!=path)request.Headers.Add("X-Expected-Workspace-Scope",scope);
         request.Headers.Add("Origin",Origin);
         request.Headers.Add("X-Note-Labels-Version","3");
         request.Headers.Add("X-Note-Labels-Archive","1");

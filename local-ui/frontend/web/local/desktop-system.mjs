@@ -1,4 +1,5 @@
 import {beijingDay} from './common.mjs';
+import {visibleWorkReminders} from '../core/work-reminders-state.mjs';
 import {dayDecisions,decisionStatus} from '../pages/ai-decisions.mjs';
 import {element,button} from './desktop-controls.mjs';
 
@@ -6,7 +7,7 @@ export async function systemSnapshot(api, day) {
   const [todos, reminders] = await Promise.all([api('/todos?date='+day),api('/work-reminders?date='+day)]);
   const tasks = todos.items.map(({id,text,version,completed})=>({id,text,version,completed,kind:'todo',date:day}));
   return {day,total:tasks.length,rows:tasks.slice(0,5),alerts:[
-    ...reminders.items.map(({id,summary,version})=>({id,text:summary,version,kind:'work',date:day})),
+    ...visibleWorkReminders(reminders.items).map(({id,summary,version})=>({id,text:summary,version,kind:'work',date:day})),
     ...tasks.filter(t=>!t.completed)
   ]};
 }
@@ -32,7 +33,7 @@ export function systemIntegration(api, bridge, boundScope, request, goDate) {
       const current=()=>dialog.open&&day.value===selected;
       function render(rows){
         list.replaceChildren();
-        const texts=decisions?dayDecisions(rows).flatMap(r=>(r.decisions||[]).filter(item=>!decisionStatus(item).status)):rows.map(r=>r.summary);
+        const texts=decisions?dayDecisions(rows).flatMap(r=>(r.decisions||[]).filter(item=>!decisionStatus(item).status)):visibleWorkReminders(rows).map(r=>r.summary);
         for(const text of texts)list.append(element('article','desk-system-card',text));
         if(!texts.length)list.append(element('p','',decisions?'当天没有待拍板的事项':'当天没有工作提醒'));
       }
@@ -63,7 +64,7 @@ export function systemIntegration(api, bridge, boundScope, request, goDate) {
         cachedWork={scope,day,time:Date.now(),rows:web.items};
       }catch{return data;}
     }
-    data.alerts=[...cachedWork.rows.map(({id,summary,version})=>({id,text:summary,version,kind:'work',date:day})),
+    data.alerts=[...visibleWorkReminders(cachedWork.rows).map(({id,summary,version})=>({id,text:summary,version,kind:'work',date:day})),
       ...data.alerts.filter(r=>r.kind==='todo')];return data;
   }
   globalThis.haoduoyuSystem=async(action,row)=>{

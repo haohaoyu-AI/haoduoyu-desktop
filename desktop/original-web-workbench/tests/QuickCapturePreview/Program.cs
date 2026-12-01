@@ -47,6 +47,12 @@ internal static class Program
             menu.Items[1].PerformClick();
             if(clicks!=1||menu.Items[6].Text!="还有 2 项…")throw new Exception("Tray rows or count differ");
             menu.Close();
+            foreach(var kind in new[]{"todo","work"}){
+                var toast=NotificationContent.Create("haoduoyudesktoppreview",rows[0] with {Kind=kind, Text="合成通知样例"},Guid.NewGuid(),Guid.NewGuid(),Guid.NewGuid());
+                var actions=toast.Descendants("action").Select(x=>(string?)x.Attribute("content")).ToArray();
+                if(!actions.SequenceEqual(new[]{kind=="work"?"查看":"完成","稍后 15 分钟"}))throw new Exception("Wrong toast actions");
+                toast.Save(Path.Combine(dir.FullName,"toast-"+kind+".xml"));
+            }
             using var file = File.Create(Path.Combine(dir.FullName,"quick-capture.png"));
             var png = new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(bmp)); png.Save(file);
             Press(Key.Tab); Press(Key.Escape);

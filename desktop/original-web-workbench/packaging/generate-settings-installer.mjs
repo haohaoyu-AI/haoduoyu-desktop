@@ -99,6 +99,7 @@ export function generate({packageRoot, outputRoot}) {
   const version = preview ? '3.1.0' : production ? '3.0.6' : readonly ? '3.0.2' : '0.1.1';
   const identity = `${version}${preview ? '-preview' : ''}-${manifestHash.slice(0,12)}`;
   const appId = manifest.profileProduct;
+  const runKey=['Software','Microsoft','Windows','CurrentVersion','Run'].join(String.fromCharCode(92));
   const protocolKey = ['Software','Classes',appId.toLowerCase()].join(String.fromCharCode(92));
   const commandKey = [protocolKey,'shell','open','command'].join(String.fromCharCode(92));
   const registryKey = ['Software','Haoduoyu',family,'Installer',identity].join(String.fromCharCode(92));
@@ -119,6 +120,7 @@ export function generate({packageRoot, outputRoot}) {
     readonly || production ? '    <MediaTemplate EmbedCab="yes" CompressionLevel="none" />' : '    <MediaTemplate EmbedCab="yes" />',
     '    <Launch Condition="NOT ALLUSERS" Message="This package supports current-user installation only." />',
     '    <Launch Condition="VersionNT64" Message="64-bit Windows is required." />',
+    ...(production ? [`    <Property Id="EXISTINGLOGIN"><RegistrySearch Id="ReadLoginChoice" Root="HKCU" Key="${runKey}" Name="${appId}" Type="raw" Bitness="always64" /></Property>`] : []),
     '    <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />',
     '    <Property Id="REBOOT" Value="ReallySuppress" />',
     '    <Property Id="ARPNOMODIFY" Value="1" />',
@@ -139,8 +141,9 @@ export function generate({packageRoot, outputRoot}) {
     '    <StandardDirectory Id="ProgramMenuFolder">',
     `      <Directory Id="CandidateMenuFolder" Name="${production ? title : title+' '+identity}">`,
     `        <Component Id="CandidateShortcut" Guid="${guid('shortcut:'+identity)}" Bitness="always64">`,
-    `          <Shortcut Id="LaunchCandidate" Name="${title}" Target="${production ? '[#'+identifier('F_','App/Haoduoyu.OriginalUi.exe')+']' : '[CandidateInstallFolder]Open-Settings-Candidate.cmd'}" WorkingDirectory="CandidateInstallFolder"${production ? '><ShortcutProperty Key="System.AppUserModel.ID" Value="'+appId+'" /></Shortcut>' : ' />'}`,
+    `          <Shortcut Id="LaunchCandidate" Name="${title}" Target="${production ? '[#'+identifier('F_','App/Haoduoyu.OriginalUi.exe')+']' : '[CandidateInstallFolder]Open-Settings-Candidate.cmd'}" WorkingDirectory="CandidateInstallFolder"${production ? '><ShortcutProperty Key="System.AppUserModel.ID" Value="'+appId+'" /><ShortcutProperty Key="System.AppUserModel.ToastActivatorCLSID" Value="{'+guid('protocol-toast:'+appId)+'}" /></Shortcut>' : ' />'}`,
     ...(production ? [
+      `          <RegistryValue Root="HKCU" Key="${runKey}" Name="${appId}" Type="string" Value="[EXISTINGLOGIN]" />`,
       `          <RegistryValue Root="HKCU" Key="${protocolKey}" Type="string" Value="URL:${appId}" />`,
       `          <RegistryValue Root="HKCU" Key="${protocolKey}" Name="URL Protocol" Type="string" Value="" />`,
       `          <RegistryValue Root="HKCU" Key="${commandKey}" Type="string" Value="&quot;[#${identifier('F_','App/Haoduoyu.OriginalUi.exe')}]&quot; &quot;%1&quot;" />`

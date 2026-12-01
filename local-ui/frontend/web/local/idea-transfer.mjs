@@ -7,11 +7,12 @@ export async function ideaTodoId(idea,text,date) {
 
 // Local links and the todo are already committed together by ideasRoute.
 // Use their durable IDs (including pre-preview UUIDs) for both write steps.
-export async function reconcileLink(idea,todo,listing,send){
+export async function reconcileLink(idea,todo,listing,send,write=true){
   const remote=listing.items.find(r=>r.id===idea.id);
   if(!remote)return '请先写回「想法池」碎碎念';
   if(remote.todos.some(r=>r.id===todo.id&&!r.deleted))return '已核对关联';
   if(listing.readOnly)return '网站公开身份只能查看关联，待办编号已保留';
+  if(!write)return '待核对并写回关联';
   if(remote.text!==idea.text||todo.deleted)return '内容已变化，请先核对';
   const dated=todo.kind==='dated', path=dated?'/todos':'/unscheduled-todos';
   async function read(){
@@ -31,7 +32,7 @@ export async function reconcileLink(idea,todo,listing,send){
 }
 export function ideaTransfers(api,request,boundScope,db,onChange){
   let busy=false,message='';
-  async function check(){
+  async function check(write=false){
     if(busy)return;
     busy=true;
     try{
@@ -49,7 +50,7 @@ export function ideaTransfers(api,request,boundScope,db,onChange){
           if(prior)return prior.value===scope;
           await tx.put('meta',{key,value:scope});return true;
         });
-        statuses.add(same?await reconcileLink(idea,todo,listing,send):'工作区已变化，已保留原关联');
+        statuses.add(same?await reconcileLink(idea,todo,listing,send,write===true):'工作区已变化，已保留原关联');
       }
       message=[...statuses].join(' · ');
     }catch(e){message=[401,403].includes(e.status)?'桌面身份暂无关联权限，待办编号已保留':'尚未确认网站关联，原编号保留供重试';}

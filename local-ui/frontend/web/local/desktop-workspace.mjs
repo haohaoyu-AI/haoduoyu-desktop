@@ -170,8 +170,8 @@ export function installDesktopWorkspace() {
     const ideaPage=document.querySelector('#site-nav .active[data-nav=ideas]') ? main.querySelector('#page-content') : null;
     if(ideaPage){
       let action=ideaPage.querySelector('.desk-idea-check');
-      if(!action){action=button('核对待办关联',links.check,null,'desk-idea-check');ideaPage.prepend(action);}
-      setText(action,links.status()||'核对待办关联');
+      if(!action){action=button('核对并写回待办关联',()=>links.check(true),null,'desk-idea-check');ideaPage.prepend(action);}
+      setText(action,links.status()||'核对并写回待办关联');
     }
     const notes=main.querySelector('#daily-notes');if(notes)notesDesign(notes);
     for(const hint of main.querySelectorAll('#ai-report-list-status,#ai-onepage-status,#todo-future-status,#notes-history-status')){

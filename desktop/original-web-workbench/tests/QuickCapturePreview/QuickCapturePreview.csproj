@@ -3,5 +3,5 @@
     <OutputType>Exe</OutputType><TargetFramework>net10.0-windows</TargetFramework><UseWPF>true</UseWPF>
     <DefineConstants>$(DefineConstants);DESKTOP_PRODUCTION</DefineConstants>
   </PropertyGroup>
-  <ItemGroup><FrameworkReference Include="Microsoft.WindowsDesktop.App.WindowsForms"/><Compile Include="../../src/Host/TrayMenu.cs"/><Compile Include="../../src/Host/QuickCaptureWindow.cs" /><Page Include="../../src/Host/QuickCaptureWindow.xaml" Link="QuickCaptureWindow.xaml" /></ItemGroup>
+  <ItemGroup><FrameworkReference Include="Microsoft.WindowsDesktop.App.WindowsForms"/><Compile Include="../../src/Host/TrayMenu.cs"/><Compile Include="../../src/Host/NotificationContent.cs"/><Compile Include="../../src/Host/QuickCaptureWindow.cs" /><Page Include="../../src/Host/QuickCaptureWindow.xaml" Link="QuickCaptureWindow.xaml" /></ItemGroup>
 </Project>

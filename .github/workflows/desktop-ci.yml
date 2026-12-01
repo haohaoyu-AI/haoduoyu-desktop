@@ -63,6 +63,17 @@ jobs:
           dotnet tool install wix --version 4.0.6 --tool-path "$env:RUNNER_TEMP/wix"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./desktop/original-web-workbench/packaging/Build-ReadOnlyInstaller.ps1 -Production -Preview -OutputRoot "$env:RUNNER_TEMP/desktop-package" -WixPath "$env:RUNNER_TEMP/wix/wix.exe"
+      - name: Install and remove the preview, verify data retention and try a real shell toast
+        run: ./desktop/original-web-workbench/packaging/Test-PreviewInstall.ps1 -Package "$env:RUNNER_TEMP/desktop-package/msi" -Evidence "$env:RUNNER_TEMP/install-evidence" -ToastXml "$env:RUNNER_TEMP/capture-preview/light/toast-todo.xml"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-install-toast-evidence
+          path: |
+            ${{ runner.temp }}/install-evidence/*.txt
+            ${{ runner.temp }}/install-evidence/*.png
+            ${{ runner.temp }}/install-evidence/*.xml
+          if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         with:
           name: windows-x64-unsigned-msi

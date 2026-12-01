@@ -36,6 +36,7 @@ public sealed class GlassTodoWindow : Window
         SourceInitialized += (_, _) =>
         {
             source = HwndSource.FromHwnd(new WindowInteropHelper(this).Handle);
+            if(source is not null)WTSRegisterSessionNotification(source.Handle,0);
             source?.AddHook(WindowMessage);
             SystemParameters.StaticPropertyChanged += SystemSettingsChanged;
             ApplyBackdrop();
@@ -44,6 +45,7 @@ public sealed class GlassTodoWindow : Window
         Closed += (_, _) =>
         {
             SystemParameters.StaticPropertyChanged -= SystemSettingsChanged;
+            if(source is not null)WTSUnRegisterSessionNotification(source.Handle);
             source?.RemoveHook(WindowMessage);
             source = null;
         };
@@ -82,6 +84,8 @@ public sealed class GlassTodoWindow : Window
         Background = enabled ? Brushes.Transparent : new SolidColorBrush(fallback);
         view.SetSurface(enabled, highContrast);
     }
+    [DllImport("wtsapi32.dll")] private static extern bool WTSRegisterSessionNotification(IntPtr window,uint flags);
+    [DllImport("wtsapi32.dll")] private static extern bool WTSUnRegisterSessionNotification(IntPtr window);
     private static SolidColorBrush Solid() => new(Color.FromRgb(244, 242, 237));
     [StructLayout(LayoutKind.Sequential)] private struct Margins { public int Left, Right, Top, Bottom; }
     [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(nint hwnd, int attribute, ref int value, int size);

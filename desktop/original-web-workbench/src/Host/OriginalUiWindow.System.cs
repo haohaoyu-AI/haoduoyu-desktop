@@ -3,7 +3,6 @@ using System.IO;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Threading;
-using System.Xml.Linq;
 using Haoduoyu.OriginalUi.Policy;
 using Microsoft.Win32;
 using Windows.UI.Notifications;
@@ -43,7 +42,7 @@ internal sealed partial class OriginalUiWindow
     }
     private bool AutoStarts() {
         using var key = Registry.CurrentUser.OpenSubKey(RunKey);
-        return key?.GetValue(App.ProductionWorkspaceName) is string;
+        return key?.GetValue(App.ProductionWorkspaceName) is string value && !string.IsNullOrWhiteSpace(value);
     }
     private void SystemSetting(string message) {
         string error="";
@@ -52,7 +51,11 @@ internal sealed partial class OriginalUiWindow
             if (parts.Length==4 && bool.TryParse(parts[3],out var enabled)) {
                 if (parts[2]=="startup") {
                     using var key=Registry.CurrentUser.CreateSubKey(RunKey);
-                    if (enabled) key.SetValue(App.ProductionWorkspaceName,"\""+Environment.ProcessPath+"\"");
+                    if (enabled) {
+                        var explorer=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"explorer.exe");
+                        var link=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs),App.ProductTitle,App.ProductTitle+".lnk");
+                        key.SetValue(App.ProductionWorkspaceName,$"\"{explorer}\" \"{link}\"");
+                    }
                     else key.DeleteValue(App.ProductionWorkspaceName,false);
                 } else if (parts[2] is "resident" or "alerts") {
                     var next=parts[2]=="resident"?preferences with {Resident=enabled}:preferences with {Alerts=enabled};
@@ -109,7 +112,7 @@ internal sealed partial class OriginalUiWindow
         try {
             var dir=App.ActivationDirectory;
             if(Directory.Exists(dir))foreach(var path in Directory.EnumerateFiles(dir,"*.action").Take(64)){
-                if(!Guid.TryParseExact(Path.GetFileNameWithoutExtension(path),"N",out var token))continue;
+                if(!Guid.TryParseExact(Path.GetFileNameWithoutExtension(path),"N",out var token)||token==Guid.Empty)continue;
                 var entry=notices.FirstOrDefault(p=>p.Value.Open==token||p.Value.Complete==token||p.Value.Later==token);
                 if(entry.Key is not null){
                     var n=entry.Value;
@@ -139,13 +142,7 @@ internal sealed partial class OriginalUiWindow
         finally{systemBusy=false;}
     }
     private static void ShowNotification(Notice notice){
-        var row=notice.Row;
-        string Link(Guid token)=>Protocol+":"+token.ToString("N");
-        XElement Action(string name,Guid token)=>new("action",new XAttribute("content",name),new XAttribute("arguments",Link(token)),new XAttribute("activationType","protocol"));
-        var xml=new XElement("toast",new XAttribute("launch",Link(notice.Open)),new XAttribute("activationType","protocol"),
-            new XElement("visual",new XElement("binding",new XAttribute("template","ToastGeneric"),
-                new XElement("text",row.Kind=="work"?"工作提醒":"今日待办"),new XElement("text",row.Text))),
-            new XElement("actions",row.Kind=="work"?Action("查看",notice.Open):Action("完成",notice.Complete),Action("稍后 15 分钟",notice.Later)));
+        var xml=NotificationContent.Create(Protocol,notice.Row,notice.Open,notice.Complete,notice.Later);
         var doc=new Windows.Data.Xml.Dom.XmlDocument();doc.LoadXml(xml.ToString());
         var toast=new ToastNotification(doc){ExpirationTime=DateTimeOffset.UtcNow.AddHours(24)};
         ToastNotificationManager.CreateToastNotifier(App.ProductionWorkspaceName).Show(toast);

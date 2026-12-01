@@ -71,6 +71,7 @@ internal sealed partial class OriginalUiWindow
     private void SetWebsiteSyncStatus(string text)
     {
         WebsiteSyncStatus = text;
+        if(tray is not null){var tip=App.ProductTitle+" · "+text;tray.Text=tip.Length<=63?tip:tip[..62]+"…";}
         PostDesktopSyncStatus();
     }
 
