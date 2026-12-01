@@ -12,6 +12,8 @@ internal enum LocalSpeechUnavailable
     SpeechPrivacy,
     Network,
     Busy,
+    /// <summary>The window is hidden (tray) or closing: no microphone may be opened.</summary>
+    Hidden,
     Error
 }
 
@@ -76,6 +78,7 @@ internal static class LocalSpeechErrors
         LocalSpeechUnavailable.SpeechPrivacy => "speech-privacy",
         LocalSpeechUnavailable.Network => "network",
         LocalSpeechUnavailable.Busy => "busy",
+        LocalSpeechUnavailable.Hidden => "hidden",
         _ => "error"
     };
 
@@ -104,8 +107,11 @@ internal static class LocalSpeechErrors
 /// <c>haoduoyu:speech</c> web messages. Each session owns its engine: stop and cancel wait for a start
 /// that is still opening the microphone, and exactly one path disposes the engine.
 /// All members run on the UI thread; engine events are marshalled there by <c>dispatch</c>.
+/// <c>canListen</c> reports whether the window may capture audio (visible, not closing); it is checked
+/// before a session is created and again once its engine has started.
 /// </summary>
-internal sealed class LocalSpeechCoordinator(Func<ILocalSpeechEngine> createEngine, Action<string> post, Action<Action> dispatch)
+internal sealed class LocalSpeechCoordinator(Func<ILocalSpeechEngine> createEngine, Action<string> post, Action<Action> dispatch,
+    Func<bool>? canListen = null)
 {
     private sealed class Session(string id, ILocalSpeechEngine engine)
     {
@@ -137,6 +143,12 @@ internal sealed class LocalSpeechCoordinator(Func<ILocalSpeechEngine> createEngi
             Send(id, "unavailable", reason: LocalSpeechErrors.Name(LocalSpeechUnavailable.Busy));
             return;
         }
+        // A start request can arrive after the window was hidden or began closing.
+        if (canListen?.Invoke() == false)
+        {
+            Send(id, "unavailable", reason: LocalSpeechErrors.Name(LocalSpeechUnavailable.Hidden));
+            return;
+        }
         ILocalSpeechEngine engine;
         try { engine = createEngine(); }
         catch (Exception error)
@@ -164,6 +176,13 @@ internal sealed class LocalSpeechCoordinator(Func<ILocalSpeechEngine> createEngi
             active = null;
             session.Dispose();
             Send(id, "unavailable", reason: LocalSpeechErrors.Name(reason));
+            return;
+        }
+        // Hidden or closing while the microphone was opening: close it again right away.
+        if (canListen?.Invoke() == false)
+        {
+            _ = Cancel(id);
+            Send(id, "unavailable", reason: LocalSpeechErrors.Name(LocalSpeechUnavailable.Hidden));
             return;
         }
         Send(id, "ready");

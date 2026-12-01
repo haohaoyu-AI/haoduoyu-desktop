@@ -20,7 +20,9 @@ internal sealed partial class OriginalUiWindow
                 try { core.PostWebMessageAsJson(json); }
                 catch (InvalidOperationException) { /* The WebView closed while recognition was finishing. */ }
             },
-            action => Dispatcher.InvokeAsync(action));
+            action => Dispatcher.InvokeAsync(action),
+            // Never open a microphone for a hidden (tray) or closing window, even for a late start request.
+            () => IsVisible && !failed && !flushingClose);
         core.WebMessageReceived += OnLocalSpeechMessage;
         core.SourceChanged += (_, _) => _ = localSpeech?.Cancel();
         Closed += (_, _) => _ = localSpeech?.Cancel();

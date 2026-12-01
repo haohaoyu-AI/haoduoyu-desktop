@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import test from 'node:test';
 import {voiceTransforms} from '../scripts/voice-transforms.mjs';
-import {editRange, syncAnchor, writeSpeech, SPEECH_HINTS} from '../frontend/web/local/local-speech.mjs';
+import {applyEdit, editRange, exactEdit, syncAnchor, writeSpeech, SPEECH_HINTS} from '../frontend/web/local/local-speech.mjs';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const later = () => new Promise(resolve => setTimeout(resolve, 5));
@@ -94,10 +94,13 @@ class FakeField extends EventTarget {
     if (event.type === 'input') this.inputs++;
     return super.dispatchEvent(event);
   }
-  /** The user types: replaces [start, end) and leaves the caret after the new text. */
-  type(text, start = this.selectionStart, end = this.selectionEnd) {
+  /** The user types: replaces [start, end) with beforeinput/input like a browser, caret after the new text. */
+  type(text, start = this.selectionStart, end = this.selectionEnd, inputType = 'insertText') {
+    this.setSelectionRange(start, end);
+    this.dispatchEvent(Object.assign(new Event('beforeinput'), {inputType}));
     this.value = this.value.slice(0, start) + text + this.value.slice(end);
     this.setSelectionRange(start + text.length, start + text.length);
+    this.dispatchEvent(Object.assign(new Event('input'), {inputType}));
   }
 }
 
@@ -205,6 +208,22 @@ test('edits are located conservatively and only a touched region is detached', (
   anchor = {start:2, written:'', lastValue:'原稿'};
   assert.ok(syncAnchor(anchor, '原稿X'));
   assert.equal(anchor.start, 3, 'an empty insertion point moves after text typed there');
+
+  // Exact ranges from beforeinput.
+  const typed = exactEdit('牛', '牛！', {start:1, end:1, inputType:'insertText'});
+  assert.deepEqual(typed, {start:1, oldEnd:1, delta:1, exact:true});
+  anchor = {start:0, written:'牛', lastValue:'牛'};
+  assert.ok(applyEdit(anchor, typed, '牛！'), 'typing right after the phrase stays after it');
+  assert.equal(anchor.start, 0);
+  anchor = {start:1, written:'牛', lastValue:'！牛'};
+  assert.ok(applyEdit(anchor, exactEdit('！牛', '！！牛', {start:1, end:1}), '！！牛'), 'typing right before the phrase stays before it');
+  assert.equal(anchor.start, 2);
+  assert.deepEqual(exactEdit('甲', '', {start:0, end:1, inputType:'deleteContentBackward'}), {start:0, oldEnd:1, delta:-1, exact:true});
+  assert.deepEqual(exactEdit('ab', 'a', {start:2, end:2, inputType:'deleteContentBackward'}), {start:1, oldEnd:2, delta:-1, exact:true});
+  assert.equal(exactEdit('原稿ni', '原稿你', {start:4, end:4, inputType:'insertCompositionText'}), null, 'a selection that does not explain the change falls back');
+  anchor = {start:0, written:'甲', lastValue:'甲'};
+  assert.equal(applyEdit(anchor, exactEdit('甲', '甲', {start:0, end:1, inputType:'insertText'}), '甲'), false,
+    'retyping the same character over the phrase still counts as an edit');
 
   let result = writeSpeech('前文后文', {start:2, written:''}, '你好', {selectionStart:2, selectionEnd:2});
   assert.deepEqual([result.value, result.selectionStart], ['前文你好后文', 4]);
@@ -355,6 +374,107 @@ test('a host stop while dictation is still starting cancels it and ignores a lat
   bridge.speech(id, 'hypothesis', {text:'迟到'});
   assert.equal(target.value, '原稿');
   assert.ok(!target.classList.contains('voice-listening'));
+  assert.equal(leaked(), 0);
+});
+
+test('deleting dictated text and typing the same text again is never overwritten', async (t) => {
+  const {bridge, target, start} = await setup(t, {value:'', type:'note'});
+  const id = await start();
+  bridge.speech(id, 'hypothesis', {text:'甲'});
+  assert.equal(target.value, '甲');
+  target.type('', 0, 1, 'deleteContentBackward');
+  target.type('甲');
+  assert.equal(target.value, '甲', 'the field looks exactly as before');
+  bridge.speech(id, 'hypothesis', {text:'甲乙'});
+  assert.equal(target.value, '甲甲乙', 'the retyped 甲 is the user\'s; dictation continues after it');
+});
+
+test('deleting and retyping the same text during a cloud retry keeps the user text', async (t) => {
+  const {bridge, page, target, fixture, start, upload} = await setup(t, {value:'', type:'note'});
+  const id = await start();
+  bridge.speech(id, 'result', {text:'甲'});
+  await start();
+  bridge.speech(id, 'end', {reason:'stopped'});
+  await fixture.finished;
+  const cloud = page.find('voice-cloud-retry').onclick();
+  const send = await upload();
+  target.type('', 0, 1, 'deleteContentBackward');
+  target.type('甲');
+  bridge.reply(send[1], 200, '乙');
+  await cloud;
+  assert.equal(target.value, '甲', 'the cloud text does not replace the retyped 甲');
+  assert.match(page.find('voice-speech-notice').children[0].textContent, /云端识别结果：乙/);
+});
+
+test('text typed right after the dictated phrase stays after it', async (t) => {
+  const {bridge, target, start} = await setup(t, {value:'', type:'note'});
+  const id = await start();
+  bridge.speech(id, 'hypothesis', {text:'牛'});
+  target.type('！');
+  bridge.speech(id, 'hypothesis', {text:'牛奶'});
+  assert.equal(target.value, '牛奶！');
+  assert.deepEqual([target.selectionStart, target.selectionEnd], [3, 3], 'the caret stays after ！');
+});
+
+test('a silence end during an IME composition waits for compositionend', async (t) => {
+  const {bridge, target, fixture, start} = await setup(t, {type:'note'});
+  const id = await start();
+  bridge.speech(id, 'ready');
+  bridge.speech(id, 'hypothesis', {text:'你好'});
+  assert.equal(target.value, '原稿你好');
+  target.dispatchEvent(new Event('compositionstart'));
+  target.type('ni', 4, 4, 'insertCompositionText');
+  bridge.speech(id, 'result', {text:'你好啊'});
+  bridge.speech(id, 'end', {reason:'silence'});
+  await fixture.finished;
+  assert.equal(target.value, '原稿你好ni', 'nothing is written while the candidate window is open');
+  target.type('呢', 4, 6, 'insertCompositionText');
+  target.dispatchEvent(new Event('compositionend'));
+  await later();
+  assert.equal(target.value, '原稿你好啊呢', 'the final phrase is written after the composition, in front of it');
+});
+
+test('a host stop during an IME composition writes nothing more', async (t) => {
+  const {bridge, target, start, hostStop, leaked} = await setup(t, {type:'note'});
+  const id = await start();
+  bridge.speech(id, 'hypothesis', {text:'你好'});
+  target.dispatchEvent(new Event('compositionstart'));
+  target.type('ni', 4, 4, 'insertCompositionText');
+  bridge.speech(id, 'hypothesis', {text:'你好啊'});
+  hostStop();
+  target.type('呢', 4, 6, 'insertCompositionText');
+  target.dispatchEvent(new Event('compositionend'));
+  await later();
+  assert.equal(target.value, '原稿你好呢', 'only text that was already on screen is kept');
+  assert.equal(leaked(), 0);
+});
+
+test('a cloud result during an IME composition waits for compositionend', async (t) => {
+  const {bridge, target, fixture, start, upload} = await setup(t, {mode:'cloud'});
+  await start();
+  await start();
+  const send = await upload();
+  target.dispatchEvent(new Event('compositionstart'));
+  target.type('ni', 2, 2, 'insertCompositionText');
+  bridge.reply(send[1], 200, '云端');
+  await fixture.finished;
+  assert.equal(target.value, '原稿ni', 'the reply does not touch the composition');
+  target.type('你', 2, 4, 'insertCompositionText');
+  target.dispatchEvent(new Event('compositionend'));
+  await later();
+  assert.equal(target.value, '原稿你云端');
+  assert.deepEqual(fixture.toasts, [['已填入语音文字']]);
+});
+
+test('a start the host refuses because the window is hidden drops the recording', async (t) => {
+  const {bridge, page, fixture, start, leaked} = await setup(t);
+  const id = await start();
+  bridge.speech(id, 'unavailable', {reason:'hidden'});
+  assert.equal(fixture.recorder.state, 'inactive', 'the page recorder stops too');
+  await fixture.finished;
+  assert.ok(!bridge.kinds().includes('haoduoyu:voice-send'), 'nothing is uploaded');
+  assert.deepEqual(fixture.toasts, []);
+  assert.equal(page.find('voice-speech-notice'), null);
   assert.equal(leaked(), 0);
 });
 

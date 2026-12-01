@@ -2,12 +2,14 @@
 // The website recorder keeps running so the same clip can be sent to the website (cloud) on request.
 //
 // Rules that keep the user's own text safe:
-// - A session only rewrites its own region. Every edit made since the last write is located by
-//   comparing values; an edit that touches the region hands that text to the user (the region is
-//   detached) and new speech continues at the caret. Ambiguous edits are treated as touching.
-// - Nothing is written while an IME composition is open, and focus is never taken.
+// - A session only rewrites its own region. From the start of recording until the website (cloud)
+//   result is placed, every user edit is consumed from beforeinput/input as it happens (exact range
+//   from the selection, value comparison only as a fallback). An edit inside the region gives that
+//   text to the user for good; new speech continues after it. Ambiguous edits count as touching.
+// - Nothing is written while an IME composition is open: writes wait for compositionend.
+//   Focus is never taken.
 // - Every write fires `input`, so drafts and the close snapshot always see what is on screen.
-// - Stopping, cancelling, hiding to the tray or closing keeps the text that is on screen.
+// - Cancelling (page change, hiding to the tray, closing) keeps exactly the text already on screen.
 import { toast } from '../ui/toast.mjs';
 
 export const SPEECH_MODE_KEY = 'haoduoyu.desktop.speechMode';
@@ -30,6 +32,8 @@ export const SPEECH_HINTS = Object.freeze({
   network: {message:'Windows 听写需要联网，当前连不上微软语音服务，已改用网站云端识别。', settings:null, label:''},
   busy: {message:'另一段语音识别还在进行，已改用网站云端识别。', settings:null, label:''},
   error: {message:'Windows 听写暂时不可用，已改用网站云端识别。', settings:null, label:''},
+  // The window was hidden or is closing: the page drops this recording (handled before hints are shown).
+  hidden: {message:'窗口已隐藏，录音已停止。', settings:null, label:''},
 });
 
 const bridge = () => globalThis.__haoduoyuDesktopLocalSpeech === true &&
@@ -83,33 +87,62 @@ export function editRange(oldValue, newValue) {
   while (suffix < shorter && oldValue[oldValue.length - 1 - suffix] === newValue[newValue.length - 1 - suffix]) suffix++;
   const start = Math.min(prefix, shorter - suffix);
   const oldEnd = oldValue.length - Math.min(suffix, shorter - prefix);
-  return {start, oldEnd, delta: newValue.length - oldValue.length};
+  return {start, oldEnd, delta: newValue.length - oldValue.length, exact: false};
 }
 
 /**
- * Brings an anchor ({start, written, lastValue}) up to date with `value`. Edits before the region shift
- * it; edits after it leave it alone; an edit touching a written region detaches it and records in
- * `after` where text following both the region and the edit now starts. An empty region (the insertion
- * point) moves after text typed exactly there. Returns false when detached.
+ * The exact range of one edit from the selection captured at beforeinput, or null when that
+ * selection does not explain the change (then editRange is used).
  */
-export function syncAnchor(anchor, value) {
-  if (anchor.detached) return false;
-  if (value === anchor.lastValue) return true;
-  const edit = editRange(anchor.lastValue, value);
-  const end = anchor.start + anchor.written.length;
+export function exactEdit(oldValue, newValue, {start, end, inputType = ''}) {
+  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || start > end || end > oldValue.length) return null;
+  let from = start, to = end;
+  if (from === to && inputType.startsWith('delete')) {
+    const removed = oldValue.length - newValue.length;
+    if (removed <= 0) return null;
+    if (inputType.includes('Backward')) from -= removed;
+    else to += removed;
+    if (from < 0 || to > oldValue.length) return null;
+  }
+  const inserted = newValue.length - (oldValue.length - (to - from));
+  if (inserted < 0 || oldValue.slice(0, from) !== newValue.slice(0, from) || oldValue.slice(to) !== newValue.slice(from + inserted)) return null;
+  return {start: from, oldEnd: to, delta: newValue.length - oldValue.length, exact: true};
+}
+
+/**
+ * Moves an anchor ({start, written, lastValue}) through one edit of its field. Edits before the
+ * region shift it and edits after it leave it; with an exact range, an insertion at either edge stays
+ * outside. An empty region (the insertion point) moves after text put exactly there. An edit inside a
+ * written region detaches it (`after` = where text following the region and the edit now starts) and
+ * calls `onDetach` once. Returns false when the anchor is detached.
+ */
+export function applyEdit(anchor, edit, value) {
   anchor.lastValue = value;
-  if (edit.oldEnd < anchor.start || (!anchor.written && edit.oldEnd === anchor.start && edit.start < anchor.start)) {
-    anchor.start += edit.delta;
-  } else if (edit.start > end) {
-    // Unchanged.
-  } else if (!anchor.written) {
-    anchor.start = Math.min(value.length, edit.oldEnd + edit.delta);
-  } else {
+  if (anchor.detached) return false;
+  const {start: from, oldEnd: to, delta, exact} = edit;
+  const regionStart = anchor.start, regionEnd = regionStart + anchor.written.length;
+  if (!anchor.written) {
+    if (to < regionStart || (to === regionStart && from < regionStart)) anchor.start += delta;
+    else if (from <= regionStart) anchor.start = Math.min(value.length, to + delta);
+    return true;
+  }
+  const before = exact ? to <= regionStart : to < regionStart;
+  const after = exact ? from >= regionEnd : from > regionEnd;
+  if (before) anchor.start += delta;
+  else if (!after) {
     anchor.detached = true;
-    anchor.after = Math.min(value.length, Math.max(end, edit.oldEnd) + edit.delta);
-    return false;
+    anchor.everDetached = true;
+    anchor.after = Math.min(value.length, Math.max(regionEnd, to) + delta);
+    anchor.onDetach?.();
+    return !anchor.detached;
   }
   return true;
+}
+
+/** Catches up with a change no input event reported (for example a form reset). */
+export function syncAnchor(anchor, value) {
+  if (value !== anchor.lastValue) applyEdit(anchor, editRange(anchor.lastValue, value), value);
+  return !anchor.detached;
 }
 
 /**
@@ -145,6 +178,62 @@ export function writeSpeech(value, anchor, text, {selectionStart = null, selecti
   };
 }
 
+let writing = false;
+/**
+ * Consumes every user edit of `target` into the anchor and tracks IME composition. Writes queued
+ * with `whenIdle` run after compositionend. Released with releaseAnchor.
+ */
+function trackAnchor(anchor, target) {
+  let snapshot = null;
+  const listeners = [
+    ['beforeinput', event => {
+      if (!writing) snapshot = {value: target.value, start: target.selectionStart, end: target.selectionEnd, inputType: event.inputType || ''};
+    }],
+    ['input', () => {
+      if (writing) return;
+      const value = target.value, previous = anchor.lastValue;
+      const exact = snapshot && snapshot.value === previous ? exactEdit(previous, value, snapshot) : null;
+      snapshot = null;
+      if (exact) applyEdit(anchor, exact, value);
+      else syncAnchor(anchor, value);
+    }],
+    ['compositionstart', () => { anchor.composing = true; }],
+    ['compositionend', () => {
+      anchor.composing = false;
+      setTimeout(() => { if (!anchor.composing) flushDeferred(anchor); }, 0);
+    }],
+  ];
+  for (const [type, handler] of listeners) target.addEventListener(type, handler);
+  anchor.composing = false;
+  anchor.deferred = null;
+  anchor.untrack = () => { for (const [type, handler] of listeners) target.removeEventListener(type, handler); };
+}
+
+/** Runs `write` now, or after the open composition ends (the latest queued write wins). */
+function whenIdle(anchor, write) {
+  if (anchor.composing) anchor.deferred = write;
+  else write();
+}
+
+function flushDeferred(anchor) {
+  const write = anchor.deferred;
+  anchor.deferred = null;
+  write?.();
+  if (anchor.releaseWhenIdle && !anchor.deferred) releaseAnchor(anchor);
+}
+
+/** Stops tracking; a write still waiting for compositionend runs first. */
+function releaseAnchor(anchor, {drop = false} = {}) {
+  if (!anchor?.untrack) return;
+  if (drop) anchor.deferred = null;
+  if (anchor.deferred) { anchor.releaseWhenIdle = true; return; }
+  anchor.untrack();
+  anchor.untrack = null;
+}
+
+/** The website path for this recording has finished (called from voice-input.mjs). */
+export function releaseSpeechAnchor(session) { releaseAnchor(session?.local); }
+
 let hooks = null;
 /** Called once from voice-input.mjs with its private helpers. */
 export function installLocalSpeech(value) { hooks = value; }
@@ -177,29 +266,25 @@ function writeRegion(session, anchor, text) {
   target.value = result.value;
   try { target.setSelectionRange(result.selectionStart, result.selectionEnd); } catch {}
   anchor.lastValue = target.value;
-  target.dispatchEvent(new Event('input', {bubbles:true}));
-  // Input handlers may normalize the value; edits they make are the user's side from now on.
-  anchor.lastValue = target.value;
+  writing = true;
+  try { target.dispatchEvent(new Event('input', {bubbles:true})); }
+  finally { writing = false; }
+  // Input handlers may normalize the value; changes they make are caught up like any other.
+  syncAnchor(anchor, target.value);
 }
 
+/** Writes the session's current text, or queues it until an open composition ends. */
 function paint(session) {
   const local = session.local;
-  const target = session.targetEl;
-  if (!usable(target)) return;
-  if (local.composing) { local.paintPending = true; return; }
-  if (!syncAnchor(local, target.value)) {
-    // The user changed recognized text: it is theirs now. Phrases not yet on screen and the
-    // current hypothesis continue right after the edited text.
-    local.committed = local.committed.slice(local.shownCommitted);
-    local.shownCommitted = 0;
-    local.detached = false;
-    local.written = '';
-    local.start = local.after;
-    local.lastValue = target.value;
-  }
-  writeRegion(session, local, local.committed + local.interim);
-  local.shownCommitted = local.committed.length;
-  markInterim(session, Boolean(local.interim) && local.state === 'listening');
+  whenIdle(local, () => {
+    const target = session.targetEl;
+    if (!usable(target)) return;
+    syncAnchor(local, target.value);
+    if (local.detached) return;
+    writeRegion(session, local, local.committed + local.interim);
+    local.shownCommitted = local.committed.length;
+    markInterim(session, Boolean(local.interim) && local.state === 'listening');
+  });
 }
 
 function markInterim(session, interim) {
@@ -270,7 +355,7 @@ export function showMicrophoneProblem(button, error) {
   return true;
 }
 
-/** Releases everything a session holds on the page. Safe to call more than once. */
+/** Releases the host bridge and focus listeners. Safe to call more than once; edit tracking stays. */
 function teardown(session) {
   const local = session.local;
   if (!local) return;
@@ -288,13 +373,20 @@ function listen(local, target, type, handler, options) {
   local.releases.push(() => target.removeEventListener(type, handler, options));
 }
 
-/** Keeps everything on screen: an unfinished hypothesis becomes part of the text. */
-function keepVisible(session) {
+/** Dictation ended normally: an unfinished hypothesis becomes part of the text (after any composition). */
+function finalizeText(session) {
   const local = session.local;
-  local.composing = false;
   local.committed += local.interim;
   local.interim = '';
   paint(session);
+}
+
+/** Cancelled (page change, tray hide, closing): keep exactly what is on screen and stop tracking. */
+function abandon(session) {
+  const local = session.local;
+  local.interim = '';
+  teardown(session);
+  releaseAnchor(local, {drop: true});
 }
 
 function onMessage(session, {data}) {
@@ -317,7 +409,7 @@ function onMessage(session, {data}) {
     const abnormal = ['network', 'microphone', 'error'].includes(data.reason);
     local.state = abnormal && !shown ? 'failed' : 'ended';
     if (local.state === 'failed') local.reason = data.reason;
-    keepVisible(session);
+    finalizeText(session);
     teardown(session);
     if (abnormal && shown) {
       // Interrupted after some text: keep it and say so; the same clip can still go to the website.
@@ -332,6 +424,12 @@ function onMessage(session, {data}) {
     local.reason = typeof data.reason === 'string' ? data.reason : 'error';
     teardown(session);
     local.settle();
+    if (local.reason === 'hidden') {
+      // The window is hidden or closing: drop this recording entirely; nothing is sent.
+      abandon(session);
+      if (!session.cancelled) hooks?.stopActiveVoiceRecording();
+      return;
+    }
     // Tell the user now; the recorder keeps going and the clip goes to the website when they stop.
     local.noticeShown = true;
     showSpeechNotice(session, local.reason);
@@ -356,33 +454,33 @@ export function startLocalSpeech(session) {
     committed: '', interim: '', shownCommitted: 0, phrases: 0,
     // Speech goes after the caret or selection; text the user typed or selected is never replaced.
     start: Number.isInteger(session.selectionEnd) ? session.selectionEnd : target.value.length,
-    written: '', lastValue: target.value, detached: false, after: 0,
-    composing: false, paintPending: false,
+    written: '', lastValue: target.value, detached: false, everDetached: false, after: 0,
     reason: null, badge: null, releases: [], settled, settle: () => settle(),
   };
-  // Cancelling (page change, tray hide, closing) keeps what is on screen and releases everything.
-  listen(local, session.abort.signal, 'abort', () => {
+  // While dictating, a user edit of the recognized text makes it theirs: phrases not yet on screen and
+  // the current hypothesis continue after it. A later website result will not replace anything then.
+  local.onDetach = () => {
+    local.committed = local.committed.slice(local.shownCommitted);
+    local.shownCommitted = 0;
+    local.detached = false;
+    local.written = '';
+    local.start = local.after;
+  };
+  trackAnchor(local, target);
+  // Lives until finishLocalSpeech returns, so a cancel after "unavailable" still releases tracking.
+  const onAbort = () => {
     if (local.state === 'starting' || local.state === 'listening') {
       try { host.postMessage(['haoduoyu:speech-cancel', local.id]); } catch {}
       local.state = 'ended';
-      keepVisible(session);
     }
-    teardown(session);
+    abandon(session);
     local.settle();
-  }, {once:true});
+  };
+  session.abort.signal.addEventListener('abort', onAbort, {once:true});
+  local.offAbort = () => session.abort.signal.removeEventListener('abort', onAbort);
   if (local.state === 'off') return true;
 
   listen(local, host, 'message', event => onMessage(session, event));
-  // Never write into an open IME composition; catch up when it is committed.
-  listen(local, target, 'compositionstart', () => { local.composing = true; });
-  listen(local, target, 'compositionend', () => {
-    local.composing = false;
-    setTimeout(() => {
-      if (!local.paintPending || local.composing) return;
-      local.paintPending = false;
-      if (local.state === 'starting' || local.state === 'listening') paint(session);
-    }, 0);
-  });
   // Moving to another text field ends dictation instead of writing into a field the user left.
   if (typeof document !== 'undefined' && document.addEventListener) listen(local, document, 'focusin', event => {
     const field = event.target;
@@ -409,7 +507,7 @@ function wait(promise, ms) {
 
 /**
  * Called when the recorder stops. Returns true when Windows dictation handled the clip;
- * false means the caller should use the website (cloud) path.
+ * false means the caller should use the website (cloud) path, then call releaseSpeechAnchor.
  */
 export async function finishLocalSpeech(session, blob) {
   const local = session.local;
@@ -423,46 +521,53 @@ export async function finishLocalSpeech(session, blob) {
       try { bridge()?.postMessage(['haoduoyu:speech-cancel', local.id]); } catch {}
       local.state = local.committed || local.interim ? 'ended' : 'failed';
       local.reason ??= 'error';
-      keepVisible(session);
+      finalizeText(session);
     }
   }
   teardown(session);
-  if (session.cancelled) return true;
+  local.offAbort?.();
+  if (session.cancelled) { releaseAnchor(local, {drop: true}); return true; }
   if (local.state === 'off') return false;
   if (local.state === 'failed') {
     if (!local.noticeShown) showSpeechNotice(session, local.reason);
     return false;
   }
-  if (!local.written.trim()) toast('没有听清说话内容，可以点“用云端重新识别”。', true);
-  if (blob?.size) offerCloudRetry(session, blob);
+  if (!local.committed.trim()) toast('没有听清说话内容，可以点“用云端重新识别”。', true);
+  // Edit tracking continues while the retry is offered and while it uploads.
+  if (!blob?.size || !offerCloudRetry(session, blob)) releaseAnchor(local);
   return true;
 }
 
 /**
- * Applies a website (cloud) transcript for a desktop recording. The anchor is checked against every
- * edit made while the clip was uploading; if the text it would replace was changed, the user's text
- * stays and the transcript is offered instead. Focus is never taken. Returns false outside the desktop.
+ * Applies a website (cloud) transcript for a desktop recording. The anchor has followed every edit
+ * since recording started; if the text it would replace was edited, the user's text stays and the
+ * transcript is offered instead. Waits for an open composition. Focus is never taken.
+ * Returns false outside the desktop.
  */
 export function applyCloudText(session, target, spoken) {
-  const anchor = session.cloudAnchor || session.local;
+  const anchor = session.local;
   if (!anchor || !bridge()) return false;
   const text = String(spoken ?? '').trim();
   if (session.targetType === 'todo' ? !text.replace(/。+$/, '') : !text) {
     toast('没有听清说话内容，请重试。', true);
     return true;
   }
-  if (!syncAnchor(anchor, target.value)) {
-    showNotice(session.button, `云端识别结果：${text}（原文已改动，未替换）`, [noticeButton('插入到光标处', () => {
-      dismissNotice();
-      if (!usable(target)) return;
-      const caret = Number.isInteger(target.selectionEnd) ? target.selectionEnd : target.value.length;
-      writeRegion(session, {start: caret, written: '', lastValue: target.value}, text);
-      toast('已填入语音文字');
-    })]) || toast('原文已改动，云端结果没有替换原文。', true);
-    return true;
-  }
-  writeRegion(session, anchor, text);
-  toast('已填入语音文字');
+  whenIdle(anchor, () => {
+    if (!usable(target)) return;
+    syncAnchor(anchor, target.value);
+    if (anchor.everDetached || anchor.detached) {
+      showNotice(session.button, `云端识别结果：${text}（原文已改动，未替换）`, [noticeButton('插入到光标处', () => {
+        dismissNotice();
+        if (!usable(target)) return;
+        const caret = Number.isInteger(target.selectionEnd) ? target.selectionEnd : target.value.length;
+        writeRegion(session, {start: caret, written: '', lastValue: target.value}, text);
+        toast('已填入语音文字');
+      })]) || toast('原文已改动，云端结果没有替换原文。', true);
+      return;
+    }
+    writeRegion(session, anchor, text);
+    toast('已填入语音文字');
+  });
   return true;
 }
 
@@ -471,14 +576,17 @@ let inflightCloud = null;
 /** Removes the “用云端重新识别” button, e.g. when a new recording starts. */
 export function dismissCloudRetry() {
   if (!pendingRetry) return;
-  clearTimeout(pendingRetry.timer);
-  pendingRetry.button.remove();
+  const {timer, button, local} = pendingRetry;
   pendingRetry = null;
+  clearTimeout(timer);
+  button.remove();
+  releaseAnchor(local);
 }
 
 /** Page change or host stop: cancel an in-flight cloud retry and drop the retry offer. */
 export function cancelCloudWork() {
-  inflightCloud?.abort();
+  inflightCloud?.abort.abort();
+  if (inflightCloud) releaseAnchor(inflightCloud.local, {drop: true});
   inflightCloud = null;
   dismissCloudRetry();
 }
@@ -486,6 +594,7 @@ export function cancelCloudWork() {
 /** Adds a temporary “用云端重新识别” button that sends the same clip through the existing website flow. */
 export function offerCloudRetry(session, blob) {
   const button = session.button;
+  const local = session.local;
   if (!button?.isConnected || !hooks) return null;
   dismissCloudRetry();
   const retry = document.createElement('button');
@@ -493,22 +602,23 @@ export function offerCloudRetry(session, blob) {
   retry.className = 'btn text voice-cloud-retry';
   retry.textContent = '用云端重新识别';
   retry.title = '把刚才这段录音发到好多鱼网站，由 Google 识别并替换本地结果';
-  const current = pendingRetry = {button: retry, timer: setTimeout(() => dismissCloudRetry(), RETRY_VISIBLE_MS)};
+  const current = pendingRetry = {button: retry, local, timer: setTimeout(() => { if (pendingRetry === current) dismissCloudRetry(); }, RETRY_VISIBLE_MS)};
   retry.onclick = async () => {
-    if (pendingRetry === current) dismissCloudRetry();
-    const target = session.targetEl;
-    if (!usable(target) || inflightCloud) return;
-    // Track the local result from now on; the transcript replaces it only if it is still untouched.
-    const local = session.local;
-    const anchor = {start: local.start, written: local.written, lastValue: local.lastValue, detached: local.detached};
-    syncAnchor(anchor, target.value);
-    const abort = new AbortController();
-    inflightCloud = abort;
-    const retrySession = {...session, cancelled: false, abort, cloudAnchor: anchor};
+    if (pendingRetry !== current || inflightCloud) return;
+    // Hand the tracked anchor from the offer to the upload without releasing it.
+    pendingRetry = null;
+    clearTimeout(current.timer);
+    retry.remove();
+    if (!usable(session.targetEl)) { releaseAnchor(local); return; }
+    const flight = inflightCloud = {abort: new AbortController(), local};
+    const retrySession = {...session, cancelled: false, abort: flight.abort};
     button.dataset.voiceIdleHtml = button.innerHTML;
     try { await hooks.transcribeAndApply(retrySession, blob); }
     finally {
-      if (inflightCloud === abort) inflightCloud = null;
+      if (inflightCloud === flight) {
+        inflightCloud = null;
+        releaseAnchor(local);
+      }
       hooks.restoreButton(retrySession);
     }
   };

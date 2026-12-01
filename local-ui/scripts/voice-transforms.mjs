@@ -137,14 +137,16 @@ if (desktopVoiceAvailable()) globalThis.chrome.webview.addEventListener('message
   ["core/voice-input.mjs",
     "import { desktopVoiceAvailable, transcribeDesktopVoice } from '../local/voice-bridge.mjs';",
     `import { desktopVoiceAvailable, transcribeDesktopVoice } from '../local/voice-bridge.mjs';
-import { applyCloudText, cancelCloudWork, finishLocalSpeech, installLocalSpeech, showMicrophoneProblem, startLocalSpeech } from '../local/local-speech.mjs';`],
+import { applyCloudText, cancelCloudWork, finishLocalSpeech, installLocalSpeech, releaseSpeechAnchor, showMicrophoneProblem, startLocalSpeech } from '../local/local-speech.mjs';`],
   ["core/voice-input.mjs",
     "let recordingRequest = null;",
     `let recordingRequest = null;
-installLocalSpeech({ transcribeAndApply, restoreButton, finishRecording });`],
+installLocalSpeech({ transcribeAndApply, restoreButton, finishRecording, stopActiveVoiceRecording });`],
   ["core/voice-input.mjs",
     "        await transcribeAndApply(session, blob);",
-    "        if (!(await finishLocalSpeech(session, blob))) await transcribeAndApply(session, blob);"],
+    `        if (!(await finishLocalSpeech(session, blob))) {
+          try { await transcribeAndApply(session, blob); } finally { releaseSpeechAnchor(session); }
+        }`],
   ["core/voice-input.mjs",
     `  paintRecordingButton(session);
   bindRecorderSession(session);

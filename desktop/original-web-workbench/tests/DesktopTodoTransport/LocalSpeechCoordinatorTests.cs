@@ -58,7 +58,8 @@ internal static class LocalSpeechCoordinatorTests
         var posted = new List<string>();
         ScriptedEngine Next() { var engine = new ScriptedEngine(); engines.Add(engine); return engine; }
         Func<ScriptedEngine> factory = Next;
-        var coordinator = new LocalSpeechCoordinator(() => factory(), json => posted.Add(Describe(json)), action => action());
+        var visible = true;
+        var coordinator = new LocalSpeechCoordinator(() => factory(), json => posted.Add(Describe(json)), action => action(), () => visible);
         var first = Guid.NewGuid().ToString("D");
         var second = Guid.NewGuid().ToString("D");
 
@@ -129,6 +130,30 @@ internal static class LocalSpeechCoordinatorTests
         Check(engine.Stopped && !engine.StoppedWhileStarting && posted[^1] == "haoduoyu:speech:ready:", "stop runs after the engine is listening");
         engine.End(LocalSpeechEnd.Stopped);
         Check(posted[^1] == "haoduoyu:speech:end:stopped" && engine.DisposeCount == 1, "the stopped session is released once");
+        factory = Next;
+
+        // A start request that arrives after the window was hidden (tray) or began closing.
+        visible = false;
+        count = engines.Count;
+        await coordinator.StartAsync(first);
+        Check(posted[^1] == "haoduoyu:speech:unavailable:hidden" && engines.Count == count && coordinator.ActiveId is null,
+            "a hidden window refuses a late start without creating an engine");
+        visible = true;
+
+        // The window hides while the engine is still opening the microphone.
+        gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        factory = () => { var scripted = Next(); scripted.Gate = gate; return scripted; };
+        count = posted.Count;
+        starting = coordinator.StartAsync(first);
+        engine = engines[^1];
+        visible = false;
+        gate.SetResult();
+        await starting;
+        await coordinator.LastCancellation;
+        Check(!engine.Listening && engine.Cancelled && engine.DisposeCount == 1 && coordinator.ActiveId is null &&
+            posted[^1] == "haoduoyu:speech:unavailable:hidden" && !posted.Skip(count).Contains("haoduoyu:speech:ready:"),
+            "a window hidden during start closes the microphone again and never reports ready");
+        visible = true;
         factory = Next;
 
         factory = () => { var scripted = Next(); scripted.StartResult = LocalSpeechUnavailable.LanguagePack; return scripted; };
