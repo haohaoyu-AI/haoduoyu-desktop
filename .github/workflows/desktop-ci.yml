@@ -86,6 +86,9 @@ jobs:
       - uses: microsoft/setup-msbuild@v2
       - name: Build the isolated runner's Windows display scale control
         run: |
+          # The pinned CLI uses only strcmp from its ATL string header. Use the standard header on Actions.
+          $source = Get-Content dpi-fixture/SetDpi.cpp -Raw
+          Set-Content dpi-fixture/SetDpi.cpp ($source.Replace('#include <cstringt.h>', '#include <cstring>'))
           msbuild dpi-fixture/SetDpi.vcxproj /nologo /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143 "/p:OutDir=$env:RUNNER_TEMP/dpi-tool/"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           if (!(Test-Path "$env:RUNNER_TEMP/dpi-tool/SetDpi.exe")) { throw 'Missing display scale control' }
