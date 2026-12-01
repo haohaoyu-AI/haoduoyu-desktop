@@ -19,7 +19,7 @@ export async function setSystemTodo(api, row, completed) {
   await api('/todos/'+row.id,{method:'PATCH',body:{completed,version:current.version}});
   return true;
 }
-export function systemIntegration(api, bridge, boundScope, request, goDate) {
+export function systemIntegration(api, bridge, boundScope, request, openTodo) {
   const today=()=>beijingDay(Date.now());
   let remindersView,selectedLink;
   const active=()=>Boolean(remindersView?.isConnected);
@@ -86,7 +86,7 @@ export function systemIntegration(api, bridge, boundScope, request, goDate) {
     if(action==='alerts')return alerts();
     if(action==='snapshot')return systemSnapshot(api,today());
     if(action==='work'){await showReminders(false,row.date);return true;}
-    if(action==='open'){close();goDate(row.date);return true;}
+    if(action==='open'){close();return openTodo(row.date);}
     if(action==='toggle'||action==='complete'){
       const ok=await setSystemTodo(api,row,action==='complete'||!row.completed);
       if(ok)window.dispatchEvent(new Event('haoduoyu:native-todo-committed'));

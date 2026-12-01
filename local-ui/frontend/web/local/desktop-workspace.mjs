@@ -62,7 +62,16 @@ export function installDesktopWorkspace() {
     return store.transaction(['meta'],'readonly',async tx=>(await tx.get('meta',JSON.stringify([LOCAL_SCOPE,'desktop-auto-todos-v1','binding'])))?.value.scope);
   };
   const transfer=installWriteback(boundScope,db);
-  const system=systemIntegration(api,bridge(),boundScope,websiteRequest(bridge()),goDate);
+  async function openSystemTodo(date){
+    nav('todos');
+    for(let tries=0;tries<40;tries++){
+      const field=document.querySelector('#todo-date');
+      if(field){if(field.value!==date){field.value=date;field.dispatchEvent(new Event('change',{bubbles:true}));}return true;}
+      await new Promise(done=>setTimeout(done,50));
+    }
+    return false;
+  }
+  const system=systemIntegration(api,bridge(),boundScope,websiteRequest(bridge()),openSystemTodo);
   function schedule(){
     if(scheduled)return;
     scheduled=true;requestAnimationFrame(()=>{scheduled=false;void update().catch(err=>console.error('桌面工作台更新失败',err));});
