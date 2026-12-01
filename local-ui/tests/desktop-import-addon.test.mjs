@@ -268,6 +268,12 @@ test('widget counts preserve note text and stale versions, notes share local sto
   const note={version:0,save_id:B,date:today,text:'合成碎碎念',category:'work',labels:['工作']};
   assert.equal(ok(await call('/note-entries/'+B,'PUT',note)).text,note.text);
   assert.equal((await main('/note-entries/'+B)).category,'work');
+  // Definite local refusals keep their code, so the widget can say what happened and keep writing.
+  const C='20000000-0000-4000-8000-000000000003';
+  assert.deepEqual(await call('/note-entries/'+C,'PUT',{...note,save_id:C,date:'2000-01-01'}),error('NOTES_TODAY_ONLY'));
+  assert.deepEqual(await call('/todos/'+C+'/count','POST',{version:1}),error('NOT_FOUND'));
+  // The review list is one index row, not a scan of every receipt in meta.
+  assert.equal((await db.transaction(['meta'],'readonly',tx=>tx.getAll('meta'))).filter(row=>/widget-note-review/.test(row.key)).length,1);
   assert.equal((await olderWidgetNotes(db,today)).length,0);
   assert.deepEqual((await olderWidgetNotes(db,'9999-12-31')).map(row=>row.id),[B]);
   await acknowledgeWidgetNote(db,B);

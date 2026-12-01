@@ -54,6 +54,24 @@ await Reject<LocalTodoApiException>(() => uncertainClient.CreateAsync(date, "保
 await Reject<LocalTodoApiException>(() => uncertainClient.CreateAsync(date, "保留草稿"), "unknown outcome blocks blind retry");
 Check(unknown.Calls.Count == 1 && uncertainClient.WriteOutcomeUnknown, "unknown create sends only one request");
 
+// A write that never left the widget, or that the local API refused, wrote nothing: say so and keep writing.
+foreach (var code in new[] { "NOT_SENT", "NOTES_TODAY_ONLY", "NOTES_LIMIT", "NOT_FOUND" })
+{
+    var refusing = new ScriptedTransport((_, _, _) => throw new LocalTodoApiException(code, true));
+    var refusedClient = new LocalTodoClient(refusing);
+    await Reject<LocalTodoApiException>(() => refusedClient.CreateNoteAsync(date, "记一下", "life", Array.Empty<string>()), code + " is reported");
+    Check(!refusedClient.WriteOutcomeUnknown, code + " does not block later writes");
+    refusing.Handler = (_, _, body) => Row(body!.Value.GetProperty("id").GetString()!, body.Value.GetProperty("text").GetString()!, version: 1);
+    await refusedClient.CreateAsync(date, "再写一次");
+    Check(refusing.Calls.Count == 2, code + " is followed by a write that goes through");
+}
+var lateNote = new ScriptedTransport((_, method, _) => method == "GET" ? Day(Row()) : throw new LocalTodoApiException("NOTES_TODAY_ONLY", true));
+var lateModel = new StickyViewModel(new LocalTodoClient(lateNote), date);
+await lateModel.RefreshAsync(); lateModel.Draft = "零点刚过";
+await lateModel.AddNoteAsync("life", []);
+Check(lateModel.Draft == "零点刚过" && lateModel.CanInteract && lateModel.Status.Contains("日期刚变", StringComparison.Ordinal),
+    "a note refused for a past day keeps its draft, says why and keeps the widget writable");
+
 var switched = new ScriptedTransport((_, _, _) => Day(Row()));
 var pinned = new LocalTodoClient(switched); switched.WorkspaceToken = "different-profile-same-owner";
 await Reject<LocalTodoApiException>(() => pinned.ReadAsync(date), "changed workspace rejected before read");
@@ -134,7 +152,7 @@ var noteModel = new StickyViewModel(new LocalTodoClient(new ScriptedTransport((p
         text = body!.Value.GetProperty("text").GetString(), category = "life" }))), date);
 await noteModel.RefreshAsync(); noteModel.Draft = "散步时想到的";
 await noteModel.AddNoteAsync("life", []);
-Check(noteModel.Draft.Length == 0 && noteModel.PendingCount == 1 && noteModel.Status.Contains("碎碎念已保存", StringComparison.Ordinal),
+Check(noteModel.Draft.Length == 0 && noteModel.PendingCount == 1 && noteModel.Status.Contains("碎碎念已存到本机", StringComparison.Ordinal),
     "saved note clears its draft, shows a light hint and leaves todos untouched");
 
 // A click during a background refresh waits for it and then acts on the newest version of the row.

@@ -117,6 +117,21 @@ foreach (var operation in new[] {"commit", "stickyTodo"}) {
     Console.WriteLine("PASS document changes while write is queued");
 }
 
+// A widget write that never reached the page controller, or that the local API refused, wrote
+// nothing. Report it as such and keep later calls open instead of locking the bridge.
+{
+    var current = false;
+    object startReply = Error("NOTES_TODAY_ONLY");
+    var bridge = Bridge(call => Task.FromResult(call.Method == "poll" ? Day() : startReply), () => current);
+    var note = JsonSerializer.SerializeToElement(new {version = 0});
+    await ExpectCode(bridge.CallStickyTodoAsync("/note-entries/x", "PUT", note), "IMPORT_NOT_SENT");
+    current = true;
+    await ExpectCode(bridge.CallStickyTodoAsync("/note-entries/x", "PUT", note), "NOTES_TODAY_ONLY");
+    startReply = Pending();
+    Check((await Read(bridge)).GetProperty("items").GetArrayLength() == 0, "A definite refusal locked the bridge");
+    Console.WriteLine("PASS unsent and refused widget writes stay retryable");
+}
+
 // Reloading the same pinned document (for example after the first website bootstrap) destroys the
 // isolated world. Reads and writes must rebind to the new document instead of failing forever.
 {

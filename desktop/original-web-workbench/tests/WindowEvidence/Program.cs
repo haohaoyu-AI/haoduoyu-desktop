@@ -49,7 +49,7 @@ internal static class Scenario
         using var manifest=typeof(App).Assembly.GetManifestResourceStream("HostAssetManifest")!;
         using var bytes=new MemoryStream();manifest.CopyTo(bytes);
         var assets=AssetCatalog.Load(Path.Combine(installed,"site"),bytes.ToArray());
-        var data=Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"evidence-profile-"+(phase=="reopen"?"after":phase));
+        var data=Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"evidence-profile-"+(phase is "reopen" or "widget"?"after":phase));
         var profile=FileSystemTrust.PrepareProfile(data);
         if(phase=="close")return CloseEvidence.Run(app,assets,profile,directory);
         var window=new OriginalUiWindow(assets,profile,Path.Combine(data,"Recovery"),false){Title="好多鱼工作台 体验版"};
@@ -57,6 +57,20 @@ internal static class Scenario
         if(appIcon is not null)window.Icon=System.Windows.Interop.Imaging.CreateBitmapSourceFromHIcon(appIcon.Handle,Int32Rect.Empty,System.Windows.Media.Imaging.BitmapSizeOptions.FromEmptyOptions());
         window.EnableWebsiteSync(new ReadOnlySyncTransport(new NoNetwork()));
         int code=1;
+        if(phase=="widget"){
+            window.LaunchForWidget();
+            window.Loaded+=async(_,_)=>{
+                try{
+                    if(window.IsVisible && window.Left+window.ActualWidth>SystemParameters.VirtualScreenLeft)
+                        throw new Exception("A widget-only launch put the workbench on screen.");
+                    await window.Ready.WaitAsync(TimeSpan.FromSeconds(90));
+                    await WidgetEvidence.LaunchOnly(window,directory);
+                    code=0;
+                }catch(Exception e){Console.Error.WriteLine(e);File.WriteAllText(Path.Combine(directory,"widget-launch-error.txt"),e.ToString());}
+                app.Shutdown(code);
+            };
+            window.Show();app.Run();return code;
+        }
         window.Loaded+=async(_,_)=>{
             var capture=new LiveCapture(window,directory);
             if(phase=="reopen"){

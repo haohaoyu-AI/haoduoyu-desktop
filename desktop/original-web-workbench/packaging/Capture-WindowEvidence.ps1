@@ -36,4 +36,6 @@ if($Phase -eq 'after'){
     if($LASTEXITCODE){throw 'Reopened preview lost its window placement or zoom'}
     dotnet run --no-build --project $project -c Release "-p:AppDir=$appDir" -- $appDir close $dir "$env:RUNNER_TEMP/window-seed.js"
     if($LASTEXITCODE){throw 'Native close scenarios failed'}
+    dotnet run --no-build --project $project -c Release "-p:AppDir=$appDir" -- $appDir widget $dir "$env:RUNNER_TEMP/window-seed.js"
+    if($LASTEXITCODE){throw 'Widget-only sign-in launch failed'}
 }

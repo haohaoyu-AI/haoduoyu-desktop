@@ -16,8 +16,8 @@ internal static class Program
         if (args.Length != 1 || !Path.IsPathFullyQualified(args[0])) throw new ArgumentException("Provide a fresh absolute output directory.");
         if (Directory.Exists(args[0])) throw new IOException("Output directory already exists; nothing overwritten.");
         Directory.CreateDirectory(args[0]);
-        foreach (var name in new[] { "light", "dark", "hover", "note", "count" })
-            Render(args[0], name, 356, name=="count" ? 365 : 456, completed: false, contrast: false);
+        foreach (var name in new[] { "light", "dark", "hover", "note", "count", "contrast" })
+            Render(args[0], name, 356, name=="count" ? 365 : 456, completed: false, contrast: name == "contrast");
         return 0;
     }
     private static int CheckDwm()

@@ -116,9 +116,10 @@ internal sealed partial class OriginalUiWindow
         var window = new GlassTodoWindow(model) { Title = "好多鱼 · 桌面挂件" };
         window.OpenRequested += async (_, row) => {
 #if DESKTOP_PRODUCTION
-            closeWhenWidgetCloses=false;
-#endif
+            ShowWorkspace();
+#else
             Show(); if (WindowState==WindowState.Minimized) WindowState=WindowState.Normal; Activate();
+#endif
             if (row is null || !IsCurrent()) return;
             var detail=JsonSerializer.Serialize(new { id=row.Id, date=row.Date.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture) });
             try { await Core.ExecuteScriptAsync($"window.dispatchEvent(new CustomEvent('haoduoyu:open-widget-row',{{detail:{detail}}}))"); }
@@ -175,6 +176,44 @@ internal sealed partial class OriginalUiWindow
         if (stickyWindow == window) timer.Start();
     }
 
+#if DESKTOP_PRODUCTION
+    private bool widgetLaunch;
+    /// <summary>Started by 「登录 Windows 时只显示桌面挂件」: the workbench loads unseen and only the
+    /// widget appears. Closing the widget then exits, unless the tray keeps the workbench resident.</summary>
+    internal void LaunchForWidget()
+    {
+        widgetLaunch = true;
+        LoadOffscreen();
+        // A page that never becomes ready must not leave an invisible process behind.
+        var fallback = new DispatcherTimer { Interval = TimeSpan.FromSeconds(45) };
+        fallback.Tick += (_, _) => { fallback.Stop(); if (widgetLaunch) RevealAfterWidgetLaunch(); };
+        fallback.Start();
+    }
+    private void RevealAfterWidgetLaunch()
+    {
+        widgetLaunch = false;
+        ParkOffscreenWindow();
+        ShowWorkspace();
+    }
+    private async Task FinishWidgetLaunchAsync()
+    {
+        if (!widgetLaunch) return;
+        try { await OpenNativeStickyAsync(); }
+        catch (Exception) { /* Falls back to the workbench below. */ }
+        if (!widgetLaunch) return;
+        if (stickyWindow is null || failed) { RevealAfterWidgetLaunch(); return; }
+        widgetLaunch = false;
+        ParkOffscreenWindow();
+        closeWhenWidgetCloses = !(tray is not null && preferences.Resident);
+    }
+    /// <summary>A second widget-only launch while running: show the widget, leave the workbench as it is.</summary>
+    internal void OpenWidgetFromLaunch()
+    {
+        if (stickyWindow is not null) stickyWindow.Activate();
+        else if (ready.Task.IsCompletedSuccessfully) _ = OpenNativeStickyAsync();
+    }
+#endif
+
     private bool TryCloseNativeSticky()
     {
         stickyWindow?.Close();
@@ -205,8 +244,12 @@ internal sealed partial class OriginalUiWindow
             }
             catch (TodoImportException error) when (error.Code == "IDEMPOTENCY_CONFLICT")
             { throw new LocalTodoApiException("VERSION_CONFLICT", true); }
+            catch (TodoImportException error) when (error.Code == "IMPORT_NOT_SENT")
+            { throw new LocalTodoApiException("NOT_SENT", true); }
+            // Each of these is a definite refusal: the local API or controller wrote nothing.
             catch (TodoImportException error) when (error.Code is "VERSION_CONFLICT" or "RECORD_DELETED" or
-                "VALIDATION_ERROR" or "LOCAL_STORAGE_FAILURE" or "IMPORT_BAD_REQUEST" or "IMPORT_BUSY")
+                "VALIDATION_ERROR" or "LOCAL_STORAGE_FAILURE" or "IMPORT_BAD_REQUEST" or "IMPORT_BUSY" or
+                "NOTES_TODAY_ONLY" or "NOTES_LIMIT" or "NOT_FOUND" or "LABEL_UNAVAILABLE" or "LOCAL_NOT_SAVED")
             { throw new LocalTodoApiException(error.Code, true); }
         }
     }

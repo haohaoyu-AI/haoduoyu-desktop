@@ -80,7 +80,7 @@ internal sealed class TodoImportBridge(CoreWebView2 core, Func<bool> currentDocu
     internal Task<JsonElement> CallStickyTodoAsync(string path, string method, JsonElement? body)
     {
         if (!allowSticky) throw new TodoImportException("IMPORT_BAD_REQUEST");
-        return InvokeAsync<JsonElement>("stickyTodo", new { path, method, body }, mayWrite: method != "GET");
+        return InvokeAsync<JsonElement>("stickyTodo", new { path, method, body }, mayWrite: method != "GET", reportNotSent: method != "GET");
     }
 
     internal async Task<string?> TryReadStickyDayTokenAsync(string date)
@@ -173,10 +173,13 @@ internal sealed class TodoImportBridge(CoreWebView2 core, Func<bool> currentDocu
         return world;
     }
 
-    private async Task<T> InvokeAsync<T>(string operation, object args, bool mayWrite)
+    // reportNotSent: a failure before the page controller accepted the request (page reloading,
+    // isolated world unavailable, document changed) is IMPORT_NOT_SENT, because nothing was written.
+    private async Task<T> InvokeAsync<T>(string operation, object args, bool mayWrite, bool reportNotSent = false)
     {
         if (!await serial.WaitAsync(TimeSpan.FromSeconds(25))) throw new TodoImportException("IMPORT_BUSY");
         var requested = false;
+        var answered = false;
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(25));
         try
         {
@@ -213,6 +216,7 @@ internal sealed class TodoImportBridge(CoreWebView2 core, Func<bool> currentDocu
                         var code = reply.GetProperty("code").GetString() ?? "IMPORT_INTERNAL";
                         if (code == "IMPORT_NO_JOB") throw new TodoImportException("IMPORT_STATE_UNKNOWN");
                         requested = false;
+                        answered = true;
                         throw new TodoImportException(code);
                     case "pending":
                         await Task.Delay(50, deadline.Token);
@@ -228,6 +232,11 @@ internal sealed class TodoImportBridge(CoreWebView2 core, Func<bool> currentDocu
             if (!mayWrite) throw new TodoImportException("IMPORT_READ_UNAVAILABLE");
             stateUnknown = true;
             throw new TodoImportException("IMPORT_STATE_UNKNOWN");
+        }
+        catch (Exception error) when (reportNotSent && !answered &&
+            error is not TodoImportException { Code: "IMPORT_STATE_UNKNOWN" or "IMPORT_BUSY" })
+        {
+            throw new TodoImportException("IMPORT_NOT_SENT");
         }
         finally { serial.Release(); }
     }

@@ -72,7 +72,7 @@ public partial class GlassTodoView : UserControl
     }
     private async Task SaveDraftAsync()
     {
-        if (!Model.CanInteract) return;
+        if (!Model.CanInteract || string.IsNullOrWhiteSpace(Model.Draft)) return; // an empty Enter does nothing
         var today=DateOnly.FromDateTime(DateTime.UtcNow.AddHours(8));
         if (Model.Date!=today && !await Model.ChangeDateAsync(today)) return;
         if (NoteMode) await Model.AddNoteAsync(WorkCategory.IsChecked==true ? "work" : "life",Labels.SelectedItems.Cast<string>().ToArray());
@@ -103,6 +103,7 @@ public partial class GlassTodoView : UserControl
     {
         Resources["AccentBrush"] = highContrast ? SystemColors.HighlightBrush : Brush(dark ? "#F1AA93" : "#A44E38");
         Resources["CheckBrush"] = highContrast ? SystemColors.HighlightBrush : Brush("#A44E38");
+        Resources["CheckMarkBrush"] = highContrast ? SystemColors.HighlightTextBrush : Brushes.White;
         Resources["SurfaceBrush"] = highContrast ? SystemColors.WindowBrush : Brush(dark ? (acrylic ? "#CC1C302F" : "#20302F") : (acrylic ? "#BBFCFAF4" : "#F6F6F4"));
         Resources["InkBrush"] = highContrast ? SystemColors.WindowTextBrush : Brush(dark ? "#F1F5F2" : "#1D201E");
         Resources["MutedBrush"] = highContrast ? SystemColors.WindowTextBrush : Brush(dark ? "#C2D1CB" : "#505851");

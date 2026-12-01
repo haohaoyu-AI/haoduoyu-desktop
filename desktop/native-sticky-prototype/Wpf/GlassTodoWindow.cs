@@ -34,7 +34,8 @@ public sealed class GlassTodoWindow : Window
     {
         this.model = model;
         Title = "好多鱼 · 桌面挂件";
-        Width = 356; Height = 456; MinWidth = 320; MinHeight = 330;
+        // A widget is never a full-screen window: no maximize, and a width cap that also bounds snapping.
+        Width = 356; Height = 456; MinWidth = 320; MinHeight = 330; MaxWidth = 560;
         WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.CanResize;
         WindowState = WindowState.Normal; ShowInTaskbar = true; Topmost = false;
         AllowsTransparency = false;
@@ -50,6 +51,13 @@ public sealed class GlassTodoWindow : Window
         SourceInitialized += (_, _) =>
         {
             source = HwndSource.FromHwnd(new WindowInteropHelper(this).Handle);
+            if (source is not null)
+            {
+                // WindowStyle.None + CanResize keeps WS_MAXIMIZEBOX, which lets a caption double-click,
+                // Win+Up or a drag to the top edge maximize the widget. Remove it.
+                var style = GetWindowLongPtr(source.Handle, GwlStyle);
+                SetWindowLongPtr(source.Handle, GwlStyle, style & ~WsMaximizeBox);
+            }
             if(source is not null)WTSRegisterSessionNotification(source.Handle,0);
             source?.AddHook(WindowMessage);
             SystemParameters.StaticPropertyChanged += SystemSettingsChanged;
@@ -71,6 +79,7 @@ public sealed class GlassTodoWindow : Window
             if (MessageBox.Show(this,question,"桌面挂件",MessageBoxButton.YesNo,MessageBoxImage.Question,
                 MessageBoxResult.No)==MessageBoxResult.Yes) e.Cancel=false;
         };
+        StateChanged += (_, _) => { if (WindowState == WindowState.Maximized) WindowState = WindowState.Normal; };
         Closed += (_, _) =>
         {
             SystemParameters.StaticPropertyChanged -= SystemSettingsChanged;
@@ -93,6 +102,9 @@ public sealed class GlassTodoWindow : Window
         // WM_SETTINGCHANGE, WM_THEMECHANGED, WM_DWMCOMPOSITIONCHANGED. No settings are changed.
         if (message is 0x001A or 0x031A or 0x031E or 0x02B1) Dispatcher.InvokeAsync(ApplyBackdrop);
         if (message == 0x0232) PlacementChanged?.Invoke(this, EventArgs.Empty); // WM_EXITSIZEMOVE
+        // WM_SYSCOMMAND SC_MAXIMIZE, and WM_NCLBUTTONDBLCLK on the caption (HTCAPTION): stay a widget.
+        if (message == 0x0112 && ((long)wParam & 0xFFF0) == 0xF030 || message == 0x00A3 && (long)wParam == 2)
+            handled = true;
         return 0;
     }
     private void ApplyBackdrop()
@@ -124,6 +136,10 @@ public sealed class GlassTodoWindow : Window
         Background = enabled ? Brushes.Transparent : new SolidColorBrush(fallback);
         view.SetSurface(enabled, highContrast, dark);
     }
+    private const int GwlStyle = -16;
+    private const nint WsMaximizeBox = 0x00010000;
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] private static extern nint GetWindowLongPtr(nint hwnd, int index);
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] private static extern nint SetWindowLongPtr(nint hwnd, int index, nint value);
     [DllImport("wtsapi32.dll")] private static extern bool WTSRegisterSessionNotification(IntPtr window,uint flags);
     [DllImport("wtsapi32.dll")] private static extern bool WTSUnRegisterSessionNotification(IntPtr window);
     private static SolidColorBrush Solid() => new(Color.FromRgb(244, 242, 237));

@@ -292,7 +292,7 @@ internal sealed partial class OriginalUiWindow : Window
                 {
                     var firstReady=ready.TrySetResult();
 #if DESKTOP_PRODUCTION && DESKTOP_NATIVE_STICKY_CANDIDATE
-                    if(firstReady && preferences.WidgetStartup) _=OpenNativeStickyAsync();
+                    if(firstReady && widgetLaunch) _=FinishWidgetLaunchAsync();
 #endif
                     if (!IsWorkbenchBundle) RevealContent();
                     else if (!revealed) _ = RevealLoadedPageAfterTimeoutAsync();
@@ -365,8 +365,9 @@ internal sealed partial class OriginalUiWindow : Window
 #if DESKTOP_PRODUCTION
         if (tray is not null && preferences.Resident && !exiting && !failed && !closeAuthorized) { args.Cancel=true; Hide(); return; }
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
-        if(preferences.KeepWidget && stickyWindow!=null && !closeAuthorized && !failed) {
-            args.Cancel=true; closeWhenWidgetCloses=true; exiting=false; Hide(); return;
+        // The tray's 「退出」 sets exiting and always exits, even when the widget is kept.
+        if(preferences.KeepWidget && stickyWindow!=null && !closeAuthorized && !failed && !exiting) {
+            args.Cancel=true; closeWhenWidgetCloses=true; Hide(); return;
         }
 #endif
         StopDesktopVoice(VoiceEnabled && !failed && ready.Task.IsCompletedSuccessfully ? Core : null);
@@ -427,6 +428,9 @@ internal sealed partial class OriginalUiWindow : Window
         failed = true; LastFailure = message;
 #if DESKTOP_PRODUCTION
         StopDesktopVoice();
+#endif
+#if DESKTOP_PRODUCTION && DESKTOP_NATIVE_STICKY_CANDIDATE
+        if (widgetLaunch) Dispatcher.InvokeAsync(RevealAfterWidgetLaunch); // never fail unseen
 #endif
         UpdateLocalDataTools(null);
         ready.TrySetException(new InvalidOperationException(message));

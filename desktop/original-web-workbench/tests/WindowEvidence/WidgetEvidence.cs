@@ -11,6 +11,7 @@ using System.Windows.Automation.Peers;
 using System.Windows.Automation.Provider;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 
@@ -44,6 +45,47 @@ internal static class WidgetEvidence
     }
 
     [DllImport("user32.dll")] private static extern bool SetCursorPos(int x,int y);
+    [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr hwnd,int message,IntPtr wParam,IntPtr lParam);
+    [DllImport("user32.dll")] private static extern bool IsZoomed(IntPtr hwnd);
+    [DllImport("user32.dll",EntryPoint="GetWindowLongPtrW")] private static extern IntPtr GetWindowLongPtr(IntPtr hwnd,int index);
+    // Caption double-click, the system maximize command and a programmatic maximize all leave a widget.
+    private static async Task RefuseMaximize(Window widget)
+    {
+        var hwnd=new WindowInteropHelper(widget).Handle;
+        var size=(widget.ActualWidth,widget.ActualHeight);
+        SendMessage(hwnd,0x0112,(IntPtr)0xF030,IntPtr.Zero); // WM_SYSCOMMAND SC_MAXIMIZE
+        var caption=widget.PointToScreen(new Point(60,20));
+        SendMessage(hwnd,0x00A3,(IntPtr)2,(IntPtr)((((int)caption.Y)<<16)|(((int)caption.X)&0xFFFF))); // WM_NCLBUTTONDBLCLK, HTCAPTION
+        widget.WindowState=WindowState.Maximized;
+        await Task.Delay(400);
+        if(widget.WindowState!=WindowState.Normal || IsZoomed(hwnd) || ((long)GetWindowLongPtr(hwnd,-16)&0x00010000)!=0 ||
+            Math.Abs(widget.ActualWidth-size.Item1)>2 || Math.Abs(widget.ActualHeight-size.Item2)>2)
+            throw new Exception($"The widget can be maximized: state={widget.WindowState}, zoomed={IsZoomed(hwnd)}, size={widget.ActualWidth}x{widget.ActualHeight}");
+    }
+
+    /// <summary>「登录 Windows 时只显示桌面挂件」: only the widget appears; the workbench shows only when asked.</summary>
+    internal static async Task LaunchOnly(Window main,string directory)
+    {
+        await Wait(()=>Widget!=null,"widget-only launch");
+        var widget=Widget!;
+        var view=(FrameworkElement)widget.Content;
+        var rows=(ItemsControl)view.FindName("TodoRows");
+        await Wait(()=>rows.Items.Count>0,"widget-only tasks");
+        await Wait(()=>!main.IsVisible,"workbench kept out of sight");
+        if(!main.ShowInTaskbar)throw new Exception("The parked workbench lost its taskbar button for its later show.");
+        await Task.Delay(500);
+        area=System.Windows.Forms.Screen.PrimaryScreen!.Bounds;
+        Snap(directory,"launch-only");
+        Press(Descendants<Button>(view).Single(button=>System.Windows.Automation.AutomationProperties.GetName(button)=="打开主窗口"));
+        await Wait(()=>main.IsVisible,"workbench opened from the widget");
+        await Task.Delay(600);
+        if(main.Left+main.ActualWidth<SystemParameters.VirtualScreenLeft+100 || main.Top+main.ActualHeight<SystemParameters.VirtualScreenTop+100)
+            throw new Exception($"The workbench opened off-screen at {main.Left},{main.Top}.");
+        Snap(directory,"launch-opened");
+        widget.Close();await Wait(()=>Widget==null,"widget closed");
+        await Task.Delay(500);
+        if(!main.IsVisible)throw new Exception("Closing the widget closed the workbench the owner had opened.");
+    }
     // The real screen around the widget: Desktop Acrylic, shadow and whatever lies behind it.
     private static System.Drawing.Rectangle area;
     private static void Shot(string file)
@@ -94,6 +136,7 @@ internal static class WidgetEvidence
         };
         timer.Start();
         try{
+            await RefuseMaximize(window);
             Press(Find<Button>("Pin"));await Wait(()=>window.Topmost,"pinned");
             await Task.Delay(450);
             Snap(directory,"pinned");

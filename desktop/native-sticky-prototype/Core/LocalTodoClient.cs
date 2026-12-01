@@ -106,7 +106,7 @@ public sealed class LocalTodoClient(ILocalTodoTransport transport)
         var id=Guid.NewGuid().ToString("D");
         var builtin=category=="work" ? "工作" : "生活";
         var labels=new[]{builtin}.Concat(selectedLabels).Distinct().ToArray();
-        text=ValidateText(text);
+        text=ValidateText(text, "碎碎念");
         var payload=JsonSerializer.SerializeToElement(new {version=0,save_id=id,date=Day(date),text,category,labels});
         await ConfirmWrite("/note-entries/"+id,"PUT",payload,json =>
         {
@@ -181,19 +181,19 @@ public sealed class LocalTodoClient(ILocalTodoTransport transport)
     {
         if (version is < 1 or >= 9007199254740991) throw new ArgumentOutOfRangeException(nameof(version));
     }
-    public static string ValidateText(string text)
+    public static string ValidateText(string text, string kind = "待办")
     {
-        if (text is null || text.Length is 0 or > 500) throw new ArgumentException("待办须为 1–500 个字符。");
+        if (text is null || text.Length is 0 or > 500) throw new ArgumentException(kind + "须为 1–500 个字符。");
         for (var index = 0; index < text.Length; index++)
         {
             var value = text[index];
             if (value is <= '\u0008' or '\u000b' or '\u000c' or >= '\u000e' and <= '\u001f' or '\u007f')
-                throw new ArgumentException("待办包含无效控制字符。");
+                throw new ArgumentException(kind + "包含无效控制字符。");
             if (char.IsHighSurrogate(value))
             {
-                if (index + 1 >= text.Length || !char.IsLowSurrogate(text[++index])) throw new ArgumentException("待办文字编码无效。");
+                if (index + 1 >= text.Length || !char.IsLowSurrogate(text[++index])) throw new ArgumentException(kind + "文字编码无效。");
             }
-            else if (char.IsLowSurrogate(value)) throw new ArgumentException("待办文字编码无效。");
+            else if (char.IsLowSurrogate(value)) throw new ArgumentException(kind + "文字编码无效。");
         }
         // ECMAScript trim agrees with the existing local API, including BOM but excluding NEL.
         // .NET string.Trim has different Unicode whitespace semantics.
@@ -203,7 +203,7 @@ public sealed class LocalTodoClient(ILocalTodoTransport transport)
         var start = 0; var end = text.Length;
         while (start < end && TrimCharacter(text[start])) start++;
         while (end > start && TrimCharacter(text[end - 1])) end--;
-        if (start == end) throw new ArgumentException("待办须为 1–500 个字符。");
+        if (start == end) throw new ArgumentException(kind + "须为 1–500 个字符。");
         return text[start..end];
     }
 }

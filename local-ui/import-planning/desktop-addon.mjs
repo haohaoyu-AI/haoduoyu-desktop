@@ -14,7 +14,10 @@ const ORIGIN = 'https://haoduoyu.original-ui.invalid';
 const SOURCE_LIMIT = 1024 * 1024;
 const encoder = new TextEncoder();
 const jobIdPattern = /^[A-Za-z0-9_-]{1,64}$/;
-const stickyErrors = new Set(['VALIDATION_ERROR', 'VERSION_CONFLICT', 'RECORD_DELETED', 'IDEMPOTENCY_CONFLICT', 'LOCAL_STORAGE_FAILURE']);
+// Widget errors the local API marks as definitely not saved. Any other not-saved refusal is
+// reported as LOCAL_NOT_SAVED, so the widget never mistakes it for an unknown outcome.
+const stickyErrors = new Set(['VALIDATION_ERROR', 'VERSION_CONFLICT', 'RECORD_DELETED', 'IDEMPOTENCY_CONFLICT', 'LOCAL_STORAGE_FAILURE',
+  'NOTES_TODAY_ONLY', 'NOTES_LIMIT', 'NOT_FOUND', 'LABEL_UNAVAILABLE', 'LOCAL_NOT_SAVED']);
 const exposedCodes = new Set([
   'IMPORT_BAD_REQUEST', 'IMPORT_SOURCE_INVALID', 'IMPORT_SOURCE_LIMIT', 'IMPORT_BATCH_LIMIT',
   'IMPORT_CONFLICT', 'IMPORT_REVIEW_REQUIRED', 'IMPORT_STALE', 'IMPORT_BACKUP_REQUIRED',
@@ -181,7 +184,7 @@ export function createDesktopImportController({openDatabase = openDesktopDatabas
         if(method==='GET' && path.startsWith('/todos?')) result.widgetNotesForReview=(await olderWidgetNotes(db,result.today)).length;
         return result;
       } catch (error) {
-        if (error?.localNotSaved === true && stickyErrors.has(error.code)) fail(error.code);
+        if (error?.localNotSaved === true) fail(stickyErrors.has(error.code) ? error.code : 'LOCAL_NOT_SAVED');
         throw error;
       } finally { db.close(); }
     }
