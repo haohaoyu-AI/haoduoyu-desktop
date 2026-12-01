@@ -5,7 +5,6 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Interop;
 using Microsoft.Web.WebView2.Core;
 using Haoduoyu.OriginalUi.Policy;
 
@@ -79,8 +78,8 @@ internal sealed partial class OriginalUiWindow
         try {
             using var deadline = new CancellationTokenSource(CloseDeadline);
             try {
-                await InspectEdits(deadline.Token);
-                if (lastEdits.Length == 0) {
+                if (!failed) await InspectEdits(deadline.Token);
+                if (!failed && lastEdits.Length == 0) {
                     flushStarted = true;
                     await FlushLocalEdits(id, deadline.Token);
                 }
@@ -96,7 +95,7 @@ internal sealed partial class OriginalUiWindow
                 var flushed = false;
                 try {
                     flushStarted = true;
-                    flushed = await FlushLocalEdits(id, saveDeadline.Token);
+                    if (!failed) flushed = await FlushLocalEdits(id, saveDeadline.Token);
                 } catch (Exception ex) { CloseFailure = ex.Message; }
                 if (!flushed) {
                     Directory.CreateDirectory(DraftFolder);

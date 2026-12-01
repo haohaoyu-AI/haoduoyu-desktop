@@ -350,12 +350,15 @@ internal sealed partial class OriginalUiWindow : Window
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
         if (!TryCloseNativeSticky()) { args.Cancel = true; return; }
 #endif
-        if (closeAuthorized || failed || !ready.Task.IsCompletedSuccessfully) return;
-        args.Cancel = true;
+        if (closeAuthorized) return;
         if (IsWorkbenchBundle) {
+            if ((failed || !ready.Task.IsCompletedSuccessfully) && lastEdits.Length == 0) return;
+            args.Cancel = true;
             await CloseWorkbenchAsync();
             return;
         }
+        if (failed || !ready.Task.IsCompletedSuccessfully) return;
+        args.Cancel = true;
         if (flushingClose) return;
         flushingClose = true;
         var id = Guid.NewGuid().ToString("N");
