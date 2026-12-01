@@ -7,13 +7,19 @@ import {build} from '../../local-ui/node_modules/esbuild/lib/main.js';
 import assert from 'node:assert/strict';
 const [site,checkout,out,version]=process.argv.slice(2);
 const seed=await build({stdin:{contents:`
-import {createLocalApi,LOCAL_DATABASE_NAME} from './api.mjs';
+import {createLocalApi,LOCAL_DATABASE_NAME,LOCAL_SCOPE} from './api.mjs';
 import {openOfflineDB} from '../offline/db.mjs';
 import {beijingDay} from './common.mjs';
 globalThis.seed=async()=>{
 const db=await openOfflineDB({name:LOCAL_DATABASE_NAME}),api=createLocalApi({db}),date=beijingDay(Date.now());
 for(const text of ['核对本周复盘指标','整理十二月的阅读笔记','安排明天的访谈'])await api('/todos',{method:'POST',body:{id:crypto.randomUUID(),date,text}});
 await api('/note-entries/'+crypto.randomUUID(),{method:'PUT',body:{version:0,save_id:crypto.randomUUID(),date,category:'life',text:'散步时想到，下次访谈可以从读者的一天聊起。'}});
+await db.transaction(['entities'],'readwrite',async tx=>{
+  for(const [kind,value] of [
+    ['review:articles',{id:'article-1',account:'V字',platform:'头条',title:'十二月访谈手记',published_at:date+'T05:00:00Z'}],
+    ['review:snapshots',{id:'snapshot-1',article_id:'article-1',snapshot_date:date,reads:2680,likes:36,ctr:4.2}]
+  ])await tx.put('entities',{key:JSON.stringify([LOCAL_SCOPE,kind,value.id]),scope:LOCAL_SCOPE,kind,id:value.id,value});
+});
 db.close();
 };`,resolveDir:resolve(checkout,'local-ui/frontend/web/local')},bundle:true,write:false});
 const mime={'.js':'text/javascript','.css':'text/css','.html':'text/html','.svg':'image/svg+xml','.webmanifest':'application/manifest+json'};
@@ -48,7 +54,7 @@ try {
         await page.keyboard.press('Control+k');
         if(version==='after'){
           await page.getByRole('dialog',{name:'命令面板'}).waitFor();
-          await page.keyboard.type(''); await page.keyboard.press('ArrowDown');
+          await page.keyboard.press('ArrowDown');
           assert.equal(await page.evaluate(()=>document.activeElement.tagName),'BUTTON');
         }
         await page.screenshot({path:dir+'/ctrl-k.png',animations:'disabled'});await page.keyboard.press('Escape');

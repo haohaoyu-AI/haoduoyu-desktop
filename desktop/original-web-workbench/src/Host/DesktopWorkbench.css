@@ -72,3 +72,13 @@
 .desktop-transfer button {cursor:pointer}
 .desktop-transfer section p {white-space:pre-wrap;overflow-wrap:anywhere}
 .desktop-transfer::backdrop {background:#17212a66}
+.desktop-details-button {background:transparent;border:0;color:var(--desktop-accent);padding:2px 4px;font:inherit;font-size:12px;cursor:pointer}
+.desktop-workspace .desktop-inspector {min-height:220px}
+.desktop-workspace #page-header .heading-left {margin-inline-end:auto}
+.desktop-workspace #page-header {flex-wrap:wrap}
+.desktop-workspace #site-nav .nav-item {border-radius:6px;min-height:38px;font-weight:500}
+.desktop-workspace #site-nav .nav-item.active {box-shadow:inset 3px 0 var(--desktop-accent)}
+.desktop-workspace .review-panel,.desktop-workspace .note-entry {border-radius:8px;border-color:var(--desktop-border);box-shadow:none}
+@media(prefers-color-scheme:dark) {
+  html.desktop-workspace {--site-card-bg:#30363c;--site-surface-warm:#292e34;--color-glass-solid:#30353c;--color-white-a-57:#30353c;--color-white-a-85:#43474d;--glass-panel:#30353c;--glass-solid:#30353c;--glass-edge:#43474d;--desktop-bg:#202329;--desktop-surface:#2a2e35;--desktop-accent:#ffb49a;--desktop-text:#f5ece7;--desktop-muted:#d1bec0;--desktop-border:#56555c}
+}

@@ -84,7 +84,7 @@ export function installDesktopWorkspace() {
     selected=row.dataset.id;document.body.classList.add('desktop-show-detail');schedule();
   }
   document.addEventListener('click',e=>{
-    const row=e.target.closest?.('.daily-todo-row');if(row)selectRow(row);
+    const row=e.target.closest?.('.daily-todo-row');if(row&&!e.target.closest('button,label,input,textarea'))selectRow(row);
   });
   document.addEventListener('contextmenu',e=>{
     const row=e.target.closest?.('.daily-todo-row');
@@ -106,6 +106,10 @@ export function installDesktopWorkspace() {
     if(epoch!==generation)return;
     rows.forEach((r,i)=>{
       r.classList.toggle('desktop-selected',r.dataset.id===selected);
+      if(!r.querySelector('.desktop-details-button')){
+        const show=button('详情',()=>selectRow(r));show.className='desktop-details-button';
+        r.querySelector('.daily-todo-main')?.append(show);
+      }
       let status=r.querySelector('.desktop-row-status');
       if(!status){status=el('small',null,'desktop-row-status');r.querySelector('.daily-todo-main')?.append(status);}
       if(status.textContent!==details[i].status)status.textContent=details[i].status;

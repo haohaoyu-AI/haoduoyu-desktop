@@ -39,6 +39,9 @@ internal sealed partial class OriginalUiWindow
     private int chromeEpoch;
     private HwndSource? chromeSource;
 
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
+
     private void InitializeHeaderlessChrome(UIElement content)
     {
         // WindowChrome extends the client into the old title area, retaining the native
@@ -96,6 +99,11 @@ internal sealed partial class OriginalUiWindow
         {
             chromeSource = HwndSource.FromHwnd(new WindowInteropHelper(this).Handle);
             chromeSource?.AddHook(ChromeWindowProc);
+            if (OperatingSystem.IsWindowsVersionAtLeast(10,0,22621) && !SystemParameters.HighContrast &&
+                !SystemParameters.IsRemoteSession && chromeSource is not null) {
+                int mainWindowMaterial = 2;
+                DwmSetWindowAttribute(chromeSource.Handle, 38, ref mainWindowMaterial, sizeof(int));
+            }
         };
         Loaded += (_, _) => chromeTimer.Start();
         Closed += (_, _) =>
