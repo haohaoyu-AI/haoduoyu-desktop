@@ -6,6 +6,7 @@ import {resolve,extname} from 'node:path';
 import assert from 'node:assert/strict';
 import {build} from '../../local-ui/node_modules/esbuild/lib/main.js';
 import {comparisonFixture} from './fixture.mjs';
+import {exerciseDeferredSpeech} from './speech-lifecycle.mjs';
 
 const [site,website,out]=process.argv.slice(2);
 const fixture=await comparisonFixture(website);
@@ -220,6 +221,14 @@ try{
     for(const {context} of sessions)await context.close();
   }
   await writeFile(resolve(out,'comparison.json'),JSON.stringify({website:'left',desktop:'right',results,errors},null,2));
+  const deferred=[];
+  for(const mode of ['local','cloud']){
+    const fresh=await session('light',true);
+    try { deferred.push(await exerciseDeferredSpeech(fresh,mode)); }
+    finally { await fresh.context.close(); }
+  }
+  await writeFile(resolve(out,'speech-composition-hide.json'),JSON.stringify(deferred,null,2));
+  assert.ok(deferred.every(result=>result.preserved),'Host stop must discard all unseen recognition text still waiting for compositionend: '+JSON.stringify(deferred));
   assert.deepEqual(errors,[]);
   assert.ok(results.every(r=>r.sameLayout && r.sameText && r.sameInteractiveStyles),
     'Desktop content diverges from the original website. Inspect comparison.json and the raw pairs.');
