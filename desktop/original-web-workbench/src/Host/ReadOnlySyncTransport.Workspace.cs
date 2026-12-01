@@ -12,6 +12,9 @@ internal sealed partial class ReadOnlySyncTransport
     internal static bool WorkspaceRoute(string method, string path)
     {
         const string date = "[0-9]{4}-[0-9]{2}-[0-9]{2}";
+        if (Regex.IsMatch(path,"^/daily-scores\\?(?:date="+date+"|month=[0-9]{4}-[0-9]{2})\\z")) return method=="GET";
+        if (Regex.IsMatch(path,"^/daily-scores/"+date+"\\z")) return method=="PUT";
+        if (path is "/review/ai?account=V%E5%AD%97" or "/review/ai/tags?account=V%E5%AD%97") return method == "GET";
         if (method == "GET" && path == "/workbench-snapshot/scope") return true;
         if (Regex.IsMatch(path, "^/work-reminders\\?date="+date+"\\z")) return method=="GET";
         if(Regex.IsMatch(path,"^/articles\\?fields=index&limit=100&offset=[0-9]{1,7}\\z") ||

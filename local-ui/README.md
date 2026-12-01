@@ -4,6 +4,8 @@ This is a separate, unshipped development branch. It preserves the website inter
 
 ## Provenance
 
+Windows 3.2.0-preview is checked against website main `c5e87bb8c018aa430792a03249cc6e4440e7b42e`. The website UI source and resources are unchanged from the asset release below.
+
 The Windows 3.0.6 frontend comes from website production release #141 on
 2026-11-30, source `287b0b9b2d9accef774595f27af0d1b8fb08c613`. The readable
 modules reproduce the deployed JavaScript bundle. The commit, tree, shell

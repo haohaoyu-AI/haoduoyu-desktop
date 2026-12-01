@@ -1,7 +1,8 @@
 import {beijingDay} from './common.mjs';
 import {visibleWorkReminders} from '../core/work-reminders-state.mjs';
 import {dayDecisions,decisionStatus} from '../pages/ai-decisions.mjs';
-import {element,button} from './desktop-controls.mjs';
+import {openModal,closeModal} from '../ui/modal.mjs';
+import {element} from './desktop-controls.mjs';
 
 export async function systemSnapshot(api, day) {
   const [todos, reminders] = await Promise.all([api('/todos?date='+day),api('/work-reminders?date='+day)]);
@@ -21,26 +22,11 @@ export async function setSystemTodo(api, row, completed) {
 }
 export function systemIntegration(api, bridge, boundScope, request, openTodo) {
   const today=()=>beijingDay(Date.now());
-  let remindersView,selectedLink;
-  const active=()=>Boolean(remindersView?.isConnected);
-  function close(){
-    if(!active())return;
-    remindersView.remove();selectedLink?.removeAttribute('aria-current');
-    document.querySelector('#site-nav [data-nav].active')?.setAttribute('aria-current','page');
-    remindersView=null;
-  }
-  document.addEventListener('click',e=>{if(e.target.closest?.('#site-nav [data-nav]'))close();},true);
-  window.addEventListener('popstate',close);
-  async function showReminders(decisions=false, date=today()){
-    close();
-    const host=document.querySelector('main#main');if(!host)return;
-    const panel=element('section','desk-system-view');
-    remindersView=panel;panel.setAttribute('aria-label',decisions?'AI 待拍板':'工作提醒');
-    const heading=element('h1','',panel.getAttribute('aria-label')), day=element('input');
-    day.type='hidden';day.id='desk-system-day';day.value=date;
-    document.querySelector('#site-nav [data-nav].active')?.removeAttribute('aria-current');
-    selectedLink=document.querySelector('#site-nav [data-desk-view="'+(decisions?'decisions':'work')+'"]');
-    selectedLink?.setAttribute('aria-current','page');
+  const close=()=>{if(document.getElementById('desktop-work-reminders'))closeModal();};
+  async function showReminders(decisions=false,date=today()){
+    openModal(decisions?'AI 待拍板':'工作提醒','<div id="desktop-work-reminders"></div>');
+    const panel=document.getElementById('desktop-work-reminders'),day=element('input');
+    day.type='date';day.value=date;day.setAttribute('aria-label','提醒日期');
     const list=element('section'), status=element('small');
     const load=async()=>{
       const selected=day.value;if(!selected)return;
@@ -64,9 +50,7 @@ export function systemIntegration(api, bridge, boundScope, request, openTodo) {
       }catch{if(current())status.textContent='暂未取得网站记录';}
     };
     day.onchange=load;
-    const back=button('返回',()=>{close();selectedLink?.focus();},null,'desk-text-action');
-    const header=element('header');header.append(heading,back);
-    panel.append(header,day,status,list);host.append(panel);heading.tabIndex=-1;heading.focus();await load();
+    panel.append(day,status,list);await load();
   }
   let cachedWork=null;
   async function alerts(){
@@ -107,5 +91,5 @@ export function systemIntegration(api, bridge, boundScope, request, openTodo) {
     }
     bridge?.postMessage('haoduoyu:system:get');
   }
-  return {showReminders,preferences,active,close};
+  return {showReminders,preferences,close};
 }

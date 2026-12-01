@@ -204,7 +204,6 @@ internal sealed partial class OriginalUiWindow : Window
                     var message = args.WebMessageAsJson;
                     if (message.StartsWith("\"haoduoyu:system:",StringComparison.Ordinal) && message.Length < 80)
                         SystemSetting(JsonSerializer.Deserialize<string>(message)!);
-                    else if (message == "\"haoduoyu:material:get\"") PostMaterial();
                     else if (message == "\"haoduoyu:quick-capture\"") OpenCapture();
                     else if (message == "\"haoduoyu:sync-status:get\"") PostDesktopSyncStatus();
                     else if (message.StartsWith("\"haoduoyu:capture-key:", StringComparison.Ordinal)) {

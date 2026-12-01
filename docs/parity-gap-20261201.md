@@ -1,5 +1,8 @@
 # Windows 3.0.6 与网站工作台，2026-12-01
 
+**3.2.0-preview 复核。** 桌面工作台恢复网站 main `c5e87bb` 的页面和样式。`4484aa5..c5e87bb` 的 `web/`、`public/` 和 `shared/` 没有差异。CI 的 `desktop-website-parity` 用同一份合成数据并排对比五页；左为网站，右为桌面。下方阶段记录描述旧基线。
+
+
 桌面基线为 PR #10 的 b3f7213，网站 main 为 4484aa5。桌面导入的网页源码为 287b0b9，两版之间 web/、public/ 没有变化，src/ 的变化是语音模型。相同画面只能证明展示一致。以下沿网站 web/controller.mjs、web/pages/ 的可达页面，追到桌面 local-ui/frontend/web/local/ 的路由和正式宿主 OriginalUiWindow.* 实际装载的同步适配器。工作量「小」约 1–2 工日，「中」约 3–5 工日，「大」约一周以上，含合成数据验收。
 
 |网页模块|桌面状态|可用范围、差距与验收重点|工作量|

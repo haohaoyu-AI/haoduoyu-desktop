@@ -60,6 +60,7 @@ internal sealed partial class OriginalUiWindow
                 } else if (parts[2] is "resident" or "alerts") {
                     var next=parts[2]=="resident"?preferences with {Resident=enabled}:preferences with {Alerts=enabled};
                     SaveSystem("preferences.json",next);preferences=next;
+                    if(tray is not null)tray.Visible=preferences.Resident;
                 }
             }
             Core.PostWebMessageAsJson(JsonSerializer.Serialize(new {kind="system-settings",resident=preferences.Resident,
@@ -74,7 +75,7 @@ internal sealed partial class OriginalUiWindow
             preferences=LoadSystem("preferences.json",preferences);
             notices=LoadSystem("notices.json",notices);
             var icon=System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!) ?? System.Drawing.SystemIcons.Application;
-            tray=new Forms.NotifyIcon {Icon=icon, Text=App.ProductTitle, Visible=true};
+            tray=new Forms.NotifyIcon {Icon=icon, Text=App.ProductTitle, Visible=preferences.Resident};
             tray.MouseUp+=async (_,args)=>{
                 if(args.Button==Forms.MouseButtons.Left){ShowWorkspace();return;}
                 if(args.Button!=Forms.MouseButtons.Right)return;

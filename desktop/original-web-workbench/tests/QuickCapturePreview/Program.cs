@@ -17,7 +17,7 @@ internal static class Program
             var window = new QuickCaptureWindow((kind, text, id, day) => {
                 saved = kind + ":" + text; return Task.FromResult(true);
             });
-            window.ShowEditor(theme == "dark");
+            window.ShowEditor();
             var input = window.Input;
             void Press(Key key) => input.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window),
                 Environment.TickCount,key) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
@@ -60,7 +60,7 @@ internal static class Program
             var png = new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(bmp)); png.Save(file);
             Press(Key.Tab); Press(Key.Escape);
             if(window.IsVisible || saved is not null) throw new Exception("Escape did not retain the draft.");
-            window.ShowEditor(theme == "dark"); Press(Key.Enter);
+            window.ShowEditor(); Press(Key.Enter);
             if (saved != "note:把访谈中的三个问题整理出来" || window.IsVisible) throw new Exception("Tab/Enter did not save the selected type.");
             window.Shutdown();
         }

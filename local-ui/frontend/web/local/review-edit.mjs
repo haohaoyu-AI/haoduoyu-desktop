@@ -22,7 +22,7 @@ export async function saveReviewEdit(send,{kind,id,seen,values}){
 export function reviewEditor(request,boundScope){
   return async function open(){
     const dialog=element('dialog','desk-system-dialog'), heading=element('h2','','文章指标与复盘'),kind=element('select'),choice=element('select'),
-      date=element('input'),fields=element('div'),readOnlyHint=element('p','','每日指标只读，请在网页上修改。'),status=element('p'),current=element('small'),save=button('保存到网站',()=>run(submit),null,'desk-primary');
+      date=element('input'),fields=element('div'),readOnlyHint=element('p','','每日指标只读，请在网页上修改。'),status=element('p'),current=element('small'),save=button('保存到网站',()=>run(submit),null,'btn primary');
     date.type='date';date.value=today();date.max=today();
     dialog.setAttribute('aria-label',heading.textContent);status.setAttribute('role','status');
     function label(text,control){const node=element('label','desk-editor-field',text);node.append(control);return node;}
