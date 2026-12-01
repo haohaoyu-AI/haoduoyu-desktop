@@ -25,7 +25,9 @@ internal sealed class LiveCapture(OriginalUiWindow window,string directory)
     [StructLayout(LayoutKind.Sequential)] private struct Rect { public int Left,Top,Right,Bottom; }
     [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr h,out Rect r);
     [DllImport("user32.dll")] private static extern bool PrintWindow(IntPtr h,IntPtr hdc,uint flags);
-    [DllImport("user32.dll")] private static extern bool SetCursorPos(int x,int y);
+    [StructLayout(LayoutKind.Sequential)] private struct MouseInput { public int X,Y; public uint Data,Flags,Time; public UIntPtr Extra; }
+    [StructLayout(LayoutKind.Sequential)] private struct Input { public uint Type; public MouseInput Mouse; }
+    [DllImport("user32.dll",SetLastError=true)] private static extern uint SendInput(uint count,Input[] events,int size);
     [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr h);
     private IntPtr Handle=>new WindowInteropHelper(window).Handle;
     private WebView2CompositionControl Browser=>Find<WebView2CompositionControl>(window)??throw new Exception("Missing installed WebView2");
@@ -85,8 +87,25 @@ internal sealed class LiveCapture(OriginalUiWindow window,string directory)
         Geometry("half-width work area",false);
     }
     private WpfPoint? pointer;
-    internal void MoveCursor(double x,double y){
-        var p=Browser.PointToScreen(new WpfPoint(x,y));SetCursorPos((int)p.X,(int)p.Y);pointer=p;
+    internal void MoveCursor(double x,double y) => MoveSystemPointer(Browser.PointToScreen(new WpfPoint(x,y)));
+
+    internal void LeaveClient(bool outsideWindow) {
+        var client=Browser.PointToScreen(new WpfPoint());
+        var monitor=Screen.FromHandle(Handle).Bounds;
+        MoveSystemPointer(outsideWindow ? new WpfPoint(monitor.Right-10,monitor.Bottom-3) :
+            new WpfPoint(client.X+Browser.ActualWidth/2,Math.Max(monitor.Top+1,client.Y-10)));
+    }
+
+    private void MoveSystemPointer(WpfPoint target) {
+        var desktop=SystemInformation.VirtualScreen;
+        var move=new MouseInput{
+            X=(int)Math.Round((target.X-desktop.Left)*65535/(desktop.Width-1)),
+            Y=(int)Math.Round((target.Y-desktop.Top)*65535/(desktop.Height-1)),
+            Flags=0xC001 // MOVE | VIRTUALDESK | ABSOLUTE, through Windows hit testing
+        };
+        if(SendInput(1,new[]{new Input{Mouse=move}},Marshal.SizeOf<Input>())!=1)
+            throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+        pointer=target;
     }
     // PrintWindow supplies the real nonclient surface. WebView2 supplies its composited pixels.
     // GDI desktop grabbing alone is unreliable on a hosted runner without a visible desktop.

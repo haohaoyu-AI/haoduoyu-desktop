@@ -112,6 +112,16 @@ internal static class Scenario
                         remaining=info.GetProperty("height").GetInt32()-info.GetProperty("viewport").GetInt32()-info.GetProperty("position").GetDouble();
                         if(remaining<=2)break;
                     }
+                    var nested=await Js("""
+                        [...document.querySelectorAll('#app,.shell,.workspace,#main,#page-content,#todo-history,.todo-calendar-scroll')]
+                          .filter(el=>el.checkVisibility() && /^(auto|scroll)$/.test(getComputedStyle(el).overflowY) && el.scrollHeight>el.clientHeight+2)
+                          .map(el=>el.id||el.className)
+                        """);
+                    if(phase=="after" && nested.GetArrayLength()!=0)throw new Exception("Additional vertical page scroll in "+label+": "+nested);
+                    if(label=="待办 history"){
+                        var columns=await Js("getComputedStyle(document.querySelector('.todo-calendar-grid')).gridTemplateColumns.split(' ').length");
+                        if(columns.GetInt32()!=7)throw new Exception("Calendar lost its seven columns while scrolling");
+                    }
                     capture.Mark(label+" "+info);
                     if(remaining>2 && phase=="after")throw new Exception("Document did not reach bottom: "+label);
                     await Js("window.scrollTo({top:0,behavior:'instant'})");await Task.Delay(200);
@@ -121,16 +131,23 @@ internal static class Scenario
                 }
                 await Click("[data-action=todo-panel][data-panel='']");
                 await Until("document.querySelectorAll('#todo-items .daily-todo-row').length>=24");
-                foreach(var index in new[]{0,1,2,1,0,-1}){
-                    var p=await Js(index<0?"({x:3,y:4})":"(()=>{const r=document.querySelectorAll('#todo-items .daily-todo-row')["+index+"].getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()");
-                    double x=p.GetProperty("x").GetDouble(),y=p.GetProperty("y").GetDouble();
-                    capture.MoveCursor(x,y);
-                    await core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent",JsonSerializer.Serialize(new{type="mouseMoved",x,y}));
-                    await Task.Delay(180);
-                    var active=await Js("Array.from(document.querySelectorAll('#todo-items .daily-todo-row')).findIndex(n=>n.matches(':hover'))");
-                    if(phase=="after" && active.GetInt32()!=index)throw new Exception("Hover did not follow the pointer: "+index+" / "+active);
+                async Task CheckPointer(string selector,string label,int exit=0){
+                    var query=JsonSerializer.Serialize(selector);
+                    await Js($"document.querySelector({query}).scrollIntoView({{block:'nearest'}})");
+                    var point=await Js($"(()=>{{const r=document.querySelector({query}).getBoundingClientRect();return {{x:r.x+r.width/2,y:r.y+r.height/2}}}})()");
+                    capture.MoveCursor(point.GetProperty("x").GetDouble(),point.GetProperty("y").GetDouble());
+                    await Task.Delay(200);
+                    var entered=await Js($"document.querySelector({query}).matches(':hover')");
+                    if(exit!=0){capture.LeaveClient(exit==2);await Task.Delay(200);}
+                    var paint=await Js($"(()=>{{const el=document.querySelector({query}),s=getComputedStyle(el);return {{hover:el.matches(':hover'),background:s.backgroundColor,filter:s.filter}}}})()");
+                    capture.Mark($"Windows pointer: {label} entered={entered} final={paint}");
+                    if(phase=="after" && (!entered.GetBoolean() || paint.GetProperty("hover").GetBoolean()!=(exit==0)))
+                        throw new Exception("Windows mouse hit test failed: "+label);
                 }
-                capture.Mark("鼠标逐行移动、离开列表");
+                foreach(var n in new[]{1,2,3,2,1})await CheckPointer($"#todo-items .daily-todo-row:nth-child({n})","row "+n);
+                await CheckPointer("#todo-items .daily-todo-row:first-child","row to native caption",1);
+                await CheckPointer("#site-nav .nav-item[data-nav=ideas]","navigation to taskbar",2);
+                await CheckPointer("#daily-todos .todo-page-tab[data-panel=future]","tab to native caption",1);
                 foreach(var (page,key) in new[]{("notes","2"),("ideas","3"),("ai-reports","4"),("review","5"),("settings","")}){
                     if(phase=="after"&&key!="")await Key(key);else await Click("#site-nav .nav-item[data-nav='"+page+"']");
                     await Until("document.querySelector('#site-nav .nav-item.active[data-nav="+page+"]')");
