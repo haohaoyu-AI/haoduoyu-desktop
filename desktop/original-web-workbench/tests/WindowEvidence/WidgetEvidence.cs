@@ -124,9 +124,17 @@ internal static class WidgetEvidence
                 throw new Exception("Main local API did not observe widget records.");
             await js("window.haoduoyuCapture({kind:'todo',id:crypto.randomUUID(),date:new Date(Date.now()+8*3600000).toISOString().slice(0,10),text:'主窗口合成待办'})");
             await Wait(()=>rows.Items.Count==initial+2,"reverse sync");
+            // A background refresh can rebuild the row views at any time; resolve the row again
+            // after scrolling. A hover only decorates the snapshot, so it never fails the run.
             async Task Reveal(string text){
-                var row=(FrameworkElement)RowView(rows,text);row.BringIntoView();await Task.Delay(250);
-                Hover(row);await Task.Delay(300);
+                for(int attempt=0;attempt<5;attempt++){
+                    try{
+                        ((FrameworkElement)RowView(rows,text)).BringIntoView();await Task.Delay(250);
+                        Hover((FrameworkElement)RowView(rows,text));await Task.Delay(300);
+                        return;
+                    }catch(Exception e) when(e is InvalidOperationException or InvalidDataException){await Task.Delay(150);}
+                }
+                Console.Error.WriteLine("Widget row "+text+" kept re-rendering; snapshot taken without hover.");
             }
             await Reveal("主窗口合成待办");Snap(directory,"hover");
             object? model=view.DataContext;
