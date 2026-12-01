@@ -200,6 +200,11 @@ internal sealed partial class OriginalUiWindow : Window
             if (websiteSyncTransport is not null)
             {
                 ConnectWebsiteSyncWake(core);
+                InstallCapture();
+                core.WebMessageReceived += (_, args) => {
+                    if (args.WebMessageAsJson == "\"haoduoyu:quick-capture\"" && RequestPolicy.IsDocumentNavigation(args.Source)
+                        && RequestPolicy.IsDocumentNavigation(core.Source)) OpenCapture();
+                };
                 // A UI capability hint. All privileged operations remain in the isolated controller.
                 var origin = new Uri(RequestPolicy.StartUrl).GetLeftPart(UriPartial.Authority);
                 await core.AddScriptToExecuteOnDocumentCreatedAsync(

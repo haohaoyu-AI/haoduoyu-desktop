@@ -91,6 +91,8 @@ const transforms = [
     bridge?.refreshToday();`],
 ];
 if (stickyRefresh) transforms.push(
+  ['local/main.mjs', 'startOfflineUI();', "installDesktopWorkspace();\nstartOfflineUI();"],
+  ['local/main.mjs', "import {registerEvents}", "import {installDesktopWorkspace} from './desktop-workspace.mjs';\nimport {registerEvents}"],
   ['ai-reports-controller.mjs', "import {runtime,state} from './core/state.mjs';",
     "import {runtime,state} from './core/state.mjs';\nimport {websiteReviewReader} from './local/website-review-cache.mjs';"],
   ['ai-reports-controller.mjs', 'async function readAllReviewReports(current) {\n  const items = [];',

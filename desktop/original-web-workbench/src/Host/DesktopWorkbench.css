@@ -5,3 +5,63 @@
     scrollbar-color: color-mix(in srgb, var(--color-text-secondary) 84%, transparent) transparent;
   }
 }
+
+.desktop-workspace {
+  --desktop-bg: var(--color-background);
+  --desktop-surface: var(--color-surface);
+  --desktop-accent: var(--color-primary);
+  --desktop-text: var(--color-text);
+  --desktop-muted: var(--color-text-secondary);
+  --desktop-border: var(--color-divider);
+  --desktop-radius: var(--radius-8);
+  --desktop-font: "Segoe UI Variable", "Segoe UI", "Microsoft YaHei", sans-serif;
+  color-scheme: light;
+}
+.desktop-workspace body {
+  font: var(--font-size-14)/1.45 var(--desktop-font);
+  color: var(--desktop-text);
+  background: radial-gradient(ellipse at top left, var(--color-primary-muted),transparent 50%),var(--desktop-bg);
+}
+.desktop-workspace #site-nav {background: color-mix(in srgb,var(--desktop-surface) 78%, transparent); backdrop-filter:blur(24px)}
+.desktop-workspace .workspace {background:transparent}
+.desktop-workspace #main {max-width:none; padding: clamp(12px,2vw,32px)}
+.desktop-workspace #page-header {display:flex;align-items:center;gap:12px;justify-content:space-between}
+.desktop-workspace .daily-todo-row {min-height:42px;border-radius:var(--desktop-radius);transition:background var(--duration-180);border-inline-start:3px solid transparent}
+.desktop-workspace .daily-todo-row:hover {background:color-mix(in srgb,var(--desktop-accent) 9%,var(--desktop-surface))}
+.desktop-workspace .daily-todo-row.desktop-selected {border-inline-start-color:var(--desktop-accent);background:color-mix(in srgb,var(--desktop-accent) 13%,var(--desktop-surface))}
+.desktop-row-status {display:block;font-size:12px;color:var(--desktop-muted);padding-block:3px}
+.desktop-inspector,.desktop-commands {
+  padding:24px;color:var(--desktop-text);border:1px solid var(--desktop-border);
+  background:color-mix(in srgb,var(--desktop-surface) 94%,transparent);
+  border-radius:var(--radius-12);box-shadow:0 8px 30px #32201714;
+}
+.desktop-inspector {overflow-wrap:anywhere;align-self:start}
+.desktop-inspector h2 {font-size:var(--font-size-14);color:var(--desktop-muted);margin:0 0 32px}
+.desktop-inspector h3 {font-size:var(--font-size-20);margin:8px 0}
+.desktop-inspector p {white-space:pre-wrap}
+.desktop-inspector button,.desktop-commands button,.desktop-command-trigger {
+  border:1px solid var(--desktop-border);border-radius:var(--desktop-radius);padding:8px 12px;color:var(--desktop-text);background:var(--desktop-surface);cursor:pointer;
+}
+.desktop-commands {width:min(510px,88vw);max-height:76vh;inset-block-start:10vh;margin:0 auto;position:fixed}
+.desktop-commands h2 {margin:0 0 16px}
+.desktop-commands input {width:100%;font:inherit;padding:12px;color:var(--desktop-text);background:var(--desktop-surface);border:1px solid var(--desktop-border);border-radius:8px}
+.desktop-commands button {display:block;width:100%;text-align:left;margin-top:4px}
+.desktop-commands button:hover,.desktop-commands button:focus-visible {background:var(--color-primary-muted)}
+.desktop-commands::backdrop {background:#17212a66;backdrop-filter:blur(5px)}
+@media(min-width:1100px) {
+  .desktop-workspace #main.desktop-split {display:grid;grid-template-columns:minmax(0,1fr) minmax(240px,30%);gap:18px;align-content:start}
+  .desktop-split #page-header {grid-column:1/-1}.desktop-split #page-content {grid-column:1;min-width:0}
+  .desktop-inspector {grid-column:2;position:sticky;top:20px}
+  .desktop-inspector>button:first-child {display:none}
+}
+@media(max-width:1099px) {
+  .desktop-inspector {display:none}
+  .desktop-show-detail .desktop-inspector {display:block}
+  .desktop-show-detail .desktop-split #page-content {display:none}
+}
+@media(prefers-color-scheme:dark) {
+  .desktop-workspace {color-scheme:dark;--color-background:#202329;--color-surface:#2a2e35;--color-surface-muted:#30353c;--color-text:#f5ece7;--color-text-secondary:#d1bec0;--color-text-muted:#c4babe;--color-primary:#ffb49a;--color-primary-muted:#503934;--color-divider:#56555c}
+  .desktop-workspace :is(.shell,.workspace,#main,.card,.panel,.page-head,.daily-todo-row,.sidebar) {color:var(--desktop-text);background-color:var(--desktop-surface)}
+  .desktop-workspace .desktop-selected {color:var(--desktop-text)}
+}
+@media(prefers-reduced-motion:reduce) {.desktop-workspace * {transition-duration:0s!important;animation-duration:0s!important}}

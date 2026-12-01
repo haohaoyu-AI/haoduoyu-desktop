@@ -147,7 +147,11 @@ export async function prepareDesktopTodoSync({scope, window, canWrite = false, c
         await tx.put('conflicts', {key:conflictKey(id), protocol, scope, id, reason,
           local:value ?? null, remote:found, base:server});
       };
-      if (existingConflicts.has(id)) { conflicts++; continue; }
+      if (existingConflicts.has(id)) {
+        if (value && inWindow(value.date,coverage)) await conflict('concurrent-change');
+        else conflicts++;
+        continue;
+      }
       // A delayed read cannot undo a newer acknowledged server version.
       if (found && server && found.version < server.version) continue;
       let blocked = false;
@@ -258,4 +262,52 @@ export async function runDesktopTodoSync({db, transport, now = Date.now}) {
     await finishDesktopTodoSync({scope:batch.scope, operationId:operation.operationId, outcome}, {db,now});
   }
   return result;
+}
+
+// The detail pane reads only the selected row and this protocol's state.
+export async function desktopTodoDetail(db, id) {
+  return db.transaction(['entities','meta','outbox','conflicts'],'readonly',async tx=>{
+    const item=(await tx.get('entities',key('todo',id)))?.value;
+    const state=(await tx.get('meta',stateKey(id)))?.value;
+    const conflict=await tx.get('conflicts',conflictKey(id));
+    const pending=item && await tx.get('outbox',queueKey(id+':'+((state?.through ?? 0)+1)));
+    const status=conflict?'冲突':pending?.status==='sending'?'同步中':
+      item && state?.through>=item.version && equivalent(state.server,item)?'已同步':'本机已存 · 待传';
+    return {item,conflict,status};
+  });
+}
+
+// Keep an audit copy of both alternatives. A local choice forks a fresh dated
+// todo, so an old write can never overwrite a newer server edit or tombstone.
+export async function resolveDesktopTodo(db, displayed, keepCopy) {
+  const id=displayed.id, copyId=crypto.randomUUID();
+  await db.transaction(OFFLINE_STORES,'readwrite',async tx=>{
+    const current=await tx.get('conflicts',conflictKey(id));
+    const entry=await tx.get('entities',key('todo',id));
+    requireValue(current && same(current,displayed) && same(entry?.value,current.local) &&
+      (await tx.get('meta',bindingKey))?.value.scope===current.scope,'CONFLICT_CHANGED');
+    for(const op of await tx.getAll('outbox')) {
+      if(op.protocol===protocol && op.scope===current.scope && op.operation?.id===id) {
+        requireValue(op.status!=='sending','SYNC_IN_PROGRESS');
+        await tx.delete('outbox',op.key);
+      }
+    }
+    const local=current.local, remote=current.remote;
+    requireValue(local && remote,'MISSING_REMOTE_PROOF');
+    const version=Math.max(local.version,remote.version)+1;
+    const chosen={...local,...remote,version};
+    if(remote.deleted_at) Object.assign(chosen,{text:local.text,note:local.note});
+    await tx.put('entities',{...entry,value:chosen});
+    await tx.put('meta',{key:stateKey(id),value:{through:version,server:remote}});
+    await tx.put('meta',{key:key(protocol,'resolved',copyId),value:current});
+    if(keepCopy) {
+      const stamp=new Date().toISOString();
+      const request={method:'POST',path:'/todos',id:copyId,date:local.date,text:local.text};
+      const copy={id:copyId,date:local.date,text:local.text,completed:false,note:'',deleted_at:null,created_at:stamp,updated_at:stamp,version:1};
+      await tx.put('entities',{...entry,key:key('todo',copyId),id:copyId,value:copy});
+      await tx.put('meta',{key:key('receipt:todo','POST:/todos:create:'+copyId),fingerprint:canonical(request),
+        response:copy,checks:[{kind:'todo',id:copyId,version:1}],created_at:stamp});
+    }
+    await tx.delete('conflicts',conflictKey(id));
+  });
 }

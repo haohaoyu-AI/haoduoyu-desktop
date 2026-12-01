@@ -1,0 +1,65 @@
+#if DESKTOP_PRODUCTION
+using System.Globalization;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+
+namespace Haoduoyu.OriginalUi;
+
+internal sealed class QuickCaptureWindow : Window
+{
+    internal static readonly Key[] Keys = [Key.Space, Key.J, Key.N];
+    private readonly TextBox input = new() { FontSize = 20, Margin = new Thickness(0,12,0,12), Padding = new Thickness(8) };
+    private readonly ComboBox kind = new() { ItemsSource = new[]{"今日待办","碎碎念"}, SelectedIndex = 0 };
+    private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly Func<string,string,Guid,string,Task<bool>> save;
+    private bool composing, saving, shuttingDown;
+    private Guid id = Guid.NewGuid();
+    private string date = Today();
+    private static string Today() => DateTime.UtcNow.AddHours(8).ToString("yyyy-MM-dd",CultureInfo.InvariantCulture);
+
+    internal QuickCaptureWindow(Func<string,string,Guid,string,Task<bool>> save, Func<Key,bool> changeKey, Key current)
+    {
+        this.save = save;
+        Title = "快速记录 · 好多鱼"; Width = 460; SizeToContent = SizeToContent.Height;
+        Topmost = true; ShowInTaskbar = false; WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        var panel = new StackPanel {Margin = new Thickness(20)};
+        var shortcut = new ComboBox {ItemsSource = Keys, SelectedItem = current};
+        var label = new Label {Content = "全局唤起键  Ctrl + Alt +", Target = shortcut};
+        var keys = new StackPanel {Orientation = Orientation.Horizontal}; keys.Children.Add(label); keys.Children.Add(shortcut);
+        shortcut.SelectionChanged += (_,_) => {
+            if (shortcut.SelectedItem is not Key next || next == current) return;
+            if (changeKey(next)) { current = next; status.Text = "快捷键已保存"; }
+            else { shortcut.SelectedItem = current; status.Text = "快捷键不可用，请选择其他组合"; }
+        };
+        var submit = new Button {Content = "保存并关闭", Padding = new Thickness(8)};
+        submit.Click += async (_,_) => await Submit();
+        panel.Children.Add(kind); panel.Children.Add(input); panel.Children.Add(submit); panel.Children.Add(keys); panel.Children.Add(status);
+        Content = panel;
+        TextCompositionManager.AddPreviewTextInputStartHandler(input, (_,_) => composing = true);
+        TextCompositionManager.AddPreviewTextInputHandler(input, (_,_) => composing = false);
+        input.LostKeyboardFocus += (_,_) => composing = false;
+        input.PreviewKeyDown += async (_,e) => {
+            if (composing || e.Key == Key.ImeProcessed) return;
+            if (e.Key == Key.Enter) { e.Handled = true; if (!e.IsRepeat) await Submit(); }
+            if (e.Key == Key.Escape && !saving) { e.Handled = true; Hide(); }
+        };
+        Closing += (_,e) => { if (!shuttingDown) { e.Cancel = true; if (!saving) Hide(); } };
+    }
+    internal void ShowEditor() { if (input.Text.Length == 0) date = Today(); if (!IsVisible) Show(); Activate(); input.Focus(); }
+    internal void Shutdown() { shuttingDown = true; Close(); }
+    private async Task Submit()
+    {
+        if (saving || composing || string.IsNullOrWhiteSpace(input.Text)) return;
+        saving = true; input.IsReadOnly = true; kind.IsEnabled = false;
+        try {
+            if (!await save(kind.SelectedIndex == 0 ? "todo" : "note", input.Text.Trim(), id, date)) {
+                status.Text = "保存未确认，原文已保留。"; return;
+            }
+            input.Clear(); id = Guid.NewGuid(); date = Today(); status.Text = ""; Hide();
+        } catch (Exception) { status.Text = "保存未确认，可用原记录重试。"; }
+        finally { saving = false; input.IsReadOnly = false; kind.IsEnabled = true; }
+    }
+}
+#endif
