@@ -1,4 +1,6 @@
-// Keep the website's recorder, controls and text insertion. Desktop supplies only the consented native transport.
+// Keep the website's recorder, controls and text insertion. Desktop supplies the consented native transport
+// and, by default, Windows dictation that streams text into the field while the recorder keeps the clip
+// for an optional website (cloud) pass. See local/local-speech.mjs.
 export const voiceTransforms = [
   ["core/voice-input.mjs",
     "import { toast } from '../ui/toast.mjs';",
@@ -132,4 +134,30 @@ if (desktopVoiceAvailable()) globalThis.chrome.webview.addEventListener('message
     `    (globalThis.__haoduoyuDesktopVoice === true ?
       '<button class="btn text voice-btn" type="button" data-action="voice-toggle" data-voice-target="note" aria-label="语音转文字" title="点击说话，自动转文字">' +
       icon('mic', 16) + '<span>语音</span></button>' : '') +`],
+  ["core/voice-input.mjs",
+    "import { desktopVoiceAvailable, transcribeDesktopVoice } from '../local/voice-bridge.mjs';",
+    `import { desktopVoiceAvailable, transcribeDesktopVoice } from '../local/voice-bridge.mjs';
+import { finishLocalSpeech, installLocalSpeech, startLocalSpeech } from '../local/local-speech.mjs';`],
+  ["core/voice-input.mjs",
+    "let recordingRequest = null;",
+    `let recordingRequest = null;
+installLocalSpeech({ transcribeAndApply, restoreButton, finishRecording });`],
+  ["core/voice-input.mjs",
+    "        await transcribeAndApply(session, blob);",
+    "        if (!(await finishLocalSpeech(session, blob))) await transcribeAndApply(session, blob);"],
+  ["core/voice-input.mjs",
+    `  paintRecordingButton(session);
+  bindRecorderSession(session);
+}`,
+    `  paintRecordingButton(session);
+  bindRecorderSession(session);
+  if (activeSession === session) startLocalSpeech(session);
+}`],
+  ["local/desktop-workspace.mjs",
+    "import {desktopNoteSuggestionSetting} from './note-suggestions.mjs';",
+    `import {desktopNoteSuggestionSetting} from './note-suggestions.mjs';
+import {desktopSpeechSetting} from './local-speech.mjs';`],
+  ["local/desktop-workspace.mjs",
+    'host.insertAdjacentHTML("beforeend",desktopNoteSuggestionSetting());',
+    'host.insertAdjacentHTML("beforeend",desktopNoteSuggestionSetting()+desktopSpeechSetting());'],
 ];

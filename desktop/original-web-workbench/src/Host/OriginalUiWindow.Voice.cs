@@ -26,14 +26,17 @@ internal sealed partial class OriginalUiWindow
         core.Settings.IsWebMessageEnabled = true;
         await core.AddScriptToExecuteOnDocumentCreatedAsync(
             $"if(self===top && location.origin==={JsonSerializer.Serialize(RequestPolicy.Origin)}) " +
-            "Object.defineProperty(globalThis,'__haoduoyuDesktopVoice',{value:true});");
+            "{Object.defineProperty(globalThis,'__haoduoyuDesktopVoice',{value:true});" +
+            "Object.defineProperty(globalThis,'__haoduoyuDesktopLocalSpeech',{value:true});}");
         core.WebMessageReceived += OnDesktopVoiceMessage;
         core.SourceChanged += (_, _) => StopDesktopVoice(core);
+        ConnectLocalSpeech(core);
     }
 
     private void StopDesktopVoice(CoreWebView2? core = null)
     {
         activeVoiceCancellation?.Cancel();
+        localSpeech?.Cancel();
         if (core is null || failed) return;
         try
         {
