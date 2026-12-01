@@ -192,8 +192,8 @@ async function setup(t, {value = '原稿', selection = [value.length, value.leng
 }
 
 test('edits are located conservatively and only a touched region is detached', () => {
-  assert.deepEqual(editRange('原稿你好', 'X原稿你好'), {start:0, oldEnd:0, delta:1});
-  assert.deepEqual(editRange('甲', '甲甲'), {start:0, oldEnd:1, delta:1}, 'a repeated character widens the range');
+  assert.deepEqual(editRange('原稿你好', 'X原稿你好'), {start:0, oldEnd:0, delta:1, exact:false});
+  assert.deepEqual(editRange('甲', '甲甲'), {start:0, oldEnd:1, delta:1, exact:false}, 'a repeated character widens the range');
   let anchor = {start:2, written:'你好', lastValue:'前文你好后文'};
   assert.ok(syncAnchor(anchor, 'X前文你好后文'));
   assert.equal(anchor.start, 3, 'typing before the phrase shifts it');
