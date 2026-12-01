@@ -106,3 +106,14 @@
   .desktop-workspace .segmented :is(button,a) {color:var(--desktop-text)}
   .desktop-workspace .segmented :is(.active,[aria-selected=true]) {color:var(--desktop-accent);background:#453a37}
 }
+@media(prefers-color-scheme:dark){
+  html.desktop-workspace {
+    --color-white-a-28:#2e3239;--color-white-a-4:#30353c;--color-white-a-54:#31363e;
+    --color-white-a-55:#30353c;--color-white-a-6:#373d45;--color-white-a-74:#393e46;
+    --color-white-a-88:#414750;--color-segmented:#32373d;--site-accent:#ffb49a;
+  }
+  .desktop-workspace #content-review .review-overview-metrics {background:#30353c}
+  .desktop-workspace #content-review .review-stat {background:#393e46}
+  .desktop-workspace #content-review .review-tabs>button {background:transparent;color:var(--desktop-text)}
+  .desktop-workspace #content-review .review-tabs>[aria-selected=true] {background:#493a35;color:var(--desktop-accent)}
+}

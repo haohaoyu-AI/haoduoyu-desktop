@@ -49,6 +49,13 @@ try {
       await page.locator('#page-content').waitFor();
       await page.getByText(route==='todos'?'核对本周复盘指标':route==='notes'?'散步时想到，下次访谈可以从读者的一天聊起。':'内容复盘',{exact:false}).first().waitFor();
       await page.evaluate(()=>document.fonts.ready);
+      if(route==='review') {
+        const stat=page.locator('.review-stat').first();
+        await stat.waitFor();
+        if(version==='after'&&theme==='dark'){
+          assert.equal(await stat.evaluate(node=>getComputedStyle(node).backgroundColor),'rgb(57, 62, 70)');
+        }
+      }
       if(route==='todos'&&version==='after')await page.locator('.desktop-inspector h3').waitFor();
       await page.screenshot({path:dir+'/'+name+'.png',animations:'disabled'});
       if(route==='todos'){

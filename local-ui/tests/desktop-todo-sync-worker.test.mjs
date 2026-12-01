@@ -144,6 +144,10 @@ test('ordinary foreground public routes support journal and recurring writes whi
     const moved=await call('POST',future+'/complete-today',{date,version:2});
     assert.ok(moved.next.id);assert.equal(moved.todo.id,id);
     await call('PATCH','/todos/'+id+'/text',{text:'修改',version:1},401);
+    const authenticated=await app.request('/api/v1/todos/'+id+'/text',{method:'PATCH',session,
+      body:{text:'已登录用户修改合成记录',version:moved.todo.version}});
+    assert.equal(authenticated.status,200);
+    assert.equal(authenticated.data.id,id);assert.equal(authenticated.data.completed,true);
     const note='/note-entries/'+randomUUID();
     await call('POST','/note-entries/labels',{name:'合成标签',save_id:randomUUID()});
     const body={date,category:'life',text:'本机草稿',labels:['生活','合成标签'],version:0,save_id:randomUUID()};
