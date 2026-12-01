@@ -32,7 +32,7 @@ export async function reconcileLink(idea,todo,listing,send,write=true){
 }
 export function ideaTransfers(api,request,boundScope,db,onChange){
   let busy=false,message='';
-  async function check(write=false){
+  async function check(write=false,selection=null){
     if(busy)return;
     busy=true;
     try{
@@ -50,7 +50,8 @@ export function ideaTransfers(api,request,boundScope,db,onChange){
           if(prior)return prior.value===scope;
           await tx.put('meta',{key,value:scope});return true;
         });
-        statuses.add(same?await reconcileLink(idea,todo,listing,send,write===true):'工作区已变化，已保留原关联');
+        const requested=write===true && (!selection||selection.ideaId===idea.id&&selection.todoId===todo.id);
+        statuses.add(same?await reconcileLink(idea,todo,listing,send,requested):'工作区已变化，已保留原关联');
       }
       message=[...statuses].join(' · ');
     }catch(e){message=[401,403].includes(e.status)?'桌面身份暂无关联权限，待办编号已保留':'尚未确认网站关联，原编号保留供重试';}

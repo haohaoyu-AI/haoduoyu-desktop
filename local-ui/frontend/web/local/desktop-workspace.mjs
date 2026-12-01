@@ -80,7 +80,7 @@ export function installDesktopWorkspace() {
   const links=ideaTransfers(api,websiteRequest(bridge()),boundScope,db,schedule);
   if(bridge()){
     window.addEventListener('online',links.check);
-    window.addEventListener('haoduoyu:idea-committed',links.check);
+    window.addEventListener('haoduoyu:idea-committed',e=>links.check(true,e.detail));
     setTimeout(links.check,5000);
   }
   const tasks=desktopTasks(db,schedule);

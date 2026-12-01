@@ -51,6 +51,9 @@ internal static class Program
                 var toast=NotificationContent.Create("haoduoyudesktoppreview",rows[0] with {Kind=kind, Text="合成通知样例"},Guid.NewGuid(),Guid.NewGuid(),Guid.NewGuid());
                 var actions=toast.Descendants("action").Select(x=>(string?)x.Attribute("content")).ToArray();
                 if(!actions.SequenceEqual(new[]{kind=="work"?"查看":"完成","稍后 15 分钟"}))throw new Exception("Wrong toast actions");
+                var longText=NotificationContent.Create("sample",rows[0] with {Text="采访\u0001"+new string('长',300)},Guid.NewGuid(),Guid.NewGuid(),Guid.NewGuid());
+                var clipped=longText.Descendants("text").Last().Value;
+                if(clipped.Length>225||clipped.Contains('\u0001')||!clipped.EndsWith('…'))throw new Exception("Toast preview must be bounded and XML-safe");
                 toast.Save(Path.Combine(dir.FullName,"toast-"+kind+".xml"));
             }
             using var file = File.Create(Path.Combine(dir.FullName,"quick-capture.png"));
