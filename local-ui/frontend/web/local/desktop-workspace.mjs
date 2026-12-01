@@ -1,3 +1,4 @@
+import {olderWidgetNotes,acknowledgeWidgetNote} from './widget-note-review.mjs';
 import {installDesktopShell,showShortcutHelp,appendZoom} from './desktop-shell.mjs';
 import {api, setDesktopPageRequest} from './client.mjs';
 import {LOCAL_DATABASE_NAME,LOCAL_SCOPE} from './common.mjs';
@@ -37,6 +38,32 @@ export function installDesktopWorkspace() {
     window.addEventListener('online',()=>links.check());
     window.addEventListener('haoduoyu:idea-committed',e=>links.check(true,e.detail));
     setTimeout(()=>links.check(),5000);
+  }
+  let lastReview='';
+  async function checkOldWidgetNotes(){
+    const notes=await olderWidgetNotes(await db());
+    const key=notes.map(row=>row.id).sort().join();
+    if(key && key!==lastReview)toast('往日离线碎碎念已保存在本机，请在 Ctrl+K 的「确认挂件碎碎念」查看。');
+    lastReview=key;
+  }
+  async function reviewWidgetNotes(){
+    const database=await db(),notes=await olderWidgetNotes(database);
+    openModal('确认挂件碎碎念','<section id="widget-note-review"></section>');
+    const panel=document.querySelector('#widget-note-review');
+    if(!notes.length)panel.append(element('p','','暂无待确认的碎碎念。'));
+    for(const row of notes){
+      const entry=element('article','desk-system-card');
+      entry.append(element('small','muted',row.date+' · '+(row.category==='life'?'生活':'工作')),
+        element('p','',row.text),button('确认保留在本机',async()=>{
+          await acknowledgeWidgetNote(database,row.id);await reviewWidgetNotes();
+        }));
+      panel.append(entry);
+    }
+  }
+  if(bridge){
+    const check=()=>{void checkOldWidgetNotes().catch(()=>{});};
+    window.addEventListener('online',check);window.addEventListener('focus',check);
+    setTimeout(check,1500);
   }
   async function openTodo(date){
     nav('todos');
@@ -94,7 +121,7 @@ export function installDesktopWorkspace() {
     openModal('命令面板','<label class="field">搜索命令或待办<input id="desktop-command-query" type="search"></label><div id="desktop-command-list" class="form-grid"></div>');
     const input=document.getElementById('desktop-command-query'),list=document.getElementById('desktop-command-list');
     const commands=[...Array.from(document.querySelectorAll('#site-nav .nav-item[data-nav]'),node=>[node.textContent.trim(),()=>node.click()]),
-      ['快速记录',()=>bridge?.postMessage('haoduoyu:quick-capture')],['打开或关闭桌面挂件',()=>bridge?.postMessage('haoduoyu-open-native-sticky')],['Windows 设置',settings],['快捷键帮助',showShortcutHelp],
+      ['快速记录',()=>bridge?.postMessage('haoduoyu:quick-capture')],['打开或关闭桌面挂件',()=>bridge?.postMessage('haoduoyu-open-native-sticky')],['确认挂件碎碎念',reviewWidgetNotes],['Windows 设置',settings],['快捷键帮助',showShortcutHelp],
       ['与网站核对并写回',writeback],['处理待办冲突',()=>conflicts(true)],['文章指标与复盘',review],
       ['核对待办关联',async()=>{await links.check(true);toast(links.status()||'暂无待核对关联');}],
       ['工作提醒',()=>system.showReminders()],['AI 待拍板',()=>system.showReminders(true)],

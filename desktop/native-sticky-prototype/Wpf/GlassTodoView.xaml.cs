@@ -51,7 +51,7 @@ public partial class GlassTodoView : UserControl
         };
         UpdateHints();
     }
-    private Task SaveDraftAsync() => NoteMode
+    private Task SaveDraftAsync() => !Model.CanWrite ? Task.CompletedTask : NoteMode
         ? Model.AddNoteAsync(WorkCategory.IsChecked==true ? "work" : "life", Labels.SelectedItems.Cast<string>().ToArray())
         : Model.AddAsync();
     private async void IncrementClicked(object sender, RoutedEventArgs e)

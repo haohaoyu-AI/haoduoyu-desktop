@@ -1,5 +1,8 @@
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
 using System.Globalization;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Windows.Interop;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
@@ -13,6 +16,48 @@ namespace Haoduoyu.OriginalUi;
 internal sealed partial class OriginalUiWindow
 {
     private GlassTodoWindow? stickyWindow;
+    private sealed record WidgetPlacement(int Left,int Top,int Right,int Bottom,bool Pinned);
+    private void RememberWidget(GlassTodoWindow window)
+    {
+        var file=Path.Combine(Path.GetDirectoryName(profileDirectory)!,"widget-placement.json");
+        var placement=new Placement { Length=Marshal.SizeOf<Placement>(),Show=1 };
+        var handle=new WindowInteropHelper(window);
+        void Restore(WidgetPlacement saved)
+        {
+            if (saved.Right<=saved.Left || saved.Bottom<=saved.Top) return;
+            placement.Normal=new Rect { Left=saved.Left, Top=saved.Top, Right=saved.Right, Bottom=saved.Bottom };
+            placement.Show=1;
+            SetWindowPlacement(handle.Handle,ref placement);
+        }
+        WidgetPlacement? ReadPlacement()
+        {
+            if (!GetWindowPlacement(handle.Handle,ref placement)) return null;
+            var r=placement.Normal;
+            return new(r.Left,r.Top,r.Right,r.Bottom,window.Topmost);
+        }
+        window.SourceInitialized+=(_,_)=>{
+            try {
+                if(File.Exists(file) && JsonSerializer.Deserialize<WidgetPlacement>(File.ReadAllText(file)) is {} saved) {
+                    window.Topmost=saved.Pinned;
+                    Restore(saved);
+                }
+            } catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException) {}
+            var source=HwndSource.FromHwnd(handle.Handle);
+            if (source!=null) source.AddHook(DisplayChanged);
+        };
+        IntPtr DisplayChanged(IntPtr hwnd,int message,IntPtr wParam,IntPtr lParam,ref bool handled)
+        {
+            if(message==0x007E) window.Dispatcher.InvokeAsync(()=>{if(window.IsVisible && ReadPlacement() is {} current) Restore(current);});
+            return IntPtr.Zero;
+        }
+        window.Closing+=(_,_)=>{
+            if (ReadPlacement() is not {} saved) return;
+            try {
+                File.WriteAllText(file+".tmp",JsonSerializer.Serialize(saved));
+                File.Move(file+".tmp",file,true);
+            } catch(Exception e) when(e is IOException or UnauthorizedAccessException) {}
+        };
+    }
     private void EnableNativeStickyEntry(CoreWebView2 core)
     {
         core.Settings.IsWebMessageEnabled = true;
@@ -49,30 +94,38 @@ internal sealed partial class OriginalUiWindow
         var epoch = importDocumentEpoch;
         var bridge = GetDataBridge();
         bool IsCurrent() => !failed && !flushingClose && importDocumentEpoch == epoch && RequestPolicy.IsDocumentNavigation(Core.Source);
-        var transport = new StickyTransport(bridge, IsCurrent, profileDirectory, async () =>
+        var transport = new StickyTransport(bridge, IsCurrent, profileDirectory, async path =>
         {
             if (!IsCurrent()) return;
 #if DESKTOP_PRODUCTION
             WakeWebsiteSync();
 #endif
-            await Core.ExecuteScriptAsync("window.dispatchEvent(new Event('haoduoyu:native-todo-committed'))")
+            var changeEvent=path.StartsWith("/note-entries/",StringComparison.Ordinal) ? "haoduoyu:native-note-committed" : "haoduoyu:native-todo-committed";
+            await Core.ExecuteScriptAsync($"window.dispatchEvent(new Event('{changeEvent}'))")
                 .WaitAsync(TimeSpan.FromSeconds(2));
         });
         var today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(8));
         var model = new StickyViewModel(new LocalTodoClient(transport), today);
         var window = new GlassTodoWindow(model) { Title = "好多鱼 · 桌面便签" };
         window.OpenRequested += (_, _) => { Show(); if (WindowState==WindowState.Minimized) WindowState=WindowState.Normal; Activate(); };
+        RememberWidget(window);
         stickyWindow = window;
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(750) };
         var polling = false;
         string? observed = null;
-        var date = today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
         timer.Tick += async (_, _) =>
         {
             if (polling || model.Busy || !IsCurrent() || !window.IsVisible || !window.CanRefreshFromHost) return;
             polling = true;
             try
             {
+                var day = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(8));
+                var date = day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                if (model.Date != day) {
+                    if (!await model.ChangeDateAsync(day)) return;
+                    observed=null;
+                }
                 var token = await bridge.TryReadStickyDayTokenAsync(date);
                 if (token is null || token == observed || stickyWindow != window ||
                     !IsCurrent() || !window.CanRefreshFromHost) return;
@@ -81,7 +134,12 @@ internal sealed partial class OriginalUiWindow
             catch (Exception) { /* An unavailable read probe is retried on a later tick. */ }
             finally { polling = false; }
         };
-        window.Closed += (_, _) => { timer.Stop(); stickyWindow = null; };
+        window.Closed += (_, _) => {
+            timer.Stop(); stickyWindow = null;
+#if DESKTOP_PRODUCTION
+            if (!IsVisible && !preferences.Resident && !exiting) { ShowWorkspace(); }
+#endif
+        };
         try
         {
             window.Show();
@@ -104,7 +162,7 @@ internal sealed partial class OriginalUiWindow
         return false;
     }
 
-    private sealed class StickyTransport(TodoImportBridge bridge, Func<bool> isCurrent, string profile, Func<Task> notifyCommitted)
+    private sealed class StickyTransport(TodoImportBridge bridge, Func<bool> isCurrent, string profile, Func<string,Task> notifyCommitted)
         : ILocalTodoTransport
     {
         private readonly string binding = profile + "|" + Guid.NewGuid().ToString("N");
@@ -119,7 +177,7 @@ internal sealed partial class OriginalUiWindow
                 var value = await bridge.CallStickyTodoAsync(path, method, body);
                 if (method != "GET")
                 {
-                    try { await notifyCommitted(); }
+                    try { await notifyCommitted(path); }
                     catch { /* A paint notification cannot invalidate a committed transaction. */ }
                 }
                 return value;

@@ -1,5 +1,6 @@
 import {LOCAL_DATABASE_NAME, LOCAL_OWNER_ID, dateOf, digest} from '../frontend/web/local/common.mjs';
 import {openOfflineDB} from '../frontend/web/offline/db.mjs';
+import {olderWidgetNotes,markWidgetNote} from '../frontend/web/local/widget-note-review.mjs';
 import {todoCountChange} from '../frontend/web/core/todo-count.mjs';
 import {createLocalApi} from '../frontend/web/local/api.mjs';
 import {exportDesktopBackup, inspectDesktopBackupText, restoreDesktopBackupToRecoveryProfile} from './logical-backup.mjs';
@@ -144,7 +145,7 @@ export function createDesktopImportController({openDatabase = openDesktopDatabas
       const db = await openDatabase();
       try {
         const day = await createLocalApi({db})('/todos?date=' + date);
-        return await digest(day.items);
+        return await digest([day.items,(await olderWidgetNotes(db,date)).length]);
       } finally { db.close(); }
     }
     if (op === 'stickyTodo') {
@@ -175,7 +176,10 @@ export function createDesktopImportController({openDatabase = openDesktopDatabas
           if (note === null) fail('VALIDATION_ERROR');
           return await api(itemPath+'/note', {method:'PATCH', body:{version:body.version,note}});
         }
-        return await api(path, method === 'GET' ? {method} : {method, body});
+        if(method==='PUT') return await api(path,{method,body,localDraftCommit:markWidgetNote});
+        const result=await api(path, method === 'GET' ? {method} : {method, body});
+        if(method==='GET' && path.startsWith('/todos?')) result.widgetNotesForReview=(await olderWidgetNotes(db,result.today)).length;
+        return result;
       } catch (error) {
         if (error?.localNotSaved === true && stickyErrors.has(error.code)) fail(error.code);
         throw error;

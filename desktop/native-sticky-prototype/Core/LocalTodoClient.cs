@@ -28,7 +28,7 @@ public sealed record NativeTodo(string Id, DateOnly Date, string Text, bool Comp
 {
     public bool Counted => Regex.IsMatch(Note ?? "", @"^\s*[0-9]{1,3}/(?:[0-9]{1,3}|∞) ?次");
 }
-public sealed record TodoDay(DateOnly Date, DateOnly Today, IReadOnlyList<NativeTodo> Items);
+public sealed record TodoDay(DateOnly Date, DateOnly Today, IReadOnlyList<NativeTodo> Items, int NotesForReview = 0);
 
 public sealed class LocalTodoClient(ILocalTodoTransport transport)
 {
@@ -52,7 +52,7 @@ public sealed class LocalTodoClient(ILocalTodoTransport transport)
             var rows = json.GetProperty("items").EnumerateArray().Select(ParseRow).ToArray();
             if (rows.Any(row => row.Date != date) || rows.Select(row => row.Id).Distinct(StringComparer.Ordinal).Count() != rows.Length)
                 throw new InvalidDataException("Mixed dates or duplicate todo identities.");
-            return new TodoDay(date, ParseDay(json.GetProperty("today").GetString()), rows);
+            return new TodoDay(date, ParseDay(json.GetProperty("today").GetString()), rows, json.TryGetProperty("widgetNotesForReview",out var review) ? review.GetInt32() : 0);
         }
         finally { serial.Release(); }
     }

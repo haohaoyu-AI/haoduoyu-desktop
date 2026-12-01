@@ -84,7 +84,7 @@ export function systemIntegration(api, bridge, boundScope, request, openTodo) {
     for(const [name,box] of checks){box.checked=!!e.data[name];box.disabled=false;box.title=e.data.error||'';}
   });
   function preferences(host){
-    for(const [name,label] of [['resident','关闭窗口后驻留托盘'],['startup','登录 Windows 时启动'],['alerts','每天北京时间 09:00 后提醒今日工作和待办']]){
+    for(const [name,label] of [['resident','关闭窗口后驻留托盘'],['startup','登录 Windows 时启动'],['widgetStartup','登录 Windows 时显示桌面挂件'],['keepWidget','退出主窗口时保留挂件'],['alerts','每天北京时间 09:00 后提醒今日工作和待办']]){
       const line=element('label','desk-system-option'),box=element('input');box.type='checkbox';box.disabled=true;
       box.onchange=()=>{box.disabled=true;bridge?.postMessage('haoduoyu:system:'+name+':'+box.checked);};
       line.append(box,document.createTextNode(label));host.append(line);checks.set(name,box);

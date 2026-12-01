@@ -1012,6 +1012,9 @@ function registerDailyNotesSurfaceEvents() {
 function registerDailyNotesEvents() {
   if (notesEventsRegistered) return;
   notesEventsRegistered = true; registerNotesInputEvents();
+  window.addEventListener('haoduoyu:native-note-committed',()=>{
+    if(notesVisible() && !notesRefreshPaused)void readMixedNotes(dailyNotesRouteDate());
+  });
   document.addEventListener('input',event=>{if(event.target.id==='diary-title-input')diaryTitle.edit(event.target.value);});
   document.addEventListener('submit',event=>{
     if(event.target.id!=='diary-title-form')return;

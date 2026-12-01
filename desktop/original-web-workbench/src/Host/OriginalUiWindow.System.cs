@@ -13,7 +13,7 @@ namespace Haoduoyu.OriginalUi;
 internal sealed partial class OriginalUiWindow
 {
     internal static string Protocol => App.ProductionWorkspaceName.ToLowerInvariant();
-    private sealed record Preferences(bool Resident=false, bool Alerts=false);
+    private sealed record Preferences(bool Resident=false, bool Alerts=false,bool WidgetStartup=false,bool KeepWidget=false);
     private sealed record Notice(TrayRow Row, DateTimeOffset Next, Guid Open, Guid Complete, Guid Later);
     private static readonly JsonSerializerOptions SystemJson = new(JsonSerializerDefaults.Web);
     private readonly DispatcherTimer systemTimer = new() { Interval=TimeSpan.FromMinutes(1) };
@@ -49,25 +49,28 @@ internal sealed partial class OriginalUiWindow
         try {
             var parts=message.Split(':');
             if (parts.Length==4 && bool.TryParse(parts[3],out var enabled)) {
-                if (parts[2]=="startup") {
+                if (parts[2] is "startup" or "widgetStartup") {
                     using var key=Registry.CurrentUser.CreateSubKey(RunKey);
+                    var widget=parts[2]=="widgetStartup";
+                    var name=App.ProductionWorkspaceName+(widget?".Widget":"");
                     if (enabled) {
                         var explorer=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"explorer.exe");
                         var link=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs),App.ProductTitle,App.ProductTitle+".lnk");
-                        key.SetValue(App.ProductionWorkspaceName,$"\"{explorer}\" \"{link}\"");
+                        key.SetValue(name,$"\"{explorer}\" \"{link}\"");
                     }
-                    else key.DeleteValue(App.ProductionWorkspaceName,false);
-                } else if (parts[2] is "resident" or "alerts") {
-                    var next=parts[2]=="resident"?preferences with {Resident=enabled}:preferences with {Alerts=enabled};
+                    else key.DeleteValue(name,false);
+                    if(widget){var next=preferences with {WidgetStartup=enabled};SaveSystem("preferences.json",next);preferences=next;}
+                } else if (parts[2] is "resident" or "alerts" or "keepWidget") {
+                    var next=parts[2]=="resident"?preferences with {Resident=enabled}:parts[2]=="keepWidget"?preferences with {KeepWidget=enabled}:preferences with {Alerts=enabled};
                     SaveSystem("preferences.json",next);preferences=next;
                     if(tray is not null)tray.Visible=preferences.Resident;
                 }
             }
             Core.PostWebMessageAsJson(JsonSerializer.Serialize(new {kind="system-settings",resident=preferences.Resident,
-                startup=AutoStarts(),alerts=preferences.Alerts,error}));
+                widgetStartup=preferences.WidgetStartup,keepWidget=preferences.KeepWidget,startup=AutoStarts(),alerts=preferences.Alerts,error}));
         } catch (Exception ex) {
             Core.PostWebMessageAsJson(JsonSerializer.Serialize(new {kind="system-settings",resident=preferences.Resident,
-                startup=false,alerts=preferences.Alerts,error=ex.Message}));
+                widgetStartup=preferences.WidgetStartup,keepWidget=preferences.KeepWidget,startup=false,alerts=preferences.Alerts,error=ex.Message}));
         }
     }
     private void InstallSystemTray() {

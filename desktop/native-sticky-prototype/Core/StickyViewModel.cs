@@ -9,12 +9,12 @@ public sealed class StickyViewModel(LocalTodoClient client, DateOnly date, bool 
     private bool busy, showCompleted;
     private string draft = "", status = "尚未读取本机待办";
     public event PropertyChangedEventHandler? PropertyChanged;
-    public DateOnly Date { get; } = date;
+    public DateOnly Date { get; private set; } = date;
     public bool Busy => busy;
     public bool CanWrite => day is not null && !busy && !client.WriteOutcomeUnknown;
     public bool HasDraft => draft.Length != 0;
     public string Draft { get => draft; set { draft = value; Changed(); } }
-    public string Status => syntheticPreview ? "" : status;
+    public string Status => syntheticPreview ? "" : day?.NotesForReview > 0 ? status + " · 有往日碎碎念待主窗口确认" : status;
     public int PendingCount => day?.Items.Count(row => !row.Completed) ?? 0;
     public int CompletedCount => day?.Items.Count(row => row.Completed) ?? 0;
     public string PendingLabel => "未完成  " + PendingCount;
@@ -36,7 +36,11 @@ public sealed class StickyViewModel(LocalTodoClient client, DateOnly date, bool 
         NotifyAll(); return false;
     }
 
-    public Task<bool> RefreshAsync() => RunAsync(async () => { day = await client.ReadAsync(Date); status = "已读取本机待办"; }, preserveDraft: true);
+    public Task<bool> ChangeDateAsync(DateOnly date) => RunAsync(async () => {
+        var next = await client.ReadAsync(date);
+        day=next; Date=date; status="";
+    });
+    public Task<bool> RefreshAsync() => RunAsync(async () => { day = await client.ReadAsync(Date); status = ""; }, preserveDraft: true);
     public Task AddAsync() => day is null ? Task.CompletedTask : RunAsync(async () =>
     {
         var originalDraft = draft;

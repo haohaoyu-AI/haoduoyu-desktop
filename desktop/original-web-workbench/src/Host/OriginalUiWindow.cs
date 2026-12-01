@@ -290,7 +290,10 @@ internal sealed partial class OriginalUiWindow : Window
             {
                 if (args.IsSuccess && RequestPolicy.IsDocumentNavigation(core.Source))
                 {
-                    ready.TrySetResult();
+                    var firstReady=ready.TrySetResult();
+#if DESKTOP_PRODUCTION && DESKTOP_NATIVE_STICKY_CANDIDATE
+                    if(firstReady && preferences.WidgetStartup) _=OpenNativeStickyAsync();
+#endif
                     if (!IsWorkbenchBundle) RevealContent();
                     else if (!revealed) _ = RevealLoadedPageAfterTimeoutAsync();
                     UpdateLocalDataTools(core.Source);
@@ -361,6 +364,11 @@ internal sealed partial class OriginalUiWindow : Window
     {
 #if DESKTOP_PRODUCTION
         if (tray is not null && preferences.Resident && !exiting && !failed && !closeAuthorized) { args.Cancel=true; Hide(); return; }
+#if DESKTOP_NATIVE_STICKY_CANDIDATE
+        if(preferences.KeepWidget && stickyWindow!=null && !closeAuthorized && !failed) {
+            args.Cancel=true; exiting=false; Hide(); return;
+        }
+#endif
         StopDesktopVoice(VoiceEnabled && !failed && ready.Task.IsCompletedSuccessfully ? Core : null);
 #endif
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
