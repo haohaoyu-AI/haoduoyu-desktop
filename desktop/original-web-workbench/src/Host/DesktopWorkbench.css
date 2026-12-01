@@ -10,7 +10,7 @@ dialog.desktop-transfer button,dialog.desk-system-dialog button {margin:3px}
 #desktop-command-list button {text-align:left}
 
 /* Only the desktop host supplies this stylesheet. Keep the site's cards and typography. */
-html, #app :is(.sidebar,.table-scroll,.notes-history,.sidebar .nav-list,.review-benchmark-table-wrap), #overlay .modal-body {
+html, #app :is(.sidebar,.table-scroll,.notes-history,.sidebar .nav-list,.review-benchmark-table-wrap), :is(#app,#overlay,dialog) .modal-body {
   scrollbar-color:auto;scrollbar-width:auto;
 }
 html body { margin:0;padding:0 }

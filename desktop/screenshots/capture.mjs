@@ -169,6 +169,22 @@ try{
     await page.locator('#site-nav .nav-item.active[data-nav=ai-reports]').waitFor();
     await page.keyboard.press('Control+5');
     await page.locator('#site-nav .nav-item.active[data-nav=review]').waitFor();
+    // Model an ordinary review form without a local draft journal. The actual page and
+    // shortcuts remain active, so replacing its DOM would destroy this form.
+    await page.locator('#main').evaluate(main=>{
+      const field=document.createElement('textarea');
+      field.id='fixture-review-edit';
+      main.append(field);
+    });
+    const reviewField=page.locator('#fixture-review-edit');
+    await reviewField.fill('复盘中还没有提交的文字');
+    await page.locator('#page-header h1').click();
+    assert.ok(await page.evaluate(()=>window.haoduoyuDesktopClose.snapshot().some(e=>!e.journaled && e.text==='复盘中还没有提交的文字')));
+    for (const chord of ['F5','Control+r','Control+1','Control+2','Control+3','Control+4','Control+5','Control+n','Control+Shift+n']) {
+      await page.keyboard.press(chord);
+      assert.equal(await reviewField.inputValue(),'复盘中还没有提交的文字',chord);
+    }
+    await reviewField.fill('');
     await page.keyboard.press('Control+k');
     const dialog=page.getByRole('dialog',{name:'命令面板'});
     await dialog.getByRole('searchbox').fill('Windows 设置');await page.keyboard.press('Enter');

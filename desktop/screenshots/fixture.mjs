@@ -33,7 +33,8 @@ export async function comparisonFixture(checkout) {
     }
     const future=[];
     for(const [offset,text] of [[1,'合成明日到期事项'],[-1,'合成逾期事项']]){
-      future.push(await api('/unscheduled-todos','POST',{id:randomUUID(),text,due_date:day(now+offset*86400000)}));
+      const row=await api('/unscheduled-todos','POST',{id:randomUUID(),text});
+      future.push(await api('/unscheduled-todos/'+row.id+'/period','PATCH',{period:null,version:row.version,due_date:day(now+offset*86400000)}));
     }
     const notes=[];
     for(const [category,text,labels] of [['life','晨间读完了采访稿，圈出三处想追问的细节。',['生活']],
