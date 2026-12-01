@@ -120,3 +120,38 @@ test('installed API storage and the real public Worker exchange dated todos in b
     assert.equal((await list()).items.find(row=>row.id===desktopId).note,'网页并发修改');
     assert.equal((await cycle()).conflicts,1); assert.equal(requests.length,unchanged);
   });
+
+test('ordinary foreground public routes support journal and recurring writes while text requires credentials',
+  {skip:!checkout},async t=>{
+    const moduleAt=name=>import(pathToFileURL(resolve(checkout,name)).href);
+    const [{fixture},{default:worker}]=await Promise.all([moduleAt('tests/harness.mjs'),moduleAt('dist/server/index.js')]);
+    const app=await fixture(t), session=await app.login();
+    const owner=(await app.request('/api/v1/auth/me',{session})).data.id;
+    const env={DB:app.db,SITE_ORIGIN:app.origin,PUBLIC_BUSINESS_MODE:'1',PUBLIC_BUSINESS_USER_ID:owner,
+      PUBLIC_BUSINESS_ACCOUNT_IDS:'[]',DAILY_NOTES_OWNER_ID:owner,MEMOS_OWNER_ID:owner};
+    async function call(method,path,body,want=200){
+      const headers={'Origin':app.origin,'Content-Type':'application/json','X-Public-Business':'1',
+        'X-Note-Labels-Version':'3','X-Note-Labels-Archive':'1'};
+      const res=await worker.fetch(new Request(app.origin+'/api/v1'+path,{method,headers,body:JSON.stringify(body)}),env);
+      const json=await res.json();assert.equal(res.status,want,JSON.stringify(json));return json.data;
+    }
+    const id=randomUUID(),date=beijingDay(Date.now()),period=date.slice(0,7);
+    await call('POST','/unscheduled-todos',{id,text:'合成月度计划'},201);
+    await call('PATCH','/todos/'+id+'/text',{text:'修改',version:1},401);
+    const future='/unscheduled-todos/'+id;
+    await call('PATCH',future+'/period',{period,recurrence:'month',version:1});
+    await call('PATCH',future+'/period',{period:null,version:1},409);
+    const moved=await call('POST',future+'/complete-today',{date,version:2});
+    assert.ok(moved.next.id);assert.equal(moved.todo.id,id);
+    await call('PATCH','/todos/'+id+'/text',{text:'修改',version:1},401);
+    const note='/note-entries/'+randomUUID();
+    await call('POST','/note-entries/labels',{name:'合成标签',save_id:randomUUID()});
+    const body={date,category:'life',text:'本机草稿',labels:['生活','合成标签'],version:0,save_id:randomUUID()};
+    await call('PUT',note,body);
+    assert.ok((await call('GET',note)).labels.includes('合成标签'));
+    await call('PUT',note,{...body,save_id:randomUUID(),text:'过期稿'},409);
+    const diary='/diary-titles/'+date;
+    await call('PUT',diary,{title:'月度记录',version:0,save_id:randomUUID()});
+    await call('PUT',diary,{title:'旧版本',version:0,save_id:randomUUID()},409);
+    assert.equal((await call('GET',diary)).title,'月度记录');
+  });

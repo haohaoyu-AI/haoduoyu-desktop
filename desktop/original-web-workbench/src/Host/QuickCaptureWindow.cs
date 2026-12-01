@@ -22,6 +22,7 @@ internal sealed class QuickCaptureWindow : Window
     internal QuickCaptureWindow(Func<string,string,Guid,string,Task<bool>> save, Func<Key,bool> changeKey, Key current)
     {
         this.save = save;
+        ThemeMode = ThemeMode.System;
         Title = "快速记录 · 好多鱼"; Width = 460; SizeToContent = SizeToContent.Height;
         Topmost = true; ShowInTaskbar = false; WindowStartupLocation = WindowStartupLocation.CenterScreen;
         var panel = new StackPanel {Margin = new Thickness(20)};
@@ -36,6 +37,7 @@ internal sealed class QuickCaptureWindow : Window
         var submit = new Button {Content = "保存并关闭", Padding = new Thickness(8)};
         submit.Click += async (_,_) => await Submit();
         panel.Children.Add(kind); panel.Children.Add(input); panel.Children.Add(submit); panel.Children.Add(keys); panel.Children.Add(status);
+        panel.SetResourceReference(Panel.BackgroundProperty, SystemColors.WindowBrushKey);
         Content = panel;
         TextCompositionManager.AddPreviewTextInputStartHandler(input, (_,_) => composing = true);
         TextCompositionManager.AddPreviewTextInputHandler(input, (_,_) => composing = false);

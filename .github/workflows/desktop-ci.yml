@@ -43,6 +43,14 @@ jobs:
       - name: Test desktop sync transport
         working-directory: desktop/original-web-workbench
         run: dotnet run --project tests/DesktopTodoTransport -c Release
+      - name: Render and exercise the actual WPF capture window
+        working-directory: desktop/original-web-workbench
+        run: dotnet run --project tests/QuickCapturePreview -c Release -- "$env:RUNNER_TEMP/capture-preview"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-quick-capture
+          path: ${{ runner.temp }}/capture-preview/
+          if-no-files-found: error
       - name: Build Windows host and native sticky window
         working-directory: desktop/original-web-workbench
         run: |

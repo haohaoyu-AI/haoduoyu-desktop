@@ -225,3 +225,23 @@ test('outside-window todo edits request their own day and only a matching day pr
   assert.deepEqual((await api('/todos?date='+siteDay)).items.map(x=>x.id),[siteId]);
   assert.equal((await api('/todos?date='+old)).items.length,1);
 });
+
+test('choosing both alternatives archives the conflict and uploads only the new local copy',async()=>{
+  const {desktopTodoDetail,resolveDesktopTodo}=await import('../desktop-sync/desktop-todo-sync.mjs');
+  const db=createMemoryDB(),api=createLocalApi({db});
+  await importWebsiteWorkbench({scope,windows:[await snapshot([todo(id)])],aiReports:[]},{db});
+  await api('/todos/'+id+'/text',{method:'PATCH',body:{version:1,text:'保留这个本机版本'}});
+  const server=todo(id,{version:2,text:'网站上的修改'});
+  await prepare(db,[server]);
+  const {conflict,status}=await desktopTodoDetail(db,id);
+  assert.equal(status,'冲突');
+  await resolveDesktopTodo(db,conflict,true);
+  assert.equal((await desktopTodoDetail(db,id)).item.text,'网站上的修改');
+  await assert.rejects(resolveDesktopTodo(db,conflict,true),/CONFLICT_CHANGED/);
+  const next=await prepare(db,[server]);
+  assert.equal(next.conflicts,0);
+  assert.equal(next.operations.length,1);
+  assert.equal(next.operations[0].path,'/todos');
+  assert.equal(next.operations[0].body.text,'保留这个本机版本');
+  assert.notEqual(next.operations[0].id,id);
+});
