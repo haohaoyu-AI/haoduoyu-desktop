@@ -1,4 +1,8 @@
 using System;
+using System.Diagnostics;
+using System.IO;
+using System.Globalization;
+using System.Threading.Tasks;
 using System.Runtime.InteropServices;
 
 // Only used by the isolated Actions runner. Enumerate native modes before asking Windows
@@ -23,6 +27,17 @@ internal static class RunnerDisplay
     [DllImport("user32.dll",CharSet=CharSet.Unicode)]
     private static extern int ChangeDisplaySettingsEx(string device, ref DeviceMode mode, IntPtr hwnd, uint flags, IntPtr args);
     private static DeviceMode NewMode() => new() { Size=(ushort)Marshal.SizeOf<DeviceMode>() };
+
+    internal static async Task SetScale(int percent) {
+        var exe = Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!, "dpi-tool", "SetDpi.exe");
+        var options = new ProcessStartInfo(exe) { UseShellExecute = false, RedirectStandardOutput = true };
+        options.ArgumentList.Add(percent.ToString(CultureInfo.InvariantCulture));
+        using var process = Process.Start(options) ?? throw new InvalidOperationException("Unable to request Windows display scale");
+        var result = await process.StandardOutput.ReadToEndAsync();
+        await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        if (process.ExitCode != 0) throw new InvalidOperationException(result);
+        Console.WriteLine($"Windows display scale {percent}%: {result.Trim()}");
+    }
 
     internal static Action? TrySize(string device, int width, int height) {
         var original = NewMode();

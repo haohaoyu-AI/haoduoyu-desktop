@@ -151,6 +151,8 @@ internal sealed class LiveCapture(OriginalUiWindow window,string directory)
         var monitor=Screen.FromHandle(Handle);
         using var settings=Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
         var previousTheme=settings.GetValue("AppsUseLightTheme");
+        var originalDpi=GetDpiForWindow(Handle);
+        Browser.ZoomFactor=1;
         try {
         foreach(var size in new[]{(1366,768),(1920,1080)}){
             var restore=RunnerDisplay.TrySize(monitor.DeviceName,size.Item1,size.Item2);
@@ -162,9 +164,17 @@ internal sealed class LiveCapture(OriginalUiWindow window,string directory)
                     settings.SetValue("AppsUseLightTheme",theme=="light"?1:0);
                     SendMessage(Handle,0x1A,IntPtr.Zero,"ImmersiveColorSet");
                     core.Profile.PreferredColorScheme=theme=="dark"?CoreWebView2PreferredColorScheme.Dark:CoreWebView2PreferredColorScheme.Light;
-                    foreach(var zoom in new[]{125,150}){
-                        Browser.ZoomFactor=zoom/100d;
-                        await Task.Delay(220);
+                    foreach(var scale in new[]{125,150}){
+                        await RunnerDisplay.SetScale(scale);
+                        var expected=scale*96/100;
+                        for(int i=0;i<35 && GetDpiForWindow(Handle)!=expected;i++)await Task.Delay(100);
+                        var wpfDpi=VisualTreeHelper.GetDpi(Browser).PixelsPerInchX;
+                        var dpr=await core.ExecuteScriptAsync("devicePixelRatio");
+                        Mark($"Native {size} {theme}: Win32={GetDpiForWindow(Handle)}, WPF={wpfDpi}, WebView2 DPR={dpr}, app zoom={Browser.ZoomFactor}");
+                        if(GetDpiForWindow(Handle)!=expected || Math.Abs(wpfDpi-expected)>1 || Math.Abs(JsonSerializer.Deserialize<double>(dpr)-scale/100d)>.02)
+                            throw new Exception($"Windows did not apply {scale}% system scaling to the whole window");
+                        Geometry($"native {scale}% {theme}",true);
+                        await Task.Delay(250);
                         using var whole=await Capture();
                         var bounds=Screen.FromHandle(Handle).Bounds;
                         if(bounds.Width!=size.Item1||bounds.Height!=size.Item2)throw new Exception("Windows display mode did not take effect");
@@ -175,13 +185,15 @@ internal sealed class LiveCapture(OriginalUiWindow window,string directory)
                         g.SetClip(new Drawing.Rectangle(work.Left-bounds.Left,work.Top-bounds.Top,work.Width,work.Height));
                         GetWindowRect(Handle,out var r);
                         g.DrawImageUnscaled(whole,r.Left-bounds.Left,r.Top-bounds.Top);
-                        screen.Save(Path.Combine(directory,$"native-{size.Item1}x{size.Item2}-zoom{zoom}-{theme}-{GetDpiForWindow(Handle)}dpi.png"));
+                        screen.Save(Path.Combine(directory,$"native-{size.Item1}x{size.Item2}-system{scale}-{theme}-{GetDpiForWindow(Handle)}dpi.png"));
                     }
                 }
             }finally{restore();await Task.Delay(400);}
         }
         }finally{
-            Browser.ZoomFactor=1;
+            await RunnerDisplay.SetScale((int)Math.Round(originalDpi*100d/96));
+            for(int i=0;i<35 && GetDpiForWindow(Handle)!=originalDpi;i++)await Task.Delay(100);
+            if(GetDpiForWindow(Handle)!=originalDpi)throw new Exception("Windows display scale was not restored");
             if(previousTheme is null)settings.DeleteValue("AppsUseLightTheme",false);
             else settings.SetValue("AppsUseLightTheme",previousTheme);
             SendMessage(Handle,0x1A,IntPtr.Zero,"ImmersiveColorSet");
