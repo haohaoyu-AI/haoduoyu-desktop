@@ -106,14 +106,10 @@ export function installDesktopShell(bridge) {
   document.addEventListener('dragstart', event => {
     if (!event.target.closest?.(editor)) event.preventDefault();
   });
-  const clearPointer = () => document.documentElement.classList.add('desktop-pointer-out');
-  document.addEventListener('pointermove', () => document.documentElement.classList.remove('desktop-pointer-out'), {passive:true});
-  window.addEventListener('blur', clearPointer);
   animateNavigation(document.getElementById('app'));
 
   let lastStatus;
   bridge?.addEventListener('message', ({data}) => {
-    if (data?.kind === 'app-pointer-left') clearPointer();
     if (data?.kind === 'app-zoom') {
       const select = document.getElementById('windows-zoom');
       if (select) select.value = data.value;

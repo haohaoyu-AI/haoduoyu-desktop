@@ -31,6 +31,10 @@ export async function comparisonFixture(checkout) {
       const row=await api('/todos','POST',{id:randomUUID(),date,text});
       if(i===2)await api('/todos/'+row.id,'PATCH',{version:row.version,completed:true});
     }
+    const future=[];
+    for(const [offset,text] of [[1,'合成明日到期事项'],[-1,'合成逾期事项']]){
+      future.push(await api('/unscheduled-todos','POST',{id:randomUUID(),text,due_date:day(now+offset*86400000)}));
+    }
     const notes=[];
     for(const [category,text,labels] of [['life','晨间读完了采访稿，圈出三处想追问的细节。',['生活']],
       ['work','梳理下一期访谈的大纲',['想法池']]]){
@@ -49,7 +53,7 @@ export async function comparisonFixture(checkout) {
       const data=await api('/review/'+kind+'?account='+encodeURIComponent('V字')+'&offset=0');
       collections[kind]=data.items;
     }
-    return {now,respond,dispose:()=>app.mf.dispose(),data:{scope:scope.scope_id,window,notes,reports,
+    return {now,respond,dispose:()=>app.mf.dispose(),data:{scope:scope.scope_id,window,notes,reports,future,
       review:{sourceScope:scope.scope_id,revision:String(window.index.workbench_revision??scope.workbench_revision??0),account:'V字',collections}}};
   }catch(e){await app.mf.dispose();throw e;}
 }

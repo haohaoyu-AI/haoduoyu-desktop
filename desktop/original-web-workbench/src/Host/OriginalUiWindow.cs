@@ -291,7 +291,8 @@ internal sealed partial class OriginalUiWindow : Window
                 if (args.IsSuccess && RequestPolicy.IsDocumentNavigation(core.Source))
                 {
                     ready.TrySetResult();
-                    if(!IsWorkbenchBundle)RevealContent();
+                    if (!IsWorkbenchBundle) RevealContent();
+                    else if (!revealed) _ = RevealLoadedPageAfterTimeoutAsync();
                     UpdateLocalDataTools(core.Source);
 #if DESKTOP_PRODUCTION
                     WakeWebsiteSync();

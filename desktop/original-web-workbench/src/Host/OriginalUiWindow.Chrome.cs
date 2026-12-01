@@ -90,6 +90,11 @@ internal sealed partial class OriginalUiWindow
             File.WriteAllText(tmp,JsonSerializer.Serialize(s));File.Move(tmp,WindowFile,true);
         }catch(Exception e) when(e is IOException or UnauthorizedAccessException){}
     }
+    private async Task RevealLoadedPageAfterTimeoutAsync()
+    {
+        await Task.Delay(TimeSpan.FromSeconds(3));
+        if (!surfaceClosed && !Dispatcher.HasShutdownStarted) RevealContent();
+    }
     private void RevealContent(){
         if(revealed || failed)return;
         revealed=true;
@@ -113,10 +118,15 @@ internal sealed partial class OriginalUiWindow
         browser.ZoomFactor=userZoom/100d;
         if (IsWorkbenchBundle) {
             ConnectCloseState(core);
-            browser.MouseLeave += (_, _) => {
-                if (!surfaceClosed && !flushingClose && IsVisible && !Dispatcher.HasShutdownStarted &&
-                    ready.Task.IsCompletedSuccessfully && !failed && RequestPolicy.IsDocumentNavigation(core.Source))
-                    core.PostWebMessageAsJson("{\"kind\":\"app-pointer-left\"}");
+            browser.MouseLeave += async (_, _) => {
+                if (surfaceClosed || flushingClose || failed || !IsVisible || Dispatcher.HasShutdownStarted ||
+                    !ready.Task.IsCompletedSuccessfully) return;
+                try {
+                    // Clear Chromium's hit target, including nested links and cards, on crossing the HWND.
+                    await core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent",
+                        """{"type":"mouseMoved","x":-1,"y":-1}""");
+                } catch (InvalidOperationException) when (surfaceClosed || failed || !IsVisible || Dispatcher.HasShutdownStarted) { }
+                  catch (COMException) when (surfaceClosed || failed || !IsVisible || Dispatcher.HasShutdownStarted) { }
             };
         }
 #if DEBUG

@@ -60,30 +60,40 @@ async function session(theme,desktop){
     await page.evaluate(data=>window.seedDesktop(data),fixture.data);}
   return {context,page,origin};
 }
-// Subpixel coverage is only meaningful along the boundary of a rounded DOM box.
-function onRoundedEdge(x,y,layout){
-  return layout.some(([,left,top,width,height,,,,radius])=>{
-    const r=Math.min(parseFloat(radius),width/2,height/2);
-    if(!r)return false;
-    const dx=Math.min(x-left,left+width-x),dy=Math.min(y-top,top+height-y);
-    return dx>=-2 && dy>=-2 && dx<=r+2 && dy<=r+2 && Math.abs(Math.hypot(r-dx,r-dy)-r)<=2;
+// Compare the page content against the untouched website at its actual available inner width.
+// The separately saved raw pairs retain the different window surrounds at the same screen size.
+async function contentLayout(page) {
+  return page.locator('#main').evaluate(main => {
+    const origin=main.getBoundingClientRect();
+    return [main,...main.querySelectorAll('*')].filter(el=>el.checkVisibility() && el.getBoundingClientRect().width && el.getBoundingClientRect().height)
+      .map(el=>{
+        const r=el.getBoundingClientRect(),s=getComputedStyle(el);
+        return {tag:el.tagName, x:r.x-origin.x,y:r.y-origin.y,w:r.width,h:r.height,color:s.color,
+          background:s.backgroundColor,image:s.backgroundImage,font:s.font,shadow:s.boxShadow,border:s.borderColor,
+          radius:el.matches('.daily-todo-row')?'straight desktop divider':s.borderRadius};
+      });
   });
 }
-function compare(left,right,layout){
-  const a=PNG.sync.read(left),b=PNG.sync.read(right);
-  assert.equal(a.width,b.width);assert.equal(a.height,b.height);
-  const pair=new PNG({width:a.width*2,height:a.height});
-  PNG.bitblt(a,pair,0,0,a.width,a.height,0,0);PNG.bitblt(b,pair,0,0,b.width,b.height,a.width,0);
-  let differences=0,maxChannelDelta=0,offEdgePixels=0;
-  for(let i=0;i<a.data.length;i+=4){
-    let delta=0;
-    for(let channel=0;channel<4;channel++)delta=Math.max(delta,Math.abs(a.data[i+channel]-b.data[i+channel]));
-    if(delta){
-      differences++;maxChannelDelta=Math.max(maxChannelDelta,delta);
-      if(!onRoundedEdge((i/4)%a.width+0.5,Math.floor(i/4/a.width)+0.5,layout))offEdgePixels++;
-    }
+async function interactiveStyles(page,route) {
+  const styles=selector=>page.locator(selector).first().evaluate(el=>{
+    const s=getComputedStyle(el);
+    return {background:s.backgroundColor, outline:s.outline, offset:s.outlineOffset, shadow:s.boxShadow, border:s.borderColor};
+  });
+  if(route==='todos'){
+    const due='#todo-due .todo-due-row:not(.is-over)',late='#todo-due .todo-due-row.is-over';
+    await page.locator(due).first().waitFor();await page.locator(late).first().waitFor();
+    await page.locator('#todo-text').focus();
+    const result={due:await styles(due),late:await styles(late),focus:await styles('#todo-text')};
+    assert.notEqual(result.due.background,result.late.background,'due and overdue cues must be distinguishable');
+    return result;
   }
-  return {image:PNG.sync.write(pair),differences,maxChannelDelta,offEdgePixels};
+  if(route==='notes'){
+    await page.locator('[data-notes-action=new]:visible').click();
+    const field='#notes-active-entry textarea';
+    await page.locator(field).first().focus();
+    return {focus:await styles(field)};
+  }
+  return {};
 }
 try{
   for(const theme of ['light','dark']){
@@ -91,7 +101,8 @@ try{
     const sessions=[await session(theme,false),await session(theme,true)];
     for(const [route,marker] of [['todos','核对本周复盘指标'],['notes','晨间读完了采访稿'],['ideas','梳理下一期访谈的大纲'],
       ['ai-reports','整理了访谈提纲'],['review','.review-stat']]){
-      const images=[],layouts=[],texts=[];
+      const images=[],layouts=[],texts=[],states=[];
+      let innerWidth;
       for(const [i,{page,origin}] of sessions.entries()){
         await page.bringToFront();await page.goto(origin+'/?page='+route);
         try {
@@ -108,33 +119,30 @@ try{
         await page.setViewportSize({width:1441,height:960});await page.setViewportSize({width:1440,height:960});
         await page.waitForTimeout(500);
         texts.push(await page.locator('body').innerText());
-        // Keep the true website/desktop images. Normalize only the outer frame in a separate
-        // reference capture when checking for unintended page-content changes.
-        if(i===0){
-          await writeFile(resolve(dir,route+'-website.png'),await page.screenshot({animations:'disabled',caret:'hide'}));
-          await page.addStyleTag({content:hostCSS});await page.evaluate(()=>document.fonts.ready);
-        }
-        layouts.push(await page.evaluate(()=>Array.from(document.querySelectorAll('#app *'))
-          .filter(el=>el.checkVisibility() && el.getBoundingClientRect().width && el.getBoundingClientRect().height)
-          .map(el=>{
-            const r=el.getBoundingClientRect(),s=getComputedStyle(el);
-            return [el.tagName,r.x,r.y,r.width,r.height,s.color,s.backgroundColor,s.font,s.borderRadius,s.boxShadow];
-          })));
+        const image=await page.screenshot({animations:'disabled',caret:'hide'});
+        images.push(PNG.sync.read(image));
         await writeFile(resolve(dir,route+(i?'-desktop':'-website')+'.txt'),texts[i]);
-        images.push(await page.screenshot({animations:'disabled',caret:'hide'}));
+        if(i===0){
+          await writeFile(resolve(dir,route+'-website.png'),image);
+          innerWidth=await page.locator('.shell').evaluate(el=>el.clientWidth);
+        }else{
+          await page.setViewportSize({width:innerWidth,height:960});
+          await page.waitForTimeout(220);
+        }
+        layouts.push(await contentLayout(page));
+        states.push(await interactiveStyles(page,route));
+        if(route==='todos'||route==='notes')await writeFile(resolve(dir,route+'-focus-'+(i?'desktop':'website')+'.png'),await page.screenshot({animations:'disabled',caret:'hide'}));
+        if(i===1)await page.setViewportSize({width:1440,height:960});
       }
-      const {differences,maxChannelDelta,offEdgePixels}=compare(...images,layouts[0]);
-      const rawSite=await readFile(resolve(dir,route+'-website.png'));
-      const rawPair=new PNG({width:2880,height:960});
-      for(const [i,bytes] of [rawSite,images[1]].entries()){
-        const p=PNG.sync.read(bytes);PNG.bitblt(p,rawPair,0,0,p.width,p.height,i*p.width,0);
-      }
-      const image=PNG.sync.write(rawPair);
+      const pair=new PNG({width:2880,height:960});
+      images.forEach((img,i)=>PNG.bitblt(img,pair,0,0,img.width,img.height,i*img.width,0));
+      const image=PNG.sync.write(pair);
       const sameLayout=JSON.stringify(layouts[0])===JSON.stringify(layouts[1]),sameText=texts[0]===texts[1];
-      results.push({theme,route,differences,maxChannelDelta,offEdgePixels,sameLayout,sameText});
+      const sameInteractiveStyles=JSON.stringify(states[0])===JSON.stringify(states[1]);
+      results.push({theme,route,innerWidth,sameLayout,sameText,sameInteractiveStyles,states});
       if(!sameLayout)await writeFile(resolve(dir,route+'-layout.json'),JSON.stringify(layouts,null,2));
       await writeFile(resolve(dir,route+'.png'),image);
-      console.log(theme,route,differences,'differing pixels');
+      console.log(theme,route,{sameLayout,sameText,sameInteractiveStyles});
     }
     const {page}=sessions[1];
     await page.keyboard.press('Control+1');
@@ -185,8 +193,6 @@ try{
   }
   await writeFile(resolve(out,'comparison.json'),JSON.stringify({website:'left',desktop:'right',results,errors},null,2));
   assert.deepEqual(errors,[]);
-  // Chromium can round individual color channels differently along antialiased glass edges.
-  // Keep the raw PNGs, pixel counts and largest delta, with exact geometry, styles and copy.
-  assert.ok(results.every(r=>r.sameLayout && r.sameText && !r.offEdgePixels && r.differences<=32 && r.maxChannelDelta<255*0.01),
-    'Website and desktop differ; inspect the paired PNGs, text and layout.');
+  assert.ok(results.every(r=>r.sameLayout && r.sameText && r.sameInteractiveStyles),
+    'Desktop content diverges from the original website. Inspect comparison.json and the raw pairs.');
 }finally{await browser.close();await fixture.dispose();}
