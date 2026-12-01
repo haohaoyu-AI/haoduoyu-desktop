@@ -135,11 +135,11 @@ try {
         await page.locator('.idea-title-text').filter({hasText:'梳理下一期访谈的大纲'}).waitFor();
         await shot('ideas');
         await page.getByRole('button',{name:'工作提醒',exact:true}).click();
-        const reminders=page.getByRole('dialog',{name:'工作提醒'});
+        const reminders=page.getByRole('region',{name:'工作提醒'});
         await reminders.getByText(/是否确认下周访谈时间/).waitFor();
-        await shot('work-reminders');await reminders.getByRole('button',{name:'关闭'}).click();
+        await shot('work-reminders');await reminders.getByRole('button',{name:'返回'}).click();
         await page.getByRole('button',{name:'AI 待拍板',exact:true}).click();
-        const decisions=page.getByRole('dialog',{name:'AI 待拍板'});
+        const decisions=page.getByRole('region',{name:'AI 待拍板'});
         await decisions.getByText('是否确认下周访谈时间？',{exact:true}).waitFor();await shot('decisions');
       } else {
         await page.locator('.review-stat').first().waitFor();await shot('review');

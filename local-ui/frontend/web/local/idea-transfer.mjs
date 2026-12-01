@@ -9,9 +9,9 @@ export async function ideaTodoId(idea,text,date) {
 // Use their durable IDs (including pre-preview UUIDs) for both write steps.
 export async function reconcileLink(idea,todo,listing,send,write=true){
   const remote=listing.items.find(r=>r.id===idea.id);
+  if(listing.readOnly)return '网站公开身份只能查看关联，待办编号已保留';
   if(!remote)return '请先写回「想法池」碎碎念';
   if(remote.todos.some(r=>r.id===todo.id&&!r.deleted))return '已核对关联';
-  if(listing.readOnly)return '网站公开身份只能查看关联，待办编号已保留';
   if(!write)return '待核对并写回关联';
   if(remote.text!==idea.text||todo.deleted)return '内容已变化，请先核对';
   const dated=todo.kind==='dated', path=dated?'/todos':'/unscheduled-todos';

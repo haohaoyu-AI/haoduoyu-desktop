@@ -13,24 +13,38 @@ export async function systemSnapshot(api, day) {
 }
 export async function setSystemTodo(api, row, completed) {
   const current=await api('/todos/'+row.id);
-  if(current.deleted_at || current.date!==row.date || current.version!==row.version) return false;
-  if(current.completed!==completed)await api('/todos/'+row.id,{method:'PATCH',body:{completed,version:current.version}});
+  if(current.deleted_at || current.date!==row.date) return false;
+  if(current.completed===completed)return true;
+  if(current.version!==row.version)return false;
+  await api('/todos/'+row.id,{method:'PATCH',body:{completed,version:current.version}});
   return true;
 }
 export function systemIntegration(api, bridge, boundScope, request, goDate) {
   const today=()=>beijingDay(Date.now());
-  let remindersView;
+  let remindersView,selectedLink;
+  const active=()=>Boolean(remindersView?.isConnected);
+  function close(){
+    if(!active())return;
+    remindersView.remove();selectedLink?.removeAttribute('aria-current');
+    document.querySelector('#site-nav [data-nav].active')?.setAttribute('aria-current','page');
+    remindersView=null;
+  }
+  document.addEventListener('click',e=>{if(e.target.closest?.('#site-nav [data-nav]'))close();},true);
+  window.addEventListener('popstate',close);
   async function showReminders(decisions=false, date=today()){
-    remindersView?.close();
-    const dialog=element('dialog','desk-system-dialog');
-    remindersView=dialog;
-    dialog.setAttribute('aria-label',decisions?'AI 待拍板':'工作提醒');
-    const heading=element('h2','',dialog.getAttribute('aria-label')), day=element('input');
-    day.type='date';day.value=date;
+    close();
+    const host=document.querySelector('main#main');if(!host)return;
+    const panel=element('section','desk-system-view');
+    remindersView=panel;panel.setAttribute('aria-label',decisions?'AI 待拍板':'工作提醒');
+    const heading=element('h1','',panel.getAttribute('aria-label')), day=element('input');
+    day.type='hidden';day.id='desk-system-day';day.value=date;
+    document.querySelector('#site-nav [data-nav].active')?.removeAttribute('aria-current');
+    selectedLink=document.querySelector('#site-nav [data-desk-view="'+(decisions?'decisions':'work')+'"]');
+    selectedLink?.setAttribute('aria-current','page');
     const list=element('section'), status=element('small');
     const load=async()=>{
       const selected=day.value;if(!selected)return;
-      const current=()=>dialog.open&&day.value===selected;
+      const current=()=>panel.isConnected&&day.value===selected;
       function render(rows){
         list.replaceChildren();
         const texts=decisions?dayDecisions(rows).flatMap(r=>(r.decisions||[]).filter(item=>!decisionStatus(item).status)):visibleWorkReminders(rows).map(r=>r.summary);
@@ -50,8 +64,9 @@ export function systemIntegration(api, bridge, boundScope, request, goDate) {
       }catch{if(current())status.textContent='暂未取得网站记录';}
     };
     day.onchange=load;
-    dialog.append(heading,day,button('关闭',()=>dialog.close()),status,list);
-    dialog.onclose=()=>dialog.remove();document.body.append(dialog);dialog.showModal();await load();
+    const back=button('返回',()=>{close();selectedLink?.focus();},null,'desk-text-action');
+    const header=element('header');header.append(heading,back);
+    panel.append(header,day,status,list);host.append(panel);heading.tabIndex=-1;heading.focus();await load();
   }
   let cachedWork=null;
   async function alerts(){
@@ -71,7 +86,7 @@ export function systemIntegration(api, bridge, boundScope, request, goDate) {
     if(action==='alerts')return alerts();
     if(action==='snapshot')return systemSnapshot(api,today());
     if(action==='work'){await showReminders(false,row.date);return true;}
-    if(action==='open'){goDate(row.date);return true;}
+    if(action==='open'){close();goDate(row.date);return true;}
     if(action==='toggle'||action==='complete'){
       const ok=await setSystemTodo(api,row,action==='complete'||!row.completed);
       if(ok)window.dispatchEvent(new Event('haoduoyu:native-todo-committed'));
@@ -92,5 +107,5 @@ export function systemIntegration(api, bridge, boundScope, request, goDate) {
     }
     bridge?.postMessage('haoduoyu:system:get');
   }
-  return {showReminders,preferences};
+  return {showReminders,preferences,active,close};
 }

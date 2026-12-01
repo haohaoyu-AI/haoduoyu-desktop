@@ -111,6 +111,7 @@ internal sealed partial class OriginalUiWindow
         systemBusy=true;
         try {
             var dir=App.ActivationDirectory;
+            if(Directory.Exists(dir) && await Core.ExecuteScriptAsync("typeof globalThis.haoduoyuSystem==='function'")!="true")return;
             if(Directory.Exists(dir))foreach(var path in Directory.EnumerateFiles(dir,"*.action").Take(64)){
                 if(!Guid.TryParseExact(Path.GetFileNameWithoutExtension(path),"N",out var token)||token==Guid.Empty)continue;
                 var entry=notices.FirstOrDefault(p=>p.Value.Open==token||p.Value.Complete==token||p.Value.Later==token);
@@ -118,8 +119,8 @@ internal sealed partial class OriginalUiWindow
                     var n=entry.Value;
                     if(n.Row.Date==DateTime.UtcNow.AddHours(8).ToString("yyyy-MM-dd")){
                         if(token==n.Later)notices[entry.Key]=n with {Next=DateTimeOffset.UtcNow.AddMinutes(15),Later=Guid.Empty};
-                        else if(token==n.Open){ShowWorkspace();await RunTrayAction(n.Row.Kind=="work"?"work":"open",n.Row);}
-                        else if(n.Row.Kind=="todo")await RunTrayAction("complete",n.Row);
+                        else if(token==n.Open){ShowWorkspace();await EvaluateSystem(n.Row.Kind=="work"?"work":"open",n.Row);}
+                        else if(n.Row.Kind=="todo" && (await EvaluateSystem("complete",n.Row)).ValueKind!=JsonValueKind.True){ShowWorkspace();SetWebsiteSyncStatus("待办已变化，请在工作台核对。");}
                         SaveSystem("notices.json",notices);
                     }
                 }

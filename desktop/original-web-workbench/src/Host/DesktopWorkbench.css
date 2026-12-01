@@ -260,3 +260,11 @@ html.desktop-workspace #app #main.desktop-split {padding:0;display:grid;grid-tem
 .desk-editor-field {display:grid;grid-template-columns:84px 1fr;align-items:baseline;gap:8px;margin:8px 0}
 .desk-editor-field :is(select,input,textarea) {width:100%;min-width:0;padding:6px;font:inherit;color:inherit;background:var(--desk-layer);border:1px solid var(--desktop-border);border-radius:4px}
 .desk-review-edit,.desk-idea-check {margin:4px 0 14px}
+
+.desktop-workspace #main:has(>.desk-system-view)>:not(.desk-system-view) {display:none!important}
+.desk-system-view {grid-column:1/-1;max-width:780px;padding:0;width:100%}
+.desk-system-view header {display:flex;align-items:center;justify-content:space-between}
+.desk-system-view h1 {margin:0;font-size:20px;outline:0}
+.desk-system-view small {display:block;color:var(--desktop-muted);margin:6px 0 16px}
+.desktop-workspace .shell:has(.desk-system-view) #site-nav .nav-item.active {color:var(--desktop-muted);background:transparent;box-shadow:none}
+.desktop-workspace #site-nav .desk-reminders[aria-current=page] {color:var(--desktop-accent);background:var(--desk-selected);box-shadow:inset 3px 0 var(--desktop-accent)}

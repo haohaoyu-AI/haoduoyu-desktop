@@ -13,7 +13,7 @@ const modules=[['todos','每日待办','check'],['notes','碎碎念','edit'],['i
   ['ai-reports','AI 日报','calendar'],['review','内容复盘','chart'],['settings','设置','settings']];
 const nav=id=>document.querySelector('#site-nav .nav-item[data-nav="'+id+'"]')?.click();
 const bridge=()=>globalThis.chrome?.webview;
-const activeDate=()=>document.querySelector('#todo-date,#notes-date');
+const activeDate=()=>document.querySelector('#desk-system-day')??document.querySelector('#todo-date,#notes-date');
 function goDate(date) {
   if(!activeDate())nav('todos');
   const field=activeDate();
@@ -160,10 +160,10 @@ export function installDesktopWorkspace() {
     if(navList&&!navList.querySelector('.desk-reminders')){
       for(const [title,icon,decisions] of [['工作提醒','calendar',false],['AI 待拍板','bulb',true]]){
         const link=button(title,()=>system.showReminders(decisions),icon,'nav-item desk-reminders');
-        link.append(element('span','nav-label',title));navList.append(link);
+        link.dataset.deskView=decisions?'decisions':'work';link.append(element('span','nav-label',title));navList.append(link);
       }
     }
-    updateSubnav();
+    if(system.active()){subnav.remove();subnavKey='';}else updateSubnav();
     setText(day,dayName(getDate()));later.disabled=Boolean(activeDate()?.max && getDate()>=activeDate().max);
     sync.title=(navigator.onLine?statusText:'离线，数据保存在本机')+' · 与网站核对';sync.setAttribute('aria-label',sync.title);
     sync.dataset.alert=String(!navigator.onLine||/失败|暂停|冲突|重试/.test(statusText));
@@ -191,7 +191,7 @@ export function installDesktopWorkspace() {
     if(e.isComposing||e.keyCode===229)return;
     if(e.ctrlKey&&!e.altKey&&e.key.toLowerCase()==='k'){e.preventDefault();openCommands();return;}
     if(document.querySelector('dialog[open],#overlay > *,.popover'))return;
-    if(e.key==='Escape'){tasks.close();return;}
+    if(e.key==='Escape'){if(system.active())system.close();else tasks.close();return;}
     if(e.ctrlKey||e.altKey||e.metaKey||e.target.closest?.('input,textarea,select,[contenteditable=true]'))return;
     if(e.key.toLowerCase()==='n' && document.querySelector('#todo-form')?.offsetWidth){e.preventDefault();document.querySelector('#todo-text').focus();}
     if(e.key==='?'){e.preventDefault();openCommands(true);}

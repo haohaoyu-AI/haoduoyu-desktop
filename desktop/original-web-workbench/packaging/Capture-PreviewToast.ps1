@@ -18,7 +18,13 @@ try {
         Start-Sleep -Milliseconds 400
         $root=[System.Windows.Automation.AutomationElement]::RootElement
         $condition=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty,[string]$sample)
-        $hit=$root.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$condition)
+        $hit=$null
+        $shells=@(Get-Process ShellExperienceHost,ShellHost,StartMenuExperienceHost,explorer -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)
+        foreach($window in $root.FindAll([System.Windows.Automation.TreeScope]::Children,[System.Windows.Automation.Condition]::TrueCondition)){
+            if($shells -notcontains $window.Current.ProcessId){continue}
+            $hit=$window.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$condition)
+            if($hit){break}
+        }
         if(!$hit){continue}
         $target=$hit
         while($target){
