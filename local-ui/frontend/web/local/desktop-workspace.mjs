@@ -55,7 +55,8 @@ export function installDesktopWorkspace() {
     for(const key of ['Space','J','N'])select.add(new Option('Ctrl + Alt + '+key,key));
     select.value=hotkey;select.disabled=!bridge;select.id='desktop-capture-key';
     select.onchange=()=>bridge?.postMessage('haoduoyu:capture-key:'+select.value);
-    field.append(select,message);host.append(field);appendZoom(host,bridge);system.preferences(host);host.insertAdjacentHTML("beforeend",desktopNoteSuggestionSetting());
+    field.append(select,message);host.append(field);appendZoom(host,bridge);
+    host.append(button('打开关窗草稿文件夹',()=>bridge?.postMessage('app-open-close-drafts')));system.preferences(host);host.insertAdjacentHTML("beforeend",desktopNoteSuggestionSetting());
     bridge?.postMessage('haoduoyu:capture-key:get');
   }
   async function conflicts(manual=false){

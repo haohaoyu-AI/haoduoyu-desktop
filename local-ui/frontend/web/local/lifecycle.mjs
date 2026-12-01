@@ -35,6 +35,8 @@ export function installLocalLifecycle({window, document, getRuntime, getReadyRun
     // Their nonempty content blocks close rather than being silently discarded.
     return [...targetDocument.querySelectorAll('input,textarea')].filter(field => {
       if (!editable(field) || supported(field) || extraSupported.has(field) || navigationOnly(field)) return false;
+      const desktopEdits = window.haoduoyuDesktopClose;
+      if (desktopEdits && !desktopEdits.changed(field)) return false;
       const type = field.type || 'text';
       if (['date','month','week','time','datetime-local','number','search'].includes(type))
         return Boolean(String(field.value || '')) || String(field.value || '') !== String(field.defaultValue || '');
@@ -229,7 +231,7 @@ export function installLocalLifecycle({window, document, getRuntime, getReadyRun
       const validate = () => {
         for (const [target, original] of record.documentFields) {
           if ([...target.querySelectorAll('input,textarea')].some(field => !original.has(field) && !navigationOnly(field) &&
-              (supported(field) || Boolean(String(field.value || '')))))
+              (supported(field) || (window.haoduoyuDesktopClose ? window.haoduoyuDesktopClose.changed(field) : Boolean(String(field.value || ''))))))
             throw new Error('关闭采集后页面出现了新的未采集输入，已阻止关闭。请核对当前页面后重试。');
         }
         if (record.stages.some(stage => !record.validField(stage.field)))

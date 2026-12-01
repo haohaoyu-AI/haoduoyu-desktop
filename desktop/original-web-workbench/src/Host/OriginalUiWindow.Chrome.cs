@@ -99,6 +99,7 @@ internal sealed partial class OriginalUiWindow
         core.Settings.IsZoomControlEnabled=false;core.Settings.IsPinchZoomEnabled=false;
         browser.ZoomFactor=userZoom/100d;
         if (IsWorkbenchBundle) {
+            ConnectCloseState(core);
             browser.MouseLeave += (_, _) => {
                 if (ready.Task.IsCompletedSuccessfully && !failed && RequestPolicy.IsDocumentNavigation(core.Source))
                     core.PostWebMessageAsJson("{\"kind\":\"app-pointer-left\"}");

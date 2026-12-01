@@ -352,6 +352,10 @@ internal sealed partial class OriginalUiWindow : Window
 #endif
         if (closeAuthorized || failed || !ready.Task.IsCompletedSuccessfully) return;
         args.Cancel = true;
+        if (IsWorkbenchBundle) {
+            await CloseWorkbenchAsync();
+            return;
+        }
         if (flushingClose) return;
         flushingClose = true;
         var id = Guid.NewGuid().ToString("N");

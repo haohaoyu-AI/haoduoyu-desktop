@@ -1,3 +1,4 @@
+import {trackDesktopEdits} from './desktop-close.mjs';
 import {renderPage, navigate} from '../controller.mjs';
 import {dailyNotesToday, setDailyNotesRouteDate} from '../core/daily-notes-state.mjs';
 import {openModal} from '../ui/modal.mjs';
@@ -57,6 +58,7 @@ function animateNavigation(app) {
 }
 
 export function installDesktopShell(bridge) {
+  trackDesktopEdits(window, document, bridge);
   const overlay = () => document.querySelector('#overlay > *,dialog[open]');
   let refreshing = false;
   async function refresh() {
