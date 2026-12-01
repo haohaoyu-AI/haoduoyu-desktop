@@ -1,5 +1,6 @@
 // Foreground transfers use the ordinary website routes. Dated todo background
 // sync still relies on its server-side expected-workspace precondition.
+import {movedFutureRecords,recordWebsiteMove,futureAliases} from './future-transfer.mjs';
 import {api} from './client.mjs';
 import {beijingDay,canonical} from './common.mjs';
 
@@ -36,7 +37,7 @@ function select(options) {
 const headers={'X-Note-Labels-Version':'3','X-Note-Labels-Archive':'1'};
 const display=row=>row?.text??row?.title??row?.name??'';
 const today=()=>beijingDay(Date.now());
-export function installWriteback(boundScope) {
+export function installWriteback(boundScope,db) {
   const dialog=node('dialog');dialog.className='desktop-transfer';dialog.setAttribute('aria-label','与网站核对');
   const kind=select([['future','未来与重复待办'],['life','生活碎碎念'],['work','工作碎碎念'],['diary','日记小标题'],['labels','碎碎念标签']]);
   const date=node('input');date.type='date';date.value=today();
@@ -45,6 +46,7 @@ export function installWriteback(boundScope) {
   const filters=node('div');filters.append(field('记录类型',kind),field('北京时间日期',date),reload,close);
   dialog.append(node('h2','与网站核对'),filters,status,items,detail);document.body.append(dialog);
   let scope='',busy=false,source,local,remote,id;
+  let moves=new Map(),aliases=new Map();
   const request=websiteRequest(globalThis.chrome?.webview);
   const send=(method,path,body)=>request(scope,method,path,body);
   function onError(error){
@@ -74,14 +76,14 @@ export function installWriteback(boundScope) {
     }
     return data.items??data.entries??[];
   }
-  function resource() {
-    if(kind.value==='future')return '/unscheduled-todos/'+id;
+  function resource(web=false) {
+    if(kind.value==='future')return '/unscheduled-todos/'+(web?(aliases.get(id)??id):id);
     if(kind.value==='labels'||kind.value==='diary')return collection();
     return '/note-entries/'+id;
   }
-  async function readOne(reader) {
+  async function readOne(reader,web=false) {
     if(kind.value==='labels')return rows(await reader(collection())).find(row=>row.id===id)??null;
-    try{return await reader(resource());}catch(e){if(e.status===404)return null;throw e;}
+    try{return await reader(resource(web));}catch(e){if(e.status===404)return null;throw e;}
   }
   async function load(){
     detail.replaceChildren();items.replaceChildren();status.textContent='正在读取…';
@@ -92,10 +94,16 @@ export function installWriteback(boundScope) {
     scope=checkpoint.scope_id;
     const path=collection();
     const [a,b]=await Promise.all([api(path,{headers}),send('GET',path)]);
-    const all=new Map(rows(b).map(r=>[r.id,r]));for(const r of rows(a))all.set(r.id,r);
-    const onWeb=new Map(rows(b).map(r=>[r.id,r])),onDevice=new Map(rows(a).map(r=>[r.id,r]));
+    const store=await db();
+    moves=kind.value==='future'?await movedFutureRecords(store):new Map();
+    aliases=kind.value==='future'?await futureAliases(store,scope):new Map();
+    const inverse=new Map([...aliases].map(([k,v])=>[v,k]));
+    const keyFor=r=>inverse.get(r.id)??r.id;
+    const all=new Map(rows(b).map(r=>[keyFor(r),{...r,id:keyFor(r)}]));for(const r of rows(a))all.set(r.id,r);
+    for(const [key,move] of moves)all.set(key,move.source);
+    const onWeb=new Map(rows(b).map(r=>[keyFor(r),r])),onDevice=new Map(rows(a).map(r=>[r.id,r]));
     for(const r of all.values()){
-      const label=!onWeb.has(r.id)?'仅本机':!onDevice.has(r.id)?'仅网站':
+      const label=moves.has(r.id)?'待确认转换':!onWeb.has(r.id)?'仅本机':!onDevice.has(r.id)?'仅网站':
         summary(onDevice.get(r.id))===summary(onWeb.get(r.id))?'内容一致':'内容不同';
       items.append(control((display(r)||date.value)+' · '+label,()=>run(()=>inspect(r.id))));
     }
@@ -103,8 +111,8 @@ export function installWriteback(boundScope) {
     status.textContent='选择一条记录，比较后写回。';
   }
   async function inspect(key){
-    id=key;source=resource();
-    [local,remote]=await Promise.all([readOne(p=>api(p,{headers})),readOne(p=>send('GET',p))]);
+    id=key;source=resource(true);
+    [local,remote]=await Promise.all([readOne(p=>api(p,{headers})),readOne(p=>send('GET',p),true)]);
     render();
   }
   function summary(row){
@@ -115,19 +123,34 @@ export function installWriteback(boundScope) {
   function render(){
     detail.replaceChildren(node('h3','本机'),node('p',summary(local)),node('h3','网站'),node('p',summary(remote)));
     if(remote?.version!=null)detail.append(node('small','网站版本 '+remote.version));
-    if(local)detail.append(control('采用本机内容，写回网站',()=>run(upload)));
+    if(moves.has(id))detail.append(node('p','本机已转到 '+moves.get(id).date+'，待网站确认。'),
+      control('写回本机的转换',()=>run(()=>move(moves.get(id).action==='complete-today',moves.get(id)))));
+    if(local&&!local.deleted_at)detail.append(control('采用本机内容，写回网站',()=>run(upload)));
     if(remote)detail.append(control('采用网站内容，保存到本机',()=>run(download)));
-    if(kind.value==='future'&&remote&&!remote.deleted_at){
+    if(kind.value==='future'&&remote&&!remote.deleted_at&&!moves.has(id)){
       detail.append(control('网站：移到所选日期',()=>run(()=>move(false))),control('网站：完成到今天',()=>run(()=>move(true))));
     }
   }
-  const webRead=()=>readOne(p=>send('GET',p));
+  const webRead=()=>readOne(p=>send('GET',p),true);
   const localRead=()=>readOne(p=>api(p,{headers}));
   async function checked(method,path,body){
     return verifiedWrite({read:webRead,write:send,seen:remote,method,path,body});
   }
-  async function move(complete){
-    const result=await checked('POST',source+(complete?'/complete-today':'/move'),{date:complete?today():date.value,version:remote.version});
+  async function move(complete,previous=null){
+    if(!remote && previous){
+      const created=await checked('POST','/unscheduled-todos',{id:aliases.get(id)??id,text:local.text});
+      remote=await webRead();
+      if(remote?.version!==created.version||remote.text!==local.text)throw Object.assign(new Error(),{status:409});
+      if(local.period||local.due_date)
+        remote=await checked('PATCH',source+'/period',{period:local.period??null,recurrence:local.recurrence??null,due_date:local.due_date??null,version:remote.version});
+    }
+    if(!remote)throw new Error('请先写回此来源项。');
+    if(!previous && local && summary(local)!==summary(remote))
+      throw new Error('两端内容不同，请先选择要保留的内容。');
+    if(canonical(await localRead())!==canonical(local))throw Object.assign(new Error(),{status:409});
+    const result=await checked('POST',source+(complete?'/complete-today':'/move'),{date:previous?.date??(complete?today():date.value),version:remote.version});
+    if(previous?.next&&!result.next)throw new Error('网站已转换，但回执缺少下一期标识。请在网站核对下一期，已保留本机记录。');
+    await recordWebsiteMove(await db(),id,local,result,previous,scope,aliases.get(id)??id);
     await load();status.textContent=result.next?'已转入日期待办，网站已生成下一期。':'网站已确认转入日期待办。';
   }
   async function upload(){
@@ -165,8 +188,8 @@ export function installWriteback(boundScope) {
     if(kind.value==='future'){
       let row=local??await save('POST','/unscheduled-todos',{id,text:remote.text});
       if(row.text!==remote.text)row=await save('PATCH','/todos/'+id+'/text',{text:remote.text,version:row.version});
-      row=await save('PATCH',source+'/period',{version:row.version,period:remote.period??null,recurrence:remote.recurrence??null,due_date:remote.due_date??null});
-      if(remote.completed!==row.completed)await save('PATCH',source,{completed:remote.completed,version:row.version});
+      row=await save('PATCH',resource()+'/period',{version:row.version,period:remote.period??null,recurrence:remote.recurrence??null,due_date:remote.due_date??null});
+      if(remote.completed!==row.completed)await save('PATCH',resource(),{completed:remote.completed,version:row.version});
     } else if(kind.value==='labels'){
       if(!local)await save('POST',source,{name:id,save_id:crypto.randomUUID()});
       if(Boolean(local?.archived_at)!==Boolean(remote.archived_at))await save('POST',source,{name:id,action:remote.archived_at?'archive':'restore',save_id:crypto.randomUUID()});

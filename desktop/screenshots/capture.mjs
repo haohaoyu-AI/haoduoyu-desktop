@@ -3,9 +3,10 @@ import {chromium} from 'playwright';
 import {createServer} from 'node:http';
 import {readFile,mkdir} from 'node:fs/promises';
 import {resolve,extname} from 'node:path';
-import {build} from '../../local-ui/node_modules/esbuild/lib/main.js';
+import {pathToFileURL} from 'node:url';
 import assert from 'node:assert/strict';
 const [site,checkout,out,version]=process.argv.slice(2);
+const {build}=await import(pathToFileURL(resolve(checkout,'local-ui/node_modules/esbuild/lib/main.js')).href);
 const seed=await build({stdin:{contents:`
 import {createLocalApi,LOCAL_DATABASE_NAME,LOCAL_SCOPE} from './api.mjs';
 import {openOfflineDB} from '../offline/db.mjs';

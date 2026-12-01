@@ -18,7 +18,9 @@ internal static class Program
             var window = new QuickCaptureWindow((kind, text, id, day) => {
                 saved = text; return Task.FromResult(true);
             }, _ => true, Key.Space);
+#pragma warning disable WPF0001 // ThemeMode is available in the pinned .NET 10 desktop runtime.
             window.ThemeMode = theme == "light" ? ThemeMode.Light : ThemeMode.Dark;
+#pragma warning restore WPF0001
             window.ShowEditor();
             var panel = (StackPanel)window.Content;
             var input = panel.Children.OfType<TextBox>().Single();

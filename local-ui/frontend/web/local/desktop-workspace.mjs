@@ -21,7 +21,7 @@ export function installDesktopWorkspace() {
   const transfer=installWriteback(async()=>{
     const store=await db();
     return store.transaction(['meta'],'readonly',async tx=>(await tx.get('meta',JSON.stringify([LOCAL_SCOPE,'desktop-auto-todos-v1','binding'])))?.value.scope);
-  });
+  },db);
   const pane=el('aside',null,'desktop-inspector');
   pane.setAttribute('aria-label','事项详情');
   const openCommand=button('搜索命令  Ctrl K',()=>showCommands());

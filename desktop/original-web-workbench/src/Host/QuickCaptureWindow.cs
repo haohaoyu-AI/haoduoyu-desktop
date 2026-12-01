@@ -22,7 +22,9 @@ internal sealed class QuickCaptureWindow : Window
     internal QuickCaptureWindow(Func<string,string,Guid,string,Task<bool>> save, Func<Key,bool> changeKey, Key current)
     {
         this.save = save;
+#pragma warning disable WPF0001 // ThemeMode is available in the pinned .NET 10 desktop runtime.
         ThemeMode = ThemeMode.System;
+#pragma warning restore WPF0001
         Title = "快速记录 · 好多鱼"; Width = 460; SizeToContent = SizeToContent.Height;
         Topmost = true; ShowInTaskbar = false; WindowStartupLocation = WindowStartupLocation.CenterScreen;
         var panel = new StackPanel {Margin = new Thickness(20)};
