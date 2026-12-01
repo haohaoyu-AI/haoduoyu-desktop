@@ -35,8 +35,15 @@ internal static class Program
                 { RoutedEvent = TextCompositionManager.PreviewTextInputEvent });
             window.UpdateLayout();
             window.Dispatcher.Invoke(() => {}, DispatcherPriority.ApplicationIdle);
-            var bmp = new RenderTargetBitmap((int)Math.Ceiling(panel.ActualWidth), (int)Math.Ceiling(panel.ActualHeight),96,96,PixelFormats.Pbgra32);
-            bmp.Render(panel);
+            var width = (int)Math.Ceiling(panel.ActualWidth) + 44;
+            var height = (int)Math.Ceiling(panel.ActualHeight) + 44;
+            var visual = new DrawingVisual();
+            using (var drawing = visual.RenderOpen()) {
+                drawing.DrawRectangle(window.Background, null, new Rect(0,0,width,height));
+                drawing.DrawRectangle(new VisualBrush(panel), null, new Rect(22,22,panel.ActualWidth,panel.ActualHeight));
+            }
+            var bmp = new RenderTargetBitmap(width,height,96,96,PixelFormats.Pbgra32);
+            bmp.Render(visual);
             var dir = Directory.CreateDirectory(Path.Combine(args[0],theme));
             using var file = File.Create(Path.Combine(dir.FullName,"quick-capture.png"));
             var png = new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(bmp)); png.Save(file);

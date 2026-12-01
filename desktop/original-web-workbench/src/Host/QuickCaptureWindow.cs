@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Data;
 using System.Windows.Media;
 
 namespace Haoduoyu.OriginalUi;
@@ -25,21 +26,25 @@ internal sealed class QuickCaptureWindow : Window
 #pragma warning disable WPF0001 // ThemeMode is available in the pinned .NET 10 desktop runtime.
         ThemeMode = ThemeMode.System;
 #pragma warning restore WPF0001
-        Title = "快速记录 · 好多鱼"; Width = 460; SizeToContent = SizeToContent.Height;
+        Title = "快速记录 · 好多鱼"; Width = 500; ResizeMode = ResizeMode.NoResize; SizeToContent = SizeToContent.Height;
         Topmost = true; ShowInTaskbar = false; WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        var panel = new StackPanel {Margin = new Thickness(20)};
+        var panel = new StackPanel {Margin = new Thickness(22)};
+        panel.Children.Add(new TextBlock { Text = "快速记录", FontSize = 24, FontWeight = FontWeights.SemiBold,
+            Margin = new Thickness(0,0,0,14) });
+        kind.HorizontalAlignment = HorizontalAlignment.Left;
+        kind.MinWidth = 130;
         var shortcut = new ComboBox {ItemsSource = Keys, SelectedItem = current};
         var label = new Label {Content = "全局唤起键  Ctrl + Alt +", Target = shortcut};
-        var keys = new StackPanel {Orientation = Orientation.Horizontal}; keys.Children.Add(label); keys.Children.Add(shortcut);
+        var keys = new StackPanel {Orientation = Orientation.Horizontal, Margin = new Thickness(0,12,0,0)}; keys.Children.Add(label); keys.Children.Add(shortcut);
         shortcut.SelectionChanged += (_,_) => {
             if (shortcut.SelectedItem is not Key next || next == current) return;
             if (changeKey(next)) { current = next; status.Text = "快捷键已保存"; }
             else { shortcut.SelectedItem = current; status.Text = "快捷键不可用，请选择其他组合"; }
         };
-        var submit = new Button {Content = "保存并关闭", Padding = new Thickness(8)};
+        var submit = new Button {Content = "保存并关闭", Padding = new Thickness(16,7,16,7), HorizontalAlignment = HorizontalAlignment.Right};
         submit.Click += async (_,_) => await Submit();
         panel.Children.Add(kind); panel.Children.Add(input); panel.Children.Add(submit); panel.Children.Add(keys); panel.Children.Add(status);
-        panel.SetResourceReference(Panel.BackgroundProperty, SystemColors.WindowBrushKey);
+        panel.SetBinding(Panel.BackgroundProperty,new Binding(nameof(Background)) { Source = this });
         Content = panel;
         TextCompositionManager.AddPreviewTextInputStartHandler(input, (_,_) => composing = true);
         TextCompositionManager.AddPreviewTextInputHandler(input, (_,_) => composing = false);
