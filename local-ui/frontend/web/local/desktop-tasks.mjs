@@ -118,6 +118,8 @@ export function desktopTasks(db, invalidate) {
   function decorate(row, detail) {
     const label=row.querySelector('label.daily-todo-text');
     if(label){
+      const check=row.querySelector('[data-todo-id]');
+      check.setAttribute('aria-label',(check.checked?'重新打开：':'标记完成：')+label.textContent);
       const open=button(label.textContent,()=>select(row),null,'daily-todo-text desk-open-task');
       open.title=label.textContent;label.replaceWith(open);
       const toggle=button('切换完成状态',()=>row.querySelector('[data-todo-id]').click(),'check','desk-hover-action');
@@ -147,17 +149,19 @@ export function desktopTasks(db, invalidate) {
     const store=await db();const details=await Promise.all(rows.map(row=>desktopTodoDetail(store,row.dataset.id)));
     if(tick!==epoch || !main.contains(items))return;
     rows.forEach((row,i)=>decorate(row,details[i]));
-    let group=main.querySelector('.desk-done-toggle');
-    if(!group){
-      group=button('',()=>{doneOpen=!doneOpen;invalidate();},null,'desk-done-toggle');
-      items.after(group);
-    }
     const done=rows.filter(row=>row.classList.contains('is-complete'));
-    group.hidden=!done.length;group.setAttribute('aria-expanded',String(doneOpen));
-    setText(group,(doneOpen?'⌄':'›')+'　已完成 ('+done.length+')');group.removeAttribute('aria-label');
-    // A single UL preserves the upstream delegated actions and focus recovery.
+    let disclosure=items.querySelector('.desk-done-group');
+    if(!disclosure && done.length){
+      disclosure=element('li','desk-done-group');
+      const group=button('',()=>{doneOpen=!doneOpen;invalidate();},null,'desk-done-toggle');
+      group.removeAttribute('aria-label');disclosure.append(group);items.append(disclosure);
+    }
+    if(disclosure){
+      disclosure.hidden=!done.length;
+      disclosure.firstChild.setAttribute('aria-expanded',String(doneOpen));
+      setText(disclosure.firstChild,(doneOpen?'⌄':'›')+'　已完成 ('+done.length+')');
+    }
     items.classList.toggle('desk-expanded',doneOpen);
-    if(done.length && group.parentNode!==items)items.append(group);
     const composer=main.querySelector('#todo-text');if(composer)composer.placeholder='添加待办';
     let heading=main.querySelector('.desk-list-heading');
     if(!heading){heading=element('header','desk-list-heading');heading.append(element('h1','','今日待办'),element('small'));main.querySelector('#todo-main').prepend(heading);}

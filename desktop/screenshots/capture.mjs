@@ -80,6 +80,7 @@ try {
         const row=page.locator('#todo-items .daily-todo-row').filter({hasText:'核对本周复盘指标'});
         await row.getByRole('button',{name:'核对本周复盘指标',exact:true}).click();
         await page.locator('.desk-edit-title').waitFor();
+        await row.getByRole('checkbox',{name:'标记完成：核对本周复盘指标'}).waitFor();
         assert.equal(await row.evaluate(el=>el.getBoundingClientRect().height),38);
         assert.equal(await page.locator('#todo-date').isVisible(),false);
         assert.equal(await row.locator('.desktop-row-status').count(),0);

@@ -44,6 +44,7 @@ function notesDesign(root) {
   range.disabled=score.querySelector('[data-daily-score]').disabled;
   const value=pressed?.dataset.dailyScore;
   if(document.activeElement!==range)range.value=value??'1';
+  range.dataset.unset=String(!value);
   range.setAttribute('aria-valuetext',value?value+' 分':'尚未打分');
   const status=score.querySelector('#daily-score-status'),message=status.textContent.trim();
   status.title=message;status.classList.toggle('desk-score-status',Boolean(message));
@@ -142,6 +143,9 @@ export function installDesktopWorkspace() {
     sync.title=(navigator.onLine?statusText:'离线，数据保存在本机')+' · 与网站核对';sync.setAttribute('aria-label',sync.title);
     sync.dataset.alert=String(!navigator.onLine||/失败|暂停|冲突|重试/.test(statusText));
     const notes=main.querySelector('#daily-notes');if(notes)notesDesign(notes);
+    for(const hint of main.querySelectorAll('#ai-report-list-status,#ai-onepage-status,#todo-future-status,#notes-history-status')){
+      hint.classList.toggle('desk-empty-message',/^(暂无|还没有|这个月还没有|这个月没有|这一天还没有)/.test(hint.textContent));
+    }
     settings(main);await tasks.update(main);
   }
   globalThis.haoduoyuCapture=async({kind,text,id,date})=>{

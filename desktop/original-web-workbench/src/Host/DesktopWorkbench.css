@@ -236,3 +236,7 @@ html.desktop-workspace #app #main.desktop-split {padding:0;display:grid;grid-tem
 .desktop-workspace #todo-items .todo-count-add {min-width:28px;min-height:22px;height:22px;padding:0 6px;font:12px var(--desktop-font);box-shadow:none;color:var(--desktop-muted)}
 .desktop-workspace #todo-items .is-complete.desk-finishing {display:flex;animation:desk-finish var(--desktop-motion) ease-out}
 @keyframes desk-finish {from{opacity:1}to{opacity:.4}}
+.desk-done-group {order:1;list-style:none}
+.desk-done-group .desk-done-toggle {width:100%}
+.desktop-workspace .desk-score-range[data-unset=true]:disabled::-webkit-slider-thumb {opacity:0}
+.desktop-workspace :is(.desk-empty-message,.ai-today>p.muted:only-of-type)::before {content:"◇";display:inline-block;margin-right:8px;color:var(--desktop-muted)}
