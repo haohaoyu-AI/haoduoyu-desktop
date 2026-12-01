@@ -27,6 +27,8 @@ await db.transaction(['entities','meta'],'readwrite',async tx=>{
   for(const row of dated.filter(row=>row.text!=='安排明天的访谈'))
     await tx.put('meta',{key:JSON.stringify([LOCAL_SCOPE,'desktop-auto-todos-v1','row',row.id]),value:{through:row.version,server:row}});
   for(const [kind,value] of [
+    ['note_entry',{id:'a455fd32-ca3e-44fe-ad71-bc3c04a2f7ad',date,category:'work',text:'梳理下一期访谈的大纲',labels:['想法池'],created_at:new Date(at).toISOString(),updated_at:new Date(at).toISOString(),version:1}],
+    ['work-reminder',{id:'example-work',date,source_key:'grok',summary:'## 待你拍板\\n- 是否确认下周访谈时间？',version:1,created_at:new Date(at).toISOString()}],
     ['review:articles',{id:'article-1',account:'V字',platform:'头条',title:'十二月访谈手记',published_at:date+'T05:00:00Z'}],
     ['review:snapshots',{id:'snapshot-1',article_id:'article-1',snapshot_date:date,reads:2680,likes:36,ctr:4.2}]
   ])await tx.put('entities',{key:JSON.stringify([LOCAL_SCOPE,kind,value.id]),scope:LOCAL_SCOPE,kind,id:value.id,value});
@@ -72,7 +74,7 @@ try {
       assert.ok(ratio>=4.5,selector+' contrast '+ratio);
     }
     const shot=name=>page.screenshot({path:dir+'/'+name+'.png',animations:'disabled'});
-    for(const route of ['todos','notes','review']){
+    for(const route of ['todos','notes','review','ideas']){
       await page.goto(origin+'/?page='+route);
       await page.locator('.desk-toolbar').waitFor();
       await page.evaluate(()=>document.fonts.ready);
@@ -129,6 +131,16 @@ try {
         await page.locator('#notes-active-entry textarea').fill('合成时间轴记录');
         await page.getByRole('button',{name:'发送',exact:true}).click();
         await page.getByText('合成时间轴记录',{exact:true}).first().waitFor();
+      } else if(route==='ideas'){
+        await page.locator('.idea-title-text').filter({hasText:'梳理下一期访谈的大纲'}).waitFor();
+        await shot('ideas');
+        await page.getByRole('button',{name:'工作提醒',exact:true}).click();
+        const reminders=page.getByRole('dialog',{name:'工作提醒'});
+        await reminders.getByText(/是否确认下周访谈时间/).waitFor();
+        await shot('work-reminders');await reminders.getByRole('button',{name:'关闭'}).click();
+        await page.getByRole('button',{name:'AI 待拍板',exact:true}).click();
+        const decisions=page.getByRole('dialog',{name:'AI 待拍板'});
+        await decisions.getByText('是否确认下周访谈时间？',{exact:true}).waitFor();await shot('decisions');
       } else {
         await page.locator('.review-stat').first().waitFor();await shot('review');
       }

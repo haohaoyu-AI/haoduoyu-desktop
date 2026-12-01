@@ -91,6 +91,8 @@ const transforms = [
     bridge?.refreshToday();`],
 ];
 if (stickyRefresh) transforms.push(
+  ['pages/ideas.mjs','form.dataset.localTodoId = crypto.randomUUID();','form.dataset.localTodoId = form.dataset.mode === "note" ? crypto.randomUUID() : await ideaTodoId(id,text,date);'],
+  ['pages/ideas.mjs','export async function submitIdeaTodo','import {ideaTodoId} from "../local/idea-transfer.mjs";\nexport async function submitIdeaTodo'],
   ['local/main.mjs', 'startOfflineUI();', "installDesktopWorkspace();\nstartOfflineUI();"],
   ['local/main.mjs', "import {registerEvents}", "import {installDesktopWorkspace} from './desktop-workspace.mjs';\nimport {registerEvents}"],
   ['ai-reports-controller.mjs', "import {runtime,state} from './core/state.mjs';",

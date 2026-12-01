@@ -1,3 +1,5 @@
+import {reviewEditor} from './review-edit.mjs';
+import {ideaTransfers} from './idea-transfer.mjs';
 import {systemIntegration} from './desktop-system.mjs';
 import {installWriteback,websiteRequest} from './workspace-writeback.mjs';
 import {api} from './client.mjs';
@@ -65,9 +67,17 @@ export function installDesktopWorkspace() {
     if(scheduled)return;
     scheduled=true;requestAnimationFrame(()=>{scheduled=false;void update().catch(err=>console.error('桌面工作台更新失败',err));});
   }
+  const editReview=reviewEditor(websiteRequest(bridge()),boundScope);
+  const links=ideaTransfers(api,websiteRequest(bridge()),boundScope,db,schedule);
+  if(bridge()){
+    window.addEventListener('online',links.check);
+    window.addEventListener('haoduoyu:idea-committed',links.check);
+    setTimeout(links.check,5000);
+  }
   const tasks=desktopTasks(db,schedule);
   const commands=()=>[
     ...modules.map(([id,name,icon])=>['跳转',name,icon,'',()=>nav(id)]),
+    ['操作','文章指标与复盘写回','edit','',editReview],
     ['跳转','工作提醒','calendar','',()=>system.showReminders()],
     ['跳转','AI 待拍板','bulb','',()=>system.showReminders(true)],
     ['操作','添加待办','plus','N',()=>{nav('todos');document.querySelector('#todo-text')?.focus();}],
@@ -146,21 +156,29 @@ export function installDesktopWorkspace() {
     const workspace=main.parentElement;
     if(bar.parentElement!==workspace)workspace.prepend(bar);
     const brand=shell.querySelector('.sidebar-brand');if(!brand.contains(fold))brand.append(fold);
-    const links=shell.querySelector('#site-nav .nav-list');
-    if(links&&!links.querySelector('.desk-reminders')){
+    const navList=shell.querySelector('#site-nav .nav-list');
+    if(navList&&!navList.querySelector('.desk-reminders')){
       for(const [title,icon,decisions] of [['工作提醒','calendar',false],['AI 待拍板','bulb',true]]){
         const link=button(title,()=>system.showReminders(decisions),icon,'nav-item desk-reminders');
-        link.append(element('span','nav-label',title));links.append(link);
+        link.append(element('span','nav-label',title));navList.append(link);
       }
     }
     updateSubnav();
     setText(day,dayName(getDate()));later.disabled=Boolean(activeDate()?.max && getDate()>=activeDate().max);
     sync.title=(navigator.onLine?statusText:'离线，数据保存在本机')+' · 与网站核对';sync.setAttribute('aria-label',sync.title);
     sync.dataset.alert=String(!navigator.onLine||/失败|暂停|冲突|重试/.test(statusText));
+    const ideaPage=document.querySelector('#site-nav .active[data-nav=ideas]') ? main.querySelector('#page-content') : null;
+    if(ideaPage){
+      let action=ideaPage.querySelector('.desk-idea-check');
+      if(!action){action=button('核对待办关联',links.check,null,'desk-idea-check');ideaPage.prepend(action);}
+      setText(action,links.status()||'核对待办关联');
+    }
     const notes=main.querySelector('#daily-notes');if(notes)notesDesign(notes);
     for(const hint of main.querySelectorAll('#ai-report-list-status,#ai-onepage-status,#todo-future-status,#notes-history-status')){
       hint.classList.toggle('desk-empty-message',/^(暂无|还没有|这个月还没有|这个月没有|这一天还没有)/.test(hint.textContent));
     }
+    const reviewPage=document.querySelector('#site-nav .active[data-nav=review]')?main.querySelector('#page-content'):null;
+    if(reviewPage&&!reviewPage.querySelector('.desk-review-edit'))reviewPage.prepend(button('文章指标与复盘写回',editReview,null,'desk-review-edit'));
     settings(main);await tasks.update(main);
   }
   globalThis.haoduoyuCapture=async({kind,text,id,date})=>{

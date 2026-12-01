@@ -136,6 +136,14 @@ test('ordinary foreground public routes support journal and recurring writes whi
       const json=await res.json();assert.equal(res.status,want,JSON.stringify(json));return json.data;
     }
     const id=randomUUID(),date=beijingDay(Date.now()),period=date.slice(0,7);
+    const reviewId=randomUUID(),reviewPath='/review/notes/'+reviewId;
+    const review=await call('PUT',reviewPath,{account:'V字',note_date:date,kind:'insight',title:'合成观察',body_md:'初稿'},201);
+    await call('PATCH',reviewPath,{expected_hash:review.content_hash,body_md:'复读后修改'});
+    await call('PATCH',reviewPath,{expected_hash:review.content_hash,body_md:'过期修改'},409);
+    assert.equal((await call('GET',reviewPath)).body_md,'复读后修改');
+    assert.equal((await call('GET','/ideas')).readOnly,true);
+    await call('POST','/ideas/'+id+'/todos',{todo_id:id},401);
+    assert.ok(Array.isArray((await call('GET','/work-reminders?date='+date)).items));
     await call('POST','/unscheduled-todos',{id,text:'合成月度计划'},201);
     await call('PATCH','/todos/'+id+'/text',{text:'修改',version:1},401);
     const future='/unscheduled-todos/'+id;

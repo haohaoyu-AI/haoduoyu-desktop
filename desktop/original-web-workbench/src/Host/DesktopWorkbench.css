@@ -256,3 +256,7 @@ html.desktop-workspace #app #main.desktop-split {padding:0;display:grid;grid-tem
   html.desk-native-mica,html.desk-native-mica body,html.desk-native-mica #app,
   html.desk-native-mica #app>.shell,html.desk-native-mica #site-nav,html.desk-native-mica .desk-toolbar {background:transparent}
 }
+
+.desk-editor-field {display:grid;grid-template-columns:84px 1fr;align-items:baseline;gap:8px;margin:8px 0}
+.desk-editor-field :is(select,input,textarea) {width:100%;min-width:0;padding:6px;font:inherit;color:inherit;background:var(--desk-layer);border:1px solid var(--desktop-border);border-radius:4px}
+.desk-review-edit,.desk-idea-check {margin:4px 0 14px}
