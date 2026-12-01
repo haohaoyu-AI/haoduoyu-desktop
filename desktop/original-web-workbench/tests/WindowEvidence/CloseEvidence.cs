@@ -22,7 +22,7 @@ internal static class CloseEvidence
         app.Dispatcher.InvokeAsync(async () => {
             try {
                 await VerifyStartupFallback();
-                foreach (var page in new[] {"todos", "future", "history", "templates", "notes", "ideas", "ai-reports", "review", "settings",
+                foreach (var page in new[] {"speech-close","todos", "future", "history", "templates", "notes", "ideas", "ai-reports", "review", "settings",
                                              "stalled-clean", "stalled-edited", "cancel-discard", "local-queue"})
                     await Verify(page);
                 code = 0;
@@ -67,7 +67,7 @@ internal static class CloseEvidence
         }
 
         async Task Verify(string page) {
-            var window = new OriginalUiWindow(assets,profile,null,false);
+            var window = new OriginalUiWindow(assets,page=="speech-close"?FileSystemTrust.PrepareProfile(profile+"-dictation"):profile,null,false);
             window.EnableWebsiteSync(new ReadOnlySyncTransport(new NoNetwork()));
             var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             window.Closed += (_,_) => closed.TrySetResult();
@@ -101,6 +101,7 @@ internal static class CloseEvidence
                     await Until("window.haoduoyuDesktopClose.snapshot().length===0 && document.querySelector('#todo-items').textContent.includes('合成关闭草稿 local-queue')");
                 }
             }
+            if(page=="speech-close")await InstalledDictationEvidence.Run(window,directory,Until);
             if(page.StartsWith("stalled",StringComparison.Ordinal)){
                 await core.ExecuteScriptAsync("window.haoduoyuLocalLifecycle={requestFlush:()=> 'pending',status:()=> 'pending',resume(){}};");
                 // Also stall the first inspect call so the test exercises the last edit held by WPF.
@@ -108,7 +109,7 @@ internal static class CloseEvidence
                 await Task.Delay(40);
             }
             var answers = page switch {
-                "stalled-edited" => new[]{"保存后关闭"}, "cancel-discard" => new[]{"取消","不保存直接关闭"}, _ => Array.Empty<string>()
+                "speech-close" => new[]{"取消","保存后关闭"}, "stalled-edited" => new[]{"保存后关闭"}, "cancel-discard" => new[]{"取消","不保存直接关闭"}, _ => Array.Empty<string>()
             };
             int dialogs = 0;
             var timer = new DispatcherTimer {Interval=TimeSpan.FromMilliseconds(50)};
@@ -124,10 +125,13 @@ internal static class CloseEvidence
             try {
                 var elapsed = Stopwatch.StartNew();
                 window.Close();
-                if(page=="cancel-discard"){
-                    await Until("document.querySelector('#todo-text').value.includes('cancel-discard')");
+                if(page is "cancel-discard" or "speech-close"){
+                    var expected=page=="speech-close"?"听写中的合成草稿，继续":"cancel-discard";
+                    await Until($"document.querySelector('#todo-text').value.includes({JsonSerializer.Serialize(expected)})");
                     for(int i=0;i<50 && (dialogs==0||window.CloseInProgress);i++) await Task.Delay(60);
                     if(!window.IsVisible || dialogs!=1)throw new Exception("Cancel lost the open editor");
+                    if(page=="speech-close")
+                        await Until("speechProbe.cancels===2 && !document.querySelector('.voice-listening') && speechProbe.uploads===0");
                     window.Close();
                 }
                 await closed.Task.WaitAsync(TimeSpan.FromSeconds(8));

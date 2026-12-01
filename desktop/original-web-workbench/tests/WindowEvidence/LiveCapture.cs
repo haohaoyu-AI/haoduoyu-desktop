@@ -24,6 +24,7 @@ internal sealed class LiveCapture(OriginalUiWindow window,string directory)
 {
     [StructLayout(LayoutKind.Sequential)] private struct Rect { public int Left,Top,Right,Bottom; }
     [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr h,out Rect r);
+    [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr hwnd,int attribute,out int value,int size);
     [DllImport("user32.dll")] private static extern bool PrintWindow(IntPtr h,IntPtr hdc,uint flags);
     [StructLayout(LayoutKind.Sequential)] private struct MouseInput { public int X,Y; public uint Data,Flags,Time; public UIntPtr Extra; }
     [StructLayout(LayoutKind.Sequential)] private struct Input { public uint Type; public MouseInput Mouse; }
@@ -175,6 +176,18 @@ internal sealed class LiveCapture(OriginalUiWindow window,string directory)
         var previousTheme=settings.GetValue("AppsUseLightTheme");
         var originalDpi=GetDpiForWindow(Handle);
         Browser.ZoomFactor=1;
+        async Task VerifyPageCaption(){
+            if(!OperatingSystem.IsWindowsVersionAtLeast(10,0,22000) || SystemParameters.HighContrast)return;
+            var channels=JsonSerializer.Deserialize<int[]>(await core.ExecuteScriptAsync(
+                """getComputedStyle(document.body).backgroundColor.match(/\d+/g).map(Number)"""))!;
+            int expected=channels[0] | channels[1]<<8 | channels[2]<<16;
+            int actual=0;
+            for(int n=0;n<20;n++){
+                if(DwmGetWindowAttribute(Handle,35,out actual,sizeof(int))==0 && actual==expected)return;
+                await Task.Delay(75);
+            }
+            throw new Exception($"Page caption mismatch: DWM COLORREF {actual:X6}, page {expected:X6}");
+        }
         async Task<bool> ApplyScale(int scale) {
             await RunnerDisplay.SetScale(scale);
             var expected=scale*96/100;
@@ -235,6 +248,7 @@ internal sealed class LiveCapture(OriginalUiWindow window,string directory)
                                 throw new Exception($"Maximized-window simulation did not reach {area}, WebView2 ends at {end}, maximized={IsZoomed(Handle)}");
                         }
                         if(area.Width!=width || area.Height!=height)throw new Exception($"Expected {width}x{height} {kind}, got {area}");
+                        await VerifyPageCaption();
                         Geometry($"{kind} {width}x{height} {scale}% {theme}",true);
                         using var whole=await Capture();
                         using var screen=new Bitmap(width,height,PixelFormat.Format24bppRgb);
@@ -251,6 +265,12 @@ internal sealed class LiveCapture(OriginalUiWindow window,string directory)
                     await Task.Delay(400);
                 }
             }
+            // Even a future site theme change must reach the native frame without restarting Windows.
+            await core.ExecuteScriptAsync("document.body.style.backgroundColor='rgb(31, 36, 42)'");
+            await VerifyPageCaption();
+            await core.ExecuteScriptAsync("document.body.style.removeProperty('background-color')");
+            await VerifyPageCaption();
+            Mark("Native caption matched the website and followed a page-theme change");
         }finally{
             await RunnerDisplay.SetScale((int)Math.Round(originalDpi*100d/96));
             for(int i=0;i<35 && GetDpiForWindow(Handle)!=originalDpi;i++)await Task.Delay(100);

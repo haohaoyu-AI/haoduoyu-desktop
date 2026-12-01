@@ -49,7 +49,7 @@ async function session(theme,desktop){
         bridge.dispatchEvent(new MessageEvent('message',{data:{kind:'workspace-result',id,result}}));
       };
       (window.chrome??={}).webview=bridge;
-      window.__haoduoyuDesktopTodoSync=window.__haoduoyuDesktopVoice=window.__haoduoyuDesktopNoteSuggestions=true;
+      window.__haoduoyuDesktopLocalSpeech=window.__haoduoyuDesktopTodoSync=window.__haoduoyuDesktopVoice=window.__haoduoyuDesktopNoteSuggestions=true;
     },hostCSS);
   }
   const page=await context.newPage();
@@ -193,7 +193,14 @@ try{
     await page.keyboard.press('Control+k');
     const dialog=page.getByRole('dialog',{name:'命令面板'});
     await dialog.getByRole('searchbox').fill('Windows 设置');await page.keyboard.press('Enter');
-    await page.getByRole('dialog',{name:'Windows 设置'}).waitFor();
+    const settings=page.getByRole('dialog',{name:'Windows 设置'});
+    const speech=settings.getByRole('region',{name:'语音识别方式'});
+    assert.ok(await speech.getByRole('radio',{name:/本地/}).isChecked());
+    await speech.getByRole('radio',{name:/云端/}).check();
+    assert.equal(await page.evaluate(()=>localStorage.getItem('haoduoyu.desktop.speechMode')),'cloud');
+    await speech.getByRole('radio',{name:/本地/}).check();
+    assert.equal(await page.evaluate(()=>localStorage.getItem('haoduoyu.desktop.speechMode')),null);
+    await writeFile(resolve(dir,'windows-speech-settings.png'),await settings.screenshot({animations:'disabled'}));
     await page.keyboard.press('Escape');assert.equal(await page.getByRole('dialog').count(),0);
     await page.goto(sessions[1].origin+'/?page=todos');
     const row=page.locator('.daily-todo-row').filter({hasText:'核对本周复盘指标'});
