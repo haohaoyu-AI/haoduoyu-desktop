@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Threading.Tasks;
 using System.Windows;
@@ -11,7 +12,6 @@ using System.Windows.Automation.Provider;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 
 internal static class WidgetEvidence
@@ -43,6 +43,26 @@ internal static class WidgetEvidence
         return rows.ItemContainerGenerator.ContainerFromItem(Item(rows,text)!) ?? throw new InvalidDataException("No row view for "+text);
     }
 
+    [DllImport("user32.dll")] private static extern bool SetCursorPos(int x,int y);
+    // The real screen around the widget: Desktop Acrylic, shadow and whatever lies behind it.
+    private static System.Drawing.Rectangle area;
+    private static void Shot(string file)
+    {
+        using var bitmap=new System.Drawing.Bitmap(area.Width,area.Height,System.Drawing.Imaging.PixelFormat.Format24bppRgb);
+        using(var g=System.Drawing.Graphics.FromImage(bitmap))g.CopyFromScreen(area.Location,System.Drawing.Point.Empty,area.Size);
+        bitmap.Save(file,System.Drawing.Imaging.ImageFormat.Png);
+    }
+    private static void Snap(string directory,string name)
+    {
+        try{Shot(Path.Combine(directory,"widget-"+name+".png"));}
+        catch(Exception e){Console.Error.WriteLine("Widget snapshot "+name+" skipped: "+e.Message);}
+    }
+    private static void Hover(FrameworkElement element)
+    {
+        var center=element.PointToScreen(new Point(element.ActualWidth/2,element.ActualHeight/2));
+        SetCursorPos((int)center.X,(int)center.Y);
+    }
+
     internal static async Task Run(Window main,Func<string,Task<JsonElement>> js,string directory)
     {
         const string toggle="chrome.webview.postMessage('haoduoyu-open-native-sticky')";
@@ -58,29 +78,32 @@ internal static class WidgetEvidence
             Console.Error.WriteLine($"Widget projection count={rows.Items.Count}, enabled={rows.IsEnabled}, date={model.GetType().GetProperty("Date")?.GetValue(model)}, status={model.GetType().GetProperty("Status")?.GetValue(model)}");
             throw;
         }
+        window.Left=105;window.Top=90;window.Width=350;window.Height=430;
+        await Task.Delay(250);
+        var origin=window.PointToScreen(new Point(0,0));
+        var scale=PresentationSource.FromVisual(window)!.CompositionTarget!.TransformToDevice.M11;
+        static int Even(double value)=>((int)Math.Ceiling(value)+1)/2*2; // H.264 needs even sizes
+        area=new System.Drawing.Rectangle((int)origin.X-28,(int)origin.Y-28,Even(350*scale+56),Even(430*scale+56));
         var path=Path.Combine(directory,"widget-frames");
         Directory.CreateDirectory(path);
         var timer=new DispatcherTimer {Interval=TimeSpan.FromMilliseconds(140)};
         int frames=0;
         timer.Tick+=(_,_)=>{
-            var paint=new RenderTargetBitmap(380,500,96,96,PixelFormats.Pbgra32);
-            var visible=Widget?.Content as FrameworkElement;
-            if(visible!=null && visible.ActualWidth>0)paint.Render(visible);
-            var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(paint));
-            using var file=File.Create(Path.Combine(path,($"frame-{frames++:D4}.png")));
-            encoder.Save(file);
+            try{Shot(Path.Combine(path,$"frame-{frames:D4}.png"));frames++;}
+            catch(Exception){/* A skipped frame only shortens the recording. */}
         };
         timer.Start();
         try{
-            window.Left=105;window.Top=90;window.Width=350;window.Height=430;
             Press(Find<Button>("Pin"));await Wait(()=>window.Topmost,"pinned");
             await Task.Delay(450);
+            Snap(directory,"pinned");
             var appearance=Find<Button>("AppearanceMenu");
             Press(appearance);await Wait(()=>appearance.ContextMenu?.IsOpen==true,"appearance choices");
             var dark=appearance.ContextMenu.Items.OfType<MenuItem>().Single(item=>Equals(item.Header,"深色"));
             ((IInvokeProvider)new MenuItemAutomationPeer(dark).GetPattern(PatternInterface.Invoke)).Invoke();
             await Wait(()=>Equals(window.GetType().GetProperty("Appearance")?.GetValue(window)?.ToString(),"Dark"),"dark theme");
             await Task.Delay(300);
+            Snap(directory,"dark");
             var initial=rows.Items.Count;
             var draft=Find<TextBox>("DraftBox");
             var save=Find<Button>("SaveDraft");
@@ -90,7 +113,8 @@ internal static class WidgetEvidence
             Press(Find<Button>("Kind"));await Wait(()=>Find<ListBox>("Labels").Items.Count>0,"labels from the main store");
             Find<RadioButton>("WorkCategory").IsChecked=true;
             Find<ListBox>("Labels").SelectedIndex=0;
-            draft.Text="挂件录屏工作碎碎念";Press(save);await Wait(()=>draft.Text=="","note saved");
+            draft.Text="挂件录屏工作碎碎念";await Task.Delay(250);Snap(directory,"note");
+            Press(save);await Wait(()=>draft.Text=="","note saved");
             await Task.Delay(500);
             main.Show();
             var seen=await js("window.widgetEvidenceRead()");
@@ -98,6 +122,7 @@ internal static class WidgetEvidence
                 throw new Exception("Main local API did not observe widget records.");
             await js("window.haoduoyuCapture({kind:'todo',id:crypto.randomUUID(),date:new Date(Date.now()+8*3600000).toISOString().slice(0,10),text:'主窗口合成待办'})");
             await Wait(()=>rows.Items.Count==initial+2,"reverse sync");
+            Hover((FrameworkElement)RowView(rows,"主窗口合成待办"));await Task.Delay(300);Snap(directory,"hover");
             object? model=view.DataContext;
             bool Idle()=>Equals(Prop(model,"Busy"),false);
             // Tick a row the way a mouse does; it leaves the pending tab and the main store sees it completed.
@@ -114,6 +139,7 @@ internal static class WidgetEvidence
             if(!counted.GetProperty("completed").GetBoolean() || counted.GetProperty("counted").GetString()!="2/∞ 次")
                 throw new Exception("Main local API did not observe the widget's completion or +1.");
             await Task.Delay(400);
+            Snap(directory,"count");
             var bounds=new Rect(window.Left,window.Top,window.ActualWidth,window.ActualHeight);
             window.Close(); await Wait(()=>Widget==null,"close");
             if(!main.IsVisible)throw new Exception("Closing widget hid the workbench");
