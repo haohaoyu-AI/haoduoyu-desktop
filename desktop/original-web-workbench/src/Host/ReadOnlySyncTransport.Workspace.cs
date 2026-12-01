@@ -16,8 +16,9 @@ internal sealed partial class ReadOnlySyncTransport
         if (path == "/note-entries/labels" || path == "/unscheduled-todos") return method is "GET" or "POST";
         if (Regex.IsMatch(path, "^/diary-titles/"+date+"\\z")) return method is "GET" or "PUT";
         if (Regex.IsMatch(path, "^/note-entries\\?category=(?:life|work)&date="+date+"\\z")) return method == "GET";
-        if (Regex.IsMatch(path, "^/note-entries/"+EntityId+"\\z")) return method is "GET" or "PUT";
-        if (Regex.IsMatch(path, "^/unscheduled-todos/"+EntityId+"\\z")) return method is "GET" or "PATCH";
+        if (Regex.IsMatch(path, "^/note-entries/"+EntityId+"\\z")) return method is "GET" or "PUT" or "DELETE";
+        if (Regex.IsMatch(path, "^/unscheduled-todos/"+EntityId+"\\z")) return method is "GET" or "PATCH" or "DELETE";
+        if (Regex.IsMatch(path, "^/(?:unscheduled-todos|note-entries)/"+EntityId+"/restore\\z")) return method == "POST";
         if (Regex.IsMatch(path, "^/unscheduled-todos/"+EntityId+"/period\\z")) return method == "PATCH";
         return method == "POST" && Regex.IsMatch(path, "^/unscheduled-todos/"+EntityId+"/(?:move|complete-today)\\z");
     }

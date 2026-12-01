@@ -61,6 +61,17 @@ try {
         await page.screenshot({path:dir+'/ctrl-k.png',animations:'disabled'});await page.keyboard.press('Escape');
       }
     }
+    if(version==='after'){
+      await page.goto(origin+'/?page=todos');
+      const row=page.locator('.daily-todo-row').first();
+      await row.click({button:'right'});
+      await page.getByRole('menuitem',{name:'修改文字'}).waitFor();
+      await page.keyboard.press('Escape');
+      await page.setViewportSize({width:900,height:800});
+      await row.getByRole('button',{name:'详情'}).click();
+      await page.locator('.desktop-inspector').getByRole('button',{name:'返回列表'}).click();
+      await row.waitFor();
+    }
     await context.close();
   }
 } finally {await browser.close();server.close();}

@@ -117,7 +117,11 @@ export function installDesktopWorkspace() {
     const detail=details[rows.findIndex(r=>r.dataset.id===selected)];
     pane.replaceChildren(button('返回列表',closePane),el('h2','事项详情'));
     if(!detail?.item){pane.append(el('p','今天留点空白。添加第一条待办后，可以在这里查看详情。'));return;}
-    pane.append(el('small',detail.item.date),el('h3',detail.item.text),el('p',detail.item.note||'暂无备注'),el('p',detail.status));
+    const activeRow=rows.find(r=>r.dataset.id===selected);
+    pane.append(el('small',detail.item.date),el('h3',detail.item.text),el('p',detail.status,'desktop-inspector-state'),
+      el('h4','备注'),el('p',detail.item.note||'暂无备注'),
+      button(detail.item.completed?'重新打开待办':'标记完成',()=>activeRow?.querySelector('[data-todo-id]')?.click()),
+      button('更多操作',()=>activeRow?.querySelector('[data-action="todo-menu"]')?.click()));
     if(detail.conflict) {
       const choice=detail.conflict;
       pane.append(el('p','本机：'+(choice.local?.text??'已删除')),el('p','网站：'+(choice.remote?.deleted_at?'已删除':choice.remote?.text??'尚未取得')),

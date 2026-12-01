@@ -2,7 +2,7 @@
 // sync still relies on its server-side expected-workspace precondition.
 import {movedFutureRecords,recordWebsiteMove,futureAliases} from './future-transfer.mjs';
 import {api} from './client.mjs';
-import {beijingDay,canonical} from './common.mjs';
+import {beijingDay,canonical,LOCAL_SCOPE} from './common.mjs';
 
 export function websiteRequest(bridge) {
   return (scope,method,path,body={})=>new Promise((resolve,reject)=>{
@@ -37,6 +37,12 @@ function select(options) {
 const headers={'X-Note-Labels-Version':'3','X-Note-Labels-Archive':'1'};
 const display=row=>row?.text??row?.title??row?.name??'';
 const today=()=>beijingDay(Date.now());
+function equivalentContent(a,b) {
+  if(!a||!b)return a===b;
+  const fields=row=>[display(row),row.labels??[],row.period??null,row.recurrence??null,row.due_date??null,
+    Boolean(row.archived_at),Boolean(row.deleted_at),Boolean(row.completed)];
+  return canonical(fields(a))===canonical(fields(b));
+}
 export function installWriteback(boundScope,db) {
   const dialog=node('dialog');dialog.className='desktop-transfer';dialog.setAttribute('aria-label','与网站核对');
   const kind=select([['future','未来与重复待办'],['life','生活碎碎念'],['work','工作碎碎念'],['diary','日记小标题'],['labels','碎碎念标签']]);
@@ -100,11 +106,17 @@ export function installWriteback(boundScope,db) {
     const inverse=new Map([...aliases].map(([k,v])=>[v,k]));
     const keyFor=r=>inverse.get(r.id)??r.id;
     const all=new Map(rows(b).map(r=>[keyFor(r),{...r,id:keyFor(r)}]));for(const r of rows(a))all.set(r.id,r);
+    if(['future','life','work'].includes(kind.value)){
+      const deleted=await store.transaction(['entities'],'readonly',tx=>tx.getAll('entities'));
+      for(const row of deleted)if(row.scope===LOCAL_SCOPE && row.value.deleted_at &&
+        (kind.value==='future'?row.kind==='unscheduled_todo'&&!row.value.moved_to_date:
+          row.kind==='note_entry'&&row.value.category===kind.value&&row.value.date===date.value))all.set(row.id,row.value);
+    }
     for(const [key,move] of moves)all.set(key,move.source);
     const onWeb=new Map(rows(b).map(r=>[keyFor(r),r])),onDevice=new Map(rows(a).map(r=>[r.id,r]));
     for(const r of all.values()){
       const label=moves.has(r.id)?'待确认转换':!onWeb.has(r.id)?'仅本机':!onDevice.has(r.id)?'仅网站':
-        summary(onDevice.get(r.id))===summary(onWeb.get(r.id))?'内容一致':'内容不同';
+        equivalentContent(onDevice.get(r.id),onWeb.get(r.id))?'内容一致':'内容不同';
       items.append(control((display(r)||date.value)+' · '+label,()=>run(()=>inspect(r.id))));
     }
     if(!all.size)items.append(node('p','这一天还没有记录。可先在工作台本机保存，再来核对。'));
@@ -125,8 +137,12 @@ export function installWriteback(boundScope,db) {
     if(remote?.version!=null)detail.append(node('small','网站版本 '+remote.version));
     if(moves.has(id))detail.append(node('p','本机已转到 '+moves.get(id).date+'，待网站确认。'),
       control('写回本机的转换',()=>run(()=>move(moves.get(id).action==='complete-today',moves.get(id)))));
+    if(!moves.has(id)&&local&&remote&&['future','life','work'].includes(kind.value)&&!remote.moved_to_date){
+      if(local.deleted_at && !remote.deleted_at)detail.append(control('将网站记录移入回收站',()=>run(()=>trash(false))));
+      if(remote.deleted_at)detail.append(control('恢复网站记录',()=>run(()=>trash(true))));
+    }
     if(local&&!local.deleted_at)detail.append(control('采用本机内容，写回网站',()=>run(upload)));
-    if(remote)detail.append(control('采用网站内容，保存到本机',()=>run(download)));
+    if(remote&&!moves.has(id))detail.append(control(remote.deleted_at?'采用网站删除状态':'采用网站内容，保存到本机',()=>run(download)));
     if(kind.value==='future'&&remote&&!remote.deleted_at&&!moves.has(id)){
       detail.append(control('网站：移到所选日期',()=>run(()=>move(false))),control('网站：完成到今天',()=>run(()=>move(true))));
     }
@@ -135,6 +151,12 @@ export function installWriteback(boundScope,db) {
   const localRead=()=>readOne(p=>api(p,{headers}));
   async function checked(method,path,body){
     return verifiedWrite({read:webRead,write:send,seen:remote,method,path,body});
+  }
+  async function trash(restore){
+    const body={version:remote.version};
+    if(kind.value!=='future')body.save_id=crypto.randomUUID();
+    await checked(restore?'POST':'DELETE',source+(restore?'/restore':''),body);
+    await inspect(id);status.textContent=restore?'已恢复网站记录。':'已移入网站回收站，可在此恢复。';
   }
   async function move(complete,previous=null){
     if(!remote && previous){
@@ -145,7 +167,7 @@ export function installWriteback(boundScope,db) {
         remote=await checked('PATCH',source+'/period',{period:local.period??null,recurrence:local.recurrence??null,due_date:local.due_date??null,version:remote.version});
     }
     if(!remote)throw new Error('请先写回此来源项。');
-    if(!previous && local && summary(local)!==summary(remote))
+    if(!previous && local && !equivalentContent(local,remote))
       throw new Error('两端内容不同，请先选择要保留的内容。');
     if(canonical(await localRead())!==canonical(local))throw Object.assign(new Error(),{status:409});
     const result=await checked('POST',source+(complete?'/complete-today':'/move'),{date:previous?.date??(complete?today():date.value),version:remote.version});
@@ -155,6 +177,10 @@ export function installWriteback(boundScope,db) {
   }
   async function upload(){
     if(canonical(await localRead())!==canonical(local))throw Object.assign(new Error(),{status:409});
+    if(remote && equivalentContent(local,remote)){
+      if(canonical(await webRead())!==canonical(remote))throw Object.assign(new Error(),{status:409});
+      status.textContent='内容已一致。';return;
+    }
     if(kind.value==='future'){
       if(!remote){
         const created=await checked('POST','/unscheduled-todos',{id,text:local.text});
@@ -184,7 +210,15 @@ export function installWriteback(boundScope,db) {
     if(canonical(await webRead())!==canonical(remote)||canonical(await localRead())!==canonical(local))
       throw Object.assign(new Error(),{status:409});
     const save=(method,path,body)=>api(path,{method,body,headers});
-    if(remote.deleted_at)throw new Error('网站记录已删除，本机原文保留。');
+    if(remote.deleted_at){
+      if(!local||local.deleted_at)throw new Error('本机已无有效记录。');
+      const body={version:local.version};if(kind.value!=='future')body.save_id=crypto.randomUUID();
+      await save('DELETE',resource(),body);await inspect(id);status.textContent='本机记录已移入回收站。';return;
+    }
+    if(local?.deleted_at){
+      const body={version:local.version};if(kind.value!=='future')body.save_id=crypto.randomUUID();
+      local=await save('POST',resource()+'/restore',body);
+    }
     if(kind.value==='future'){
       let row=local??await save('POST','/unscheduled-todos',{id,text:remote.text});
       if(row.text!==remote.text)row=await save('PATCH','/todos/'+id+'/text',{text:remote.text,version:row.version});

@@ -82,3 +82,27 @@
 @media(prefers-color-scheme:dark) {
   html.desktop-workspace {--site-card-bg:#30363c;--site-surface-warm:#292e34;--color-glass-solid:#30353c;--color-white-a-57:#30353c;--color-white-a-85:#43474d;--glass-panel:#30353c;--glass-solid:#30353c;--glass-edge:#43474d;--desktop-bg:#202329;--desktop-surface:#2a2e35;--desktop-accent:#ffb49a;--desktop-text:#f5ece7;--desktop-muted:#d1bec0;--desktop-border:#56555c}
 }
+@media(min-width:768px){
+  html.desktop-workspace {--page-inset:0px}
+  .desktop-workspace #app>.shell {width:100%;max-width:none;min-height:100dvh;margin:0;border:0;border-radius:0;box-shadow:none;background:transparent}
+  .desktop-workspace #site-nav {top:0;height:100dvh;max-height:none;border-radius:0;border-right:1px solid var(--desktop-border);padding-top:30px}
+  html.desktop-workspace #main.content:has(#daily-todos),
+  html.desktop-workspace #main.content:has(#daily-notes),
+  html.desktop-workspace #main.content:has(.content-review) {width:100%;max-width:none;margin:0;padding:36px clamp(24px,3vw,54px)}
+  .desktop-workspace #page-header h1 {font-size:26px;letter-spacing:-.03em;line-height:1.2}
+  .desktop-workspace #page-header .page-head-sub {margin-top:6px}
+  .desktop-workspace #page-header {padding-bottom:18px;border-bottom:1px solid var(--desktop-border)}
+  .desktop-workspace .desktop-inspector {min-height:320px;border-radius:8px;box-shadow:none}
+}
+.desktop-inspector h4 {font-size:12px;color:var(--desktop-muted);margin:24px 0 4px}
+.desktop-inspector .desktop-inspector-state {font-size:12px;color:var(--desktop-muted)}
+.desktop-inspector h3 {letter-spacing:-.015em;line-height:1.4}
+.desktop-inspector>button {margin:16px 6px 0 0}
+@media(prefers-color-scheme:dark){
+  .desktop-workspace #site-nav .nav-item,.desktop-workspace #site-nav .nav-item>svg {color:var(--desktop-muted)}
+  .desktop-workspace #site-nav .nav-item.active {color:var(--desktop-text);background:#463a38;border-color:#614e4a}
+  .desktop-workspace #site-nav .nav-item.active>svg {color:var(--desktop-accent)}
+  .desktop-workspace .segmented {background:#343941;border-color:var(--desktop-border)}
+  .desktop-workspace .segmented :is(button,a) {color:var(--desktop-text)}
+  .desktop-workspace .segmented :is(.active,[aria-selected=true]) {color:var(--desktop-accent);background:#453a37}
+}

@@ -25,6 +25,14 @@ internal static class Program
             var panel = (StackPanel)window.Content;
             var input = panel.Children.OfType<TextBox>().Single();
             input.Text = "把访谈中的三个问题整理出来";
+            var composition = new TextComposition(InputManager.Current, input, "把");
+            input.RaiseEvent(new TextCompositionEventArgs(Keyboard.PrimaryDevice, composition)
+                { RoutedEvent = TextCompositionManager.PreviewTextInputStartEvent });
+            input.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window), Environment.TickCount, Key.Enter)
+                { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+            if (saved is not null || !window.IsVisible) throw new Exception("Composition Enter saved too early.");
+            input.RaiseEvent(new TextCompositionEventArgs(Keyboard.PrimaryDevice, composition)
+                { RoutedEvent = TextCompositionManager.PreviewTextInputEvent });
             window.UpdateLayout();
             window.Dispatcher.Invoke(() => {}, DispatcherPriority.ApplicationIdle);
             var bmp = new RenderTargetBitmap((int)Math.Ceiling(panel.ActualWidth), (int)Math.Ceiling(panel.ActualHeight),96,96,PixelFormats.Pbgra32);
