@@ -24,7 +24,6 @@ internal sealed class LiveCapture(OriginalUiWindow window,string directory)
 {
     [StructLayout(LayoutKind.Sequential)] private struct Rect { public int Left,Top,Right,Bottom; }
     [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr h,out Rect r);
-    [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr hwnd,int attribute,out int value,int size);
     [DllImport("user32.dll")] private static extern bool PrintWindow(IntPtr h,IntPtr hdc,uint flags);
     [StructLayout(LayoutKind.Sequential)] private struct MouseInput { public int X,Y; public uint Data,Flags,Time; public UIntPtr Extra; }
     [StructLayout(LayoutKind.Sequential)] private struct Input { public uint Type; public MouseInput Mouse; }
@@ -180,13 +179,20 @@ internal sealed class LiveCapture(OriginalUiWindow window,string directory)
             if(!OperatingSystem.IsWindowsVersionAtLeast(10,0,22000) || SystemParameters.HighContrast)return;
             var channels=JsonSerializer.Deserialize<int[]>(await core.ExecuteScriptAsync(
                 """getComputedStyle(document.body).backgroundColor.match(/\d+/g).map(Number)"""))!;
-            int expected=channels[0] | channels[1]<<8 | channels[2]<<16;
-            int actual=0;
-            for(int n=0;n<20;n++){
-                if(DwmGetWindowAttribute(Handle,35,out actual,sizeof(int))==0 && actual==expected)return;
-                await Task.Delay(75);
+            // DWMWA_CAPTION_COLOR is a set attribute. Sample the painted native title bar,
+            // midway between the top of the visible monitor and the first web pixel.
+            var target=Drawing.Color.FromArgb(channels[0],channels[1],channels[2]);
+            var actual=Drawing.Color.Empty;
+            for(int n=0;n<8;n++){
+                GetWindowRect(Handle,out var outer);
+                var start=Browser.PointToScreen(new WpfPoint());
+                var visibleTop=Math.Max(outer.Top,Screen.FromHandle(Handle).WorkingArea.Top);
+                using var frame=await Capture();
+                actual=frame.GetPixel(frame.Width/2,(int)((start.Y+visibleTop)/2)-outer.Top);
+                if(Math.Abs(actual.R-target.R)<=2 && Math.Abs(actual.G-target.G)<=2 && Math.Abs(actual.B-target.B)<=2)return;
+                await Task.Delay(90);
             }
-            throw new Exception($"Page caption mismatch: DWM COLORREF {actual:X6}, page {expected:X6}");
+            throw new Exception($"Painted native caption {actual}, page {target}");
         }
         async Task<bool> ApplyScale(int scale) {
             await RunnerDisplay.SetScale(scale);
