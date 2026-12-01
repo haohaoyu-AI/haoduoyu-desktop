@@ -40,16 +40,17 @@ internal sealed partial class QuickCaptureWindow : Window
         Placeholder.Text = note ? "记下此刻的想法…" : "添加一条待办…";
         Input.Focus();
     }
-    internal void ShowEditor(bool? darkOverride = null)
+    internal void ShowEditor()
     {
         if (Input.Text.Length == 0) date = Today();
         Brush Tone(string color, Brush contrast) => SystemParameters.HighContrast ? contrast :
             new SolidColorBrush((Color)ColorConverter.ConvertFromString(color));
-        Plate.Background = Tone("#fffcf8",SystemColors.WindowBrush);
-        Foreground = Kind.Foreground = Input.Foreground = Tone("#322b27",SystemColors.WindowTextBrush);
+        // Mirror the website surface, text, secondary text and focus colors in the native input.
+        Plate.Background = Tone("#fffaf7",SystemColors.WindowBrush);
+        Foreground = Kind.Foreground = Input.Foreground = Tone("#24323f",SystemColors.WindowTextBrush);
         Input.Background = Tone("#ffffff",SystemColors.WindowBrush);
-        Hint.Foreground = Placeholder.Foreground = Tone("#70645e",SystemColors.GrayTextBrush);
-        Input.CaretBrush = Tone("#a44e38",SystemColors.HighlightBrush);
+        Hint.Foreground = Placeholder.Foreground = Tone("#62646b",SystemColors.GrayTextBrush);
+        Input.CaretBrush = Tone("#86503d",SystemColors.HighlightBrush);
         if (!IsVisible) Show();
         Activate(); Input.Focus();
     }
