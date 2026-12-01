@@ -7,9 +7,9 @@ on:
 permissions:
   contents: read
 jobs:
-  desktop:
+  shared-tests:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 12
     steps:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
@@ -25,9 +25,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - uses: actions/setup-dotnet@v4
-        with:
-          global-json-file: desktop/original-web-workbench/global.json
       - run: npm ci
         working-directory: website-fixture
       - run: npm run build
@@ -41,6 +38,22 @@ jobs:
         env:
           HAODUOYU_DESKTOP_TODO_WORKER: ${{ github.workspace }}/website-fixture
         run: npm run test:shared
+  desktop:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: desktop/original-web-workbench/global.json
+      - run: npm ci
+        working-directory: local-ui
       - name: Test desktop sync transport
         working-directory: desktop/original-web-workbench
         run: dotnet run --project tests/DesktopTodoTransport -c Release
@@ -64,6 +77,25 @@ jobs:
           dotnet tool install wix --version 4.0.6 --tool-path "$env:RUNNER_TEMP/wix"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./desktop/original-web-workbench/packaging/Build-ReadOnlyInstaller.ps1 -Production -Preview -OutputRoot "$env:RUNNER_TEMP/desktop-package" -WixPath "$env:RUNNER_TEMP/wix/wix.exe"
+      - uses: actions/checkout@v4
+        with:
+          repository: imniko/SetDPI
+          ref: fb11d54403d825a38c96314d081af66ca00522a9
+          path: dpi-fixture
+          persist-credentials: false
+      - uses: microsoft/setup-msbuild@v2
+      - name: Build the isolated runner's Windows display scale control
+        run: |
+          # The pinned CLI uses only strcmp from its ATL string header. Use the standard header on Actions.
+          $source = Get-Content dpi-fixture/SetDpi.cpp -Raw
+          Set-Content dpi-fixture/SetDpi.cpp ($source.Replace('#include <cstringt.h>', '#include <cstring>'))
+          msbuild dpi-fixture/SetDpi.vcxproj /nologo /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143 "/p:OutDir=$env:RUNNER_TEMP/dpi-tool/"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (!(Test-Path "$env:RUNNER_TEMP/dpi-tool/SetDpi.exe")) { throw 'Missing display scale control' }
+      - name: Prepare the Windows recorder and isolated synthetic data
+        run: |
+          python -m pip install imageio-ffmpeg==0.6.0
+          ./local-ui/node_modules/.bin/esbuild.cmd desktop/screenshots/seed-window.mjs --bundle "--outfile=$env:RUNNER_TEMP/window-seed.js"
       - name: Upgrade the released preview, verify coexistence and data retention, and try a shell toast
         env:
           GH_TOKEN: ${{ github.token }}
@@ -77,8 +109,27 @@ jobs:
             ${{ runner.temp }}/install-evidence/*.png
             ${{ runner.temp }}/install-evidence/*.xml
           if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-app-feel
+          path: |
+            ${{ runner.temp }}/window-evidence/**/*.mp4
+            ${{ runner.temp }}/window-evidence/**/*.png
+            ${{ runner.temp }}/window-evidence/**/*.txt
+            !${{ runner.temp }}/window-evidence/**/frames/**
+          if-no-files-found: warn
       - name: Validate the Release assets and changelog against the built MSI
         run: ./desktop/original-web-workbench/packaging/Prepare-GitHubRelease.ps1 -BuildRoot "$env:RUNNER_TEMP/desktop-package" -Bundle "$env:RUNNER_TEMP/release-assets"
+      - name: Upload the verified installer for independent integration acceptance
+        if: github.event_name == 'pull_request' && github.head_ref == 'codex/desktop-3.3-integration'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-integration-installer
+          path: |
+            ${{ runner.temp }}/release-assets/*.msi
+            ${{ runner.temp }}/release-assets/SHA256SUMS.txt
+          if-no-files-found: error
   screenshots:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -107,7 +158,7 @@ jobs:
           node local-ui/scripts/verify-provenance.mjs --source website-fixture
           npm run build --prefix website-fixture
           node local-ui/scripts/build.mjs --desktop-sticky-refresh "$RUNNER_TEMP/current"
-      - name: Compare five pages pixel for pixel using a shared synthetic D1 fixture
+      - name: Compare five pages and editing states against the unmodified website
         run: node desktop/screenshots/capture.mjs "$RUNNER_TEMP/current/site" website-fixture screenshots
       - uses: actions/upload-artifact@v4
         if: always()

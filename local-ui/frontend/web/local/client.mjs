@@ -24,7 +24,9 @@ async function localRequest(path,options = {}) {
     active();
     return options.envelope ? {data} : data;
   }
+  const committed = globalThis.haoduoyuDesktopClose?.captureCommit(path,options);
   const result=await local.call(path,{...options,offlineGuard:active});
+  committed?.();
   if(globalThis.__haoduoyuDesktopTodoSync && path==='/ideas' && (options.method??'GET')==='GET'){
     const list=options.envelope?result.data:result;
     list.readOnly=true;

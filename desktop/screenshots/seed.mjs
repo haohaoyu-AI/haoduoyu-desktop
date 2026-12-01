@@ -4,7 +4,7 @@ import {LOCAL_DATABASE_NAME,LOCAL_SCOPE,digest} from '../../local-ui/frontend/we
 import {importWebsiteWorkbench} from '../../local-ui/desktop-sync/release-workbench-import.mjs';
 import {saveWebsiteReview} from '../../local-ui/frontend/web/local/website-review-cache.mjs';
 
-globalThis.seedDesktop=async({scope,window,notes,reports,review})=>{
+globalThis.seedDesktop=async({scope,window,notes,reports,review,future})=>{
   const db=await openOfflineDB({name:LOCAL_DATABASE_NAME});
   try{
     const aiReports=await Promise.all(reports.map(async({id,author,content,created_at})=>{
@@ -14,6 +14,8 @@ globalThis.seedDesktop=async({scope,window,notes,reports,review})=>{
     await db.transaction(['entities','meta'],'readwrite',async tx=>{
       for(const value of notes)await tx.put('entities',{key:JSON.stringify([LOCAL_SCOPE,'note_entry',value.id]),
         scope:LOCAL_SCOPE,kind:'note_entry',id:value.id,value});
+      for(const value of future)await tx.put('entities',{key:JSON.stringify([LOCAL_SCOPE,'unscheduled_todo',value.id]),
+        scope:LOCAL_SCOPE,kind:'unscheduled_todo',id:value.id,value});
       await tx.put('meta',{key:JSON.stringify([LOCAL_SCOPE,'desktop-auto-todos-v1','binding']),value:{scope}});
     });
     await saveWebsiteReview(review);

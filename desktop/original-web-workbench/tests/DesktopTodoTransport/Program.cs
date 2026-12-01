@@ -82,6 +82,7 @@ internal static class Program
     private static async Task Main()
     {
         await NoteSuggestionTransportTests.RunAsync();
+        await LocalSpeechCoordinatorTests.RunAsync();
         await WorkspaceContract.RunAsync();
         using var worker = new Worker();
         using var transport = new ReadOnlySyncTransport(worker);

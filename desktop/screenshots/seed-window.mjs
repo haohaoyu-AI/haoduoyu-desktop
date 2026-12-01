@@ -1,0 +1,18 @@
+import {openOfflineDB} from '../../local-ui/frontend/web/offline/db.mjs';
+import {LOCAL_DATABASE_NAME,beijingDay} from '../../local-ui/frontend/web/local/common.mjs';
+import {createLocalApi} from '../../local-ui/frontend/web/local/api.mjs';
+
+window.seedEvidence=async()=>{
+  const date=beijingDay(Date.now()),db=await openOfflineDB({name:LOCAL_DATABASE_NAME}),api=createLocalApi({db});
+  try{
+    for(let i=0;i<34;i++){
+      const text=['核对每周阅读笔记','整理访谈问题','预约资料归档','完成本周复盘'][i%4]+' · '+(i+1);
+      await api('/todos',{method:'POST',body:{id:crypto.randomUUID(),date,text}});
+      if(i<18)await api('/todo-templates',{method:'POST',body:{id:crypto.randomUUID(),text:'常用事项 · '+(i+1)}});
+      if(i<20)await api('/unscheduled-todos',{method:'POST',body:{id:crypto.randomUUID(),text:'未来安排 · '+(i+1)}});
+      if(i<18)await api('/note-entries/'+crypto.randomUUID(),{method:'PUT',body:{version:0,save_id:crypto.randomUUID(),date,
+        category:i%2?'work':'life',text:'合成随记 · '+(i+1)+'，准备访谈的记录。',labels:i%2?['想法池']:['生活']}});
+    }
+    return true;
+  }finally{db.close();}
+};

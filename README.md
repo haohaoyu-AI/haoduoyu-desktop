@@ -2,7 +2,7 @@
 
 在 Windows 上记录待办和碎碎念、整理想法、查看日报与内容复盘。工作台使用 C#、WPF、WebView2 和本地 JS 界面，日常记录可离线保存。
 
-**当前体验版为 3.2.0-preview，可与 3.0.5 并存。** 从发布页的 Assets 下载 x64 MSI 和校验文件。[下载体验版](https://github.com/haohaoyu-AI/haoduoyu-desktop/releases/tag/v3.2.0-preview) · [安装与回退](docs/install-preview.md) · [更新日志](CHANGELOG.md)
+**当前体验版为 3.3.0-preview，可与 3.0.5 并存。** 从发布页的 Assets 下载 x64 MSI 和校验文件。[下载体验版](https://github.com/haohaoyu-AI/haoduoyu-desktop/releases/tag/v3.3.0-preview) · [安装与回退](docs/install-preview.md) · [更新日志](CHANGELOG.md)
 
 ## 项目入口
 

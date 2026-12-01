@@ -1,3 +1,4 @@
+import {installDesktopShell,showShortcutHelp,appendZoom} from './desktop-shell.mjs';
 import {api, setDesktopPageRequest} from './client.mjs';
 import {LOCAL_DATABASE_NAME,LOCAL_SCOPE} from './common.mjs';
 import {openOfflineDB} from '../offline/db.mjs';
@@ -19,6 +20,7 @@ export function installDesktopWorkspace() {
   let database,checking=false,deferredConflict=false,hotkey='Space',status='';
   const dismissed=new Set();
   const bridge=globalThis.chrome?.webview;
+  installDesktopShell(bridge);
   const db=()=>database??=openOfflineDB({name:LOCAL_DATABASE_NAME});
   const boundScope=async()=>(await db()).transaction(['meta'],'readonly',async tx=>
     (await tx.get('meta',JSON.stringify([LOCAL_SCOPE,'desktop-auto-todos-v1','binding'])))?.value.scope);
@@ -53,7 +55,8 @@ export function installDesktopWorkspace() {
     for(const key of ['Space','J','N'])select.add(new Option('Ctrl + Alt + '+key,key));
     select.value=hotkey;select.disabled=!bridge;select.id='desktop-capture-key';
     select.onchange=()=>bridge?.postMessage('haoduoyu:capture-key:'+select.value);
-    field.append(select,message);host.append(field);system.preferences(host);host.insertAdjacentHTML("beforeend",desktopNoteSuggestionSetting());
+    field.append(select,message);host.append(field);appendZoom(host,bridge);
+    host.append(button('打开关窗草稿文件夹',()=>bridge?.postMessage('app-open-close-drafts')));system.preferences(host);host.insertAdjacentHTML("beforeend",desktopNoteSuggestionSetting());
     bridge?.postMessage('haoduoyu:capture-key:get');
   }
   async function conflicts(manual=false){
@@ -91,7 +94,7 @@ export function installDesktopWorkspace() {
     openModal('命令面板','<label class="field">搜索命令或待办<input id="desktop-command-query" type="search"></label><div id="desktop-command-list" class="form-grid"></div>');
     const input=document.getElementById('desktop-command-query'),list=document.getElementById('desktop-command-list');
     const commands=[...Array.from(document.querySelectorAll('#site-nav .nav-item[data-nav]'),node=>[node.textContent.trim(),()=>node.click()]),
-      ['快速记录',()=>bridge?.postMessage('haoduoyu:quick-capture')],['Windows 设置',settings],
+      ['快速记录',()=>bridge?.postMessage('haoduoyu:quick-capture')],['Windows 设置',settings],['快捷键帮助',showShortcutHelp],
       ['与网站核对并写回',writeback],['处理待办冲突',()=>conflicts(true)],['文章指标与复盘',review],
       ['核对待办关联',async()=>{await links.check(true);toast(links.status()||'暂无待核对关联');}],
       ['工作提醒',()=>system.showReminders()],['AI 待拍板',()=>system.showReminders(true)],

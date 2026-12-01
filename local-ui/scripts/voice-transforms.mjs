@@ -1,4 +1,6 @@
-// Keep the website's recorder, controls and text insertion. Desktop supplies only the consented native transport.
+// Keep the website's recorder, controls and text insertion. Desktop supplies the consented native transport
+// and, by default, Windows dictation that streams text into the field while the recorder keeps the clip
+// for an optional website (cloud) pass. See local/local-speech.mjs.
 export const voiceTransforms = [
   ["core/voice-input.mjs",
     "import { toast } from '../ui/toast.mjs';",
@@ -132,4 +134,50 @@ if (desktopVoiceAvailable()) globalThis.chrome.webview.addEventListener('message
     `    (globalThis.__haoduoyuDesktopVoice === true ?
       '<button class="btn text voice-btn" type="button" data-action="voice-toggle" data-voice-target="note" aria-label="语音转文字" title="点击说话，自动转文字">' +
       icon('mic', 16) + '<span>语音</span></button>' : '') +`],
+  ["core/voice-input.mjs",
+    "import { desktopVoiceAvailable, transcribeDesktopVoice } from '../local/voice-bridge.mjs';",
+    `import { desktopVoiceAvailable, transcribeDesktopVoice } from '../local/voice-bridge.mjs';
+import { applyCloudText, cancelCloudWork, finishLocalSpeech, installLocalSpeech, releaseSpeechAnchor, showMicrophoneProblem, startLocalSpeech } from '../local/local-speech.mjs';`],
+  ["core/voice-input.mjs",
+    "let recordingRequest = null;",
+    `let recordingRequest = null;
+installLocalSpeech({ transcribeAndApply, restoreButton, finishRecording, stopActiveVoiceRecording });`],
+  ["core/voice-input.mjs",
+    "        await transcribeAndApply(session, blob);",
+    `        if (!(await finishLocalSpeech(session, blob))) {
+          try { await transcribeAndApply(session, blob); } finally { releaseSpeechAnchor(session); }
+        }`],
+  ["core/voice-input.mjs",
+    `  paintRecordingButton(session);
+  bindRecorderSession(session);
+}`,
+    `  paintRecordingButton(session);
+  bindRecorderSession(session);
+  if (activeSession === session) startLocalSpeech(session);
+}`],
+  // Page change, tray hide or close also cancels an in-flight cloud retry.
+  ["core/voice-input.mjs",
+    `  recordingRequest = null;
+  const session = activeSession;`,
+    `  recordingRequest = null;
+  cancelCloudWork();
+  const session = activeSession;`],
+  // The page recorder could not start: say why and link the Windows settings page.
+  ["core/voice-input.mjs",
+    `      recordingRequest = null;
+      toast(micErrorMessage(error), true);`,
+    `      recordingRequest = null;
+      if (!showMicrophoneProblem(button, error)) toast(micErrorMessage(error), true);`],
+  // Website transcripts are placed by the edit-tracking anchor: no stale offsets, no replaced selection, no focus grab.
+  ["core/voice-input.mjs",
+    "  const maxLength = target.maxLength > 0 ? target.maxLength : session.targetType === 'todo' ? 500 : null;",
+    `  if (applyCloudText(session, target, spoken)) return;
+  const maxLength = target.maxLength > 0 ? target.maxLength : session.targetType === 'todo' ? 500 : null;`],
+  ["local/desktop-workspace.mjs",
+    "import {desktopNoteSuggestionSetting} from './note-suggestions.mjs';",
+    `import {desktopNoteSuggestionSetting} from './note-suggestions.mjs';
+import {desktopSpeechSetting} from './local-speech.mjs';`],
+  ["local/desktop-workspace.mjs",
+    'host.insertAdjacentHTML("beforeend",desktopNoteSuggestionSetting());',
+    'host.insertAdjacentHTML("beforeend",desktopNoteSuggestionSetting()+desktopSpeechSetting());'],
 ];
