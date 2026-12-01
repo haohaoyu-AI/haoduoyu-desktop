@@ -52,6 +52,7 @@ internal static class Program
         if (completed) view.FindName("CompletedTab").As<System.Windows.Controls.RadioButton>().IsChecked = true;
         view.SetSurface(acrylic: true, highContrast: contrast, dark: name == "dark");
         view.SetNoteMode(name == "note");
+        view.SyncPin(name == "count");
         if (name=="note") {
             var labels=(System.Windows.Controls.ListBox)view.FindName("Labels");
             labels.ItemsSource=new[]{"散步","灵感"}; labels.SelectedIndex=0;

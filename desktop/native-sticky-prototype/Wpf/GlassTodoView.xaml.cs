@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
 
@@ -28,10 +29,16 @@ public partial class GlassTodoView : UserControl
     }
     private void PinClicked(object sender, RoutedEventArgs e)
     {
-        if (Window.GetWindow(this) is { } window) {
-            window.Topmost = !window.Topmost;
-            Pin.ToolTip = window.Topmost ? "取消置顶" : "置顶";
-        }
+        if (Window.GetWindow(this) is { } window) window.Topmost = !window.Topmost;
+    }
+    /// <summary>A pinned widget shows a filled pin in the brand accent, so the state is visible at a glance.</summary>
+    public void SyncPin(bool pinned)
+    {
+        Pin.Content = pinned ? "\uE840" : "\uE718";
+        Pin.ToolTip = pinned ? "取消置顶" : "置顶";
+        AutomationProperties.SetName(Pin, pinned ? "取消置顶" : "置顶");
+        if (pinned) Pin.SetResourceReference(ForegroundProperty, "AccentBrush");
+        else Pin.ClearValue(ForegroundProperty);
     }
     private async void KindClicked(object sender, RoutedEventArgs e)
     {

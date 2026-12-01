@@ -61,7 +61,9 @@ internal sealed partial class OriginalUiWindow
             } catch(Exception e) when(e is IOException or UnauthorizedAccessException) {}
         }
         window.Closing+=(_,_)=>Save();
-        window.Loaded+=(_,_)=>window.AppearanceChanged+=(_,_)=>Save();
+        // Save as soon as a move, resize, pin or appearance change ends, not only on close:
+        // a shutdown or crash must not lose the place the owner chose.
+        window.Loaded+=(_,_)=>{ window.AppearanceChanged+=(_,_)=>Save(); window.PlacementChanged+=(_,_)=>Save(); };
     }
     private void EnableNativeStickyEntry(CoreWebView2 core)
     {
@@ -77,7 +79,7 @@ internal sealed partial class OriginalUiWindow
 
     private void AddNativeSticky(ContextMenu menu)
     {
-        var item = new MenuItem { Header = "打开桌面便签" };
+        var item = new MenuItem { Header = "打开或关闭桌面挂件" };
         menu.Items.Add(item);
         item.Click += async (_, _) =>
         {
@@ -166,7 +168,7 @@ internal sealed partial class OriginalUiWindow
         catch (InvalidOperationException)
         {
             stickyWindow = null;
-            MessageBox.Show(this, "暂时无法打开桌面便签。", "桌面便签", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(this, "暂时无法打开桌面挂件。", "桌面挂件", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
         await model.RefreshAsync();

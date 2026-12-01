@@ -15,6 +15,8 @@ public sealed class GlassTodoWindow : Window
     private HwndSource? source;
     public event EventHandler<NativeTodo?>? OpenRequested;
     public event EventHandler? AppearanceChanged;
+    /// <summary>A move, resize or pin change finished; the host saves placement right away.</summary>
+    public event EventHandler? PlacementChanged;
     public WidgetAppearance Appearance {get; private set;}
     public void SetAppearance(WidgetAppearance appearance)
     {
@@ -69,11 +71,19 @@ public sealed class GlassTodoWindow : Window
         };
     }
 
+    protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e)
+    {
+        base.OnPropertyChanged(e);
+        if (e.Property != TopmostProperty) return;
+        view?.SyncPin(Topmost);
+        PlacementChanged?.Invoke(this, EventArgs.Empty);
+    }
     private void SystemSettingsChanged(object? sender, PropertyChangedEventArgs e) => Dispatcher.InvokeAsync(ApplyBackdrop);
     private nint WindowMessage(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
     {
         // WM_SETTINGCHANGE, WM_THEMECHANGED, WM_DWMCOMPOSITIONCHANGED. No settings are changed.
         if (message is 0x001A or 0x031A or 0x031E or 0x02B1) Dispatcher.InvokeAsync(ApplyBackdrop);
+        if (message == 0x0232) PlacementChanged?.Invoke(this, EventArgs.Empty); // WM_EXITSIZEMOVE
         return 0;
     }
     private void ApplyBackdrop()
