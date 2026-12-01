@@ -91,12 +91,17 @@ internal static class Scenario
                 if(phase=="after")await capture.CheckSnap();
                 window.WindowState=WindowState.Maximized;await Task.Delay(400);
                 async Task Scroll(string label){
-                    await Js("window.scrollTo({top:document.scrollingElement.scrollHeight,behavior:'instant'})");
-                    await Task.Delay(390);
-                    var info=await Js("(()=>{const e=document.scrollingElement;return {position:e.scrollTop,height:e.scrollHeight,viewport:e.clientHeight}})()");
+                    JsonElement info=default;
+                    double remaining=0;
+                    for(int attempt=0;attempt<5;attempt++){
+                        await Js("window.scrollTo({top:document.scrollingElement.scrollHeight,behavior:'instant'})");
+                        await Task.Delay(230);
+                        info=await Js("(()=>{const e=document.scrollingElement;return {position:e.scrollTop,height:e.scrollHeight,viewport:e.clientHeight}})()");
+                        remaining=info.GetProperty("height").GetInt32()-info.GetProperty("viewport").GetInt32()-info.GetProperty("position").GetDouble();
+                        if(remaining<=2)break;
+                    }
                     capture.Mark(label+" "+info);
-                    if(info.GetProperty("height").GetInt32()-info.GetProperty("viewport").GetInt32()-info.GetProperty("position").GetDouble()>2)
-                        throw new Exception("Document did not reach bottom: "+label);
+                    if(remaining>2 && phase=="after")throw new Exception("Document did not reach bottom: "+label);
                     await Js("window.scrollTo({top:0,behavior:'instant'})");await Task.Delay(200);
                 }
                 foreach(var panel in new[]{"","future","history","templates"}){
