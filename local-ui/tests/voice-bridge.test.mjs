@@ -125,7 +125,8 @@ test('synthetic recording inserts only a confirmed transcript and never submits 
     .replace("import { $ } from './dom.mjs';", "const $ = () => globalThis.voiceFixture.target;")
     .replace("import { state } from './state.mjs';", "const state = {me:{}};")
     .replace("import { toast } from '../ui/toast.mjs';", "const toast = (...args) => globalThis.voiceFixture.toasts.push(args);")
-    .replace('../local/voice-bridge.mjs', voiceBridge);
+    .replace('../local/voice-bridge.mjs', voiceBridge)
+    .replace('../local/local-speech.mjs', new URL('../frontend/web/local/local-speech.mjs',import.meta.url).href);
   const {toggleVoiceInput} = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
   await toggleVoiceInput(button);
   assert.equal(recordings,0);
