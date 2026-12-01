@@ -58,7 +58,9 @@ internal static class Scenario
         window.EnableWebsiteSync(new ReadOnlySyncTransport(new NoNetwork()));
         int code=1;
         if(phase=="widget"){
-            window.LaunchForWidget();
+            // This tool also builds against the released preview, which has no widget-only launch: bind late.
+            (typeof(OriginalUiWindow).GetMethod("LaunchForWidget",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.Public|System.Reflection.BindingFlags.NonPublic)
+                ??throw new Exception("The installed app has no widget-only launch.")).Invoke(window,null);
             window.Loaded+=async(_,_)=>{
                 try{
                     if(window.IsVisible && window.Left+window.ActualWidth>SystemParameters.VirtualScreenLeft)

@@ -65,7 +65,10 @@ foreach (var code in new[] { "NOT_SENT", "NOTES_TODAY_ONLY", "NOTES_LIMIT", "NOT
     await refusedClient.CreateAsync(date, "再写一次");
     Check(refusing.Calls.Count == 2, code + " is followed by a write that goes through");
 }
-var lateNote = new ScriptedTransport((_, method, _) => method == "GET" ? Day(Row()) : throw new LocalTodoApiException("NOTES_TODAY_ONLY", true));
+// The widget then reloads the Beijing day it moved to; answer for whatever day is asked.
+var lateNote = new ScriptedTransport((path, method, _) => method == "GET" ? JsonSerializer.SerializeToElement(new {
+    date = path[^10..], today = path[^10..], items = new[] { Row(rowDate: path[^10..]) } })
+    : throw new LocalTodoApiException("NOTES_TODAY_ONLY", true));
 var lateModel = new StickyViewModel(new LocalTodoClient(lateNote), date);
 await lateModel.RefreshAsync(); lateModel.Draft = "零点刚过";
 await lateModel.AddNoteAsync("life", []);
