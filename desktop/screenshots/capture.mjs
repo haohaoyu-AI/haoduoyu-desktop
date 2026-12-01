@@ -68,14 +68,19 @@ async function contentLayout(page) {
     return [main,...main.querySelectorAll('*')].filter(el=>el.checkVisibility() && el.getBoundingClientRect().width && el.getBoundingClientRect().height)
       .map(el=>{
         const r=el.getBoundingClientRect(),s=getComputedStyle(el);
-        return {tag:el.tagName, x:r.x-origin.x,y:r.y-origin.y,w:r.width,h:r.height,color:s.color,
+        // Chromium resolves CSS layout on a 1/64 px grid. SVG transforms can differ by
+        // a floating-point ULP when the same shape is painted at another window origin.
+        const layoutUnit=n=>Math.round(n*64)/64;
+        return {tag:el.tagName,x:layoutUnit(r.x-origin.x),y:layoutUnit(r.y-origin.y),w:layoutUnit(r.width),h:layoutUnit(r.height),color:s.color,
           background:s.backgroundColor,image:s.backgroundImage,font:s.font,shadow:s.boxShadow,border:s.borderColor,
           radius:el.matches('.daily-todo-row')?'straight desktop divider':s.borderRadius};
       });
   });
 }
 async function interactiveStyles(page,route) {
-  const styles=selector=>page.locator(selector).first().evaluate(el=>{
+  const styles=selector=>page.locator(selector).first().evaluate(async el=>{
+    // Focus uses the website's animated border and background. Compare the settled style.
+    await Promise.all(el.getAnimations().filter(a=>a instanceof CSSTransition).map(a=>a.finished));
     const s=getComputedStyle(el);
     return {background:s.backgroundColor, outline:s.outline, offset:s.outlineOffset, shadow:s.boxShadow, border:s.borderColor};
   });
