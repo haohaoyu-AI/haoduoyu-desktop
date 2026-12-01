@@ -45,9 +45,27 @@ internal sealed class LiveCapture(OriginalUiWindow window,string directory)
         if(check && (start.X<work.Left-1||start.Y<=work.Top||end.X>work.Right+1||end.Y>work.Bottom+1))
             throw new Exception("Maximized client crosses work area or native caption");
     }
-    internal void CheckSnap(){
+    [DllImport("user32.dll")] private static extern void keybd_event(byte key,byte scan,uint flags,UIntPtr extra);
+    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr window);
+    internal async Task CheckSnap(){
+        window.Activate();
+        SetForegroundWindow(Handle);
+        keybd_event(0x5B,0,0,UIntPtr.Zero); // Win+Left
+        keybd_event(0x25,0,0,UIntPtr.Zero);
+        keybd_event(0x25,0,2,UIntPtr.Zero);
+        keybd_event(0x5B,0,2,UIntPtr.Zero);
+        await Task.Delay(650);
+        var screen=Screen.FromHandle(Handle).WorkingArea;
+        GetWindowRect(Handle,out var actual);
+        if (Math.Abs(actual.Left-screen.Left)<=12 && Math.Abs(actual.Right-actual.Left-screen.Width/2)<=16) {
+            Geometry("Windows shell Win+Left snap",false);
+            return;
+        }
+        Mark("Runner did not offer Windows shell snap; checking half-width layout separately.");
+
         var work=SystemParameters.WorkArea;
         window.Left=work.Left;window.Top=work.Top;window.Width=work.Width/2;window.Height=work.Height;
+        await Task.Delay(250);
         Geometry("half-width work area",false);
     }
     private WpfPoint? pointer;
@@ -104,6 +122,17 @@ internal sealed class LiveCapture(OriginalUiWindow window,string directory)
     internal async Task Stop(Task recording){stop=true;await recording;}
     internal async Task Matrix(CoreWebView2 core){
         pointer=null;using(var live=await Capture())live.Save(Path.Combine(directory,"actual-maximized.png"));
+        var monitor=Screen.FromHandle(Handle);
+        foreach(var size in new[]{(1366,768),(1920,1080)}){
+            var restore=RunnerDisplay.TrySize(monitor.DeviceName,size.Item1,size.Item2);
+            if(restore is null){Mark("Native display mode unavailable: "+size);continue;}
+            try{
+                await Task.Delay(600);
+                Geometry("native display "+size,true);
+                using var whole=await Capture();
+                whole.Save(Path.Combine(directory,$"native-{size.Item1}x{size.Item2}-{GetDpiForWindow(Handle)}dpi.png"));
+            }finally{restore();await Task.Delay(400);}
+        }
         // The runner owns a single display. Exercise CSS viewport and device pixel ratio in its real
         // maximized WebView2; record the actual native monitor separately, without inventing DPI evidence.
         foreach(var theme in new[]{"light","dark"})foreach(var size in new[]{(1366,768),(1920,1080)})foreach(var scale in new[]{1.25,1.5}){

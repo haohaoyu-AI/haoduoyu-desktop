@@ -42,6 +42,7 @@ async function session(theme,desktop){
     await context.addInitScript(css=>{
       const sheet=new CSSStyleSheet();sheet.replaceSync(css);document.adoptedStyleSheets=[sheet];
       const bridge=new EventTarget();bridge.postMessage=async message=>{
+        if(message==='app-refresh')window.dispatchEvent(new Event('test-refresh-request'));
         if(!Array.isArray(message)||message[0]!=='workspace-edit')return;
         const [,id,scope,method,path,body]=message;
         const result=await window.workspaceRead({scope,method,path,body});
@@ -136,6 +137,23 @@ try{
       console.log(theme,route,differences,'differing pixels');
     }
     const {page}=sessions[1];
+    await page.keyboard.press('Control+1');
+    await page.locator('#site-nav .active[data-nav=todos]').waitFor();
+    await page.keyboard.press('Control+n');
+    assert.equal(await page.locator('#todo-text').evaluate(el=>el===document.activeElement),true);
+    await page.locator('#todo-text').fill('合成的未提交草稿');
+    await page.evaluate(()=>{window.addEventListener('test-refresh-request',()=>window.refreshAcknowledged=true,{once:true});});
+    await page.keyboard.press('F5');
+    assert.equal(await page.evaluate(()=>window.refreshAcknowledged),true);
+    assert.equal(await page.locator('#todo-text').inputValue(),'合成的未提交草稿');
+    await page.keyboard.press('Control+Shift+n');
+    await page.waitForFunction(()=>document.activeElement?.matches('#notes-active-entry textarea'));
+    await page.keyboard.press('Control+3');
+    await page.locator('#site-nav .active[data-nav=ideas]').waitFor();
+    await page.keyboard.press('Control+4');
+    await page.locator('#site-nav .active[data-nav=ai-reports]').waitFor();
+    await page.keyboard.press('Control+5');
+    await page.locator('#site-nav .active[data-nav=review]').waitFor();
     await page.keyboard.press('Control+k');
     const dialog=page.getByRole('dialog',{name:'命令面板'});
     await dialog.getByRole('searchbox').fill('Windows 设置');await page.keyboard.press('Enter');

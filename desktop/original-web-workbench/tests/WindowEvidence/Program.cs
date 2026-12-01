@@ -72,7 +72,7 @@ internal static class Scenario
                 capture.Mark("启动及合成资料就绪");await Task.Delay(750);
                 window.WindowState=WindowState.Maximized;await Task.Delay(500);capture.Mark("最大化");capture.Geometry("maximized",phase=="after");
                 window.WindowState=WindowState.Normal;await Task.Delay(450);capture.Mark("还原");
-                if(phase=="after")capture.CheckSnap();
+                if(phase=="after")await capture.CheckSnap();
                 window.WindowState=WindowState.Maximized;await Task.Delay(400);
                 async Task Scroll(string label){
                     await Js("window.scrollTo({top:document.scrollingElement.scrollHeight,behavior:'instant'})");
@@ -104,6 +104,8 @@ internal static class Scenario
                     await Task.Delay(480);await Scroll(page);
                 }
                 if(phase=="after"){
+                    await Key("1");
+                    await Until("document.querySelector('#site-nav .active[data-nav=todos]')");
                     await Key("n");await Until("document.activeElement?.id==='todo-text'");
                     await Key("n",true);await Until("document.activeElement?.matches('#notes-active-entry textarea')");
                     capture.Mark("Ctrl+N、Ctrl+Shift+N");
