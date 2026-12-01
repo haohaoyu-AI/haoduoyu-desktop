@@ -15,6 +15,8 @@ test('separately generated recurring successor IDs preserve a later local edit a
   await recordWebsiteMove(db,id,result.source,{...result,next:{...result.next,id:webNext}},original,scope);
   db.close();
   assert.equal((await movedFutureRecords(db)).size,0);
+  const state=await db.transaction(['meta'],'readonly',tx=>tx.getAll('meta'));
+  assert.ok(state.some(row=>row.value?.server?.id===id && row.value.through===result.todo.version));
   assert.equal((await futureAliases(db,scope)).get(result.next.id),webNext);
   assert.equal((await futureAliases(db,'a'.repeat(64))).size,0);
   assert.equal((await api('/unscheduled-todos')).items[0].text,'保留后续编辑');
