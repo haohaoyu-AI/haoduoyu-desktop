@@ -37,7 +37,10 @@ internal sealed class LiveCapture(OriginalUiWindow window,string directory)
     private readonly Stopwatch time=Stopwatch.StartNew();
     private readonly List<(long time,string name)> frames=[];
     private bool stop;
-    internal void Mark(string message)=>File.AppendAllText(Path.Combine(directory,"timeline.txt"),time.ElapsedMilliseconds+" ms  "+message+Environment.NewLine);
+    internal void Mark(string message){
+        Console.WriteLine(message);
+        File.AppendAllText(Path.Combine(directory,"timeline.txt"),time.ElapsedMilliseconds+" ms  "+message+Environment.NewLine);
+    }
     internal double Zoom => Browser.ZoomFactor;
     internal double NativeScale => GetDpiForWindow(Handle)/96d;
     [StructLayout(LayoutKind.Sequential)] private struct Pt { public int X,Y; }
