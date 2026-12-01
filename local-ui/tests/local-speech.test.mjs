@@ -80,7 +80,7 @@ let loads = 0;
 async function setup(t, {value = '原稿', selection = [value.length, value.length], type = 'todo', mode = null} = {}) {
   const bridge = new FakeBridge();
   const storage = new Map(mode ? [['haoduoyu.desktop.speechMode', mode]] : []);
-  const document = {head:new FakeElement('head'), createElement:tag => new FakeElement(tag), activeElement:null};
+  const document = {head:new FakeElement('head'), createElement:tag => new FakeElement(tag), activeElement:null, addEventListener() {}};
   document.head.root = true;
   const page = new FakeElement('form');
   page.root = true;
