@@ -18,7 +18,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: haohaoyu-AI/haoduoyu-web
-          ref: 287b0b9b2d9accef774595f27af0d1b8fb08c613
+          # Isolated Worker fixture for the desktop text contract in website PR #231.
+          ref: ce6ffcbbea863c902f0511882ecc96e31236cbe2
           path: website-fixture
           persist-credentials: false
       - uses: actions/setup-node@v4

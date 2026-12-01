@@ -14,6 +14,8 @@ internal static class Program
     {
         internal bool Guard = true;
         internal bool TextGuard;
+        internal bool FullTextGuard=true;
+        internal bool FullScopeGuard=true;
         internal readonly List<string> Writes = [];
         internal int AiReportReads;
         internal bool AdvanceRevisionOnReport;
@@ -37,6 +39,11 @@ internal static class Program
                 var body = JsonDocument.Parse(await request.Content.ReadAsStringAsync(token)).RootElement;
                 Require(body.TryGetProperty("version", out _) || body.GetProperty("id").GetString() == Id);
                 Writes.Add(request.Method + " " + path);
+                if(path.EndsWith("/text",StringComparison.Ordinal)){
+                    Require(body.EnumerateObject().Count()==2 && body.GetProperty("text").GetString()=="合成改字" && body.GetProperty("version").GetInt64()==5);
+                    if(WriteStatus==HttpStatusCode.Conflict)return new HttpResponseMessage(WriteStatus) {Content=new StringContent(
+                        JsonSerializer.Serialize(new {error=new {code="VERSION_CONFLICT",current=new {text="网站保留的原文",version=6}}}),Encoding.UTF8,"application/json")};
+                }
                 result = new { id = Id };
             }
             else
@@ -57,8 +64,8 @@ internal static class Program
                     todo_text_write_guard = TextGuard ? "desktop-todo-text-v1" : null },
                 "/api/v1/workbench-snapshot?window=recent&version=2" or
                 "/api/v1/workbench-snapshot?window=date&date=2026-01-01&version=2" => new { index = new { scope_id = Scope,
-                    complete = true, workbench_revision = Revision, write_scope_guard = Guard ? "desktop-todo-expected-scope-v1" : null,
-                    todo_text_write_guard = TextGuard ? "desktop-todo-text-v1" : null } },
+                    complete = true, workbench_revision = Revision, write_scope_guard = Guard && FullScopeGuard ? "desktop-todo-expected-scope-v1" : null,
+                    todo_text_write_guard = TextGuard && FullTextGuard ? "desktop-todo-text-v1" : null } },
                 "/api/v1/ai-reports?offset=0" => new { has_more = false, items = new[] {
                     new { id = Id, author = "synthetic", content = "synthetic weekly digest",
                         created_at = "2026-11-18T00:00:00Z", content_hash = new string('f',64) } } },
@@ -99,21 +106,29 @@ internal static class Program
         var ops = new[] { create, Op("PATCH",resource,new {completed=true,version=1}),
             Op("PATCH",resource + "/note",new {note="合成备注",version=2}),
             Op("DELETE",resource,new {date=Day,version=3}), Op("POST",resource + "/restore",new {date=Day,version=4}) };
-        foreach (var operation in ops) Require(await transport.WriteTodoAsync(source,operation,token) == "accepted");
+        foreach (var operation in ops) Require((await transport.WriteTodoAsync(source,operation,token)).Outcome == "accepted");
         Require(worker.Writes.Count == ops.Length);
         var edit = Op("PATCH",resource + "/text",new {text="合成改字",version=5});
-        Require(!source.CanWriteText && await transport.WriteTodoAsync(source,edit,token) == "retry");
+        Require(!source.CanWriteText && (await transport.WriteTodoAsync(source,edit,token)).Outcome == "retry");
         Require(worker.Writes.Count == ops.Length);
         worker.TextGuard = true;
         source = await transport.ReadTodoWindowAsync(token);
-        Require(source.CanWriteText && await transport.WriteTodoAsync(source,edit,token) == "accepted");
+        Require(source.CanWriteText && (await transport.WriteTodoAsync(source,edit,token)).Outcome == "accepted");
         Require(worker.Writes[^1] == "PATCH /api/v1/desktop-sync/v1" + resource + "/text");
+        worker.FullTextGuard=false;
+        Require((await transport.WriteTodoAsync(source,edit,token)).Outcome=="retry" && worker.Writes.Count==ops.Length+1);
+        worker.FullTextGuard=true;worker.FullScopeGuard=false;
+        Require((await transport.WriteTodoAsync(source,edit,token)).Outcome=="retry" && worker.Writes.Count==ops.Length+1);
+        worker.FullScopeGuard=true;worker.WriteStatus=HttpStatusCode.Conflict;
+        var conflict=await transport.WriteTodoAsync(source,edit,token);
+        Require(conflict.Outcome=="conflict" && conflict.Current==new DesktopTextVersion("网站保留的原文",6));
+        worker.WriteStatus=HttpStatusCode.OK;
         worker.TextGuard = false;
-        Require(await transport.WriteTodoAsync(source,edit,token) == "retry" && worker.Writes.Count == ops.Length + 1);
+        Require((await transport.WriteTodoAsync(source,edit,token)).Outcome == "retry" && worker.Writes.Count == ops.Length + 2);
         foreach (var (http,outcome) in new[] { (409,"conflict"),(410,"conflict"),(412,"retry"),(404,"retry"),(500,"unknown") })
         {
             worker.WriteStatus = (HttpStatusCode)http;
-            Require(await transport.WriteTodoAsync(source,create,token) == outcome);
+            Require((await transport.WriteTodoAsync(source,create,token)).Outcome == outcome);
         }
         var sent = worker.Writes.Count;
         foreach (var operation in new[] { create with { Path = "/todos?other=true" }, create with { Method = "PUT" },

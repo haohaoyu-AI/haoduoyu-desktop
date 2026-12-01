@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {createMemoryDB} from '../frontend/web/offline/db.mjs';
 import {createLocalApi} from '../frontend/web/local/api.mjs';
 import {importWebsiteWorkbench} from '../desktop-sync/release-workbench-import.mjs';
-import {prepareDesktopTodoSync, finishDesktopTodoSync, runDesktopTodoSync} from '../desktop-sync/desktop-todo-sync.mjs';
+import {desktopTodoDetail,resolveDesktopTodo,prepareDesktopTodoSync, finishDesktopTodoSync, runDesktopTodoSync} from '../desktop-sync/desktop-todo-sync.mjs';
 import {syntheticRecentWindow, syntheticId} from './fixtures/release-workbench.mjs';
 
 const scope = 'f'.repeat(64), day = '2026-11-18', id = syntheticId(1), added = syntheticId(2);
@@ -113,6 +113,36 @@ test('text edits wait for their own server capability without interfering with o
   const afterRemoteEdit=await prepare(db,[todo(id,{version:5,completed:1,note:'保留备注',text:'网站上改的新文字'}),confirmedCompletion[1]]);
   assert.equal(afterRemoteEdit.changed,1);
   assert.equal((await items(api)).find(row=>row.id===id).text,'网站上改的新文字');
+});
+
+test('409 text alternatives and an offline website choice survive old snapshots; a newer website version needs a new choice',async()=>{
+  const db=createMemoryDB(),api=createLocalApi({db}),original=todo(id,{version:3,text:'共同底稿'});
+  const read=async row=>prepareDesktopTodoSync({scope,window:await snapshot([row]),canWrite:true,canWriteText:true},options(db));
+  await read(original);
+  await api('/todos/'+id+'/text',{method:'PATCH',body:{version:3,text:'本机草稿'}});
+  const [op]=(await read(original)).operations;
+  const current={text:'网站原文',version:4};
+  await finishDesktopTodoSync({scope,operationId:op.operationId,outcome:'conflict',current},options(db));
+  db.close();
+  const detail=()=>desktopTodoDetail(db,id);
+  await resolveDesktopTodo(db,(await detail()).conflict,'website');
+  assert.equal((await read(original)).conflicts,1);
+  let {conflict}=await detail();
+  assert.deepEqual(conflict.responseCurrent,current);
+  assert.equal(conflict.local.text,'本机草稿');
+  assert.equal(conflict.remote,null);
+  assert.equal(conflict.decision,'website');
+  const newer=todo(id,{version:5,text:'网站后续版本',note:'保留网站备注',completed:1});
+  assert.equal((await read(newer)).conflicts,1);
+  conflict=(await detail()).conflict;
+  assert.equal(conflict.decision,null);
+  assert.equal(conflict.remote.text,'网站后续版本');
+  assert.deepEqual(conflict.responseCurrent,current);
+  await resolveDesktopTodo(db,conflict,'website');
+  const {item,status}=await detail();
+  assert.deepEqual([item.text,item.note,item.completed,status],['网站后续版本','保留网站备注',true,'已同步']);
+  assert.deepEqual((await read(newer)).operations,[]);
+  assert.equal((await all(db,'outbox')).length,0);
 });
 
 test('a fresh install can bind read only; unavailable guard, mismatched scope and corrupted window never upload',async()=>{

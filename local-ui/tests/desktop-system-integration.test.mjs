@@ -50,15 +50,8 @@ test('review uses the exact original hash and retains conflicting server content
   assert.equal((await saveReviewEdit(send,input)).summary_md,'本机');
   web={...web,summary_md:'跨端改写'};await assert.rejects(saveReviewEdit(send,input),{status:409});
 });
-test('article daily writeback distinguishes zero, missing and lost replies',async()=>{
-  const article={id:'a',account_id:'b'},input={kind:'daily',article,date:day,values:{reads:0},seen:null};
-  let writes=0,rows=[];
-  const send=async(method,path,body)=>{
-    if(method==='GET')return rows;
-    assert.match(body.operation_id,/^[a-f0-9]{64}$/);assert.deepEqual(body.metrics,{reads:0});
-    writes++;rows=[{...structuredClone(body),updated_at:'new'}];throw Error('lost receipt');
-  };
-  await assert.rejects(saveReviewEdit(send,input),/lost receipt/);
-  await saveReviewEdit(send,input);assert.equal(writes,1);
-  rows[0].metrics.likes=1;await assert.rejects(saveReviewEdit(send,input),{status:409});
+test('daily metrics reject a write before any request, even for a retained draft',async()=>{
+  let calls=0;
+  await assert.rejects(saveReviewEdit(async()=>{calls++;},{kind:'daily',values:{reads:0}}),/在网页上修改/);
+  assert.equal(calls,0);
 });

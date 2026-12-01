@@ -23,7 +23,7 @@
 
 **先补的五项**按跨设备数据影响排序：① 日期待办改字保护与续传；② 未来/重复待办跨端写回；③ 碎碎念、标签与日记冲突处理；④ 想法转待办的跨端幂等；⑤ 文章指标及复盘写回。11 月 17 日兼容性记录早于 3.0.6，本表以当前本地路由覆盖更新历史判断。
 
-12 月 1 日只读 GET 生产 /api/v1/workbench-snapshot/scope 返回 workbench_revision 3459，含 desktop-todo-expected-scope-v1，未含 todo_text_write_guard。[网站 PR #172](https://github.com/haohaoyu-AI/haoduoyu-web/pull/172) 仍开放、无合并提交。生产尚未提供桌面改字保护；现有文字修改保留本机队列。后续须同时核对 scope 和窗口 index 的能力值 desktop-todo-text-v1，复读版本，409 保留两端文字；用隔离 Worker 验证，不试写生产。
+第一阶段检查时，只读 GET 生产 /api/v1/workbench-snapshot/scope 返回 workbench_revision 3459，含 desktop-todo-expected-scope-v1，未含 todo_text_write_guard。[网站 PR #172](https://github.com/haohaoyu-AI/haoduoyu-web/pull/172) 当时开放，后由 #231 取代。检查时生产尚未提供桌面改字保护；现有文字修改保留本机队列。后续须同时核对 scope 和窗口 index 的能力值 desktop-todo-text-v1，复读版本，409 保留两端文字；用隔离 Worker 验证，不试写生产。
 
 ## 第二阶段核对和交付
 
@@ -46,6 +46,15 @@ AI 设置、模型诊断、账号安全、密钥和审计均有意只放网页�
 ## 第四阶段验收更新
 
 - 想法转待办会把本机待办和关联编号一并落盘。同一想法、正文和日期生成同一编号；重启回读、丢回执重试都沿用它。公开身份的 GET /ideas 返回 readOnly，且隐藏关联编号，POST /ideas/{id}/todos 要求登录身份。此时保留本机关联，界面提示权限状态。服务器允许时，新转换先查或建待办，再关联和回读；之前尚未确认的记录也能从想法池手动核对写回。
-- 复盘页或 Ctrl+K 的「文章指标与复盘写回」可以按已发布文章录入每日指标，编辑已有快照、报告和笔记，也可以创建复盘笔记。复盘的 PATCH 带网站 content_hash 对应的 expected_hash，冲突保留本机草稿。每日指标按账号、文章、日期 upsert，带幂等键和写前写后核对。网站未提供原子版本校验，两端同时提交每日指标仍可能由后提交者覆盖。
+- 复盘页或 Ctrl+K 的「文章指标与复盘」可查看文章每日指标，编辑已有快照、报告和笔记，也可以创建复盘笔记。复盘 PATCH 带上读取时的 content_hash 作为 expected_hash，冲突保留本机草稿。每日指标的服务端 upsert 没有版本锁，本轮已关闭桌面写入。
 - 工作提醒和 AI 待拍板可从导航和命令面板按日查看。网站能改提醒正文，但未提供提醒的「完成」字段，桌面只提供查看和本机稍后提醒。AI 待拍板只列提醒中的未标记决定项。
 - 日期待办改字继续核对轻量 scope、完整窗口 index 与写前 scope 的能力标记。缺失或撤回能力时保留队列，旧版公开接口不会收到降级写。未来待办原文差异保存在本机，待服务端确认适用实体及守卫后启用写回。
+
+## 网站 PR #231 契约核对
+
+[网站 PR #231](https://github.com/haohaoyu-AI/haoduoyu-web/pull/231) 取代 #172。桌面 CI 固定使用该 PR 的 `ce6ffcb`，在隔离 Worker 和合成 D1 数据库中跑契约测试。核对时网站尚未合并部署。
+
+- 日期待办仅通过 `PATCH /api/v1/desktop-sync/v1/todos/{id}/text` 写入。宿主发送同源 Origin、`X-Public-Business: 1`、`X-Expected-Workspace-Scope`，正文只有 `text` 和原 `version`。普通公开身份访问 `/todos/{id}/text` 返回 401，未排期事项不在专用路由覆盖范围内。
+- 每次发出改字前重读 scope、该日期或近期窗口的完整 index，再读 scope。三处须对应同一工作区，并同时声明 `write_scope_guard=desktop-todo-expected-scope-v1` 和 `todo_text_write_guard=desktop-todo-text-v1`。工作区变更、412、能力缺失或回滚时，本机记录和队列保留。
+- 409 `VERSION_CONFLICT` 时立即保存本机文字与 `error.current` 返回的网站文字、版本。详情可选择网站版本、本机文字或将本机版本另存。选择本机文字会在读到相符的完整记录后按网站版本重试，保留其备注和完成状态。离线选择可跨重启恢复，再次出现网站新版本时需重新选择。
+- 每日指标只读，在网页上修改。桌面保留原有本机草稿，显示网站读数；宿主拒绝每日指标写请求。想法转待办继续沿用本机稳定编号，公开身份尚未开放关联写入。

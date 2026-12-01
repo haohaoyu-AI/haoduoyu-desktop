@@ -86,7 +86,7 @@ export function installDesktopWorkspace() {
   const tasks=desktopTasks(db,schedule);
   const commands=()=>[
     ...modules.map(([id,name,icon])=>['跳转',name,icon,'',()=>nav(id)]),
-    ['操作','文章指标与复盘写回','edit','',editReview],
+    ['操作','文章指标与复盘','edit','',editReview],
     ['跳转','工作提醒','calendar','',()=>system.showReminders()],
     ['跳转','AI 待拍板','bulb','',()=>system.showReminders(true)],
     ['操作','添加待办','plus','N',()=>{nav('todos');document.querySelector('#todo-text')?.focus();}],
@@ -187,7 +187,7 @@ export function installDesktopWorkspace() {
       hint.classList.toggle('desk-empty-message',/^(暂无|还没有|这个月还没有|这个月没有|这一天还没有)/.test(hint.textContent));
     }
     const reviewPage=document.querySelector('#site-nav .active[data-nav=review]')?main.querySelector('#page-content'):null;
-    if(reviewPage&&!reviewPage.querySelector('.desk-review-edit'))reviewPage.prepend(button('文章指标与复盘写回',editReview,null,'desk-review-edit'));
+    if(reviewPage&&!reviewPage.querySelector('.desk-review-edit'))reviewPage.prepend(button('文章指标与复盘',editReview,null,'desk-review-edit'));
     settings(main);await tasks.update(main);
   }
   globalThis.haoduoyuCapture=async({kind,text,id,date})=>{

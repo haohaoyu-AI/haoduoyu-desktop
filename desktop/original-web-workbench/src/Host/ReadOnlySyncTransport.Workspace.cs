@@ -17,7 +17,6 @@ internal sealed partial class ReadOnlySyncTransport
         if(Regex.IsMatch(path,"^/articles\\?fields=index&limit=100&offset=[0-9]{1,7}\\z") ||
             Regex.IsMatch(path,"^/daily-metrics\\?from="+date+"&to="+date+"\\z") ||
             Regex.IsMatch(path,"^/review/(?:snapshots|reports|notes)\\?account=V%E5%AD%97&offset=[0-9]{1,7}\\z"))return method=="GET";
-        if(path=="/daily-metrics")return method=="POST";
         if(Regex.IsMatch(path,"^/review/(?:snapshots|reports|notes)/"+EntityId+"\\z"))return method is "GET" or "PATCH" || method=="PUT" && path.StartsWith("/review/notes/",StringComparison.Ordinal);
         if(path=="/ideas")return method=="GET";
         if(path=="/todos"||Regex.IsMatch(path,"^/ideas/"+EntityId+"/todos\\z"))return method=="POST";
@@ -50,14 +49,7 @@ internal sealed partial class ReadOnlySyncTransport
         request.Headers.Add("X-Note-Labels-Archive","1");
         if (method != "GET") {
             request.Headers.Add("X-Public-Business","1");
-            var payload=body.GetRawText();
-            if(path=="/daily-metrics"){
-                var operation=ReadText(body,"operation_id");
-                if(operation is null || !Regex.IsMatch(operation,"^[a-f0-9]{64}\\z"))throw new WebsiteReadException("ROUTE_DENIED",400);
-                request.Headers.Add("Idempotency-Key","desktop.metrics."+operation);
-                payload=JsonSerializer.Serialize(body.EnumerateObject().Where(p=>p.Name!="operation_id").ToDictionary(p=>p.Name,p=>p.Value));
-            }
-            request.Content = new StringContent(payload,Encoding.UTF8,"application/json");
+            request.Content = new StringContent(body.GetRawText(),Encoding.UTF8,"application/json");
         }
         using var response = await client.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,token);
         await response.Content.LoadIntoBufferAsync(MaxBytes);

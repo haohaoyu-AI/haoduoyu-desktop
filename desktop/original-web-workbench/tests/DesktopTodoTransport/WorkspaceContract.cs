@@ -19,10 +19,7 @@ internal static class WorkspaceContract
             else {
                 Assert(request.Method==HttpMethod.Post && request.Headers.GetValues("X-Public-Business").Single()=="1");
                 using var doc=JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellation));
-                if(path=="/api/v1/daily-metrics"){
-                    Assert(request.Headers.GetValues("Idempotency-Key").Single()=="desktop.metrics."+new string('c',64));
-                    Assert(!doc.RootElement.TryGetProperty("operation_id",out _));
-                }else Assert(path=="/api/v1/desktop-sync/v1/todos" && request.Headers.GetValues("X-Expected-Workspace-Scope").Single()==Scope);
+                Assert(path=="/api/v1/desktop-sync/v1/todos" && request.Headers.GetValues("X-Expected-Workspace-Scope").Single()==Scope);
                 Writes++;data=new {id="synthetic"};
             }
             return new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent(JsonSerializer.Serialize(new {data}),Encoding.UTF8,"application/json")};
@@ -32,13 +29,15 @@ internal static class WorkspaceContract
     internal static async Task RunAsync(){
         using var handler=new Handler();using var transport=new ReadOnlySyncTransport(handler);var token=CancellationToken.None;
         var body=JsonSerializer.SerializeToElement(new {operation_id=Scope,metrics=new {reads=0}});
-        await transport.WorkspaceAsync(Scope,"POST","/daily-metrics",body,token);
+        Assert(ReadOnlySyncTransport.WorkspaceRoute("GET","/daily-metrics?from=2026-12-01&to=2026-12-01"));
+        try{await transport.WorkspaceAsync(Scope,"POST","/daily-metrics",body,token);throw new Exception("Read-only metrics accepted a write");}
+        catch(WebsiteReadException e) when(e.Message=="ROUTE_DENIED"){}
         await transport.WorkspaceAsync(Scope,"POST","/todos",JsonSerializer.SerializeToElement(new {id=Guid.NewGuid().ToString(),text="合成",date="2026-12-01"}),token);
         foreach(var path in new[]{"/daily-metrics?other=1","/admin","/work-reminders?date=2026-12-01&x=1"})
             Assert(!ReadOnlySyncTransport.WorkspaceRoute("POST",path));
-        try{await transport.WorkspaceAsync("different","POST","/daily-metrics",body,token);throw new Exception("Scope mismatch accepted");}
+        try{await transport.WorkspaceAsync("different","POST","/todos",body,token);throw new Exception("Scope mismatch accepted");}
         catch(WebsiteReadException e) when(e.Status==412){}
-        Assert(handler.Writes==2);
-        Console.WriteLine("PASS foreground scope, dated creation and daily metric receipt headers");
+        Assert(handler.Writes==1);
+        Console.WriteLine("PASS foreground scope, dated creation and read-only daily metrics");
     }
 }

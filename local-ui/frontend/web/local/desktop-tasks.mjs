@@ -104,12 +104,16 @@ export function desktopTasks(db, invalidate) {
     section.replaceChildren(title,props,noteLabel,note,apply,msg);
     footer.replaceChildren(button('更多操作',e=>menu(item.id,e.currentTarget),'menu','desk-more'));
     footer.firstChild.append('更多');
-    if(detail.conflict?.remote && detail.conflict.local){
-      const choice=detail.conflict;
+    const choice=detail.conflict,remote=choice?.remote??choice?.responseCurrent;
+    if(remote && choice.local){
       const versions=element('section','desk-conflict');
-      versions.append(element('strong','','版本冲突'), element('p','','本机 · '+choice.local.text),element('p','','网站 · '+(choice.remote.deleted_at?'已删除':choice.remote.text)));
-      for(const copy of [false,true])versions.append(button(copy?'采用网站版本，另存本机待办':'采用网站版本',async()=>{
-        try {await resolveDesktopTodo(store,choice,copy);refresh();globalThis.chrome?.webview?.postMessage('haoduoyu:todo-local-change');}
+      versions.append(element('strong','','版本冲突'),element('p','','本机 · '+choice.local.text),
+        element('p','','网站 · '+(remote.deleted_at?'已删除':remote.text)+'（版本 '+remote.version+'）'));
+      if(choice.decision)versions.append(element('small','','选择已保存在本机，等待核对完整网站记录。'));
+      const options=[['website','采用网站版本'],['copy','采用网站版本，另存本机待办']];
+      if(choice.reason==='text-version' && !remote.deleted_at)options.unshift(['mine','采用本机文字，保留网站备注与状态']);
+      for(const [value,label] of options)versions.append(button(label,async()=>{
+        try {await resolveDesktopTodo(store,choice,value);refresh();globalThis.chrome?.webview?.postMessage('haoduoyu:todo-local-change');}
         catch{toast('版本已变化，请刷新后再处理。',true);}
       },null,'desk-text-action'));
       section.append(versions);

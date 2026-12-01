@@ -148,16 +148,17 @@ internal sealed partial class OriginalUiWindow
                     {
                         RequireCurrent();
                         var item = plan.Operations[next++];
-                        string outcome;
-                        try { outcome = await transport.WriteTodoAsync(window, item, token); }
-                        catch (WebsiteReadException error) when (error.Status == 429)
+                        DesktopWriteResult result;
+                        try { result = await transport.WriteTodoAsync(window, item, token); }
+                        catch (WebsiteReadException error) when (error.Status is 412 or 429 || error.Message=="OFFLINE_SCOPE_CHANGED")
                         {
                             RequireCurrent();
                             await bridge.FinishDesktopTodoSyncAsync(window.Scope, item.OperationId, "retry");
                             throw;
                         }
                         RequireCurrent();
-                        await bridge.FinishDesktopTodoSyncAsync(window.Scope, item.OperationId, outcome);
+                        var outcome=result.Outcome;
+                        await bridge.FinishDesktopTodoSyncAsync(window.Scope, item.OperationId, outcome,result.Current);
                         conflict |= outcome == "conflict";
                         retrySoon |= outcome == "accepted";
                         if (outcome is "retry" or "unknown") { waiting = true; break; }

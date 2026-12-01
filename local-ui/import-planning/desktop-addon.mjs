@@ -111,7 +111,7 @@ export function createDesktopImportController({openDatabase = openDesktopDatabas
           fail('IMPORT_BAD_REQUEST');
         handle = prepareDesktopTodoSync;
       } else if (op === 'finishDesktopTodoSync') {
-        requireFields(args, ['scope', 'operationId', 'outcome']);
+        requireFields(args, Object.hasOwn(args,'current')?['scope','operationId','outcome','current']:['scope','operationId','outcome']);
         handle = finishDesktopTodoSync;
       } else {
         requireFields(args, []);

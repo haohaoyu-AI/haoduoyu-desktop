@@ -124,8 +124,8 @@ export async function prepareDesktopTodoSync({scope, window, canWrite = false, c
     requireValue((!binding || binding.value?.scope === scope) &&
       (!bootstrap || bootstrap.value?.scope === scope), 'OFFLINE_SCOPE_CHANGED');
     if (!binding) await tx.put('meta', {key:bindingKey, value:{scope}});
-    const existingConflicts = new Set((await tx.getAll('conflicts')).filter(row =>
-      row.protocol === protocol && row.scope === scope).map(row => row.id));
+    const existingConflicts = new Map((await tx.getAll('conflicts')).filter(row =>
+      row.protocol === protocol && row.scope === scope).map(row => [row.id,row]));
     const all = (await tx.getAll('entities')).filter(row => row.scope === LOCAL_SCOPE);
     const local = new Map(all.filter(row => row.kind === 'todo').map(row => [row.id, row]));
     const history = new Map(all.filter(row => row.kind === 'history').map(row => [row.id, row.value]));
@@ -149,7 +149,25 @@ export async function prepareDesktopTodoSync({scope, window, canWrite = false, c
         await tx.put('conflicts', {key:conflictKey(id), protocol, scope, id, reason,
           local:value ?? null, remote:found, base:server});
       };
-      if (existingConflicts.has(id)) {
+      const prior=existingConflicts.get(id);
+      if(prior?.reason==='text-version'){
+        // The 409 proves only text/version. A full dated snapshot proves other fields.
+        const proof=prior.remote??prior.responseCurrent;
+        if(!value || !inWindow(value.date,coverage) || !found || found.version<proof.version ||
+            found.version===proof.version && !found.deleted_at && found.text!==proof.text){
+          if(value && !inWindow(value.date,coverage))pendingDates.add(value.date);
+          conflicts++;continue;
+        }
+        const unchanged=found.version===proof.version && found.text===proof.text && !found.deleted_at && same(value,prior.local);
+        const next={...prior,local:value,remote:found,decision:unchanged?prior.decision:null};
+        if(next.decision){
+          await applyResolution(tx,entry,next,next.decision);
+          changed++;continue;
+        }
+        if(!same(prior,next))await tx.put('conflicts',next);
+        conflicts++;continue;
+      }
+      if (prior) {
         if (value && inWindow(value.date,coverage)) await conflict('concurrent-change');
         else conflicts++;
         continue;
@@ -196,7 +214,11 @@ export async function prepareDesktopTodoSync({scope, window, canWrite = false, c
         if (queued?.status === 'conflict' || (intent.kind === 'create' ? !!found :
           !server || !found || !!found.deleted_at !== (intent.kind === 'restore') ||
           found.version !== server.version || !equivalent(server,found))) {
-          await conflict('concurrent-change'); blocked = true; break;
+          if(intent.kind==='text' && found && !found.deleted_at){
+            conflicts++;
+            await tx.put('conflicts',{key:conflictKey(id),protocol,scope,id,reason:'text-version',local:value,remote:found,base:server});
+          }else await conflict('concurrent-change');
+          blocked = true; break;
         }
         // Do not send an earlier action once later local changes outside this contract are known.
         if (changes.some(item => item.version > intent.version && item.kind === 'unsupported')) {
@@ -247,13 +269,23 @@ export async function prepareDesktopTodoSync({scope, window, canWrite = false, c
 }
 
 /** A transport response alone never marks a local write as synchronized. Confirm via the next verified read. */
-export async function finishDesktopTodoSync({scope, operationId, outcome}, {db, now = Date.now}) {
+export async function finishDesktopTodoSync({scope, operationId, outcome, current=null}, {db, now = Date.now}) {
   requireValue(['accepted','unknown','conflict','retry'].includes(outcome), 'DESKTOP_SYNC_BAD_INPUT');
-  return db.transaction(['meta','outbox'], 'readwrite', async tx => {
+  return db.transaction(['meta','entities','outbox','conflicts'], 'readwrite', async tx => {
     requireValue((await tx.get('meta',bindingKey))?.value.scope === scope, 'OFFLINE_SCOPE_CHANGED');
     const receiptId = operationId.slice(0, operationId.lastIndexOf(':'));
     const item = await tx.get('outbox',queueKey(receiptId));
     if (item?.scope !== scope || item.status !== 'sending' || item.claimId !== operationId) return;
+    const id=item.operation.id;
+    if(outcome==='conflict' && item.operation.path==='/todos/'+id+'/text' &&
+        current && plain(current.text) && current.text.length<=500 && Number.isSafeInteger(current.version) &&
+        current.version>0 && current.version<Number.MAX_SAFE_INTEGER){
+      const local=(await tx.get('entities',key('todo',id)))?.value;
+      const base=(await tx.get('meta',stateKey(id)))?.value?.server;
+      if(local)await tx.put('conflicts',{key:conflictKey(id),protocol,scope,id,reason:'text-version',
+        local,base:base??null,remote:null,sentText:item.operation.body.text,
+        responseCurrent:{text:current.text,version:current.version}});
+    }
     await tx.put('outbox', {...item, attempted:outcome === 'retry' ? item.previouslyAttempted : true,
       status:outcome, nextTry:now() + retryMs});
   });
@@ -267,7 +299,8 @@ export async function runDesktopTodoSync({db, transport, now = Date.now}) {
     try { await transport.write(batch.scope, operation); outcome = 'accepted'; }
     catch (error) {
       outcome = [409,410].includes(error.status) ? 'conflict' : error.status === 412 || error.status === 429 ? 'retry' : 'unknown';
-      await finishDesktopTodoSync({scope:batch.scope, operationId:operation.operationId, outcome}, {db,now});
+      const current=error.status===409 && error.code==='VERSION_CONFLICT'?error.current:null;
+      await finishDesktopTodoSync({scope:batch.scope, operationId:operation.operationId, outcome,current}, {db,now});
       if (outcome !== 'conflict') {
         for (const unattempted of result.operations.slice(index + 1))
           await finishDesktopTodoSync({scope:batch.scope, operationId:unattempted.operationId, outcome:'retry'}, {db,now});
@@ -293,37 +326,50 @@ export async function desktopTodoDetail(db, id) {
   });
 }
 
-// Keep an audit copy of both alternatives. A local choice forks a fresh dated
-// todo, so an old write can never overwrite a newer server edit or tombstone.
-export async function resolveDesktopTodo(db, displayed, keepCopy) {
-  const id=displayed.id, copyId=crypto.randomUUID();
+// A partial conflict reply can be shown immediately, even after an offline restart.
+export async function resolveDesktopTodo(db,displayed,choice){
+  const id=displayed.id;
+  if(typeof choice==='boolean')choice=choice?'copy':'website';
+  requireValue(['mine','website','copy'].includes(choice),'INVALID_CHOICE');
   await db.transaction(OFFLINE_STORES,'readwrite',async tx=>{
     const current=await tx.get('conflicts',conflictKey(id));
     const entry=await tx.get('entities',key('todo',id));
     requireValue(current && same(current,displayed) && same(entry?.value,current.local) &&
       (await tx.get('meta',bindingKey))?.value.scope===current.scope,'CONFLICT_CHANGED');
-    for(const op of await tx.getAll('outbox')) {
-      if(op.protocol===protocol && op.scope===current.scope && op.operation?.id===id) {
-        requireValue(op.status!=='sending','SYNC_IN_PROGRESS');
-        await tx.delete('outbox',op.key);
-      }
+    if(!current.remote && current.responseCurrent){
+      await tx.put('conflicts',{...current,decision:choice});return;
     }
-    const local=current.local, remote=current.remote;
-    requireValue(local && remote,'MISSING_REMOTE_PROOF');
-    const version=Math.max(local.version,remote.version)+1;
-    const chosen={...local,...remote,version};
-    if(remote.deleted_at) Object.assign(chosen,{text:local.text,note:local.note});
-    await tx.put('entities',{...entry,value:chosen});
-    await tx.put('meta',{key:stateKey(id),value:{through:version,server:remote}});
-    await tx.put('meta',{key:key(protocol,'resolved',copyId),value:current});
-    if(keepCopy) {
-      const api=createLocalApi({db:{transaction:(_stores,_mode,run)=>run(tx)}});
-      let copy=await api('/todos',{method:'POST',body:{id:copyId,date:local.date,text:local.text}});
-      if(local.note)copy=await api('/todos/'+copyId+'/note',{method:'PATCH',body:{note:local.note,version:copy.version}});
-      if(local.completed)await api('/todos/'+copyId,{method:'PATCH',body:{completed:true,version:copy.version}});
-    }
-    await tx.delete('conflicts',conflictKey(id));
+    await applyResolution(tx,entry,current,choice);
   });
+}
+async function applyResolution(tx,entry,current,choice){
+  const id=current.id,copyId=crypto.randomUUID();
+  for(const op of await tx.getAll('outbox')) {
+    if(op.protocol===protocol && op.scope===current.scope && op.operation?.id===id) {
+      requireValue(op.status!=='sending','SYNC_IN_PROGRESS');
+      await tx.delete('outbox',op.key);
+    }
+  }
+  const local=current.local, remote=current.remote;
+  requireValue(local && remote,'MISSING_REMOTE_PROOF');
+  const version=Math.max(local.version,remote.version)+1;
+  const chosen={...local,...remote,version};
+  if(remote.deleted_at) Object.assign(chosen,{text:local.text,note:local.note});
+  await tx.put('entities',{...entry,value:chosen});
+  await tx.put('meta',{key:stateKey(id),value:{through:version,server:remote}});
+  await tx.put('meta',{key:key(protocol,'resolved',copyId),value:current});
+  if(choice==='mine' && local.text!==remote.text){
+    requireValue(current.reason==='text-version' && !remote.deleted_at,'MISSING_REMOTE_PROOF');
+    const api=createLocalApi({db:{transaction:(_stores,_mode,run)=>run(tx)}});
+    await api('/todos/'+id+'/text',{method:'PATCH',body:{text:local.text,version}});
+  }
+  if(choice==='copy') {
+    const api=createLocalApi({db:{transaction:(_stores,_mode,run)=>run(tx)}});
+    let copy=await api('/todos',{method:'POST',body:{id:copyId,date:local.date,text:local.text}});
+    if(local.note)copy=await api('/todos/'+copyId+'/note',{method:'PATCH',body:{note:local.note,version:copy.version}});
+    if(local.completed)await api('/todos/'+copyId,{method:'PATCH',body:{completed:true,version:copy.version}});
+  }
+  await tx.delete('conflicts',conflictKey(id));
 }
 
 // The website models a date change as a replacement. Commit both rows and all
