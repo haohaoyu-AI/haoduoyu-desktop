@@ -321,6 +321,21 @@ internal sealed partial class OriginalUiWindow : Window
                 const sheet = new CSSStyleSheet();
                 sheet.replaceSync({{JsonSerializer.Serialize(css)}});
                 document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+                const observeCaption = () => {
+                    let last;
+                    const update = () => {
+                        const match = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(getComputedStyle(document.body).backgroundColor);
+                        if (!match) return;
+                        const rgb = Number(match[1])*65536 + Number(match[2])*256 + Number(match[3]);
+                        if (rgb !== last) { last = rgb; chrome.webview.postMessage("app-caption:"+rgb); }
+                    };
+                    const observer = new MutationObserver(update);
+                    for (const el of [document.documentElement,document.body])
+                        observer.observe(el,{attributes:true,attributeFilter:["class","style","data-theme"]});
+                    matchMedia("(prefers-color-scheme: dark)").addEventListener("change",update);
+                    update();
+                };
+                document.addEventListener("DOMContentLoaded",observeCaption,{once:true});
                 const ready = () => {
                     if (!document.querySelector("#main .page-head,#main #page-header,#app [role=alert]")) return false;
                     requestAnimationFrame(()=>requestAnimationFrame(()=>chrome.webview.postMessage("app-ready")));return true;

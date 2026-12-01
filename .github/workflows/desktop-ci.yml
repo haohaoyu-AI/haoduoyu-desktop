@@ -121,6 +121,15 @@ jobs:
           if-no-files-found: warn
       - name: Validate the Release assets and changelog against the built MSI
         run: ./desktop/original-web-workbench/packaging/Prepare-GitHubRelease.ps1 -BuildRoot "$env:RUNNER_TEMP/desktop-package" -Bundle "$env:RUNNER_TEMP/release-assets"
+      - name: Upload the verified installer for independent integration acceptance
+        if: github.event_name == 'pull_request' && github.head_ref == 'codex/desktop-3.3-integration'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-integration-installer
+          path: |
+            ${{ runner.temp }}/release-assets/*.msi
+            ${{ runner.temp }}/release-assets/SHA256SUMS.txt
+          if-no-files-found: error
   screenshots:
     runs-on: ubuntu-24.04
     timeout-minutes: 15

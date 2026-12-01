@@ -22,6 +22,7 @@ internal sealed partial class OriginalUiWindow
     private bool revealed;
     private bool surfaceClosed;
     private int userZoom=100;
+    private int pageRgb=0xEEE7E2; // Website --color-background until its stylesheet has loaded.
     private static readonly int[] ZoomLevels=[75,85,100,110,125,150,175,200];
     private string WindowFile => Path.Combine(Path.GetDirectoryName(profileDirectory)!,"window-placement.json");
     [StructLayout(LayoutKind.Sequential)] private struct Pt { public int X,Y; }
@@ -74,11 +75,20 @@ internal sealed partial class OriginalUiWindow
     private void OnSystemLookChanged(object? sender,System.ComponentModel.PropertyChangedEventArgs e)=>Dispatcher.InvokeAsync(ApplyCaptionMaterial);
     private void ApplyCaptionMaterial(){
         var hwnd=new WindowInteropHelper(this).Handle;
-        if(hwnd==IntPtr.Zero || !OperatingSystem.IsWindowsVersionAtLeast(10,0,22621))return;
-        int material=SystemParameters.HighContrast || SystemParameters.IsRemoteSession?1:2;
-        DwmSetWindowAttribute(hwnd,38,ref material,sizeof(int));
-        int dark=Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize","AppsUseLightTheme",1) is 0?1:0;
-        DwmSetWindowAttribute(hwnd,20,ref dark,sizeof(int));
+        if(hwnd==IntPtr.Zero || !OperatingSystem.IsWindowsVersionAtLeast(10,0,17763))return;
+        int red=pageRgb>>16, green=(pageRgb>>8)&255, blue=pageRgb&255;
+        bool systemColors=SystemParameters.HighContrast;
+        int dark=!systemColors && red*299+green*587+blue*114<128000 ? 1 : 0;
+        int darkAttribute=OperatingSystem.IsWindowsVersionAtLeast(10,0,19041)?20:19;
+        DwmSetWindowAttribute(hwnd,darkAttribute,ref dark,sizeof(int));
+        if (OperatingSystem.IsWindowsVersionAtLeast(10,0,22000)) {
+            int caption=systemColors ? -1 : red | (green<<8) | (blue<<16);
+            DwmSetWindowAttribute(hwnd,35,ref caption,sizeof(int)); // DWMWA_CAPTION_COLOR uses COLORREF.
+        }
+        if (OperatingSystem.IsWindowsVersionAtLeast(10,0,22621)) {
+            int material=systemColors || SystemParameters.IsRemoteSession?1:2;
+            DwmSetWindowAttribute(hwnd,38,ref material,sizeof(int));
+        }
     }
     private void SavePlacement(){
         if(recoveryWorkspace is not null)return;
@@ -125,8 +135,9 @@ internal sealed partial class OriginalUiWindow
                     // Clear Chromium's hit target, including nested links and cards, on crossing the HWND.
                     await core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent",
                         """{"type":"mouseMoved","x":-1,"y":-1}""");
-                } catch (InvalidOperationException) when (surfaceClosed || failed || !IsVisible || Dispatcher.HasShutdownStarted) { }
-                  catch (COMException) when (surfaceClosed || failed || !IsVisible || Dispatcher.HasShutdownStarted) { }
+                } catch (Exception) {
+                    // Hover cleanup is best effort. A failed renderer call must not escape the WPF event.
+                }
             };
         }
 #if DEBUG
@@ -142,6 +153,12 @@ internal sealed partial class OriginalUiWindow
         core.WebMessageReceived+=(_,e)=>{
             if(e.Source!=core.Source || !RequestPolicy.IsDocumentNavigation(e.Source))return;
             var msg=e.WebMessageAsJson;
+            if(msg.StartsWith("\"app-caption:",StringComparison.Ordinal) && msg.EndsWith('"') &&
+                int.TryParse(msg.AsSpan(13,msg.Length-14),System.Globalization.NumberStyles.None,
+                    System.Globalization.CultureInfo.InvariantCulture,out int rgb) && rgb is >=0 and <=0xFFFFFF && pageRgb!=rgb) {
+                pageRgb=rgb;
+                ApplyCaptionMaterial();
+            }
             if(msg=="\"app-ready\"")RevealContent();
             if(msg=="\"app-refresh\""){
 #if DESKTOP_PRODUCTION
