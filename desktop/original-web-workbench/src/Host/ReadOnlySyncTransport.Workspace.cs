@@ -13,6 +13,7 @@ internal sealed partial class ReadOnlySyncTransport
     {
         const string date = "[0-9]{4}-[0-9]{2}-[0-9]{2}";
         if (method == "GET" && path == "/workbench-snapshot/scope") return true;
+        if (Regex.IsMatch(path, "^/work-reminders\\?date="+date+"\\z")) return method=="GET";
         if (path == "/note-entries/labels" || path == "/unscheduled-todos") return method is "GET" or "POST";
         if (Regex.IsMatch(path, "^/diary-titles/"+date+"\\z")) return method is "GET" or "PUT";
         if (Regex.IsMatch(path, "^/note-entries\\?category=(?:life|work)&date="+date+"\\z")) return method == "GET";

@@ -98,6 +98,9 @@ export function generate({packageRoot, outputRoot}) {
   const title = preview ? '好多鱼工作台 体验版' : production ? '好多鱼工作台' : readonly ? `好多鱼 Windows 只读同步候选 ${revision}`.trimEnd() : '好多鱼 设置入口候选';
   const version = preview ? '3.1.0' : production ? '3.0.6' : readonly ? '3.0.2' : '0.1.1';
   const identity = `${version}${preview ? '-preview' : ''}-${manifestHash.slice(0,12)}`;
+  const appId = manifest.profileProduct;
+  const protocolKey = ['Software','Classes',appId.toLowerCase()].join(String.fromCharCode(92));
+  const commandKey = [protocolKey,'shell','open','command'].join(String.fromCharCode(92));
   const registryKey = ['Software','Haoduoyu',family,'Installer',identity].join(String.fromCharCode(92));
   const productCode = guid((production ? 'haoduoyu-desktop-product:' : 'settings-candidate-product:') + manifestHash);
   const upgradeCode = guid(preview ? 'haoduoyu-desktop-preview-per-user-x64' : production ? 'haoduoyu-desktop-windows-per-user-x64' : 'settings-candidate-side-by-side:' + manifestHash);
@@ -136,7 +139,12 @@ export function generate({packageRoot, outputRoot}) {
     '    <StandardDirectory Id="ProgramMenuFolder">',
     `      <Directory Id="CandidateMenuFolder" Name="${production ? title : title+' '+identity}">`,
     `        <Component Id="CandidateShortcut" Guid="${guid('shortcut:'+identity)}" Bitness="always64">`,
-    `          <Shortcut Id="LaunchCandidate" Name="${title}" Target="${production ? '[#'+identifier('F_','App/Haoduoyu.OriginalUi.exe')+']' : '[CandidateInstallFolder]Open-Settings-Candidate.cmd'}" WorkingDirectory="CandidateInstallFolder" />`,
+    `          <Shortcut Id="LaunchCandidate" Name="${title}" Target="${production ? '[#'+identifier('F_','App/Haoduoyu.OriginalUi.exe')+']' : '[CandidateInstallFolder]Open-Settings-Candidate.cmd'}" WorkingDirectory="CandidateInstallFolder"${production ? '><ShortcutProperty Key="System.AppUserModel.ID" Value="'+appId+'" /></Shortcut>' : ' />'}`,
+    ...(production ? [
+      `          <RegistryValue Root="HKCU" Key="${protocolKey}" Type="string" Value="URL:${appId}" />`,
+      `          <RegistryValue Root="HKCU" Key="${protocolKey}" Name="URL Protocol" Type="string" Value="" />`,
+      `          <RegistryValue Root="HKCU" Key="${commandKey}" Type="string" Value="&quot;[#${identifier('F_','App/Haoduoyu.OriginalUi.exe')}]&quot; &quot;%1&quot;" />`
+    ] : []),
     '          <RemoveFolder Id="RemoveCandidateMenu" On="uninstall" />',
     `          <RegistryValue Root="HKCU" Key="${xml(registryKey)}" Name="Shortcut" Type="integer" Value="1" KeyPath="yes" />`,
     '        </Component>','      </Directory>','    </StandardDirectory>',

@@ -1,4 +1,5 @@
-import {installWriteback} from './workspace-writeback.mjs';
+import {systemIntegration} from './desktop-system.mjs';
+import {installWriteback,websiteRequest} from './workspace-writeback.mjs';
 import {api} from './client.mjs';
 import {LOCAL_DATABASE_NAME,LOCAL_SCOPE,beijingDay} from './common.mjs';
 import {openOfflineDB} from '../offline/db.mjs';
@@ -54,10 +55,12 @@ export function installDesktopWorkspace() {
   document.documentElement.classList.add('desktop-workspace');
   let database,scheduled=false,key='Space',statusText='同步状态待确认',settingsKeyRead=false;
   const db=()=>database??=openOfflineDB({name:LOCAL_DATABASE_NAME});
-  const transfer=installWriteback(async()=>{
+  const boundScope=async()=>{
     const store=await db();
     return store.transaction(['meta'],'readonly',async tx=>(await tx.get('meta',JSON.stringify([LOCAL_SCOPE,'desktop-auto-todos-v1','binding'])))?.value.scope);
-  },db);
+  };
+  const transfer=installWriteback(boundScope,db);
+  const system=systemIntegration(api,bridge(),boundScope,websiteRequest(bridge()),goDate);
   function schedule(){
     if(scheduled)return;
     scheduled=true;requestAnimationFrame(()=>{scheduled=false;void update().catch(err=>console.error('桌面工作台更新失败',err));});
@@ -65,6 +68,8 @@ export function installDesktopWorkspace() {
   const tasks=desktopTasks(db,schedule);
   const commands=()=>[
     ...modules.map(([id,name,icon])=>['跳转',name,icon,'',()=>nav(id)]),
+    ['跳转','工作提醒','calendar','',()=>system.showReminders()],
+    ['跳转','AI 待拍板','bulb','',()=>system.showReminders(true)],
     ['操作','添加待办','plus','N',()=>{nav('todos');document.querySelector('#todo-text')?.focus();}],
     ['操作','快速记录','edit','Ctrl Alt '+key,()=>bridge()?.postMessage('haoduoyu:quick-capture')],
     ['操作','与网站核对并写回','refresh','',transfer],
@@ -121,9 +126,11 @@ export function installDesktopWorkspace() {
     input.setAttribute('aria-label','快速记录快捷键');
     input.onchange=()=>bridge()?.postMessage('haoduoyu:capture-key:'+input.value);
     message.setAttribute('role','status');label.append(input,message);host.append(label);
+    system.preferences(host);
     if(!settingsKeyRead){settingsKeyRead=true;bridge()?.postMessage('haoduoyu:capture-key:get');}
   }
   bridge()?.addEventListener('message',e=>{
+    if(e.data?.kind==='desktop-material')document.documentElement.classList.toggle('desk-native-mica',e.data.mica===true);
     if(e.data?.kind==='capture-key'){
       key=e.data.key;
       const box=document.querySelector('.desk-hotkey-setting');
@@ -133,11 +140,19 @@ export function installDesktopWorkspace() {
   });
   bridge()?.postMessage('haoduoyu:capture-key:get');
   bridge()?.postMessage('haoduoyu:sync-status:get');
+  bridge()?.postMessage('haoduoyu:material:get');
   async function update() {
     const main=document.querySelector('main#main'),shell=main?.closest('.shell');if(!shell)return;
     const workspace=main.parentElement;
     if(bar.parentElement!==workspace)workspace.prepend(bar);
     const brand=shell.querySelector('.sidebar-brand');if(!brand.contains(fold))brand.append(fold);
+    const links=shell.querySelector('#site-nav .nav-list');
+    if(links&&!links.querySelector('.desk-reminders')){
+      for(const [title,icon,decisions] of [['工作提醒','calendar',false],['AI 待拍板','bulb',true]]){
+        const link=button(title,()=>system.showReminders(decisions),icon,'nav-item desk-reminders');
+        link.append(element('span','nav-label',title));links.append(link);
+      }
+    }
     updateSubnav();
     setText(day,dayName(getDate()));later.disabled=Boolean(activeDate()?.max && getDate()>=activeDate().max);
     sync.title=(navigator.onLine?statusText:'离线，数据保存在本机')+' · 与网站核对';sync.setAttribute('aria-label',sync.title);

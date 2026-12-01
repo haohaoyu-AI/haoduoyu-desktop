@@ -1,0 +1,154 @@
+#if DESKTOP_PRODUCTION
+using System.IO;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Threading;
+using System.Xml.Linq;
+using Haoduoyu.OriginalUi.Policy;
+using Microsoft.Win32;
+using Windows.UI.Notifications;
+using Forms = System.Windows.Forms;
+
+namespace Haoduoyu.OriginalUi;
+
+internal sealed partial class OriginalUiWindow
+{
+    internal static string Protocol => App.ProductionWorkspaceName.ToLowerInvariant();
+    private sealed record Preferences(bool Resident=false, bool Alerts=false);
+    private sealed record Notice(TrayRow Row, DateTimeOffset Next, Guid Open, Guid Complete, Guid Later);
+    private static readonly JsonSerializerOptions SystemJson = new(JsonSerializerDefaults.Web);
+    private readonly DispatcherTimer systemTimer = new() { Interval=TimeSpan.FromMinutes(1) };
+    private Forms.NotifyIcon? tray;
+    private Forms.ContextMenuStrip? trayMenu;
+    private Preferences preferences = new();
+    private Dictionary<string,Notice> notices = new();
+    private bool systemBusy, exiting;
+    private string SystemData => Path.Combine(Path.GetDirectoryName(profileDirectory)!,"System");
+    private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+
+    private T LoadSystem<T>(string file,T fallback) {
+        var path = Path.Combine(SystemData,file);
+        return File.Exists(path) ? JsonSerializer.Deserialize<T>(File.ReadAllText(path),SystemJson) ?? fallback : fallback;
+    }
+    private void SaveSystem<T>(string file,T value) {
+        Directory.CreateDirectory(SystemData);
+        var path = Path.Combine(SystemData,file);
+        var temp = path+".tmp";
+        File.WriteAllText(temp,JsonSerializer.Serialize(value,SystemJson));
+        File.Move(temp,path,true);
+    }
+    private void ShowWorkspace() {
+        Show(); if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        Activate();
+    }
+    private bool AutoStarts() {
+        using var key = Registry.CurrentUser.OpenSubKey(RunKey);
+        return key?.GetValue(App.ProductionWorkspaceName) is string;
+    }
+    private void SystemSetting(string message) {
+        string error="";
+        try {
+            var parts=message.Split(':');
+            if (parts.Length==4 && bool.TryParse(parts[3],out var enabled)) {
+                if (parts[2]=="startup") {
+                    using var key=Registry.CurrentUser.CreateSubKey(RunKey);
+                    if (enabled) key.SetValue(App.ProductionWorkspaceName,"\""+Environment.ProcessPath+"\"");
+                    else key.DeleteValue(App.ProductionWorkspaceName,false);
+                } else if (parts[2] is "resident" or "alerts") {
+                    var next=parts[2]=="resident"?preferences with {Resident=enabled}:preferences with {Alerts=enabled};
+                    SaveSystem("preferences.json",next);preferences=next;
+                }
+            }
+            Core.PostWebMessageAsJson(JsonSerializer.Serialize(new {kind="system-settings",resident=preferences.Resident,
+                startup=AutoStarts(),alerts=preferences.Alerts,error}));
+        } catch (Exception ex) {
+            Core.PostWebMessageAsJson(JsonSerializer.Serialize(new {kind="system-settings",resident=preferences.Resident,
+                startup=false,alerts=preferences.Alerts,error=ex.Message}));
+        }
+    }
+    private void InstallSystemTray() {
+        try {
+            preferences=LoadSystem("preferences.json",preferences);
+            notices=LoadSystem("notices.json",notices);
+            var icon=System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!) ?? System.Drawing.SystemIcons.Application;
+            tray=new Forms.NotifyIcon {Icon=icon, Text=App.ProductTitle, Visible=true};
+            tray.MouseUp+=async (_,args)=>{
+                if(args.Button==Forms.MouseButtons.Left){ShowWorkspace();return;}
+                if(args.Button!=Forms.MouseButtons.Right)return;
+                try{
+                    var data=(await EvaluateSystem("snapshot",null)).Deserialize<TraySnapshot>(SystemJson);
+                    if(data is null)return;
+                    trayMenu?.Dispose();
+                    trayMenu=TrayMenu.Build(data,row=>_ = RunTrayAction("toggle",row),ShowWorkspace,()=>{exiting=true;Close();});
+                    trayMenu.Show(Forms.Cursor.Position);
+                }catch{ShowWorkspace();}
+            };
+            systemTimer.Tick+=async (_,_)=>await ProcessSystemAsync();
+            systemTimer.Start();
+            Closed+=(_,_)=>{systemTimer.Stop();trayMenu?.Dispose();tray.Dispose();icon.Dispose();};
+        }catch(Exception e){ SetWebsiteSyncStatus("系统托盘不可用："+e.Message); }
+    }
+    private async Task<JsonElement> EvaluateSystem(string action,TrayRow? row) {
+        if(failed || flushingClose || !ready.Task.IsCompletedSuccessfully || !RequestPolicy.IsDocumentNavigation(Core.Source))
+            throw new InvalidOperationException("工作台尚未就绪");
+        var expression="globalThis.haoduoyuSystem("+JsonSerializer.Serialize(action)+","+JsonSerializer.Serialize(row,SystemJson)+")";
+        var response=await Core.CallDevToolsProtocolMethodAsync("Runtime.evaluate",JsonSerializer.Serialize(new {expression,awaitPromise=true,returnByValue=true}));
+        using var json=JsonDocument.Parse(response);
+        return json.RootElement.GetProperty("result").GetProperty("value").Clone();
+    }
+    private async Task<bool> RunTrayAction(string action,TrayRow row) {
+        try {
+            if ((await EvaluateSystem(action,row)).ValueKind==JsonValueKind.True)return true;
+        }catch(Exception){ }
+        ShowWorkspace(); SetWebsiteSyncStatus("记录已变化或尚未就绪，请在工作台核对。"); return false;
+    }
+    internal void WakeSystem() => _ = ProcessSystemAsync();
+    private async Task ProcessSystemAsync() {
+        if(systemBusy||!ready.Task.IsCompletedSuccessfully||failed||flushingClose)return;
+        systemBusy=true;
+        try {
+            var dir=App.ActivationDirectory;
+            if(Directory.Exists(dir))foreach(var path in Directory.EnumerateFiles(dir,"*.action").Take(64)){
+                if(!Guid.TryParseExact(Path.GetFileNameWithoutExtension(path),"N",out var token))continue;
+                var entry=notices.FirstOrDefault(p=>p.Value.Open==token||p.Value.Complete==token||p.Value.Later==token);
+                if(entry.Key is not null){
+                    var n=entry.Value;
+                    if(n.Row.Date==DateTime.UtcNow.AddHours(8).ToString("yyyy-MM-dd")){
+                        if(token==n.Later)notices[entry.Key]=n with {Next=DateTimeOffset.UtcNow.AddMinutes(15),Later=Guid.Empty};
+                        else if(token==n.Open){ShowWorkspace();await RunTrayAction(n.Row.Kind=="work"?"work":"open",n.Row);}
+                        else if(n.Row.Kind=="todo")await RunTrayAction("complete",n.Row);
+                        SaveSystem("notices.json",notices);
+                    }
+                }
+                File.Delete(path);
+            }
+            if(!preferences.Alerts||DateTime.UtcNow.AddHours(8).Hour<9)return;
+            var data=(await EvaluateSystem("alerts",null)).Deserialize<TraySnapshot>(SystemJson);
+            if(data is null)return;
+            foreach(var old in notices.Where(p=>p.Value.Row.Date!=data.Day).Select(p=>p.Key).ToArray())notices.Remove(old);
+            foreach(var row in data.Alerts){
+                var key=row.Date+"|"+row.Kind+"|"+row.Id;
+                if(notices.TryGetValue(key,out var prev)&&prev.Next>DateTimeOffset.UtcNow)continue;
+                var item=new Notice(row,DateTimeOffset.MaxValue,Guid.NewGuid(),Guid.NewGuid(),Guid.NewGuid());
+                notices[key]=item;SaveSystem("notices.json",notices);
+                try { ShowNotification(item); }
+                catch {notices.Remove(key);SaveSystem("notices.json",notices);throw;}
+                break; // Space notifications across timer ticks.
+            }
+        }catch(Exception e){SetWebsiteSyncStatus("系统提醒暂不可用："+e.Message);}
+        finally{systemBusy=false;}
+    }
+    private static void ShowNotification(Notice notice){
+        var row=notice.Row;
+        string Link(Guid token)=>Protocol+":"+token.ToString("N");
+        XElement Action(string name,Guid token)=>new("action",new XAttribute("content",name),new XAttribute("arguments",Link(token)),new XAttribute("activationType","protocol"));
+        var xml=new XElement("toast",new XAttribute("launch",Link(notice.Open)),new XAttribute("activationType","protocol"),
+            new XElement("visual",new XElement("binding",new XAttribute("template","ToastGeneric"),
+                new XElement("text",row.Kind=="work"?"工作提醒":"今日待办"),new XElement("text",row.Text))),
+            new XElement("actions",row.Kind=="work"?Action("查看",notice.Open):Action("完成",notice.Complete),Action("稍后 15 分钟",notice.Later)));
+        var doc=new Windows.Data.Xml.Dom.XmlDocument();doc.LoadXml(xml.ToString());
+        var toast=new ToastNotification(doc){ExpirationTime=DateTimeOffset.UtcNow.AddHours(24)};
+        ToastNotificationManager.CreateToastNotifier(App.ProductionWorkspaceName).Show(toast);
+    }
+}
+#endif

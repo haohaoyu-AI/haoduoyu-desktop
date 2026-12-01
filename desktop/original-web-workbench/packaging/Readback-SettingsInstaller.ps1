@@ -75,6 +75,8 @@ $familyNode = $xml.SelectSingleNode('//w:Directory[@Id="CandidateFamilyFolder"]'
 if ($familyNode.GetAttribute('Name') -cne $family) { throw 'Unexpected installation directory.' }
 $registryKey = "Software\Haoduoyu\$family\Installer\" + $candidateInput.identity
 foreach ($entry in $xml.SelectNodes('//w:RegistryValue',$ns)) {
+    $protocol = 'Software\Classes\haoduoyu' + $family.ToLowerInvariant()
+    if ($production -and $entry.GetAttribute('Root') -eq 'HKCU' -and $entry.GetAttribute('Key') -cin @($protocol, "$protocol\shell\open\command")) { continue }
     if ($entry.GetAttribute('Root') -ne 'HKCU' -or $entry.GetAttribute('Key') -cne $registryKey) {
         throw 'Installer registry write escaped its candidate identity.'
     }

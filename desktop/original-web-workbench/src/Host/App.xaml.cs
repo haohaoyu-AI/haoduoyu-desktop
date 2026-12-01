@@ -15,6 +15,7 @@ public partial class App : Application
     internal const string ProductionWorkspaceName = "HaoduoyuDesktop";
     internal const string ProductTitle = "好多鱼工作台";
 #endif
+    internal static string ActivationDirectory => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),ProductionWorkspaceName,"v1","NotificationActions");
     // A single owner opens the profile and runs its sync loop.
     private Mutex? productionInstance;
     private EventWaitHandle? showRequested;
@@ -38,6 +39,12 @@ public partial class App : Application
             var sessionName = @"Local\HaoduoyuDesktop." + Convert.ToHexString(rootKey) + ".";
             showRequested = new EventWaitHandle(false, EventResetMode.AutoReset, sessionName + "Show");
             productionInstance = new Mutex(false, sessionName + "Instance", out var firstInstance);
+            var prefix=OriginalUiWindow.Protocol+":";
+            if(e.Args.Length==1 && e.Args[0].StartsWith(prefix,StringComparison.OrdinalIgnoreCase) &&
+                Guid.TryParseExact(e.Args[0][prefix.Length..],"N",out var token) && token!=Guid.Empty){
+                Directory.CreateDirectory(ActivationDirectory);
+                File.WriteAllText(Path.Combine(ActivationDirectory,token.ToString("N")+".action"),"");
+            }
             if (!firstInstance)
             {
                 showRequested.Set();
@@ -50,10 +57,11 @@ public partial class App : Application
             void ShowWindow()
             {
                 if (window.WindowState == WindowState.Minimized) window.WindowState = WindowState.Normal;
-                window.Activate();
+                window.Show(); window.Activate(); window.WakeSystem();
             }
             showListener = ThreadPool.RegisterWaitForSingleObject(showRequested,
                 (_, _) => Dispatcher.InvokeAsync(ShowWindow), null, Timeout.Infinite, false);
+            _ = window.Ready.ContinueWith(_ => Dispatcher.InvokeAsync(window.WakeSystem),TaskScheduler.Default);
             window.EnableWebsiteSync(new ReadOnlySyncTransport());
 #else
             if (SyntheticTrial.Enabled)

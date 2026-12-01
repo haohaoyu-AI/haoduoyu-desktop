@@ -99,19 +99,36 @@ internal sealed partial class OriginalUiWindow
         {
             chromeSource = HwndSource.FromHwnd(new WindowInteropHelper(this).Handle);
             chromeSource?.AddHook(ChromeWindowProc);
-            if (OperatingSystem.IsWindowsVersionAtLeast(10,0,22621) && !SystemParameters.HighContrast &&
-                !SystemParameters.IsRemoteSession && chromeSource is not null) {
-                int mainWindowMaterial = 2;
-                DwmSetWindowAttribute(chromeSource.Handle, 38, ref mainWindowMaterial, sizeof(int));
-            }
+            ApplyDesktopMaterial();
+            SystemParameters.StaticPropertyChanged += MaterialSettingChanged;
         };
         Loaded += (_, _) => chromeTimer.Start();
         Closed += (_, _) =>
         {
+            SystemParameters.StaticPropertyChanged -= MaterialSettingChanged;
             chromeClosed = true; chromeEpoch++; chromeTimer.Stop();
             chromeSource?.RemoveHook(ChromeWindowProc); chromeSource = null;
         };
     }
+
+    private bool nativeMaterial;
+    private void MaterialSettingChanged(object? sender,System.ComponentModel.PropertyChangedEventArgs args) =>
+        Dispatcher.InvokeAsync(ApplyDesktopMaterial);
+    private void ApplyDesktopMaterial()
+    {
+        if(chromeSource is null || chromeClosed)return;
+        var allowed=!SystemParameters.HighContrast && !SystemParameters.IsRemoteSession;
+        var material=allowed?2:1;
+        nativeMaterial=OperatingSystem.IsWindowsVersionAtLeast(10,0,22621) &&
+            DwmSetWindowAttribute(chromeSource.Handle,38,ref material,sizeof(int))>=0 && allowed;
+        var fallback=SystemParameters.HighContrast?SystemColors.WindowColor:Color.FromRgb(243,241,239);
+        Background=nativeMaterial?Brushes.Transparent:new SolidColorBrush(fallback);
+        if(chromeSource.CompositionTarget is {} target)target.BackgroundColor=nativeMaterial?Colors.Transparent:fallback;
+        WindowChrome.GetWindowChrome(this).GlassFrameThickness=new Thickness(nativeMaterial?-1:0);
+        browser.DefaultBackgroundColor=nativeMaterial?System.Drawing.Color.Transparent:System.Drawing.Color.FromArgb(fallback.R,fallback.G,fallback.B);
+        if(ready.Task.IsCompletedSuccessfully && !failed)PostMaterial();
+    }
+    private void PostMaterial() => Core.PostWebMessageAsJson(JsonSerializer.Serialize(new {kind="desktop-material",mica=nativeMaterial}));
 
     private void ToggleChromeMaximize()
     {
@@ -269,6 +286,7 @@ internal sealed partial class OriginalUiWindow
 
     private IntPtr ChromeWindowProc(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
+        if(message is 0x001A or 0x031A or 0x031E or 0x02B1)Dispatcher.InvokeAsync(ApplyDesktopMaterial);
         if (message != 0x0024) return IntPtr.Zero; // WM_GETMINMAXINFO
         var monitor = MonitorFromWindow(hwnd, 2); // nearest monitor, not primary-monitor assumptions
         var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
