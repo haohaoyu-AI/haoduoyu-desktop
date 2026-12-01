@@ -65,3 +65,10 @@
   .desktop-workspace .desktop-selected {color:var(--desktop-text)}
 }
 @media(prefers-reduced-motion:reduce) {.desktop-workspace * {transition-duration:0s!important;animation-duration:0s!important}}
+.desktop-transfer {width:min(680px,92vw);max-height:82vh;overflow:auto;color:var(--desktop-text);background:var(--desktop-surface);border:1px solid var(--desktop-border);border-radius:12px;padding:24px}
+.desktop-transfer>div {display:flex;flex-wrap:wrap;gap:8px;align-items:end}
+.desktop-transfer label {display:grid;gap:4px;color:var(--desktop-muted)}
+.desktop-transfer :is(button,select,input) {font:inherit;padding:7px 10px;color:var(--desktop-text);background:var(--desktop-surface);border:1px solid var(--desktop-border);border-radius:6px}
+.desktop-transfer button {cursor:pointer}
+.desktop-transfer section p {white-space:pre-wrap;overflow-wrap:anywhere}
+.desktop-transfer::backdrop {background:#17212a66}

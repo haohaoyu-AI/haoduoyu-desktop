@@ -201,6 +201,7 @@ internal sealed partial class OriginalUiWindow : Window
             {
                 ConnectWebsiteSyncWake(core);
                 InstallCapture();
+                core.WebMessageReceived += OnWorkspaceRequest;
                 core.WebMessageReceived += (_, args) => {
                     if (args.WebMessageAsJson == "\"haoduoyu:quick-capture\"" && RequestPolicy.IsDocumentNavigation(args.Source)
                         && RequestPolicy.IsDocumentNavigation(core.Source)) OpenCapture();

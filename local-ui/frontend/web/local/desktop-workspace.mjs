@@ -1,3 +1,4 @@
+import {installWriteback} from './workspace-writeback.mjs';
 import {api} from './client.mjs';
 import {LOCAL_DATABASE_NAME} from './common.mjs';
 import {openOfflineDB} from '../offline/db.mjs';
@@ -15,6 +16,7 @@ function button(label,action) {
 }
 export function installDesktopWorkspace() {
   document.documentElement.classList.add('desktop-workspace');
+  const transfer=installWriteback();
   let database,selected=null,generation=0,focusBack, scheduled=false;
   const db=()=>database??=openOfflineDB({name:LOCAL_DATABASE_NAME});
   const pane=el('aside',null,'desktop-inspector');
@@ -40,6 +42,7 @@ export function installDesktopWorkspace() {
   };
   function commands() {
     return [...modules.map(([id,name])=>['打开'+name,()=>document.querySelector('[data-nav="'+id+'"]')?.click()]),
+      ['与网站核对并写回',transfer],
       ['快速记录',()=>globalThis.chrome?.webview?.postMessage('haoduoyu:quick-capture')],
       ['快捷键帮助',()=>showCommands(true)],
       ...Array.from(document.querySelectorAll('.daily-todo-row'),row=>[row.querySelector('.daily-todo-text')?.textContent,()=>selectRow(row)])];

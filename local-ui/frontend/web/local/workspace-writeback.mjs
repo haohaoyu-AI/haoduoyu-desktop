@@ -1,0 +1,171 @@
+// Foreground transfers use the ordinary website routes. Dated todo background
+// sync still relies on its server-side expected-workspace precondition.
+import {api} from './client.mjs';
+import {beijingDay,canonical} from './common.mjs';
+
+export function websiteRequest(bridge) {
+  return (scope,method,path,body={})=>new Promise((resolve,reject)=>{
+    if(!bridge){reject(new Error('网站写回需要 Windows 工作台。'));return;}
+    const id=crypto.randomUUID();
+    const done=()=>{clearTimeout(timer);bridge.removeEventListener('message',receive);};
+    function receive(e) {
+      if(e.data?.kind!=='workspace-result'||e.data.id!==id)return;
+      done();const r=e.data.result;
+      if(Object.hasOwn(r,'data'))resolve(r.data);
+      else reject(Object.assign(new Error(r.code),{status:r.status}));
+    }
+    const timer=setTimeout(()=>{done();reject(new Error('连接超时，请重新读取网站版本。'));},35000);
+    bridge.addEventListener('message',receive);
+    bridge.postMessage(['workspace-edit',id,scope,method,path,body]);
+  });
+}
+export async function verifiedWrite({read,write,path,method,body,seen}) {
+  const current=await read();
+  if(canonical(current)!==canonical(seen))
+    throw Object.assign(new Error('网站已有新版本，请比较两份内容后再选。'),{status:409,current});
+  return write(method,path,body);
+}
+const node=(tag,text)=>Object.assign(document.createElement(tag),{textContent:text??''});
+function control(text,fn) {
+  const btn=node('button',text);btn.type='button';btn.addEventListener('click',fn);return btn;
+}
+function field(label,element) {const l=node('label',label);l.append(element);return l;}
+function select(options) {
+  const s=node('select');for(const [value,label] of options){const o=node('option',label);o.value=value;s.append(o);}return s;
+}
+const headers={'X-Note-Labels-Version':'3','X-Note-Labels-Archive':'1'};
+const display=row=>row?.text??row?.title??row?.name??'';
+const today=()=>beijingDay(Date.now());
+export function installWriteback() {
+  const dialog=node('dialog');dialog.className='desktop-transfer';dialog.setAttribute('aria-label','与网站核对');
+  const kind=select([['future','未来与重复待办'],['life','生活碎碎念'],['work','工作碎碎念'],['diary','日记小标题'],['labels','碎碎念标签']]);
+  const date=node('input');date.type='date';date.value=today();
+  const items=node('div'),detail=node('section'),status=node('p');status.setAttribute('role','status');
+  const reload=control('读取两个版本',()=>run(load)),close=control('关闭',()=>dialog.close());
+  const filters=node('div');filters.append(field('记录类型',kind),field('北京时间日期',date),reload,close);
+  dialog.append(node('h2','与网站核对'),filters,status,items,detail);document.body.append(dialog);
+  let scope='',busy=false,source,local,remote,id;
+  const request=websiteRequest(globalThis.chrome?.webview);
+  const send=(method,path,body)=>request(scope,method,path,body);
+  function onError(error){
+    status.textContent=error.status===409?'版本冲突：本机原文已保留，请重新读取再选择。':
+      error.status===412?'工作区已切换，请关闭并重新核对。':
+      error.status===401||error.status===403?'当前桌面身份没有这项权限。':
+      error.message==='WORKSPACE_HTTP'?'网站拒绝此操作（'+error.status+'），本机内容保留。':error.message;
+  }
+  async function run(fn){
+    if(busy)return;
+    busy=true;filters.inert=items.inert=detail.inert=true;
+    try {await fn();}catch(e){onError(e);}
+    finally {busy=false;filters.inert=items.inert=detail.inert=false;}
+  }
+  function collection() {
+    if(kind.value==='future')return '/unscheduled-todos';
+    if(kind.value==='diary')return '/diary-titles/'+date.value;
+    if(kind.value==='labels')return '/note-entries/labels';
+    return '/note-entries?category='+kind.value+'&date='+date.value;
+  }
+  function rows(data){
+    if(kind.value==='diary')return [{...data,id:date.value}];
+    if(kind.value==='labels'){
+      const result=new Map((data.labels||[]).map(row=>[row.name,{...row,id:row.name}]));
+      for(const row of data.archived_labels||[])result.set(row.name,{...result.get(row.name),...row,id:row.name});
+      return [...result.values()];
+    }
+    return data.items??data.entries??[];
+  }
+  function resource() {
+    if(kind.value==='future')return '/unscheduled-todos/'+id;
+    if(kind.value==='labels'||kind.value==='diary')return collection();
+    return '/note-entries/'+id;
+  }
+  async function readOne(reader) {
+    if(kind.value==='labels')return rows(await reader(collection())).find(row=>row.id===id)??null;
+    try{return await reader(resource());}catch(e){if(e.status===404)return null;throw e;}
+  }
+  async function load(){
+    detail.replaceChildren();items.replaceChildren();status.textContent='正在读取…';
+    const checkpoint=await request('','GET','/workbench-snapshot/scope');
+    if(!checkpoint.scope_id || scope && scope!==checkpoint.scope_id)throw Object.assign(new Error(),{status:412});
+    scope=checkpoint.scope_id;
+    const path=collection();
+    const [a,b]=await Promise.all([api(path,{headers}),send('GET',path)]);
+    const all=new Map(rows(b).map(r=>[r.id,r]));for(const r of rows(a))all.set(r.id,r);
+    for(const r of all.values())items.append(control(display(r)||date.value,()=>run(()=>inspect(r.id))));
+    if(!all.size)items.append(node('p','这一天还没有记录。可先在工作台本机保存，再来核对。'));
+    status.textContent='选择一条记录，比较后写回。';
+  }
+  async function inspect(key){
+    id=key;source=resource();
+    [local,remote]=await Promise.all([readOne(p=>api(p,{headers})),readOne(p=>send('GET',p))]);
+    render();
+  }
+  function summary(row){
+    if(!row)return '此端暂无记录';
+    return [display(row),row.labels?.join('、'),row.period,row.recurrence,row.due_date,
+      row.archived_at?'已归档':'',row.deleted_at?'已删除':'',row.completed?'已完成':''].filter(Boolean).join(' · ')||'空标题';
+  }
+  function render(){
+    detail.replaceChildren(node('h3','本机'),node('p',summary(local)),node('h3','网站'),node('p',summary(remote)));
+    if(remote?.version!=null)detail.append(node('small','网站版本 '+remote.version));
+    if(local)detail.append(control('采用本机内容，写回网站',()=>run(upload)));
+    if(remote)detail.append(control('采用网站内容，保存到本机',()=>run(download)));
+    if(kind.value==='future'&&remote&&!remote.deleted_at){
+      detail.append(control('网站：移到所选日期',()=>run(()=>move(false))),control('网站：完成到今天',()=>run(()=>move(true))));
+    }
+  }
+  const webRead=()=>readOne(p=>send('GET',p));
+  const localRead=()=>readOne(p=>api(p,{headers}));
+  async function checked(method,path,body){
+    return verifiedWrite({read:webRead,write:send,seen:remote,method,path,body});
+  }
+  async function move(complete){
+    const result=await checked('POST',source+(complete?'/complete-today':'/move'),{date:complete?today():date.value,version:remote.version});
+    await load();status.textContent=result.next?'已转入日期待办，网站已生成下一期。':'网站已确认转入日期待办。';
+  }
+  async function upload(){
+    if(canonical(await localRead())!==canonical(local))throw Object.assign(new Error(),{status:409});
+    if(kind.value==='future'){
+      if(!remote)remote=await checked('POST','/unscheduled-todos',{id,text:local.text});
+      if(remote.text!==local.text)throw new Error('改已有文字需要网站授权；桌面公开身份不能调用 /todos/{id}/text。');
+      if(remote.deleted_at||local.deleted_at)throw new Error('删除状态不同，请先核对回收站。');
+      const timing=row=>({period:row.period??null,recurrence:row.recurrence??null,due_date:row.due_date??null});
+      if(canonical(timing(local))!==canonical(timing(remote))){
+        await checked('PATCH',source+'/period',{...timing(local),version:remote.version});
+        remote=await webRead();
+      }
+      if(local.completed!==remote.completed)await checked('PATCH',source,{completed:local.completed,version:remote.version});
+    } else if(kind.value==='labels'){
+      if(!remote)await checked('POST',source,{name:id,save_id:crypto.randomUUID()});
+      else if(Boolean(local.archived_at)!==Boolean(remote.archived_at))
+        await checked('POST',source,{name:id,action:local.archived_at?'archive':'restore',save_id:crypto.randomUUID()});
+    } else {
+      if(local.deleted_at||remote?.deleted_at)throw new Error('该记录已删除，请先核对回收站。');
+      const fields=kind.value==='diary'?{title:local.title}:{category:local.category,date:local.date,text:local.text,labels:local.labels};
+      await checked('PUT',source,{...fields,version:remote?.version??0,save_id:crypto.randomUUID()});
+    }
+    await inspect(id);status.textContent='已重新读取网站版本。';
+  }
+  async function download(){
+    if(canonical(await webRead())!==canonical(remote)||canonical(await localRead())!==canonical(local))
+      throw Object.assign(new Error(),{status:409});
+    const save=(method,path,body)=>api(path,{method,body,headers});
+    if(remote.deleted_at)throw new Error('网站记录已删除，本机原文保留。');
+    if(kind.value==='future'){
+      let row=local??await save('POST','/unscheduled-todos',{id,text:remote.text});
+      if(row.text!==remote.text)row=await save('PATCH','/todos/'+id+'/text',{text:remote.text,version:row.version});
+      row=await save('PATCH',source+'/period',{version:row.version,period:remote.period??null,recurrence:remote.recurrence??null,due_date:remote.due_date??null});
+      if(remote.completed!==row.completed)await save('PATCH',source,{completed:remote.completed,version:row.version});
+    } else if(kind.value==='labels'){
+      if(!local)await save('POST',source,{name:id,save_id:crypto.randomUUID()});
+      if(Boolean(local?.archived_at)!==Boolean(remote.archived_at))await save('POST',source,{name:id,action:remote.archived_at?'archive':'restore',save_id:crypto.randomUUID()});
+    } else {
+      const fields=kind.value==='diary'?{title:remote.title}:{category:remote.category,date:remote.date,text:remote.text,labels:remote.labels};
+      await save('PUT',source,{...fields,version:local?.version??0,save_id:crypto.randomUUID()});
+    }
+    await inspect(id);status.textContent='已保存到本机。';
+  }
+  kind.onchange=date.onchange=()=>run(load);
+  dialog.addEventListener('cancel',e=>{if(busy)e.preventDefault();});
+  return ()=>{scope='';dialog.showModal();void run(load);};
+}
