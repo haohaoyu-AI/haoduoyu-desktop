@@ -153,8 +153,8 @@ html.desktop-workspace #app #main.desktop-split {padding:0;display:grid;grid-tem
 .desktop-workspace #daily-notes #notes-today .notes-toolbar {display:contents}
 .desktop-workspace #notes-today>*,.desktop-workspace .notes-entry-toolbar {grid-column:1;min-width:0}
 .desktop-workspace #daily-notes .notes-entry-toolbar,.desktop-workspace #daily-notes #notes-composer {grid-column:1;grid-row:1;margin:0}
-.desktop-workspace #daily-notes .notes-entry-toolbar:has(.desk-note-prompt[hidden]) {display:none}
-.desktop-workspace #daily-notes .desk-note-prompt {width:100%;height:78px;align-items:flex-start;justify-content:flex-start;display:flex;gap:12px;text-align:left;padding:18px;margin:0;background:var(--desk-layer);border:1px solid var(--desktop-border);border-radius:8px;color:var(--desktop-muted);font:14px var(--desktop-font);box-shadow:none}
+.desktop-workspace #daily-notes .notes-entry-toolbar:has(.desk-new-entry[hidden]):not(:has([data-notes-action=login]:not([hidden]))) {display:none}
+.desktop-workspace #daily-notes .desk-note-start {width:100%;height:78px;align-items:flex-start;justify-content:flex-start;display:flex;gap:12px;text-align:left;padding:18px;margin:0;background:var(--desk-layer);border:1px solid var(--desktop-border);border-radius:8px;color:var(--desktop-muted);font:14px var(--desktop-font);box-shadow:none}
 .desktop-workspace #daily-notes :is(#daily-score,#diary-title-form) {grid-column:2;margin:0;padding:12px 0 12px 16px;border:0;border-left:1px solid var(--desk-line);background:transparent;border-radius:0;box-shadow:none}
 .desktop-workspace #daily-notes #daily-score {grid-row:1;display:flex;flex-wrap:wrap;align-items:center;gap:5px}
 .desktop-workspace #daily-notes #diary-title-form {grid-row:2}
@@ -222,3 +222,17 @@ html.desktop-workspace #app #main.desktop-split {padding:0;display:grid;grid-tem
 @media(prefers-reduced-motion:reduce){.desktop-workspace * {transition-duration:0s!important;animation-duration:0s!important}}
 @media(forced-colors:active){.desktop-workspace :is(.desktop-selected,.nav-item.active,.desk-command:focus-visible,.desk-day[aria-pressed=true]) {outline:2px solid Highlight}.desktop-workspace #todo-items input {appearance:auto}.desktop-workspace .desk-hover-action {opacity:1}}
 @media(pointer:coarse){.desktop-workspace #todo-items .daily-todo-row {height:48px}.desktop-workspace #todo-items .todo-row-menu {opacity:1}}
+@media(min-width:768px){.desktop-workspace .desk-toolbar {padding-right:174px}}
+.desktop-workspace #todo-form.daily-todo-form > .btn.voice-btn {background:transparent;color:var(--desktop-muted);box-shadow:none}
+@media(min-width:768px) {
+  .desktop-workspace #site-nav .nav-item {width:100%;max-width:100%;box-sizing:border-box}
+  .desktop-workspace #site-nav .brand-title {position:static;clip-path:none}
+  .desktop-workspace #site-nav .brand {justify-content:flex-start}
+}
+.desktop-workspace #daily-notes .desk-note-start {cursor:text;padding:12px 16px;align-items:baseline}
+.desktop-workspace .desk-note-start textarea {border:0;background:none;color:var(--desktop-text);font:14px/1.6 var(--desktop-font);resize:none;flex:1;min-width:0;padding:0}
+.desktop-workspace .desk-note-start textarea::placeholder {color:var(--desktop-muted)}
+.desktop-workspace #daily-notes .desk-new-entry,.desktop-workspace #daily-notes .desk-new-entry[hidden]+.desk-note-start {display:none}
+.desktop-workspace #todo-items .todo-count-add {min-width:28px;min-height:22px;height:22px;padding:0 6px;font:12px var(--desktop-font);box-shadow:none;color:var(--desktop-muted)}
+.desktop-workspace #todo-items .is-complete.desk-finishing {display:flex;animation:desk-finish var(--desktop-motion) ease-out}
+@keyframes desk-finish {from{opacity:1}to{opacity:.4}}

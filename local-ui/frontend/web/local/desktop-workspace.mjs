@@ -20,10 +20,14 @@ function notesDesign(root) {
   // Reuse the real editor, draft journal, labels and IME handlers.
   if(!root.querySelector('.desk-notes-title'))root.prepend(element('h1','desk-notes-title','碎碎念'));
   const newEntry=root.querySelector('[data-notes-action="new"]');
-  if(newEntry && !newEntry.classList.contains('desk-note-prompt')){
-    newEntry.classList.add('desk-note-prompt');
-    newEntry.replaceChildren(glyph('edit',20),element('span','','写下一点想说的话…'));
-    newEntry.setAttribute('aria-label','写一条碎碎念');
+  if(newEntry && !newEntry.nextElementSibling?.classList.contains('desk-note-start')){
+    const start=element('label','desk-note-start');
+    const input=element('textarea');
+    input.rows=2;input.placeholder='写下一点想说的话…';input.setAttribute('aria-label','写一条碎碎念');
+    // Focusing the writing surface opens the journal's real editor synchronously,
+    // before any typing or IME composition, with its ordinary draft identity.
+    input.onfocus=()=>newEntry.click();
+    start.append(glyph('edit',20),input);newEntry.classList.add('desk-new-entry');newEntry.after(start);
   }
   const score=root.querySelector('#daily-score');
   if(!score)return;

@@ -12,6 +12,7 @@ const same = (a, b) => canonical(a ?? null) === canonical(b ?? null);
 const inWindow = (date, coverage) => date >= coverage.from && date <= coverage.to;
 const stateKey = id => key(protocol, 'row', id);
 const queueKey = operationId => key(protocol, 'operation', operationId);
+const moveKey = id => key(protocol, 'rescheduled', id);
 const conflictKey = id => key(protocol, 'conflict', id);
 function requireValue(condition, code) {
   if (!condition) throw Object.assign(new Error(code), {code});
@@ -173,6 +174,20 @@ export async function prepareDesktopTodoSync({scope, window, canWrite = false, c
           if (value?.date) pendingDates.add(value.date);
           pending++; blocked = true; break;
         }
+        // A remote deletion must follow verification of its replacement, including
+        // the preserved note and completion. Follow rapid A → B → C reschedules.
+        if (intent.kind === 'delete') {
+          let moved = metadata.get(moveKey(id))?.value;
+          const seen = new Set([id]);
+          while (moved && metadata.has(moveKey(moved.id))) {
+            requireValue(!seen.has(moved.id), 'INVALID_RESCHEDULE_CHAIN');
+            seen.add(moved.id); moved = metadata.get(moveKey(moved.id)).value;
+          }
+          if (moved && !local.get(moved.id)?.value?.deleted_at &&
+              (metadata.get(stateKey(moved.id))?.value?.through ?? 0) < moved.version) {
+            pending++; pendingDates.add(moved.date); blocked = true; break;
+          }
+        }
         if (committed(queued, found, server, intent)) {
           through = intent.version; server = found;
           await tx.delete('outbox', queued.key); await saveState();
@@ -323,8 +338,9 @@ export async function rescheduleDesktopTodo(db, item, date) {
     if (item.template_id) body.template_id = item.template_id;
     let copy = await api('/todos',{method:'POST',body});
     if (item.note) copy = await api('/todos/'+id+'/note',{method:'PATCH',body:{note:item.note,version:copy.version}});
-    if (item.completed) await api('/todos/'+id,{method:'PATCH',body:{completed:true,version:copy.version}});
+    if (item.completed) copy = await api('/todos/'+id,{method:'PATCH',body:{completed:true,version:copy.version}});
     await api('/todos/'+item.id,{method:'DELETE',body:{date:item.date,version:item.version}});
+    await tx.put('meta',{key:moveKey(item.id),value:{id,date,version:copy.version}});
     return id;
   });
 }

@@ -14,7 +14,7 @@ import {beijingDay} from './common.mjs';
 globalThis.seed=async()=>{
 let at=Date.parse('2026-12-01T01:20:00Z');
 const db=await openOfflineDB({name:LOCAL_DATABASE_NAME}),api=createLocalApi({db,now:()=>at}),date=beijingDay(at);
-for(const text of ['核对本周复盘指标','整理十二月的阅读笔记','安排明天的访谈'])await api('/todos',{method:'POST',body:{id:crypto.randomUUID(),date,text}});
+for(const text of ['核对本周复盘指标','整理十二月的阅读笔记','安排明天的访谈']){at+=1000;await api('/todos',{method:'POST',body:{id:crypto.randomUUID(),date,text}});}
 const finished=await api('/todos',{method:'POST',body:{id:crypto.randomUUID(),date,text:'汇总本周的讨论记录'}});
 await api('/todos/'+finished.id,{method:'PATCH',body:{version:finished.version,completed:true}});
 const first=(await api('/todos?date='+date)).items.find(row=>row.text==='核对本周复盘指标');
@@ -74,6 +74,8 @@ try {
         await page.keyboard.press('Escape');
         await page.setViewportSize({width:1100,height:800});
         await page.locator('.desk-back').click();
+        const link=page.locator('#site-nav .nav-item[data-nav=todos]');
+        assert.ok(await link.evaluate(el=>el.querySelector('.nav-label').getBoundingClientRect().right<=el.getBoundingClientRect().right));
         await shot('today-1100');
         await row.getByRole('button',{name:'核对本周复盘指标',exact:true}).click();
         const note=page.getByRole('textbox',{name:'备注',exact:true});
@@ -97,7 +99,8 @@ try {
         await page.getByText('散步时想到，下次访谈可以从读者的一天聊起。',{exact:true}).waitFor();
         await page.locator('.desk-score-status').waitFor();await shot('notes');
         assert.equal(await page.getByRole('slider').isDisabled(),true);
-        await page.getByRole('button',{name:'写一条碎碎念'}).click();
+        await page.getByRole('textbox',{name:'写一条碎碎念'}).focus();
+        assert.ok(await page.locator('#notes-active-entry textarea').evaluate(el=>el===document.activeElement));
         await page.locator('#notes-active-entry textarea').fill('合成时间轴记录');
         await page.getByRole('button',{name:'发送',exact:true}).click();
         await page.getByText('合成时间轴记录',{exact:true}).first().waitFor();

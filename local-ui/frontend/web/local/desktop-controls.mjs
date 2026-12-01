@@ -43,6 +43,7 @@ export function chooseDay(anchor, date, select, max = '', label = '选择日期'
     const first = new Date(month + '-01T12:00:00Z');
     const step = delta => {
       first.setUTCMonth(first.getUTCMonth() + delta);
+      if(first.getUTCFullYear()<1 || first.getUTCFullYear()>9999)return;
       month = first.toISOString().slice(0, 7);
       paint();
       popup.querySelector(delta < 0 ? '.prev' : '.next').focus();

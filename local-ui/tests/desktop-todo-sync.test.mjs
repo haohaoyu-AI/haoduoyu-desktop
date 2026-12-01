@@ -258,3 +258,16 @@ test('rescheduling atomically preserves counted notes and completion, and a stal
   assert.deepEqual([row.note,row.completed,row.date,row.text],['1/3 次 · 合成备注',true,date,first.text]);
   assert.equal((await items(api)).length,0);
 });
+
+test('date move keeps the old website row until the replacement is verified',async()=>{
+  const {rescheduleDesktopTodo}=await import('../desktop-sync/desktop-todo-sync.mjs');
+  const db=createMemoryDB(),api=createLocalApi({db}),date='2026-11-17';
+  await prepare(db,[todo(id)]);
+  const target=await rescheduleDesktopTodo(db,await api('/todos/'+id),date);
+  const initial=await prepare(db,[todo(id)]);
+  assert.deepEqual(initial.operations.map(op=>[op.id,op.method]),[[target,'POST']]);
+  await finish(db,initial.operations[0],'accepted');
+  const wire=[todo(id),todo(target,{date,text:(await api('/todos/'+target)).text})];
+  await prepare(db,wire);
+  assert.deepEqual((await prepare(db,wire)).operations.map(op=>[op.id,op.method]),[[id,'DELETE']]);
+});
