@@ -29,6 +29,9 @@ internal sealed class LiveCapture(OriginalUiWindow window,string directory)
     [StructLayout(LayoutKind.Sequential)] private struct Input { public uint Type; public MouseInput Mouse; }
     [DllImport("user32.dll",SetLastError=true)] private static extern uint SendInput(uint count,Input[] events,int size);
     [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr h);
+    [DllImport("user32.dll",SetLastError=true)]
+    private static extern bool SetWindowPos(IntPtr hwnd,IntPtr insertAfter,int left,int top,int width,int height,uint flags);
+    [DllImport("user32.dll")] private static extern bool IsZoomed(IntPtr hwnd);
     private IntPtr Handle=>new WindowInteropHelper(window).Handle;
     private WebView2CompositionControl Browser=>Find<WebView2CompositionControl>(window)??throw new Exception("Missing installed WebView2");
     private static T? Find<T>(DependencyObject parent) where T:DependencyObject{
@@ -191,7 +194,7 @@ internal sealed class LiveCapture(OriginalUiWindow window,string directory)
             foreach(var scale in new[]{125,150}){
                 var restoreMode=RunnerDisplay.TrySize(monitor.DeviceName,width,height)
                     ?? throw new Exception($"Windows does not offer {width}x{height}");
-                Action? restoreLargerMode=null,restoreWorkArea=null;
+                Action? restoreLargerMode=null;
                 try{
                     await Task.Delay(600);
                     var kind="native";
@@ -205,10 +208,7 @@ internal sealed class LiveCapture(OriginalUiWindow window,string directory)
                             ?? throw new Exception("A larger display mode is required for real 144 DPI");
                         await Task.Delay(600);
                         if(!await ApplyScale(scale))throw new Exception("Windows failed to reach native 144 DPI");
-                        restoreWorkArea=RunnerDisplay.ConstrainWorkArea(width,height);
-                        window.WindowState=WindowState.Normal;
-                        window.WindowState=WindowState.Maximized;
-                        kind="workarea";
+                        kind="window";
                     }
                     foreach(var theme in new[]{"light","dark"}){
                         settings.SetValue("AppsUseLightTheme",theme=="light"?1:0);
@@ -216,7 +216,24 @@ internal sealed class LiveCapture(OriginalUiWindow window,string directory)
                         core.Profile.PreferredColorScheme=theme=="dark"?CoreWebView2PreferredColorScheme.Dark:CoreWebView2PreferredColorScheme.Light;
                         await Task.Delay(350);
                         var current=Screen.FromHandle(Handle);
-                        var area=kind=="native"?current.Bounds:current.WorkingArea;
+                        var area=current.Bounds;
+                        if(kind=="window"){
+                            // Model the available dimensions on the actual maximized HWND. Preserve
+                            // the native nonclient margins and verify where its WebView2 really ends.
+                            var workArea=current.WorkingArea;
+                            area=new Drawing.Rectangle(workArea.Left,workArea.Top,width,height);
+                            window.WindowState=WindowState.Normal;
+                            window.WindowState=WindowState.Maximized;
+                            await Task.Delay(150);
+                            GetWindowRect(Handle,out var outer);
+                            if(!SetWindowPos(Handle,IntPtr.Zero,outer.Left,outer.Top,
+                                outer.Right-outer.Left-(workArea.Width-width),outer.Bottom-outer.Top-(workArea.Height-height),0x14))
+                                throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+                            await Task.Delay(250);
+                            var end=Browser.PointToScreen(new WpfPoint(Browser.ActualWidth,Browser.ActualHeight));
+                            if(!IsZoomed(Handle) || Math.Abs(end.X-area.Right)>1 || Math.Abs(end.Y-area.Bottom)>1)
+                                throw new Exception($"Maximized-window simulation did not reach {area}, WebView2 ends at {end}, maximized={IsZoomed(Handle)}");
+                        }
                         if(area.Width!=width || area.Height!=height)throw new Exception($"Expected {width}x{height} {kind}, got {area}");
                         Geometry($"{kind} {width}x{height} {scale}% {theme}",true);
                         using var whole=await Capture();
@@ -230,7 +247,7 @@ internal sealed class LiveCapture(OriginalUiWindow window,string directory)
                         screen.Save(Path.Combine(directory,$"{kind}-{width}x{height}-system{scale}-{theme}-{GetDpiForWindow(Handle)}dpi.png"));
                     }
                 }finally{
-                    restoreWorkArea?.Invoke();restoreLargerMode?.Invoke();restoreMode();
+                    restoreLargerMode?.Invoke();restoreMode();
                     await Task.Delay(400);
                 }
             }

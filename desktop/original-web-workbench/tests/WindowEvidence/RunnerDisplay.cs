@@ -28,22 +28,6 @@ internal static class RunnerDisplay
     private static extern int ChangeDisplaySettingsEx(string device, ref DeviceMode mode, IntPtr hwnd, uint flags, IntPtr args);
     private static DeviceMode NewMode() => new() { Size=(ushort)Marshal.SizeOf<DeviceMode>() };
 
-    [StructLayout(LayoutKind.Sequential)] private struct Rect { public int Left,Top,Right,Bottom; }
-    [DllImport("user32.dll",SetLastError=true)]
-    private static extern bool SystemParametersInfo(uint action,uint parameter,ref Rect value,uint update);
-
-    internal static Action ConstrainWorkArea(int width,int height) {
-        var previous=new Rect();
-        if (!SystemParametersInfo(0x30,0,ref previous,0)) throw new System.ComponentModel.Win32Exception();
-        var area=new Rect { Left=previous.Left,Top=previous.Top,Right=previous.Left+width,Bottom=previous.Top+height };
-        if(area.Right>previous.Right || area.Bottom>previous.Bottom) throw new InvalidOperationException("Requested work area exceeds display");
-        Set(area);
-        return ()=>Set(previous);
-        static void Set(Rect area) {
-            if (!SystemParametersInfo(0x2f,0,ref area,2)) throw new System.ComponentModel.Win32Exception();
-        }
-    }
-
     internal static async Task SetScale(int percent) {
         var exe = Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!, "dpi-tool", "SetDpi.exe");
         var options = new ProcessStartInfo(exe) { UseShellExecute = false, RedirectStandardOutput = true };
