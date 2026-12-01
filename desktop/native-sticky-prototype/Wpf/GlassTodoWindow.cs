@@ -52,7 +52,14 @@ public sealed class GlassTodoWindow : Window
             SystemParameters.StaticPropertyChanged += SystemSettingsChanged;
             ApplyBackdrop();
         };
-        Closing += (_, e) => { if (!model.TryClose()) e.Cancel = true; };
+        Closing += (_, e) => {
+            if (model.TryClose()) return;
+            e.Cancel=true;
+            if (model.Busy) return;
+            var question=model.HasDraft ? "输入框还有内容。放弃这次输入并关闭挂件？" : "上次保存的结果需要在主窗口核对。关闭挂件？";
+            if (MessageBox.Show(this,question,"桌面挂件",MessageBoxButton.YesNo,MessageBoxImage.Question,
+                MessageBoxResult.No)==MessageBoxResult.Yes) e.Cancel=false;
+        };
         Closed += (_, _) =>
         {
             SystemParameters.StaticPropertyChanged -= SystemSettingsChanged;

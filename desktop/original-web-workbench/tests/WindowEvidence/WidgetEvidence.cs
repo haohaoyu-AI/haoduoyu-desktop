@@ -35,6 +35,21 @@ internal static class WidgetEvidence
         catch (InvalidDataException) {
             var model=view.DataContext;
             Console.Error.WriteLine($"Widget projection count={rows.Items.Count}, enabled={rows.IsEnabled}, date={model.GetType().GetProperty("Date")?.GetValue(model)}, status={model.GetType().GetProperty("Status")?.GetValue(model)}");
+            var core=((Haoduoyu.OriginalUi.OriginalUiWindow)main).Core;
+            using var tree=JsonDocument.Parse(await core.CallDevToolsProtocolMethodAsync("Page.getFrameTree","{}"));
+            var frameId=tree.RootElement.GetProperty("frameTree").GetProperty("frame").GetProperty("id").GetString();
+            using var world=JsonDocument.Parse(await core.CallDevToolsProtocolMethodAsync("Page.createIsolatedWorld",
+                JsonSerializer.Serialize(new{frameId,worldName="haoduoyu-native-todo-import"})));
+            var contextId=world.RootElement.GetProperty("executionContextId").GetInt32();
+            async Task Probe(string expression){
+                var value=await core.CallDevToolsProtocolMethodAsync("Runtime.evaluate",
+                    JsonSerializer.Serialize(new{contextId,expression,returnByValue=true}));
+                Console.Error.WriteLine("Synthetic isolated bridge probe: "+value);
+            }
+            await Probe("({origin:location.origin,top:self===top,global:top===globalThis,controller:typeof haoduoyuDesktopImport})");
+            await Probe("globalThis.haoduoyuDesktopImport.start('stickyTodo','ci-read',{method:'GET',path:'/todos?date=2026-11-10',body:null})");
+            await Task.Delay(300);
+            await Probe("globalThis.haoduoyuDesktopImport.poll('ci-read')");
             var bridge=main.GetType().GetMethod("GetDataBridge",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance)!.Invoke(main,null)!;
             var day=DateTime.UtcNow.AddHours(8).ToString("yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture);
             var payload=await (Task<JsonElement>)bridge.GetType().GetMethod("CallStickyTodoAsync",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance)!.Invoke(bridge,new object?[]{"/todos?date="+day,"GET",null})!;
