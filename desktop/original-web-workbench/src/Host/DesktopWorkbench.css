@@ -8,3 +8,35 @@ dialog.desktop-transfer label,dialog.desk-system-dialog label {display:grid;gap:
 dialog.desktop-transfer button,dialog.desk-system-dialog button {margin:3px}
 #desktop-command-list {margin-top:12px;max-height:50vh;overflow:auto}
 #desktop-command-list button {text-align:left}
+
+/* Only the desktop host supplies this stylesheet. Keep the site's cards and typography. */
+html { scrollbar-color:auto;scrollbar-width:auto; }
+html body { margin:0;padding:0 }
+html #app .shell { width:100%;max-width:none;min-height:100dvh;margin:0;border:0;border-radius:0;box-shadow:none;overflow:visible }
+@media (min-width:761px) {
+  #app .shell > .sidebar {top:0;height:100dvh;max-height:100dvh;border-radius:0}
+}
+html #app .workspace {min-width:0}
+::-webkit-scrollbar {width:9px;height:9px}
+::-webkit-scrollbar-button {display:none;width:0;height:0}
+::-webkit-scrollbar-track,::-webkit-scrollbar-corner {background:transparent}
+::-webkit-scrollbar-thumb {background:rgba(82,76,72,.32);border:2px solid transparent;background-clip:padding-box;border-radius:6px}
+::-webkit-scrollbar-thumb:hover {background-color:rgba(82,76,72,.65)}
+#app #daily-todos .daily-todo-row {border-radius:0;transition:none}
+#app #daily-todos .daily-todo-row:not(:hover) {background:transparent}
+#app #daily-todos .daily-todo-row:hover {background:var(--site-surface-warm)}
+#app :is(button,a,input,textarea,select,[tabindex]):focus-visible {outline:2px solid var(--color-focus);outline-offset:2px}
+#app :is(button,a):focus:not(:focus-visible) {outline:none}
+#app :is(button,[data-nav],[role=tab]) {transition:transform 100ms ease-out;user-select:none}
+#app :is(button,[data-nav],[role=tab]):hover:not(:disabled) {filter:brightness(.96)}
+#app :is(button,[data-nav],[role=tab]):active:not(:disabled) {transform:translateY(1px);filter:brightness(.91)}
+#app :is(nav,.sidebar,button,label,legend,.page-tabs,.page-head,.form-actions) {user-select:none}
+#app :is(input,textarea,[contenteditable=true],article p,.daily-todo-text,.note-entry-text,.review-markdown) {user-select:text}
+#app :is(img,a) {-webkit-user-drag:none}
+@media(prefers-reduced-motion:reduce) {
+  #app :is(button,[data-nav],[role=tab]) {transition:none;transform:none}
+}
+@media(forced-colors:active){
+  ::-webkit-scrollbar-thumb {background:ButtonText}
+  #app #daily-todos .daily-todo-row:hover {outline:1px solid Highlight}
+}

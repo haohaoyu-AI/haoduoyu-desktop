@@ -106,6 +106,12 @@ try{
         await page.setViewportSize({width:1441,height:960});await page.setViewportSize({width:1440,height:960});
         await page.waitForTimeout(500);
         texts.push(await page.locator('body').innerText());
+        // Keep the true website/desktop images. Normalize only the outer frame in a separate
+        // reference capture when checking for unintended page-content changes.
+        if(i===0){
+          await writeFile(resolve(dir,route+'-website.png'),await page.screenshot({animations:'disabled',caret:'hide'}));
+          await page.addStyleTag({content:hostCSS});await page.evaluate(()=>document.fonts.ready);
+        }
         layouts.push(await page.evaluate(()=>Array.from(document.querySelectorAll('#app *'))
           .filter(el=>el.checkVisibility() && el.getBoundingClientRect().width && el.getBoundingClientRect().height)
           .map(el=>{
@@ -115,7 +121,13 @@ try{
         await writeFile(resolve(dir,route+(i?'-desktop':'-website')+'.txt'),texts[i]);
         images.push(await page.screenshot({animations:'disabled',caret:'hide'}));
       }
-      const {image,differences,maxChannelDelta,offEdgePixels}=compare(...images,layouts[0]);
+      const {differences,maxChannelDelta,offEdgePixels}=compare(...images,layouts[0]);
+      const rawSite=await readFile(resolve(dir,route+'-website.png'));
+      const rawPair=new PNG({width:2880,height:960});
+      for(const [i,bytes] of [rawSite,images[1]].entries()){
+        const p=PNG.sync.read(bytes);PNG.bitblt(p,rawPair,0,0,p.width,p.height,i*p.width,0);
+      }
+      const image=PNG.sync.write(rawPair);
       const sameLayout=JSON.stringify(layouts[0])===JSON.stringify(layouts[1]),sameText=texts[0]===texts[1];
       results.push({theme,route,differences,maxChannelDelta,offEdgePixels,sameLayout,sameText});
       if(!sameLayout)await writeFile(resolve(dir,route+'-layout.json'),JSON.stringify(layouts,null,2));

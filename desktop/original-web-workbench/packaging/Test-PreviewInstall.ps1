@@ -39,11 +39,11 @@ $wxs=Join-Path $Evidence 'stable-family.wxs'
 if ($LASTEXITCODE) {throw 'Stable-family fixture build failed'}
 Invoke-Installer i $fixture
 # Reuse the published preview without starting either desktop client.
-$previousName='Haoduoyu.DesktopPreview-3.1.0-preview-win-x64.msi'
+$previousName='Haoduoyu.DesktopPreview-3.2.0-preview-win-x64.msi'
 $previous=Join-Path $env:RUNNER_TEMP $previousName
-gh release download v3.1.0-preview --repo $env:GITHUB_REPOSITORY --pattern $previousName --dir $env:RUNNER_TEMP
+gh release download v3.2.0-preview --repo $env:GITHUB_REPOSITORY --pattern $previousName --dir $env:RUNNER_TEMP
 if ($LASTEXITCODE) {throw 'Could not download the previous preview from this repository'}
-if ((Get-FileHash $previous -Algorithm SHA256).Hash -ine 'e9937cf38b85174abf0d8560355c5665eb123e21aa8467b159a8ecffeb32cf58') {
+if ((Get-FileHash $previous -Algorithm SHA256).Hash -ine '7e40734b88dd827045a5e4c8cae788372967637d434bb572311a8013c6b52e1a') {
     throw 'Previous preview checksum mismatch'
 }
 Invoke-Installer i $previous
@@ -70,4 +70,4 @@ Invoke-Installer x $fixture
 foreach ($file in $markers) {
     if ([IO.File]::ReadAllText($file) -cne 'synthetic queue/draft marker') {throw 'A data marker changed'}
 }
-'Preview installed and uninstalled with msiexec. The released 3.1.0 preview upgraded in place, the installed synthetic 3.0.5 family survived, and both user-data roots kept their synthetic markers.' | Set-Content (Join-Path $Evidence 'install-result.txt')
+'Preview installed and uninstalled with msiexec. The released 3.2.0 preview upgraded in place, the installed synthetic 3.0.5 family survived, and both user-data roots kept their synthetic markers.' | Set-Content (Join-Path $Evidence 'install-result.txt')

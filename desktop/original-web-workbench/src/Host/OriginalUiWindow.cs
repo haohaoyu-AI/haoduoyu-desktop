@@ -55,8 +55,7 @@ internal sealed partial class OriginalUiWindow : Window
         recoveryStaging = staging;
         Title = recoveryWorkspace is null ? "好多鱼 · 本机网页工作台" : "好多鱼 · 恢复工作区 " + recoveryWorkspace.Id;
         if (SyntheticTrial.Enabled) Title += SyntheticTrial.CaptionSuffix;
-        // Keep standard native window styles and system keyboard commands. WindowChrome
-        // extends the client into the caption area without adding a visible title row.
+        // Let the native frame lay out the client area at each monitor DPI.
         WindowStyle = WindowStyle.SingleBorderWindow;
         ResizeMode = ResizeMode.CanResize;
         WindowState = WindowState.Normal;
@@ -77,7 +76,7 @@ internal sealed partial class OriginalUiWindow : Window
             layout.Children.Add(localDataTools);
         }
         layout.Children.Add(browser);
-        InitializeHeaderlessChrome(layout);
+        InitializeWindowSurface(layout);
         Loaded += async (_, _) => await InitializeAsync();
         Closing += OnClosing;
         Closed += (_, _) =>
@@ -226,7 +225,13 @@ internal sealed partial class OriginalUiWindow : Window
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
             if (SupportsNativeData && !recoveryStaging) EnableNativeStickyEntry(core);
 #endif
-            settings.AreDevToolsEnabled = false; settings.AreDefaultContextMenusEnabled = false;
+            #if DEBUG
+            settings.AreDevToolsEnabled = true;
+#else
+            settings.AreDevToolsEnabled = false;
+#endif
+            settings.AreDefaultContextMenusEnabled = IsWorkbenchBundle;
+            ConnectWindowSurface(core);
             settings.AreBrowserAcceleratorKeysEnabled = false; settings.IsStatusBarEnabled = false;
             settings.IsPasswordAutosaveEnabled = false; settings.IsGeneralAutofillEnabled = false;
             settings.IsBuiltInErrorPageEnabled = false; settings.IsSwipeNavigationEnabled = false;
@@ -251,10 +256,9 @@ internal sealed partial class OriginalUiWindow : Window
                 }
                 catch { BlockedRequests++; args.Response = Denied(environment); }
             };
-            core.NavigationStarting += (_, args) => { if (!RequestPolicy.IsDocumentNavigation(args.Uri)) { args.Cancel = true; BlockedNavigations++; } };
+            core.NavigationStarting += (_, args) => { if (!RequestPolicy.IsDocumentNavigation(args.Uri)) { args.Cancel = true; BlockedNavigations++; if(args.IsUserInitiated && IsWorkbenchBundle)OpenExternal(args.Uri); } };
             core.SourceChanged += (_, args) =>
             {
-                InvalidateChromeGeometry();
                 // SourceChanged also covers history.pushState/replaceState in the frozen SPA.
                 UpdateLocalDataTools(core.Source);
                 if (!args.IsNewDocument) return;
@@ -262,7 +266,7 @@ internal sealed partial class OriginalUiWindow : Window
                 importBridge = null;
             };
             core.FrameNavigationStarting += (_, args) => { args.Cancel = true; BlockedNavigations++; };
-            core.NewWindowRequested += (_, args) => { args.Handled = true; BlockedPopups++; };
+            core.NewWindowRequested += (_, args) => { args.Handled = true; BlockedPopups++; if(args.IsUserInitiated && IsWorkbenchBundle)OpenExternal(args.Uri); };
             core.LaunchingExternalUriScheme += (_, args) => { args.Cancel = true; BlockedNavigations++; };
             core.PermissionRequested += (_, args) =>
             {
@@ -288,6 +292,7 @@ internal sealed partial class OriginalUiWindow : Window
                 if (args.IsSuccess && RequestPolicy.IsDocumentNavigation(core.Source))
                 {
                     ready.TrySetResult();
+                    if(!IsWorkbenchBundle)RevealContent();
                     UpdateLocalDataTools(core.Source);
 #if DESKTOP_PRODUCTION
                     WakeWebsiteSync();
@@ -316,6 +321,12 @@ internal sealed partial class OriginalUiWindow : Window
                 const sheet = new CSSStyleSheet();
                 sheet.replaceSync({{JsonSerializer.Serialize(css)}});
                 document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+                const ready = () => {
+                    if (!document.querySelector("#main .page-head,#main #page-header,#app [role=alert]")) return false;
+                    requestAnimationFrame(()=>requestAnimationFrame(()=>chrome.webview.postMessage("app-ready")));return true;
+                };
+                if(!ready()){const observer=new MutationObserver(()=>{if(ready())observer.disconnect();});
+                    observer.observe(document,{subtree:true,childList:true});}
             })();
             """);
     }
