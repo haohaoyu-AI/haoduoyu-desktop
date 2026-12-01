@@ -2,7 +2,7 @@
 
 **已装 3.0.5 的电脑可以并存试用。** Windows 安装程序显示数字版本 3.1.0，开始菜单和桌面的新图标叫「好多鱼工作台 体验版」。以前 PR #11 打出的 3.0.6 使用与 3.0.5 相同的升级标识，会走覆盖升级。请认准新文件名中的 DesktopPreview 和 3.1.0-preview。
 
-1. 从 PR #11 最新一次通过的 Desktop CI 下载 windows-x64-unsigned-msi，解压 ZIP，双击里面的 MSI。适用于 x64 Windows、当前登录用户；采用未签名的试用包。电脑需要 Edge WebView2 Runtime。
+1. 打开[体验版发布页](https://github.com/haohaoyu-AI/haoduoyu-desktop/releases/tag/v3.1.0-preview)，在 Assets 中下载 `Haoduoyu.DesktopPreview-3.1.0-preview-win-x64.msi` 和 `SHA256SUMS.txt`。在下载目录打开 PowerShell，运行 `Get-FileHash .\Haoduoyu.DesktopPreview-3.1.0-preview-win-x64.msi -Algorithm SHA256`，结果与校验文件中的摘要一致后，双击 MSI。适用于 x64 Windows、当前登录用户；采用未签名的试用包。电脑需要 Edge WebView2 Runtime。
 2. 打开「好多鱼工作台 体验版」。3.0.5 的本机队列、草稿和浏览器资料仍在原目录，体验版从单独的空工作区开始，联网后会读取同一个网站。只存于旧版的待传记录仍需从旧版继续上传。试用期间在一端提交到网站的修改，另一端也可能同步到。
 3. 回退时，先确认体验版里需要保留的记录已同步或已另存，退出体验版，在 Windows「设置 → 应用 → 安装的应用」卸载名字里带「体验版」的那一项，再打开原来的「好多鱼工作台」。无需重装或降级 3.0.5。卸载体验版保留其本机资料，重新安装同一体验系列可以继续读取。
 

@@ -1,0 +1,73 @@
+name: Desktop Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: desktop/original-web-workbench/global.json
+      - run: npm ci
+        working-directory: local-ui
+      - name: Build and verify the unsigned x64 installer for this tag
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          dotnet tool install wix --version 4.0.6 --tool-path "$env:RUNNER_TEMP/wix"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $build = Join-Path $env:RUNNER_TEMP 'desktop-package'
+          $preview = $env:RELEASE_TAG.Contains('-preview')
+          ./desktop/original-web-workbench/packaging/Build-ReadOnlyInstaller.ps1 -Production -Preview:$preview -OutputRoot $build -WixPath "$env:RUNNER_TEMP/wix/wix.exe"
+          ./desktop/original-web-workbench/packaging/Prepare-GitHubRelease.ps1 -BuildRoot $build -Bundle "$env:GITHUB_WORKSPACE/release-assets" -Tag $env:RELEASE_TAG
+      - name: Publish the checked MSI and SHA-256 file
+        working-directory: release-assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          sha256sum --check SHA256SUMS.txt
+          msi=( *.msi )
+          prerelease=false
+          flags=()
+          if [[ "$TAG" == *-preview* ]]; then
+            prerelease=true
+            flags+=(--latest=false)
+          fi
+          if draft=$(gh release view "$TAG" --json isDraft --jq '.isDraft'); then
+            if [[ "$draft" == false ]]; then
+              # A rerun verifies the published pair without replacing an existing download.
+              gh release download "$TAG" -p "${msi[0]}" -p SHA256SUMS.txt -D published
+              (cd published && sha256sum --check SHA256SUMS.txt)
+              exit 0
+            fi
+          else
+            gh release create "$TAG" --verify-tag --target "$GITHUB_SHA" --draft \
+              --title "好多鱼 Windows ${TAG#v}" --prerelease="$prerelease" --notes-file notes.md
+          fi
+          gh release upload "$TAG" "${msi[0]}" SHA256SUMS.txt --clobber
+          gh release edit "$TAG" --draft=false --prerelease="$prerelease" "${flags[@]}" --notes-file notes.md
