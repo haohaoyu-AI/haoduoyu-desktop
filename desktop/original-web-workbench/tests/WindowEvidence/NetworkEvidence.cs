@@ -38,6 +38,9 @@ internal static class NetworkEvidence
 {
     private const BindingFlags Members = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
     internal static readonly string Scope = new('e', 64);
+    private const string WebsiteNote = "合成网站碎碎念：晚上读完第三章", WebsiteWorkNote = "合成网站碎碎念：周会结论已发群里",
+        WebsiteFuture = "合成网站未来待办：整理年度照片", WebsiteNoteLater = "合成网站碎碎念：断网期间在手机上记的",
+        WebsiteFutureLater = "合成网站未来待办：断网期间新增的安排";
 
     /// <summary>A synthetic haoduoyu.xyz with the real daily-scores version rules.</summary>
     internal sealed class Site : HttpMessageHandler
@@ -48,6 +51,23 @@ internal static class NetworkEvidence
         internal readonly ConcurrentQueue<string> Requests = new();
         internal readonly ConcurrentDictionary<string, (int Score, int Version)> Scores = new();
         internal readonly ConcurrentQueue<string> ScoreWrites = new();
+        private readonly List<(string Category, string Date, object Row)> notes = [];
+        private readonly List<object> future = [];
+        /// <summary>A 碎碎念 written on the website (the desktop never imports these; it shows them read-only).</summary>
+        internal void AddNote(string category, string date, string text)
+        {
+            var at = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", System.Globalization.CultureInfo.InvariantCulture);
+            var row = new { id = Guid.NewGuid().ToString(), category, date, text, version = 1, change_seq = 1, created_at = at, updated_at = at,
+                deleted_at = (string?)null, labels_version = 3, labels = category == "work" ? new[] { "工作" } : new[] { "生活", "读书" },
+                deleted = false, can_edit = true, content_hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(text))).ToLowerInvariant() };
+            lock (notes) notes.Add((category, date, row));
+        }
+        /// <summary>A 未来待办 on the website.</summary>
+        internal void AddFuture(string text)
+        {
+            var at = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", System.Globalization.CultureInfo.InvariantCulture);
+            lock (future) future.Add(new { id = Guid.NewGuid().ToString(), text, version = 1, completed = false, created_at = at, updated_at = at, deleted_at = (string?)null });
+        }
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellation)
         {
             var path = request.RequestUri!.PathAndQuery;
@@ -60,6 +80,7 @@ internal static class NetworkEvidence
             var day = Regex.Match(path, @"^/api/v1/daily-scores\?date=(\d{4}-\d{2}-\d{2})$");
             var month = Regex.Match(path, @"^/api/v1/daily-scores\?month=(\d{4}-\d{2})$");
             var put = Regex.Match(path, @"^/api/v1/daily-scores/(\d{4}-\d{2}-\d{2})$");
+            var noteList = Regex.Match(path, @"^/api/v1/note-entries\?category=(life|work)&date=(\d{4}-\d{2}-\d{2})$");
             if (path == "/api/v1/auth/me") data = new { id = "public-business", username = "synthetic", publicBusiness = true };
             else if (path == "/api/v1/workbench-snapshot/scope")
                 data = new { scope_id = Scope, scope_only = true, complete = true, projection = "current",
@@ -74,6 +95,19 @@ internal static class NetworkEvidence
             else if (request.Method == HttpMethod.Get && month.Success)
                 data = new { month = month.Groups[1].Value, items = Scores.Where(p => p.Key.StartsWith(month.Groups[1].Value, StringComparison.Ordinal))
                     .Select(p => new { date = p.Key, score = p.Value.Score, version = p.Value.Version }).ToArray() };
+            else if (request.Method == HttpMethod.Get && noteList.Success)
+            {
+                var (category, date) = (noteList.Groups[1].Value, noteList.Groups[2].Value);
+                object[] rows;
+                lock (notes) rows = notes.Where(n => n.Category == category && n.Date == date).Select(n => n.Row).ToArray();
+                data = new { category, date, labels_version = 3, entries = rows, can_edit = true };
+            }
+            else if (request.Method == HttpMethod.Get && path == "/api/v1/unscheduled-todos")
+            {
+                object[] rows;
+                lock (future) rows = future.ToArray();
+                data = new { items = rows };
+            }
             else if (request.Method == HttpMethod.Put && put.Success)
             {
                 using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellation));
@@ -163,6 +197,10 @@ internal static class NetworkEvidence
 
                 await core.ExecuteScriptAsync(await File.ReadAllTextAsync(seed));
                 site.Snapshot = await Js($"window.networkEvidenceSnapshot('{Scope}')");
+                var webDay = DateTime.UtcNow.AddHours(8).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+                site.AddNote("life", webDay, WebsiteNote);
+                site.AddNote("work", webDay, WebsiteWorkNote);
+                site.AddFuture(WebsiteFuture);
 
                 // 3. The connection returns. Windows reports a network change; no restart, no click.
                 var before = site.Requests.Count;
@@ -181,6 +219,27 @@ internal static class NetworkEvidence
                 Mark("score write: " + write);
                 await SaveWindow(window, directory, "score-after-reconnect");
                 SaveCaption(window, directory, "network-online-light");
+
+                // 3b. The website's 碎碎念 and 未来待办 are not imported into this computer's records; they appear by
+                // themselves, read-only, in the main window (and below, in the widget). No Ctrl+K, no refresh.
+                async Task<JsonElement> Mirror() => await Js("window.networkEvidenceMirror()");
+                static bool Has(JsonElement list, string text) => list.EnumerateArray().Any(item => item.GetString() == text);
+                await Until(async () => { var m = await Mirror(); return Has(m.GetProperty("notes"), WebsiteNote) && Has(m.GetProperty("notes"), WebsiteWorkNote) &&
+                    Has(m.GetProperty("future"), WebsiteFuture); }, "website notes and future to-dos cached on first start", 40);
+                await UntilJs($"[...document.querySelectorAll('.note-entry-reader')].some(r=>r.textContent.includes('{WebsiteNote}') && r.closest('[data-category]')?.querySelector('[data-note-entry-action=edit]')?.hidden)",
+                    "website note shown read-only on the notes page", 30);
+                await Task.Delay(300);
+                await SaveWindow(window, directory, "website-notes-first-start");
+                await Js("document.querySelector('#site-nav .nav-item[data-nav=todos]').click()");
+                await UntilJs("document.querySelector('[data-action=todo-panel][data-panel=future]')", "todos page", 20);
+                await Js("document.querySelector('[data-action=todo-panel][data-panel=future]').click()");
+                string FutureShown(string text) => $"[...document.querySelectorAll('#todo-future-items .daily-todo-row')].some(r=>r.textContent.includes('{text}') && r.querySelector('.todo-future-web') && r.querySelector('input[type=checkbox]').disabled && !r.querySelector('.todo-future-more'))";
+                await UntilJs(FutureShown(WebsiteFuture), "website future to-do shown read-only", 30);
+                await Task.Delay(300);
+                await SaveWindow(window, directory, "website-future-first-start");
+                if ((await Mirror()).GetProperty("localCopies").GetArrayLength() != 0) throw new Exception("Website notes or future to-dos were copied into the local records.");
+                if (site.Requests.Any(r => !r.Contains(" GET ", StringComparison.Ordinal) && (r.Contains("/note-entries", StringComparison.Ordinal) || r.Contains("/unscheduled-todos", StringComparison.Ordinal))))
+                    throw new Exception("A read-only website record was written back.");
 
                 // 4. A slow round shows 「同步中」, then disappears again.
                 site.DelayMs = 2500;
@@ -221,12 +280,23 @@ internal static class NetworkEvidence
                 Border? Notice() => app.Windows.OfType<Window>().Where(w => w != window && w.IsVisible)
                     .SelectMany(w => Descendants<Border>(w)).SingleOrDefault(b => b.Name == "NoticeIcon");
                 await Until(() => Task.FromResult(Notice() is not null), "online widget ready");
+                Window Widget() => app.Windows.OfType<Window>().Single(w => w != window && w.IsVisible && w.GetType().Name == "GlassTodoWindow");
+                object WidgetModel() => Get(Widget(), "Model");
+                bool WidgetNote(string text) => ((System.Collections.IEnumerable)Get(WidgetModel(), "Notes")).Cast<object>().Any(n => (string)Get(n, "Text") == text);
+                WidgetModel().GetType().GetProperty("NotesTab")!.SetValue(WidgetModel(), true);
+                await Until(() => Task.FromResult(WidgetNote(WebsiteNote) && WidgetNote(WebsiteWorkNote)), "website notes in the widget's 碎碎念 tab", 30);
+                await Task.Delay(400);
+                SaveWidget(Widget(), directory, "widget-website-notes");
                 site.Online = false;
                 Call(window, "Reconnect", false);
                 await Until(() => Task.FromResult(State() == "Offline"), "dark offline caption", 30);
                 await Task.Delay(300);
                 await Until(() => Task.FromResult(Notice() is { IsVisible: true, ToolTip: string detail } &&
                     detail.Contains("起连不上网站")), "offline mark on the open widget");
+                // While offline the cached website notes stay on screen; meanwhile the website gets new ones.
+                if (!WidgetNote(WebsiteNote)) throw new Exception("The widget dropped the cached website notes while offline.");
+                site.AddNote("life", today, WebsiteNoteLater);
+                site.AddFuture(WebsiteFutureLater);
                 SaveCaption(window, directory, "network-offline-dark");
                 site.DelayMs = 2500; site.Online = true;
                 Call(window, "Reconnect", true);
@@ -235,6 +305,13 @@ internal static class NetworkEvidence
                 site.DelayMs = 0;
                 await Until(() => Task.FromResult(State() == "Online" && !(bool)Get(window, "Offline")), "dark online again", 40);
                 await Until(() => Task.FromResult(Notice() is { IsVisible: false }), "widget offline mark cleared after reconnect");
+                // After the reconnect, without a restart or a click: the new website data in the widget and the main window.
+                await Until(() => Task.FromResult(WidgetNote(WebsiteNoteLater)), "new website note in the widget after reconnecting", 40);
+                await UntilJs(FutureShown(WebsiteFutureLater), "new website future to-do on the page after reconnecting", 40);
+                await Until(async () => Has((await Mirror()).GetProperty("notes"), WebsiteNoteLater), "new website note cached for the notes page", 20);
+                if ((await Mirror()).GetProperty("localCopies").GetArrayLength() != 0) throw new Exception("Website records were copied into the local records.");
+                SaveWidget(Widget(), directory, "widget-website-notes-after-reconnect");
+                await SaveWindow(window, directory, "website-future-after-reconnect");
                 SaveCaption(window, directory, "network-online-dark");
                 await Js("document.body.style.removeProperty('background-color')");
                 Mark("requests: " + string.Join(" | ", site.Requests.Take(400)));
@@ -304,6 +381,12 @@ internal static class NetworkEvidence
             screen.Save(Path.Combine(directory, name + "-screen.png"), ImageFormat.Png);
         }
         catch (Exception e) when (e is System.ComponentModel.Win32Exception or ExternalException) { }
+    }
+
+    private static void SaveWidget(Window widget, string directory, string name)
+    {
+        using var image = Composed(widget, out _);
+        image.Save(Path.Combine(directory, name + ".png"), ImageFormat.Png);
     }
 
     private static async Task SaveWindow(OriginalUiWindow window, string directory, string name)

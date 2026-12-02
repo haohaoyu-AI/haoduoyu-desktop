@@ -54,3 +54,20 @@ window.networkEvidenceTodoImported = async () => {
     return todos.items.some(row => row.text === '合成待办：核对桌面导入');
   } finally { db.close(); }
 };
+
+// Website notes and future to-dos: cached for read-only display, never written into the local records.
+import {NOTES_KEY,FUTURE_KEY} from '../../local-ui/frontend/web/local/website-readonly.mjs';
+window.networkEvidenceMirror = async () => {
+  const db = await openOfflineDB({name:LOCAL_DATABASE_NAME});
+  try {
+    const day = beijingDay(Date.now());
+    const [notes, future, entities] = await db.transaction(['meta','entities'], 'readonly', async tx =>
+      [(await tx.get('meta', NOTES_KEY))?.value, (await tx.get('meta', FUTURE_KEY))?.value, await tx.getAll('entities')]);
+    const texts = entities.map(row => row.value?.text).filter(text => typeof text === 'string');
+    return {
+      notes: ['life','work'].flatMap(category => (notes?.days?.[day]?.[category]?.entries ?? []).map(row => row.text)),
+      future: (future?.items ?? []).map(row => row.text),
+      localCopies: texts.filter(text => text.includes('合成网站')),
+    };
+  } finally { db.close(); }
+};

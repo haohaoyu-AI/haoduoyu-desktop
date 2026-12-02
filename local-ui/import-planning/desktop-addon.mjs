@@ -7,6 +7,7 @@ import {exportDesktopBackup, inspectDesktopBackupText, restoreDesktopBackupToRec
 import {ImportPlanningError, planTodoImport, TODO_TARGET_FORMAT} from './todos.mjs';
 import {createDesktopTodoImportSession} from './transaction.mjs';
 import {saveWebsiteReview} from '../frontend/web/local/website-review-cache.mjs';
+import {mirrorTarget, readMirror, mergeMirror} from '../frontend/web/local/website-readonly.mjs';
 import {desktopWebsiteBootstrapState, importWebsiteWorkbench} from '../desktop-sync/release-workbench-import.mjs';
 import {prepareDesktopTodoSync, finishDesktopTodoSync} from '../desktop-sync/desktop-todo-sync.mjs';
 
@@ -184,6 +185,11 @@ export function createDesktopImportController({openDatabase = openDesktopDatabas
         if(method==='PUT') return await api(path,{method,body,localDraftCommit:markWidgetNote});
         const result=await api(path, method === 'GET' ? {method} : {method, body});
         if(method==='GET' && path.startsWith('/todos?')) result.widgetNotesForReview=(await olderWidgetNotes(db,result.today)).length;
+        // The 碎碎念 tab also shows today's website notes, read-only, from the cache the main window keeps.
+        if(method==='GET' && path.startsWith('/note-entries?')) {
+          const target = mirrorTarget(path);
+          try { return mergeMirror(target, result, await readMirror(db, target), 3); } catch { return result; }
+        }
         return result;
       } catch (error) {
         if (error?.localNotSaved === true) fail(stickyErrors.has(error.code) ? error.code : 'LOCAL_NOT_SAVED');

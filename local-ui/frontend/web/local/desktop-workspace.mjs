@@ -1,7 +1,7 @@
 import {olderWidgetNotes,acknowledgeWidgetNote} from './widget-note-review.mjs';
 import {installDesktopShell,showShortcutHelp,appendZoom} from './desktop-shell.mjs';
-import {api, setDesktopPageRequest} from './client.mjs';
-import {LOCAL_DATABASE_NAME,LOCAL_SCOPE} from './common.mjs';
+import {api, setDesktopPageRequest, setDesktopReadMerge} from './client.mjs';
+import {LOCAL_DATABASE_NAME,LOCAL_SCOPE,beijingDay} from './common.mjs';
 import {openOfflineDB} from '../offline/db.mjs';
 import {openModal,closeModal} from '../ui/modal.mjs';
 import {openIdeaTodo} from '../pages/ideas.mjs';
@@ -15,6 +15,7 @@ import {installWriteback,websiteRequest} from './workspace-writeback.mjs';
 import {reviewEditor} from './review-edit.mjs';
 import {element,button} from './desktop-controls.mjs';
 import {createDailyScores} from './daily-scores.mjs';
+import {createWebsiteMirror} from './website-readonly.mjs';
 
 const nav = page => document.querySelector('#site-nav [data-nav="'+page+'"]')?.click();
 
@@ -64,6 +65,29 @@ export function installDesktopWorkspace() {
     if(!scope)throw Error('请等待网站工作区完成核对。');
     return request(scope,options.method||'GET',path,options.body);
   });
+  // Website notes and future to-dos are shown read-only next to the desktop's own records (see website-readonly.mjs).
+  // No step is needed: lists read the cache at once; the cache follows the website after every sync round,
+  // when the connection returns, and whenever a shown list is more than a minute old.
+  let mirrorRefreshed=0;
+  const mirror=createWebsiteMirror({db,request:websiteRequest(bridge,{timeout:15000}),boundScope,
+    offline:()=>connection==='offline',today:()=>beijingDay(Date.now()),
+    changed:target=>{
+      window.dispatchEvent(new Event(target.kind==='notes'?'haoduoyu:native-note-committed':'haoduoyu:website-future-refreshed'));
+      try{bridge?.postMessage('haoduoyu:website-readonly-changed');}catch{}
+    }});
+  async function refreshMirror(force=false){
+    if(!bridge||connection==='offline'||!force&&Date.now()-mirrorRefreshed<30000)return;
+    // A first start binds the website workspace during its first sync round: wait for that, unthrottled.
+    try{if(!await boundScope())return;}catch{return;}
+    mirrorRefreshed=Date.now();await mirror.refreshAll(force);
+  }
+  if(bridge){
+    setDesktopReadMerge(mirror.merge);
+    window.addEventListener('haoduoyu:desktop-status',()=>void refreshMirror());
+    // Registered before the score listener below, so it marks the connection online itself.
+    window.addEventListener('haoduoyu:connection-restored',()=>{connection='online';void refreshMirror(true);});
+    setTimeout(()=>void refreshMirror(true),4000);
+  }
   if(bridge){
     setTimeout(flushScores,3000);
     window.addEventListener('online',flushScores);

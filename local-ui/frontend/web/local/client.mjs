@@ -3,8 +3,10 @@
 import {runtime,state} from '../core/state.mjs';
 import {getLocalRuntime} from './runtime.mjs';
 import {desktopNoteSuggestionsEnabled,requestDesktopNoteSuggestion} from './note-suggestions.mjs';
-let requestDesktopPage;
+let requestDesktopPage,mergeWebsiteReadOnly;
 export function setDesktopPageRequest(handler){requestDesktopPage=handler;}
+/** Website notes and future to-dos that the desktop does not store are added to list reads, read-only. */
+export function setDesktopReadMerge(handler){mergeWebsiteReadOnly=handler;}
 async function localRequest(path,options = {}) {
   const epoch = runtime.sessionEpoch, identity = state.me?.id ?? null;
   const active = () => {
@@ -25,8 +27,9 @@ async function localRequest(path,options = {}) {
     return options.envelope ? {data} : data;
   }
   const committed = globalThis.haoduoyuDesktopClose?.captureCommit(path,options);
-  const result=await local.call(path,{...options,offlineGuard:active});
+  let result=await local.call(path,{...options,offlineGuard:active});
   committed?.();
+  if(mergeWebsiteReadOnly && (options.method??'GET')==='GET'){result=await mergeWebsiteReadOnly(path,result,options);active();}
   if(globalThis.__haoduoyuDesktopTodoSync && path==='/ideas' && (options.method??'GET')==='GET'){
     const list=options.envelope?result.data:result;
     list.readOnly=true;

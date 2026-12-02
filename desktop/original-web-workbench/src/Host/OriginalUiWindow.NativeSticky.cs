@@ -94,8 +94,9 @@ internal sealed partial class OriginalUiWindow
         {
             if (RequestPolicy.IsNativeStickyOpenRequest(message.WebMessageAsJson, message.Source, core.Source))
                 await ToggleWidgetAsync();
-            else if (message.WebMessageAsJson=="\"haoduoyu:todo-local-change\"" && message.Source==core.Source &&
-                RequestPolicy.IsDocumentNavigation(core.Source)) refreshWidget?.Invoke();
+            // The main window's own edits, and website notes the page has just read (shown read-only in the widget).
+            else if (message.WebMessageAsJson is "\"haoduoyu:todo-local-change\"" or "\"haoduoyu:website-readonly-changed\"" &&
+                message.Source==core.Source && RequestPolicy.IsDocumentNavigation(core.Source)) refreshWidget?.Invoke();
         };
     }
 

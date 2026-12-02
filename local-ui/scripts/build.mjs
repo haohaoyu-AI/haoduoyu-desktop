@@ -5,6 +5,7 @@ import {voiceTransforms} from './voice-transforms.mjs';
 import {parityTransforms} from './november-parity-transforms.mjs';
 import {draftTransforms} from './draft-transforms.mjs';
 import {recoveryDiscardTransforms} from './recovery-discard-transforms.mjs';
+import {websiteReadOnlyTransforms} from './website-readonly-transforms.mjs';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const src = path.join(root,'frontend');
@@ -163,6 +164,8 @@ if (stickyRefresh) transforms.push(
   ['pages/todos.mjs', 'function refreshTodos() {',
     'export function refreshTodosForNative(canPaint) {\n  if (!todosVisible() || state.todoPanel === "future") return;\n  return loadTodos(undefined, canPaint);\n}\nfunction refreshTodos() {']
 );
+// Website future to-dos are shown read-only in the desktop workbench (local/website-readonly.mjs).
+if (stickyRefresh) transforms.push(...websiteReadOnlyTransforms);
 const adaptedFiles = new Set();
 await build({absWorkingDir:path.dirname(root),entryPoints:[path.join(src,'web/local/main.mjs')],outfile:path.join(output,'app.js'),bundle:true,
   format:'esm',platform:'browser',target:'chrome91',minify:false,metafile:true,

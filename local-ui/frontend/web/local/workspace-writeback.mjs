@@ -100,7 +100,8 @@ export function installWriteback(boundScope,db) {
     if(bound && bound!==checkpoint.scope_id)throw Object.assign(new Error(),{status:412});
     scope=checkpoint.scope_id;
     const path=collection();
-    const [a,b]=await Promise.all([api(path,{headers}),send('GET',path)]);
+    // Compare the desktop's own records: the read-only website rows shown in lists are not local copies.
+    const [a,b]=await Promise.all([api(path,{headers,websiteMirror:false}),send('GET',path)]);
     const store=await db();
     moves=kind.value==='future'?await movedFutureRecords(store):new Map();
     aliases=kind.value==='future'?await futureAliases(store,scope):new Map();
