@@ -37,9 +37,9 @@ internal sealed partial class OriginalUiWindow
             UseAeroCaptionButtons = false,
             NonClientFrameEdges = NonClientFrameEdges.None,
         });
-        caption.SetTitle(Title, WorkbenchCaption.ProductVersion);
+        caption.SetTitle(Title, WorkbenchCaption.VersionLabel);
         DependencyPropertyDescriptor.FromProperty(TitleProperty, typeof(Window))
-            .AddValueChanged(this, (_, _) => caption.SetTitle(Title, WorkbenchCaption.ProductVersion));
+            .AddValueChanged(this, (_, _) => caption.SetTitle(Title, WorkbenchCaption.VersionLabel));
         DependencyPropertyDescriptor.FromProperty(IconProperty, typeof(Window))
             .AddValueChanged(this, (_, _) => caption.SetIcon(Icon ?? ProgramIcon()));
         SourceInitialized += (_, _) => { caption.SetIcon(Icon ?? ProgramIcon()); UpdateCaptionLayout(); };

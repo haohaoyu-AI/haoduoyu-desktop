@@ -38,6 +38,7 @@ public sealed class GlassTodoWindow : Window
     public StickyViewModel Model => model;
     /// <summary>The host reports the website connection; the widget shows a small cloud with the detail on hover.</summary>
     public void SetOffline(bool offline, string? detail = null) => model.SetOffline(offline, detail);
+    public byte MaterialTint { get; init; } = 115;
     public bool AllowAcrylic { get; init; } = true;
 
     public GlassTodoWindow(StickyViewModel model)
@@ -234,11 +235,15 @@ public sealed class GlassTodoWindow : Window
                 _=DwmSetWindowAttribute(source.Handle,20,ref darkValue,sizeof(int));
                 var composition = DwmIsCompositionEnabled(out var available) >= 0 && available;
                 var request = BackdropPolicy.CanRequestAcrylic(true, highContrast, composition, AllowAcrylic && !SystemParameters.IsRemoteSession);
+                request &= Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "EnableTransparency", 1) is not 0;
                 var material = request ? 3 : 1; // DWMSBT_TRANSIENTWINDOW (Desktop Acrylic) or NONE.
                 enabled = DwmSetWindowAttribute(source.Handle, 38, ref material, sizeof(int)) >= 0 && request;
                 var margins = new Margins { Left = enabled ? -1 : 0, Right = enabled ? -1 : 0,
                     Top = enabled ? -1 : 0, Bottom = enabled ? -1 : 0 };
                 if (DwmExtendFrameIntoClientArea(source.Handle, ref margins) < 0) enabled = false;
+                // Accent acrylic samples the scene behind the HWND, including while inactive.
+                if (request && TryAccent(source.Handle, dark, MaterialTint)) enabled = true;
+                else if (!request) TryAccent(source.Handle, dark, 0);
                 var corners = 2; // DWMWCP_ROUND; this affects only this explicitly opened window.
                 _ = DwmSetWindowAttribute(source.Handle, 33, ref corners, sizeof(int));
             }
@@ -250,6 +255,22 @@ public sealed class GlassTodoWindow : Window
         Background = enabled ? Brushes.Transparent : new SolidColorBrush(fallback);
         view.SetSurface(enabled, highContrast, dark);
     }
+    [StructLayout(LayoutKind.Sequential)] private struct Accent { public int State, Flags; public uint Abgr; public int Animation; }
+    [StructLayout(LayoutKind.Sequential)] private struct CompositionData { public int Attribute; public nint Data; public nuint Size; }
+    [DllImport("user32.dll")] private static extern bool SetWindowCompositionAttribute(nint window, ref CompositionData data);
+    private static bool TryAccent(nint handle, bool dark, byte tint)
+    {
+        var accent = new Accent { State = tint == 0 ? 0 : 4, Flags = 2,
+            Abgr = (uint)tint << 24 | (dark ? 0x0028201Cu : 0x00F8FBFFu) };
+        var size = Marshal.SizeOf<Accent>();
+        var buffer = Marshal.AllocHGlobal(size);
+        try {
+            Marshal.StructureToPtr(accent, buffer, false);
+            var data = new CompositionData { Attribute = 19, Data = buffer, Size = (nuint)size };
+            return SetWindowCompositionAttribute(handle, ref data);
+        } finally { Marshal.FreeHGlobal(buffer); }
+    }
+
     private const int GwlStyle = -16;
     private const nint WsMaximizeBox = 0x00010000;
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] private static extern nint GetWindowLongPtr(nint hwnd, int index);

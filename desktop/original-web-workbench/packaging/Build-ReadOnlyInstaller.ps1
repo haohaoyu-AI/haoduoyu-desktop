@@ -86,8 +86,9 @@ try {
     RequireSuccess 'Shared frontend adoption'
     & python (Join-Path $toolsDir 'verify-shared-bundle.py') $pin
     RequireSuccess 'Host assets verification'
-    $productVersion = if ($Preview) { '3.5.0-preview' } elseif ($Production) { '3.0.6' } else { '3.0.2' }
-    $flags = @('-p:DesktopNativeStickyCandidate=true', "-p:Version=$productVersion",
+    $productVersion = if ($Preview) { '3.6.0-preview' } elseif ($Production) { '3.0.6' } else { '3.0.2' }
+    $buildMinute = [DateTime]::UtcNow.AddHours(8).ToString('MMddHHmm',[Globalization.CultureInfo]::InvariantCulture)
+    $flags = @("-p:DesktopBuildMinute=$buildMinute",'-p:DesktopNativeStickyCandidate=true', "-p:Version=$productVersion",
         "-p:DesktopImportAddonPath=$stickyAddon","-p:PathMap=$native=/_/native")
     if ($Preview) { $flags += '-p:DesktopPreview=true' }
     $verb = 'build'

@@ -182,7 +182,7 @@ internal static class Program
             "none of the 3.4 guidance text is left");
 
         // The status icon: none when all is well; a cloud when offline, explained only on hover.
-        var notice = Find<Border>("NoticeIcon");
+        var notice = Find<Button>("NoticeIcon");
         Check(!notice.IsVisible, "no status icon when all is well");
         window.SetOffline(true);
         view.UpdateLayout();

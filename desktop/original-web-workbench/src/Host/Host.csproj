@@ -3,6 +3,7 @@
 <ItemGroup Condition="'$(DesktopProduction)' == 'true'"><FrameworkReference Include="Microsoft.WindowsDesktop.App.WindowsForms" /></ItemGroup>
 <ItemGroup><ProjectReference Include="../HostPolicy/HostPolicy.csproj"/><PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4314.35"/><Content Include="../../bundle/site/**/*" Link="site/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/><EmbeddedResource Include="../../bundle/host-assets.manifest.json" LogicalName="HostAssetManifest" Condition="Exists('../../bundle/host-assets.manifest.json')"/></ItemGroup>
 <ItemGroup>
+  <AssemblyMetadata Include="BeijingBuildMinute" Value="$(DesktopBuildMinute)"/>
   <EmbeddedResource Include="DesktopWorkbench.css" LogicalName="DesktopWorkbenchCss"/>
 </ItemGroup>
 <PropertyGroup><DesktopImportAddonPath Condition="'$(DesktopImportAddonPath)' == ''">../../bundle/desktop-import.js</DesktopImportAddonPath></PropertyGroup>

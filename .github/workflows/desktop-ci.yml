@@ -6,14 +6,20 @@ on:
     branches: [main]
 permissions:
   contents: read
+  actions: read
 jobs:
   widget-design:
-    runs-on: windows-latest
+    runs-on: windows-2025
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with:
           global-json-file: desktop/native-sticky-prototype/global.json
+      - name: Enable desktop transparency on the temporary runner
+        run: |
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+          New-Item $key -Force | Out-Null
+          New-ItemProperty $key -Name EnableTransparency -Value 1 -PropertyType DWord -Force | Out-Null
       - working-directory: desktop/native-sticky-prototype
         run: dotnet run --project Renderer -c Release -- "$env:RUNNER_TEMP/widget-design"
       - uses: actions/upload-artifact@v4
@@ -143,7 +149,7 @@ jobs:
         run: ./desktop/original-web-workbench/packaging/Prepare-GitHubRelease.ps1 -BuildRoot "$env:RUNNER_TEMP/desktop-package" -Bundle "$env:RUNNER_TEMP/release-assets"
       - name: Upload the verified installer for independent integration acceptance
         # Integration branches are accepted from a manual run of the exact commit; the trial installer comes from that run.
-        if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' && (github.head_ref == 'codex/desktop-3.3-integration' || github.head_ref == 'codex/desktop-glass-widget' || github.head_ref == 'claude/desktop-35-integration-fixes')
+        if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' && (github.head_ref == 'codex/desktop-36-batch-a' || github.head_ref == 'codex/desktop-3.3-integration' || github.head_ref == 'codex/desktop-glass-widget' || github.head_ref == 'claude/desktop-35-integration-fixes')
         uses: actions/upload-artifact@v4
         with:
           name: windows-integration-installer

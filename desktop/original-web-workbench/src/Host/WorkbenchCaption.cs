@@ -119,6 +119,16 @@ internal sealed class WorkbenchCaption : Grid
         }
     }
 
+    internal static string VersionLabel
+    {
+        get
+        {
+            var stamp = typeof(WorkbenchCaption).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+                .FirstOrDefault(item => item.Key == "BeijingBuildMinute")?.Value;
+            return stamp?.Length == 8 ? $"{ProductVersion} · {stamp[..2]}-{stamp[2..4]} {stamp[4..6]}:{stamp[6..]}" : ProductVersion;
+        }
+    }
+
     internal string TitleText => name.Text + version.Text;
 
     internal void SetTitle(string text, string versionText)

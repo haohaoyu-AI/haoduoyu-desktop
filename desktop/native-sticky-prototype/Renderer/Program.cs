@@ -48,7 +48,65 @@ internal static class Program
         Keep("8-深色-碎碎念.png", "深色 · 碎碎念（工作）", Render(View(dark: true, setup: (model, view) => { view.ShowNotes(true); model.NoteWork = true; }), dark: true));
         Keep("9-高对比度.png", "高对比度（系统颜色）", Render(View(dark: false, contrast: true), dark: false));
         Save(output, "0-总览.png", Sheet("桌面挂件 3.5 · A 分段标签", "设计预览：真实挂件界面 + 合成数据；毛玻璃为模拟效果，真机透色以 Windows 11 为准。", shots, columns: 3));
+        Comparison(output);
         return 0;
+    }
+
+    private static void Comparison(string output)
+    {
+        var shots = new List<(string Caption, BitmapSource Image)>();
+        foreach (bool dark in new[] { false, true })
+        foreach (var sample in new[] { ("3.5", 150), ("清透", 75), ("参考 macOS", 115), ("柔雾", 165) })
+        {
+            var view = View(dark);
+            view.SyncPin(true);
+            var pin = (Button)view.FindName("Pin");
+            pin.Foreground = new SolidColorBrush(C(sample.Item2 == 75 ? "#07C160" : "#CE6742"));
+            var surface = (Border)view.FindName("Surface");
+            if (sample.Item1 == "3.5") {
+                surface.CornerRadius = new CornerRadius(8);
+                surface.Background = new SolidColorBrush(C(dark ? "#701A2124" : "#52FFFBF8"));
+            }
+            var scene = Scene(448,560,false,out var wall);
+            AddGlass(scene,wall,new Rect(Margin,Margin,336,448),surface.CornerRadius.TopLeft,dark,view,(byte)sample.Item2);
+            shots.Add(((dark ? "深色 · " : "浅色 · ") + sample.Item1, Snapshot(scene)));
+        }
+        Save(output,"模拟-材质与图钉对比.png",Sheet("模拟 · 同壁纸材质对比", "清透档为微信绿，其余为品牌橙。真实背景模糊以系统合成截图为准。", shots,4));
+        NativeScenes(output);
+    }
+
+    [DllImport("user32.dll")] private static extern nint GetDC(nint window);
+    [DllImport("user32.dll")] private static extern int ReleaseDC(nint window,nint dc);
+    [DllImport("gdi32.dll")] private static extern nint CreateCompatibleDC(nint dc);
+    [DllImport("gdi32.dll")] private static extern nint CreateCompatibleBitmap(nint dc,int width,int height);
+    [DllImport("gdi32.dll")] private static extern nint SelectObject(nint dc,nint obj);
+    [DllImport("gdi32.dll")] private static extern bool DeleteObject(nint obj);
+    [DllImport("gdi32.dll")] private static extern bool DeleteDC(nint dc);
+    [DllImport("gdi32.dll")] private static extern bool BitBlt(nint dest,int x,int y,int width,int height,nint src,int sx,int sy,uint mode);
+    private static void NativeScenes(string output)
+    {
+        var scene = Scene(500,560,false,out _);
+        for (int i=0;i<12;i++)
+            Place(scene,new TextBlock { Text = $"背景细节 {i+1}   ────   窗口文字", FontSize = 18 },80,40+i*38);
+        var wall = new Window { WindowStyle=WindowStyle.None, ResizeMode=ResizeMode.NoResize, Width=500, Height=560, Left=15, Top=15, Content=scene };
+        wall.Show();
+        foreach (bool dark in new[]{false,true})
+        foreach (byte tint in new byte[]{75,115,165})
+        {
+            var model = new StickyViewModel(new LocalTodoClient(new PreviewTransport()),Day,syntheticPreview:true);
+            model.RefreshAsync().GetAwaiter().GetResult();
+            var widget = new GlassTodoWindow(model) { Left=75, Top=65, MaterialTint=tint };
+            widget.SetAppearance(dark ? WidgetAppearance.Dark : WidgetAppearance.Light);
+            widget.Show(); Flush(); System.Threading.Thread.Sleep(350);
+            var origin=scene.PointToScreen(new Point(0,0)); var end=scene.PointToScreen(new Point(500,560));
+            int width=(int)(end.X-origin.X), height=(int)(end.Y-origin.Y);
+            var dc=GetDC(0); var dest=CreateCompatibleDC(dc); var bitmap=CreateCompatibleBitmap(dc,width,height); var old=SelectObject(dest,bitmap);
+            try {
+                if(!BitBlt(dest,0,0,width,height,dc,(int)origin.X,(int)origin.Y,0x40CC0020)) throw new IOException("Desktop capture failed");
+                Save(output,$"系统桌面-{(dark?"深":"浅")}-{tint}.png",Imaging.CreateBitmapSourceFromHBitmap(bitmap,0,Int32Rect.Empty,BitmapSizeOptions.FromEmptyOptions()));
+            } finally { SelectObject(dest,old); DeleteObject(bitmap); DeleteDC(dest); ReleaseDC(0,dc); widget.Close(); }
+        }
+        wall.Close();
     }
 
     private static GlassTodoView View(bool dark, bool contrast = false, Action<StickyViewModel, GlassTodoView>? setup = null)
@@ -243,7 +301,7 @@ internal static class Program
     }
 
     /// <summary>A window on the wallpaper: system-like shadow, blurred backdrop, acrylic luminosity and noise, then the content.</summary>
-    private static void AddGlass(Canvas scene, Wall wall, Rect rect, double radius, bool dark, FrameworkElement content)
+    private static void AddGlass(Canvas scene, Wall wall, Rect rect, double radius, bool dark, FrameworkElement content, byte tint = 150)
     {
         foreach (var (blur, depth, opacity) in new[] { (44.0, 14.0, dark ? .5 : .22), (10.0, 2.0, dark ? .4 : .14) })
         {
@@ -267,7 +325,7 @@ internal static class Program
                 Viewbox = new Rect(rect.X + Pad, rect.Y + Pad, rect.Width, rect.Height), ViewboxUnits = BrushMappingMode.Absolute, Stretch = Stretch.Fill,
             },
         });
-        glass.Children.Add(new Border { Background = new SolidColorBrush(dark ? Color.FromArgb(150, 30, 32, 34) : Color.FromArgb(150, 250, 249, 248)) });
+        glass.Children.Add(new Border { Background = new SolidColorBrush(dark ? Color.FromArgb(tint, 30, 32, 34) : Color.FromArgb(tint, 250, 249, 248)) });
         glass.Children.Add(new Border { Background = Noise(dark) });
         glass.Children.Add(content);
         Place(scene, glass, rect.X, rect.Y);

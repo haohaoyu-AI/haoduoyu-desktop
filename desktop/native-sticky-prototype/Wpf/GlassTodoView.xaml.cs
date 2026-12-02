@@ -43,6 +43,13 @@ public partial class GlassTodoView : UserControl
         UpdateHints();
     }
 
+    public event EventHandler? ReviewRequested;
+    private void NoticeClicked(object sender, RoutedEventArgs e)
+    {
+        if (Model.Notice == WidgetNotice.Review) ReviewRequested?.Invoke(this, EventArgs.Empty);
+        else OpenRequested?.Invoke(this, null);
+    }
+
     private void OpenClicked(object sender, RoutedEventArgs e) => OpenRequested?.Invoke(this, (sender as FrameworkElement)?.DataContext as NativeTodo);
     private void CollapseClicked(object sender, RoutedEventArgs e) => CollapseRequested?.Invoke(this, EventArgs.Empty);
     private void PinClicked(object sender, RoutedEventArgs e)
@@ -58,6 +65,8 @@ public partial class GlassTodoView : UserControl
         if (pinned) Pin.SetResourceReference(ForegroundProperty, "AccentBrush");
         else Pin.ClearValue(ForegroundProperty);
     }
+
+    public void SetVersion(string label) => VersionInfo.Text = label;
 
     // ⋯ menu
     private void MoreClicked(object sender, RoutedEventArgs e)
@@ -218,7 +227,7 @@ public partial class GlassTodoView : UserControl
         var palette = dark ? Dark : Light;
         foreach (var (key, value) in palette) Set(key, Brush(value));
         // Desktop Acrylic shows the wallpaper through a light tint; without it the surface is solid.
-        Set("SurfaceBrush", Brush(dark ? (acrylic ? "#701A2124" : "#1F2528") : (acrylic ? "#52FFFBF8" : "#F4F1EC")));
+        Set("SurfaceBrush", Brush(dark ? (acrylic ? "#201A2124" : "#1F2528") : (acrylic ? "#16FFFBF8" : "#F4F1EC")));
     }
     private static readonly (string Key, string Value)[] Light =
     [

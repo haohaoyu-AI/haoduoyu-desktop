@@ -39,11 +39,11 @@ $wxs=Join-Path $Evidence 'stable-family.wxs'
 if ($LASTEXITCODE) {throw 'Stable-family fixture build failed'}
 Invoke-Installer i $fixture
 # Reuse the published preview without starting either desktop client.
-$previousName='Haoduoyu.DesktopPreview-3.4.0-preview-win-x64.msi'
+$previousName='Haoduoyu.DesktopPreview-3.5.0-preview-win-x64.msi'
 $previous=Join-Path $env:RUNNER_TEMP $previousName
-gh release download v3.4.0-preview --repo $env:GITHUB_REPOSITORY --pattern $previousName --dir $env:RUNNER_TEMP
+gh run download 46874736824 --repo $env:GITHUB_REPOSITORY --name windows-integration-installer --dir $env:RUNNER_TEMP
 if ($LASTEXITCODE) {throw 'Could not download the previous preview from this repository'}
-if ((Get-FileHash $previous -Algorithm SHA256).Hash -ine 'a03bed62dcc1513f26cc47e6b96108b69fefe32c9ec792bf6f607d1257904737') {
+if ((Get-FileHash $previous -Algorithm SHA256).Hash -ine 'f49fd1ed27d4e5cbe23f9b0549dbf61a80b3d40310eeba9e2558d87ac26fc425') {
     throw 'Previous preview checksum mismatch'
 }
 Invoke-Installer i $previous
@@ -51,7 +51,7 @@ Invoke-Installer i $previous
 # An owner who turned on 「登录 Windows 时只显示桌面挂件」 keeps it across updates, although every
 # build installs into its own versioned folder and the old one is removed.
 $runPath='HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
-$staleWidget='"' + (Join-Path $env:LOCALAPPDATA 'Programs\Haoduoyu\DesktopPreview\3.4.0-preview-000000000000\App\Haoduoyu.OriginalUi.exe') + '" --widget'
+$staleWidget='"' + (Join-Path $env:LOCALAPPDATA 'Programs\Haoduoyu\DesktopPreview\3.5.0-preview-000000000000\App\Haoduoyu.OriginalUi.exe') + '" --widget'
 Set-ItemProperty -LiteralPath $runPath -Name 'HaoduoyuDesktopPreview.Widget' -Value $staleWidget
 Invoke-Installer i
 $widgetLogin=(Get-Item -LiteralPath $runPath).GetValue('HaoduoyuDesktopPreview.Widget')
@@ -95,4 +95,4 @@ Invoke-Installer x $fixture
 foreach ($file in $markers) {
     if ([IO.File]::ReadAllText($file) -cne 'synthetic queue/draft marker') {throw 'A data marker changed'}
 }
-'Preview installed and uninstalled with msiexec. The released 3.4.0 preview upgraded in place, a widget sign-in entry turned on after installing was removed on uninstall, the installed synthetic 3.0.5 family survived, and both user-data roots kept their synthetic markers.' | Set-Content (Join-Path $Evidence 'install-result.txt')
+'Preview installed and uninstalled with msiexec. The released 3.5.0 preview upgraded in place, a widget sign-in entry turned on after installing was removed on uninstall, the installed synthetic 3.0.5 family survived, and both user-data roots kept their synthetic markers.' | Set-Content (Join-Path $Evidence 'install-result.txt')

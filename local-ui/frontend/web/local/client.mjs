@@ -15,6 +15,12 @@ async function localRequest(path,options = {}) {
   };
   const local = await getLocalRuntime(); active();
   const reviewRead=(options.method??'GET')==='GET' && ['/review/ai?account=V%E5%AD%97','/review/ai/tags?account=V%E5%AD%97'].includes(path);
+  if(requestDesktopPage && options.websiteListing && path==='/ideas' && (options.method??'GET')==='GET'){
+    const listing=await requestDesktopPage(path,options);
+    active();
+    if(!Array.isArray(listing?.items))throw Error('网站返回的想法池列表格式异常。');
+    return {...listing,readOnly:true};
+  }
   if(requestDesktopPage && (reviewRead || /^\/daily-scores(?:[?/]|$)/.test(path))){
     const data=await requestDesktopPage(path,options);active();return options.envelope?{data}:data;
   }

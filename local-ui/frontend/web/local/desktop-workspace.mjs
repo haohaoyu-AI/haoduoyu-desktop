@@ -124,12 +124,13 @@ export function installDesktopWorkspace() {
       const entry=element('article','desk-system-card');
       entry.append(element('small','muted',row.date+' · '+(row.category==='life'?'生活':'工作')),
         element('p','',row.text),button('确认保留在本机',async()=>{
-          await acknowledgeWidgetNote(database,row.id);await reviewWidgetNotes();
+          await acknowledgeWidgetNote(database,row.id);bridge?.postMessage('haoduoyu:todo-local-change');await reviewWidgetNotes();
         }));
       panel.append(entry);
     }
   }
   if(bridge){
+    window.addEventListener('haoduoyu:review-widget-notes',reviewWidgetNotes);
     const check=()=>{void checkOldWidgetNotes().catch(()=>{});};
     window.addEventListener('online',check);window.addEventListener('focus',check);
     setTimeout(check,1500);

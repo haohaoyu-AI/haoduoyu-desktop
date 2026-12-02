@@ -151,6 +151,11 @@ internal sealed partial class OriginalUiWindow
             try { await Core.ExecuteScriptAsync($"window.dispatchEvent(new CustomEvent('haoduoyu:open-widget-row',{{detail:{detail}}}))"); }
             catch (InvalidOperationException) { /* Main window may be closing. */ }
         };
+        ((GlassTodoView)window.Content).SetVersion(WorkbenchCaption.VersionLabel);
+        ((GlassTodoView)window.Content).ReviewRequested += async (_, _) => {
+            Show(); WindowState = WindowState.Normal; Activate();
+            if (IsCurrent()) await Core.ExecuteScriptAsync("window.dispatchEvent(new Event('haoduoyu:review-widget-notes'))");
+        };
         RememberWidget(window);
         stickyWindow = window;
         window.IsVisibleChanged += (_, _) => UpdateWidgetButton();

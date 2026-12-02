@@ -63,7 +63,7 @@ public sealed class StickyViewModel(LocalTodoClient client, DateOnly date, bool 
     public const string OfflineHint = "离线：改动先存在本机，联网后自动同步";
     /// <summary>Widget notes stay on this computer until the main window writes them back; the website
     /// only accepts a note on its own day, so older ones need the owner's look in the main window.</summary>
-    public const string ReviewHint = "昨天及以前在挂件记的碎碎念还没写回网站，请到主窗口确认";
+    public const string ReviewHint = "有往日挂件碎碎念待确认，点击查看原文";
     public const string UnknownHint = "保存结果尚未确认，请在主窗口核对。输入仍保留。";
 
     /// <summary>The host reports the website connection; the widget itself always writes to this computer first.</summary>
