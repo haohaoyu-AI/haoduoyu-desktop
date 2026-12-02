@@ -41,6 +41,7 @@ internal sealed class RecorderSettings : Window
             await RecorderOAuth.Connect(file.FileName,token.Token);Changed=true;notice.Text="已连接 Drive";
         });
         Add("断开 Drive",async ()=>{await RecorderOAuth.Disconnect(token.Token);notice.Text="Drive 授权已移除";});
+        Label("在 Google AI Studio 选择 Haoduoyu Automation，创建仅限 Generative Language API 的密钥。");
         Label(RecorderSecrets.Read("Gemini").Length==0?"Gemini API 密钥":"Gemini API 密钥已保存，可输入新钥匙替换");
         var key=new PasswordBox();panel.Children.Add(key);
         Add("保存 Gemini 密钥",()=>{

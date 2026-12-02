@@ -53,6 +53,12 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
                     File.Delete(Path.Combine(dir,RecordingFiles.Transcript));File.Delete(Path.Combine(dir,RecordingFiles.Analysis));
                     Notice=job.Status;
                 }
+                catch(RecordingQuota quota)
+                {
+                    job.Paused=false;job.RetryAfter=quota.Reset;
+                    job.Status="Gemini 配额受限 · 太平洋时间次日零点后继续";
+                    job.Save(dir);Notice=job.Status;
+                }
                 catch(OperationCanceledException) when(cancel.IsCancellationRequested){throw;}
                 catch(Exception ex)
                 {

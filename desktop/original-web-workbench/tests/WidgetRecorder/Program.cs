@@ -69,6 +69,16 @@ try
         throw new Exception("Queued recording did not finish after reconnection");
     await queue.Run(true,default);
     if(fake.ModelCalls!=3)throw new Exception("Completed job billed again");
+    fake.Limited=true;
+    var waiting=new RecordingJob{Phase="queued",Seconds=1};
+    string limited=Directory.CreateDirectory(Path.Combine(dir,waiting.Id)).FullName;
+    File.Copy(Path.Combine(dir,RecordingFiles.Audio),Path.Combine(limited,RecordingFiles.Audio));
+    waiting.Save(limited);
+    await queue.Run(false,default);
+    await queue.Run(true,default);
+    var held=JsonSerializer.Deserialize<RecordingJob>(File.ReadAllText(Path.Combine(limited,"job.json")))!;
+    if(fake.ModelCalls!=4 || held.Paused || held.Attempts!=0 || held.ModelCalls!=0 || held.RetryAfter<=DateTimeOffset.UtcNow)
+        throw new Exception("Daily quota rejection caused a retry or discarded the pending job");
     Console.WriteLine("Windows synthetic MP3, early diary metadata, four archive files, restart deduplication, usage, and safety refusal verified.");
 }
 finally {Directory.Delete(dir,true);}
@@ -79,7 +89,7 @@ sealed class GoogleFixture : HttpMessageHandler
     private int nextId;
     public int Count=>objects.Count;
     public int ModelCalls;
-    public bool Block;
+    public bool Block,Limited;
     private string description="";
     public JsonObject Description()=>JsonNode.Parse(description.Split("```json\n")[1].Split("\n```")[0])!.AsObject();
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken cancel)
@@ -90,6 +100,7 @@ sealed class GoogleFixture : HttpMessageHandler
         {
             ModelCalls++;
             if(!request.Headers.Contains("x-goog-api-key"))throw new Exception("Missing API credential header");
+            if(Limited)return new(HttpStatusCode.TooManyRequests);
             if(Block)return Ok(new {promptFeedback=new {blockReason="SAFETY"}});
             return Ok(new {candidates=new[]{new {finishReason="STOP",content=new {parts=new[]{new {text="{\"transcript\":\"0:00 合成转写\",\"analysis\":\"合成整理\"}"}}}}},
                 usageMetadata=new {promptTokenCount=256,candidatesTokenCount=10}});
