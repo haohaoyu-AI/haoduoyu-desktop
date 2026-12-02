@@ -41,9 +41,9 @@ Invoke-Installer i $fixture
 # Reuse the published preview without starting either desktop client.
 $previousName='Haoduoyu.DesktopPreview-3.6.0-preview-win-x64.msi'
 $previous=Join-Path $env:RUNNER_TEMP $previousName
-gh run download 46933386616 --repo $env:GITHUB_REPOSITORY --name windows-integration-installer --dir $env:RUNNER_TEMP
+gh run download 46943838494 --repo $env:GITHUB_REPOSITORY --name windows-integration-installer --dir $env:RUNNER_TEMP
 if ($LASTEXITCODE) {throw 'Could not download the previous preview from this repository'}
-if ((Get-FileHash $previous -Algorithm SHA256).Hash -ine '27837d10ccc4eab97391ae6419b78170bb94af87dce28b98e62d990b3504f6db') {
+if ((Get-FileHash $previous -Algorithm SHA256).Hash -ine 'd32e58b2da0dbe22274aa82abadb10c0caa240d691c6db6ab4e2c39e24e89d76') {
     throw 'Previous preview checksum mismatch'
 }
 Invoke-Installer i $previous
@@ -108,4 +108,4 @@ Invoke-Installer x $fixture
 foreach ($file in $markers) {
     if ([IO.File]::ReadAllText($file) -cne 'synthetic queue/draft marker') {throw 'A data marker changed'}
 }
-'Preview installed and uninstalled with msiexec. The tested 3.6.0 preview (b4afade) upgraded in place, a widget sign-in entry turned on after installing was removed on uninstall, the installed synthetic 3.0.5 family survived, and both user-data roots kept their synthetic markers.' | Set-Content (Join-Path $Evidence 'install-result.txt')
+'Preview installed and uninstalled with msiexec. The tested 3.6.0 preview (4e369c1) upgraded in place, a widget sign-in entry turned on after installing was removed on uninstall, the installed synthetic 3.0.5 family survived, and both user-data roots kept their synthetic markers.' | Set-Content (Join-Path $Evidence 'install-result.txt')
