@@ -10,11 +10,12 @@ const nav = [
   { id: "review", label: "内容复盘", icon: "chart" },
   { id: "todos", label: "每日待办", icon: "check" },
   { id: "notes", label: "碎碎念", icon: "edit" },
+  { id: "ideas", label: "想法池", icon: "bulb" },
   { id: "ai-reports", label: "AI 日报", icon: "calendar" },
   { id: "settings", label: "设置", icon: "settings" }
 ];
-const settingsTabs = { workspace: "回收站", todo: "待办切换", ai: "AI", openai: "OpenAI API", keys: "AI 授权", security: "安全", log: "操作日志" };
-const legacyPages = { management: "workspace", accounts: "workspace", keys: "keys" };
+const settingsTabs = { todo: "待办切换", ai: "AI 与授权", security: "安全", log: "操作日志" };
+const legacyPages = { management: "todo", accounts: "todo", keys: "ai", openai: "ai", workspace: "todo" };
 const defaultFilters = () => ({ mode: "", from: "", to: "", sort: "published_at", order: "desc", group: "", platform: "", topic: "",
   data_status: "", status: "published", slot: "", writer: "", has_warnings: "", has_pending_verify: "", series_no_min: "", series_no_max: "" });
 const articleColumns = { reads: ["阅读", "reads"], likes: ["点赞", "likes"], comments: ["评论", "comments"], as_of: ["数据截至", "latest_as_of"],

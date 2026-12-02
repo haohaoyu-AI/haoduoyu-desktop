@@ -1,6 +1,8 @@
-import {e} from '../core/dom.mjs';
+import {e, icon} from '../core/dom.mjs';
+import {state} from '../core/state.mjs';
 import {dailyNotesToday, dailyNotesRouteCategory} from '../core/daily-notes-state.mjs';
 import {noteDraftNeedsAttention} from '../core/notes-editor-view.mjs';
+import {paintNoteSuggestion} from './note-suggest.mjs';
 import {renderNotesMonthMarkup} from '../notes-month-controller.mjs';
 
 function legacyEditorMarkup() {
@@ -53,7 +55,8 @@ export function renderDailyNotes() {
     '<div class="notes-categories"><label><span class="sr-only">新标签名称</span><input id="notes-new-label" class="input" maxlength="64" ' +
       'placeholder="新标签"></label>' +
     '<button class="btn text" type="button" data-notes-action="create-label">添加标签</button></div>' +
-    '<p id="notes-label-status" role="status" aria-live="polite"></p><ul id="notes-label-list"></ul></section>' +
+    '<p id="notes-label-status" role="status" aria-live="polite"></p><ul id="notes-label-list"></ul>' +
+    '<section id="notes-label-backfill" class="notes-backfill" hidden aria-live="polite" aria-label="给旧碎碎念补标签"></section></section>' +
     '<div id="notes-today">' +
     '<div class="notes-toolbar"><div class="notes-date-controls">' +
     '<button class="btn" type="button" data-notes-action="previous" aria-label="前一天">‹</button>' +
@@ -71,6 +74,12 @@ export function renderDailyNotes() {
     [1,2,3,4,5,6,7,8,9,10].map(score => '<button type="button" data-daily-score="' + score + '" aria-pressed="false">' + score + '</button>').join('') +
     '</div><span class="daily-score-end" aria-hidden="true">很好</span></div>' +
     '<span id="daily-score-status" class="notes-status" role="status" aria-live="polite"></span></section>' +
+    '<form id="diary-title-form" class="diary-title-card" aria-label="日记小标题">' +
+    '<div class="diary-title-fields"><label for="diary-title-input">日记小标题</label>' +
+    '<input class="input" id="diary-title-input" type="text" maxlength="40" placeholder="写四五个字，可留空" autocomplete="off" disabled>' +
+    '<button class="btn" type="submit" disabled>保存</button></div>' +
+    '<button class="btn text" type="button" data-diary-title-login hidden>登录填写小标题</button>' +
+    '<span class="notes-status" role="status" aria-live="polite"></span></form>' +
     '<div class="notes-entry-toolbar"><button class="btn notes-add-entry" type="button" data-notes-action="new" hidden>＋ 写一条</button>' +
     '<button class="btn text" type="button" data-notes-action="login" hidden>所有者登录</button></div>' +
     '<span id="notes-status" class="notes-status" role="status" aria-live="polite"></span></div>' +
@@ -146,6 +155,8 @@ export function paintDailyNotes(root, item, {compatibility = false, editing = fa
 function entryControlsMarkup() {
   return '<p class="note-entry-message" role="alert" hidden></p><div class="note-entry-actions">' +
     '<button class="btn note-entry-send" type="button" data-note-entry-action="save" aria-label="发送"></button>' +
+    '<button class="btn text voice-btn" type="button" data-action="voice-toggle" data-voice-target="note" aria-label="语音转文字" title="点击说话，自动转文字">' +
+      icon('mic', 16) + '<span>语音</span></button>' +
     '<span class="note-entry-send-feedback" role="status" aria-live="polite"></span>' +
     '<button class="btn text" type="button" data-note-entry-action="restore" hidden>恢复</button>' +
     '<button class="btn text" type="button" data-note-entry-action="delete">删除</button></div>' +
@@ -158,6 +169,7 @@ function entryControlsMarkup() {
     '<button class="btn" type="button" data-note-entry-action="use-server">采用服务器内容</button>' +
     '<button class="btn" type="button" data-note-entry-action="use-draft">用此草稿保存</button></div></div>';
 }
+export const IDEA_LABEL = '想法池';
 function createEntryElement(item, editing) {
   const node = document.createElement('article');
   node.className = 'note-entry ' + (editing ? 'note-entry-editing' : 'note-entry-saved'); node.dataset.noteEntry = item.id;
@@ -170,6 +182,8 @@ function createEntryElement(item, editing) {
       'class="note-entry-label-options"></div></fieldset><div class="note-entry-reader" hidden></div>' + entryControlsMarkup() :
     '<div class="note-entry-reader"></div><p class="note-entry-message" role="status" hidden></p>' +
     '<span class="note-entry-send-feedback" role="status" aria-live="polite"></span>' +
+    '<button class="btn text note-entry-idea" type="button" data-note-idea="open" data-nav="ideas" hidden>💡 在想法池 →</button>' +
+    '<button class="btn text note-entry-more" type="button" data-note-more aria-label="更多：放进想法池、转成待办" aria-haspopup="menu" hidden>⋯</button>' +
     '<button class="btn text note-entry-edit" type="button" data-note-entry-action="edit">编辑</button>');
   return node;
 }
@@ -191,6 +205,15 @@ function paintSavedEntry(node, item) {
   body.classList.toggle('note-entry-draft-label', draft); node.dataset.draft = String(draft);
   const edit = node.querySelector('[data-note-entry-action="edit"]'); edit.hidden = !item.canEdit && !draft;
   edit.textContent = draft ? '继续编辑草稿' : item.deleted ? '查看' : '编辑';
+  // 想法池 and 转成待办 sit behind one small ⋯; a note already in the pool also shows 💡 在想法池 →.
+  const idea = node.querySelector('[data-note-idea]'), more = node.querySelector('[data-note-more]');
+  const inPool = (item.labels || []).includes(IDEA_LABEL);
+  const ready = item.canEdit && !item.deleted && !draft && item.labelKnown && item.labelComplete && item.version > 0;
+  idea.hidden = !inPool || item.deleted;
+  more.hidden = !ready;
+  more.disabled = Boolean(item.pending) || item.dirty;
+  more.dataset.inPool = inPool ? '1' : '';
+  paintNoteSuggestion(node, item);
 }
 function paintEntryEditor(node, item, confirmId, labels, labelsVerified) {
   paintEntrySummary(node, item);
@@ -221,6 +244,13 @@ function paintEntryEditor(node, item, confirmId, labels, labelsVerified) {
   save.setAttribute('aria-label', sendLabel);
   save.setAttribute('title', sendLabel);
   save.disabled = busy || !item.dirty || item.composing || item.phase === 'oversize';
+  const voice = find('[data-action="voice-toggle"]');
+  if (voice) {
+    voice.hidden = item.deleted || !item.canEdit || !state.me;
+    if (!voice.classList?.contains?.('is-recording') && !voice.classList?.contains?.('is-transcribing')) {
+      voice.disabled = busy || !item.canEdit;
+    }
+  }
   const feedback = find('.note-entry-send-feedback');
   feedback.textContent = item.pending ? '发送中…' : !item.manualSubmitted || item.dirty ? '' :
     item.phase === 'queued' ? '已存本机，待同步' : item.phase === 'saved' ? '发送成功' : '';

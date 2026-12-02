@@ -11,9 +11,9 @@ async Task Reject<T>(Func<Task> run, string label) where T : Exception
     throw new Exception("Expected rejection: " + label);
 }
 JsonElement Row(string rowId = id, string text = "合成待办", bool completed = false, long version = 7,
-    string rowDate = "2026-11-11", string? deleted = null) => JsonSerializer.SerializeToElement(new {
+    string rowDate = "2026-11-11", string? deleted = null, string note = "保留已有备注") => JsonSerializer.SerializeToElement(new {
         id = rowId, date = rowDate, text, completed, version, deleted_at = deleted,
-        note = "保留已有备注", template_id = "82000000-0000-4000-8000-000000000001",
+        note, template_id = "82000000-0000-4000-8000-000000000001",
         future_extra_field = new { keep = true }
     });
 JsonElement Day(params JsonElement[] rows) => JsonSerializer.SerializeToElement(new { date = "2026-11-11", today = "2026-11-11", items = rows });
@@ -54,6 +54,27 @@ await Reject<LocalTodoApiException>(() => uncertainClient.CreateAsync(date, "保
 await Reject<LocalTodoApiException>(() => uncertainClient.CreateAsync(date, "保留草稿"), "unknown outcome blocks blind retry");
 Check(unknown.Calls.Count == 1 && uncertainClient.WriteOutcomeUnknown, "unknown create sends only one request");
 
+// A write that never left the widget, or that the local API refused, wrote nothing: say so and keep writing.
+foreach (var code in new[] { "NOT_SENT", "NOTES_TODAY_ONLY", "NOTES_LIMIT", "NOT_FOUND" })
+{
+    var refusing = new ScriptedTransport((_, _, _) => throw new LocalTodoApiException(code, true));
+    var refusedClient = new LocalTodoClient(refusing);
+    await Reject<LocalTodoApiException>(() => refusedClient.CreateNoteAsync(date, "记一下", "life", Array.Empty<string>()), code + " is reported");
+    Check(!refusedClient.WriteOutcomeUnknown, code + " does not block later writes");
+    refusing.Handler = (_, _, body) => Row(body!.Value.GetProperty("id").GetString()!, body.Value.GetProperty("text").GetString()!, version: 1);
+    await refusedClient.CreateAsync(date, "再写一次");
+    Check(refusing.Calls.Count == 2, code + " is followed by a write that goes through");
+}
+// The widget then reloads the Beijing day it moved to; answer for whatever day is asked.
+var lateNote = new ScriptedTransport((path, method, _) => method == "GET" ? JsonSerializer.SerializeToElement(new {
+    date = path[^10..], today = path[^10..], items = new[] { Row(rowDate: path[^10..]) } })
+    : throw new LocalTodoApiException("NOTES_TODAY_ONLY", true));
+var lateModel = new StickyViewModel(new LocalTodoClient(lateNote), date);
+await lateModel.RefreshAsync(); lateModel.Draft = "零点刚过"; lateModel.NotesTab = true;
+await lateModel.AddNoteAsync();
+Check(lateModel.Draft == "零点刚过" && lateModel.CanInteract && lateModel.Status.Contains("日期刚变", StringComparison.Ordinal),
+    "a note refused for a past day keeps its draft, says why and keeps the widget writable");
+
 var switched = new ScriptedTransport((_, _, _) => Day(Row()));
 var pinned = new LocalTodoClient(switched); switched.WorkspaceToken = "different-profile-same-owner";
 await Reject<LocalTodoApiException>(() => pinned.ReadAsync(date), "changed workspace rejected before read");
@@ -75,21 +96,206 @@ Check(!model.TryClose(), "unsubmitted input prevents silent close");
 uiTransport.Handler = (_, _, _) => throw new LocalTodoApiException("VERSION_CONFLICT", true);
 await model.AddAsync();
 Check(model.Draft == "保留输入" && model.PendingCount == 1, "failed create retains draft and original list");
-await model.CompleteAsync(model.VisibleItems[0], true);
+await model.CompleteAsync(model.PendingItems[0], true);
 Check(model.PendingCount == 1 && model.CompletedCount == 0, "failed checkbox write is not shown as completed");
 uiTransport.Handler = (_, _, body) => Row(body!.Value.GetProperty("id").GetString()!, "保留输入", version: 1);
 await model.AddAsync();
 Check(model.Draft.Length == 0 && model.PendingCount == 2 && model.TryClose(), "only confirmed create clears its matching draft");
-model.ShowCompleted = true;
-Check(model.VisibleItems.Count == 0, "two-state filter does not invent pending/cancelled/category semantics");
-model.ShowCompleted = false;
+Check(model.CompletedItems.Count == 0 && model.PendingItems.Count == 2 && !model.HasCompleted,
+    "two-state split does not invent pending/cancelled/category semantics");
 uiTransport.Handler = (_, _, _) => throw new TimeoutException();
-await model.CompleteAsync(model.VisibleItems[0], true);
+await model.CompleteAsync(model.PendingItems[0], true);
 Check(model.Draft.Length == 0 && !model.TryClose() && !model.CanWrite && model.Status.Contains("保存结果尚未确认", StringComparison.Ordinal),
     "unknown checkbox outcome blocks close even without a draft and disables writes");
 uiTransport.Handler = (_, _, _) => Day(Row());
 await model.RefreshAsync();
+Check(model.Notice == WidgetNotice.Problem && model.Status == StickyViewModel.UnknownHint,
+    "a refresh keeps the unknown-outcome icon until the owner checks the main window");
 Check(!model.TryClose() && !model.CanWrite, "refresh alone cannot clear unknown mutation or authorize close");
+
+JsonElement Receipt(string note, long version) => JsonSerializer.SerializeToElement(new {
+    id, date = "2026-11-11", text = "合成待办", completed = false, version, deleted_at = (string?)null, note });
+
+// +1 reuses the website's note tally (todoCountChange) through the shared local API.
+var counting = new ScriptedTransport((_, _, _) => Day(Row()));
+var countClient = new LocalTodoClient(counting);
+var countedRow = (await countClient.ReadAsync(date)).Items[0] with { Note = "2/∞ 次 · 读书" };
+Check(countedRow.Counted && countedRow.CanCount, "open tally shows +1");
+Check((countedRow with { Note = "5/5 次" }).Counted && !(countedRow with { Note = "5/5 次" }).CanCount, "full tally shows its count without +1");
+Check(!(countedRow with { Note = "保留已有备注" }).Counted && !(countedRow with { Note = null }).CanCount, "plain notes are not tallies");
+counting.Handler = (_, _, _) => Receipt("3/∞ 次 · 读书", 8);
+var countedReceipt = await countClient.IncrementAsync(countedRow);
+var countCall = counting.Calls.Last();
+Check(countCall.Path == "/todos/" + id + "/count" && countCall.Method == "POST" &&
+    countCall.Body!.Value.EnumerateObject().Select(p => p.Name).SequenceEqual(new[] { "version" }) &&
+    countCall.Body.Value.GetProperty("version").GetInt64() == 7 && countedReceipt.Note == "3/∞ 次 · 读书",
+    "+1 sends only the version it read and accepts the next version");
+counting.Handler = (_, _, _) => throw new LocalTodoApiException("VERSION_CONFLICT", true);
+await Reject<LocalTodoApiException>(() => countClient.IncrementAsync(countedRow), "stale +1 is a conflict");
+Check(!countClient.WriteOutcomeUnknown, "a confirmed +1 conflict does not block later writes");
+
+// Quick notes use only the website's existing note fields; the built-in category label leads.
+var noting = new ScriptedTransport((path, _, body) => JsonSerializer.SerializeToElement(new {
+    id = path["/note-entries/".Length..], version = 1, text = body!.Value.GetProperty("text").GetString(),
+    category = body.Value.GetProperty("category").GetString() }));
+await new LocalTodoClient(noting).CreateNoteAsync(date, "  合成碎碎念  ", "work", ["想法池", "工作"]);
+var put = noting.Calls.Single();
+var noteBody = put.Body!.Value;
+Check(put.Method == "PUT" && put.Path == "/note-entries/" + noteBody.GetProperty("save_id").GetString() &&
+    noteBody.EnumerateObject().Select(p => p.Name).Order().SequenceEqual(new[] { "category", "date", "labels", "save_id", "text", "version" }) &&
+    noteBody.GetProperty("version").GetInt32() == 0 && noteBody.GetProperty("date").GetString() == "2026-11-11" &&
+    noteBody.GetProperty("category").GetString() == "work" && noteBody.GetProperty("text").GetString() == "合成碎碎念" &&
+    noteBody.GetProperty("labels").EnumerateArray().Select(label => label.GetString()).SequenceEqual(new[] { "工作", "想法池" }),
+    "note create sends version 0, today's date, category and de-duplicated labels");
+var labelling = new ScriptedTransport((_, _, _) => JsonSerializer.SerializeToElement(new {
+    labels = new[] { new { name = "想法池" }, new { name = "散步" } }, archived_labels = new[] { new { name = "散步" } } }));
+Check((await new LocalTodoClient(labelling).AvailableLabelsAsync()).SequenceEqual(new[] { "想法池" }), "archived labels are not offered");
+
+var noteModel = new StickyViewModel(new LocalTodoClient(new ScriptedTransport((path, method, body) => method == "GET" ? Day(Row()) :
+    JsonSerializer.SerializeToElement(new { id = path["/note-entries/".Length..], version = 1,
+        text = body!.Value.GetProperty("text").GetString(), category = "life" }))), date);
+await noteModel.RefreshAsync(); noteModel.Draft = "散步时想到的"; noteModel.NotesTab = true;
+await noteModel.AddNoteAsync();
+Check(noteModel.Draft.Length == 0 && noteModel.PendingCount == 1 && noteModel.Status.Length == 0 && noteModel.Notice == WidgetNotice.None &&
+    noteModel.Notes.Single().Text == "散步时想到的" && noteModel.NoteCount == 1,
+    "saved note clears its draft, joins today's list without any hint text and leaves todos untouched");
+
+// A click during a background refresh waits for it and then acts on the newest version of the row.
+StickyViewModel.CompletionPause = TimeSpan.Zero;
+var gate = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+var queued = new GatedTransport(Day(Row()));
+var queuedModel = new StickyViewModel(new LocalTodoClient(queued), date);
+await queuedModel.RefreshAsync();
+var seenRow = queuedModel.PendingItems[0];
+queued.NextRead = gate.Task;
+var refreshing = queuedModel.RefreshAsync();
+Check(queuedModel.Busy && queuedModel.CanInteract && !queuedModel.CanWrite, "rows stay usable while a refresh runs");
+Check(!queuedModel.Writing && queuedModel.TryClose(), "a background refresh never blocks closing");
+var click = queuedModel.CompleteAsync(seenRow, true);
+gate.SetResult(Day(Row(version: 9)));
+await refreshing; await click;
+var patched = queued.Calls.Last();
+Check(patched.Method == "PATCH" && patched.Body!.Value.GetProperty("version").GetInt64() == 9 &&
+    queuedModel.CompletedCount == 1 && queuedModel.PendingCount == 0, "queued completion is applied to the refreshed version");
+
+// A click that gives up waiting (about 5 s) says so, and the refresh it waited for does not wipe that hint.
+var slowGate = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+var slowTransport = new GatedTransport(Day(Row()));
+var slowModel = new StickyViewModel(new LocalTodoClient(slowTransport), date);
+await slowModel.RefreshAsync();
+var slowRow = slowModel.PendingItems[0];
+slowTransport.NextRead = slowGate.Task;
+var slowRefresh = slowModel.RefreshAsync();
+await slowModel.CompleteAsync(slowRow, true);
+slowGate.SetResult(Day(Row()));
+await slowRefresh;
+Check(slowModel.Status.Contains("请再点一次", StringComparison.Ordinal) && slowModel.PendingCount == 1 &&
+    !slowTransport.Calls.Any(call => call.Method == "PATCH"), "a click that gave up waiting keeps its hint after the refresh ends");
+
+// An unknown write outcome outranks the hint of a click that gave up waiting behind that write.
+var hanging = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+var hangingTransport = new HangingWriteTransport(Day(Row()), hanging.Task);
+var hangingModel = new StickyViewModel(new LocalTodoClient(hangingTransport), date);
+await hangingModel.RefreshAsync();
+var hangingRow = hangingModel.PendingItems[0];
+var firstClick = hangingModel.CompleteAsync(hangingRow, true);
+await hangingModel.IncrementAsync(hangingRow); // waits about 5 s behind the hanging write, then gives up
+Check(hangingModel.Status.Contains("请再点一次", StringComparison.Ordinal), "the waiting click says it gave up");
+hanging.SetException(new TimeoutException());
+await firstClick;
+Check(hangingModel.Status == StickyViewModel.UnknownHint && hangingModel.Notice == WidgetNotice.Problem && !hangingModel.CanWrite,
+    "WRITE_OUTCOME_UNKNOWN is not overwritten by a deferred busy hint");
+
+// Today's 碎碎念: both categories, oldest first, Beijing time, through the same local API.
+JsonElement Notes(string category, params object[] entries) => JsonSerializer.SerializeToElement(new { date = "2026-11-11", category, labels_version = 3, entries, can_edit = true });
+object Note(string noteId, string category, string text, string created, string? deleted = null) =>
+    new { id = noteId, category, date = "2026-11-11", text, version = 1, created_at = created, deleted_at = deleted, labels = new[] { category == "work" ? "工作" : "生活" } };
+const string N1 = "83000000-0000-4000-8000-000000000001", N2 = "83000000-0000-4000-8000-000000000002", N3 = "83000000-0000-4000-8000-000000000003";
+var notesTransport = new ScriptedTransport((path, _, _) => path switch {
+    "/note-entries?date=2026-11-11&category=life" => Notes("life", Note(N1, "life", "早上的碎碎念", "2026-11-11T00:42:00.000Z"),
+        Note(N3, "life", "删掉的", "2026-11-11T02:00:00.000Z", "2026-11-11T03:00:00.000Z")),
+    "/note-entries?date=2026-11-11&category=work" => Notes("work", Note(N2, "work", "选题会", "2026-11-10T23:15:00.000Z")),
+    _ => Day(Row(note: "2/∞ 次 · 读书"), Row("81000000-0000-4000-8000-000000000002", "做完的", completed: true), Row("81000000-0000-4000-8000-000000000003", "满了", note: "3/3 次"))
+});
+var listed = await new LocalTodoClient(notesTransport).ReadNotesAsync(date);
+Check(notesTransport.Calls.Select(call => (call.Path, call.Method, call.Body is null)).SequenceEqual(new[] {
+        ("/note-entries?date=2026-11-11&category=life", "GET", true), ("/note-entries?date=2026-11-11&category=work", "GET", true) }),
+    "notes are read once per category with today's date and no body");
+Check(listed.Select(note => (note.Text, note.Time, note.Work)).SequenceEqual(new[] { ("选题会", "07:15", true), ("早上的碎碎念", "08:42", false) }),
+    "notes from both categories are merged oldest first with Beijing time; deleted notes are left out");
+await Reject<InvalidDataException>(() => new LocalTodoClient(new ScriptedTransport((path, _, _) => path.EndsWith("life", StringComparison.Ordinal)
+    ? JsonSerializer.SerializeToElement(new { date = "2026-11-11", category = "life", entries = new[] { new { id = N1, category = "life", date = "2026-11-12", text = "错日", created_at = "2026-11-12T00:00:00Z" } } })
+    : Notes("work"))).ReadNotesAsync(date), "a note from another day is rejected");
+
+// Tabs, the completed fold, tallies and the capsule label.
+var tabModel = new StickyViewModel(new LocalTodoClient(notesTransport), date);
+await tabModel.RefreshAsync();
+Check(tabModel.PendingCount == 2 && tabModel.CompletedCount == 1 && tabModel.NoteCount == 2 && tabModel.HasCompleted && !tabModel.CompletedExpanded,
+    "the todo tab lists open rows; completed rows fold into one line, closed by default");
+Check(tabModel.PendingItems[0].TallyLabel == "2/∞" && tabModel.PendingItems[0].CanCount && tabModel.PendingItems[1].TallyLabel == "3/3" &&
+    !tabModel.PendingItems[1].CanCount && tabModel.PendingItems.All(row => row.Counted), "the count column shows the tally only; +1 only while it can count");
+Check(tabModel.Placeholder == "待办…" && tabModel.CapsuleLabel == "11/11 · 2" && tabModel.DateLabel == "11月11日 周三", "box hint, capsule and date stay short");
+tabModel.NotesTab = true;
+Check(tabModel.Placeholder == "记一句…" && tabModel.Notes.Count == 2 && tabModel.CategoryLabel == "生活", "the 碎碎念 tab lists today's notes and starts in 生活");
+tabModel.NoteWork = true; tabModel.CompletedExpanded = true;
+Check(tabModel.CategoryLabel == "工作" && tabModel.CompletedExpanded, "one tap switches 生活/工作; the fold opens");
+Check(new[] { tabModel.Placeholder, tabModel.CapsuleLabel, tabModel.CategoryLabel, tabModel.DateLabel }.All(text => text.Length <= 10),
+    "the widget's own words stay a few characters long");
+
+// The status icon: nothing by default, a cloud when offline, a warning for anything not saved.
+Check(tabModel.Notice == WidgetNotice.None && tabModel.NoticeText.Length == 0, "no icon and no words when all is well");
+tabModel.SetOffline(true);
+Check(tabModel.Notice == WidgetNotice.Offline && tabModel.NoticeText == StickyViewModel.OfflineHint, "offline shows a small cloud, explained only on hover");
+tabModel.SetOffline(true, "网络断开");
+Check(tabModel.NoticeText == "网络断开", "the host can word the offline detail");
+tabModel.Draft = "未保存的输入";
+Check(!tabModel.TryClose() && tabModel.Notice == WidgetNotice.Problem, "a problem outranks offline");
+tabModel.Draft = ""; tabModel.SetOffline(false);
+var reviewModel = new StickyViewModel(new LocalTodoClient(new ScriptedTransport((_, _, _) => JsonSerializer.SerializeToElement(new {
+    date = "2026-11-11", today = "2026-11-11", items = new[] { Row() }, widgetNotesForReview = 2 }))), date);
+await reviewModel.RefreshAsync();
+Check(reviewModel.Notice == WidgetNotice.Review && reviewModel.NoticeText == StickyViewModel.ReviewHint, "older widget notes show a review icon");
+
+// Completing and reopening keeps the row where the owner saw it.
+var orderTransport = new ScriptedTransport((_, method, body) => method == "GET"
+    ? Day(Row(), Row("81000000-0000-4000-8000-000000000002", "第二件"), Row("81000000-0000-4000-8000-000000000003", "第三件"))
+    : JsonSerializer.SerializeToElement(new { id, date = "2026-11-11", text = "合成待办", completed = body!.Value.GetProperty("completed").GetBoolean(),
+        version = body.Value.GetProperty("version").GetInt64() + 1, deleted_at = (string?)null }));
+var orderModel = new StickyViewModel(new LocalTodoClient(orderTransport), date);
+await orderModel.RefreshAsync();
+await orderModel.CompleteAsync(orderModel.PendingItems[0], true);
+await orderModel.CompleteAsync(orderModel.CompletedItems[0], false);
+Check(orderModel.PendingItems.Select(row => row.Text).SequenceEqual(new[] { "合成待办", "第二件", "第三件" }), "a reopened row returns to its place");
+
+// "#标签": only existing labels, chosen from a short list, saved as labels and removed from the text.
+Check(NoteTags.ActiveQuery("今天#散", 4) == (2, "散") && NoteTags.ActiveQuery("今天 #", 4) == (3, "") &&
+    NoteTags.ActiveQuery("#散步 今天", 6) is null && NoteTags.ActiveQuery("没有标签", 4) is null && NoteTags.ActiveQuery("全角＃想", 4) == (2, "想"),
+    "a tag query is the text after the nearest # before the caret, half- or full-width");
+Check(NoteTags.Suggest("想", new[] { "灵感想法", "想法池", "散步", "想法", "想法池" }).SequenceEqual(new[] { "想法", "想法池", "灵感想法" }),
+    "suggestions are existing labels only: prefix matches first, shorter first, no duplicates");
+Check(NoteTags.Accept("今天#散", 2, 4, "散步") == ("今天#散步 ", 6) && NoteTags.Accept("#散 后文", 0, 2, "散步") == ("#散步 后文", 3),
+    "picking a label completes it and puts the caret after it");
+var known = new[] { "散步", "想法池", "想法" };
+Check(NoteTags.Extract("#散步 今天走了很远 #想法池", known).Text == "今天走了很远" &&
+    NoteTags.Extract("#散步 今天走了很远 #想法池", known).Labels.SequenceEqual(new[] { "散步", "想法池" }),
+    "recognised tags become labels and leave the text, longest label first");
+Check(NoteTags.Extract("记一下 #不存在 和 #想法池子", known).Text == "记一下 #不存在 和 #想法池子" &&
+    NoteTags.Extract("记一下 #不存在 和 #想法池子", known).Labels.Length == 0, "unknown tags stay as typed and no label is invented");
+Check(NoteTags.Extract("＃散步，晚风很舒服 #散步", known) is { Text: "，晚风很舒服", Labels: ["散步"] }, "full-width # and repeats are handled once");
+var tagging = new ScriptedTransport((path, method, body) => path == "/note-entries/labels"
+    ? JsonSerializer.SerializeToElement(new { labels = new[] { new { name = "散步" }, new { name = "想法池" }, new { name = "旧标签" } }, archived_labels = new[] { new { name = "旧标签" } } })
+    : method == "GET" ? Day(Row())
+    : JsonSerializer.SerializeToElement(new { id = path["/note-entries/".Length..], version = 1, text = body!.Value.GetProperty("text").GetString(),
+        category = body.Value.GetProperty("category").GetString(), created_at = "2026-11-11T12:00:00.000Z" }));
+var tagModel = new StickyViewModel(new LocalTodoClient(tagging), date);
+await tagModel.RefreshAsync();
+tagModel.NotesTab = true; tagModel.NoteWork = true; tagModel.Draft = "#散步 想到一个选题 #旧标签";
+await tagModel.AddNoteAsync();
+var tagged = tagging.Calls.Last(call => call.Method == "PUT").Body!.Value;
+Check(tagged.GetProperty("text").GetString() == "想到一个选题 #旧标签" && tagged.GetProperty("category").GetString() == "work" &&
+    tagged.GetProperty("labels").EnumerateArray().Select(label => label.GetString()).SequenceEqual(new[] { "工作", "散步" }) &&
+    tagModel.Labels.SequenceEqual(new[] { "散步", "想法池" }) && tagModel.Notes.Single().Time == "20:00",
+    "a note saves recognised #tags as labels after the category, never an archived one, and shows its Beijing time");
 
 for (var mask = 0; mask < 16; mask++)
 {
@@ -109,5 +315,33 @@ internal sealed class ScriptedTransport(Func<string, string, JsonElement?, JsonE
     {
         Calls.Add((path, method, body));
         return Task.FromResult(Handler(path, method, body));
+    }
+}
+
+internal sealed class HangingWriteTransport(JsonElement day, Task<JsonElement> write) : ILocalTodoTransport
+{
+    public string WorkspaceToken => "synthetic-profile:local-owner";
+    public Task<JsonElement> CallAsync(string path, string method, JsonElement? body, CancellationToken cancellation) =>
+        method == "GET" ? Task.FromResult(day) : write;
+}
+
+internal sealed class GatedTransport(JsonElement first) : ILocalTodoTransport
+{
+    public string WorkspaceToken => "synthetic-profile:local-owner";
+    public Task<JsonElement>? NextRead { get; set; }
+    public List<(string Path, string Method, JsonElement? Body)> Calls { get; } = [];
+    public Task<JsonElement> CallAsync(string path, string method, JsonElement? body, CancellationToken cancellation)
+    {
+        Calls.Add((path, method, body));
+        if (method == "GET")
+        {
+            var read = NextRead ?? Task.FromResult(first);
+            NextRead = null;
+            return read;
+        }
+        var version = body!.Value.GetProperty("version").GetInt64();
+        return Task.FromResult(JsonSerializer.SerializeToElement(new {
+            id = path["/todos/".Length..], date = "2026-11-11", text = "合成待办", completed = true,
+            version = version + 1, deleted_at = (string?)null, note = "保留已有备注" }));
     }
 }

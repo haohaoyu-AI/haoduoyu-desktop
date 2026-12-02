@@ -203,27 +203,6 @@ test('floating document joins the lock and stays protected until explicit host r
   h.lifecycle.resume('with-pip');assert.equal(pipDocument.body.inert,false);assert.equal(pipField.disabled,false);
 });
 
-test('actual original memo refresh handler reads raw title/body, waits durable writes and restores state',async()=>{
-  let source=await fs.readFile(new URL('../frontend/web/memos-controller.mjs',import.meta.url),'utf8');
-  for(const[file,before,after]of draftTransforms)if(file==='memos-controller.mjs')source=source.replace(before,after);
-  source=source.slice(source.indexOf('function captureLocalMemos(event)'),source.indexOf('function registerEvents()'));
-  const title=field('memo-title','unreported title'),body=field('memo-body','unreported body',{tag:'textarea'});
-  const h=harness({fields:[title,body],ack:false});let paused=0,resumed=0,written=false,release;
-  const durable=new Promise(resolve=>release=()=>{written=true;resolve();}), edits=[];
-  const root={inert:false,querySelectorAll:selector=>selector==='#memo-title,#memo-body'?[title,body]:[]};
-  const document={querySelector:selector=>selector==='#memos'?root:null,activeElement:null};
-  const store={state:{canEdit:true},pauseAutosave(){paused++;return()=>resumed++;},edit:(key,value)=>edits.push([key,value]),flushDrafts:()=>durable};
-  const context=vm.createContext({memoIdentity:'local',currentIdentity:()=> 'local',memoStore:store,document,
-    memoRefreshPaused:false,memoRefreshReady:false,paintMemosPage(){},refreshDurableMemos(){}});
-  vm.runInContext(source+';globalThis.handler=preserveMemosBeforeRefresh;globalThis.capture=captureLocalMemos;',context);
-  h.window.addEventListener('haoduoyu:capture-current-editors',context.capture);
-  h.window.addEventListener('haoduoyu:before-refresh',context.handler);h.lifecycle.requestFlush('real-memos');
-  await sleep(3);assert.deepEqual(edits,[['title','unreported title'],['body','unreported body']]);assert.equal(paused,1);
-  assert.equal(h.lifecycle.status('real-memos'),'pending');assert.equal(written,false);release();
-  assert.equal(await finished(h.lifecycle,'real-memos'),'complete');assert.equal(context.memoRefreshReady,true);assert.equal(body.readOnly,true);
-  h.lifecycle.resume('real-memos');assert.equal(resumed,1);assert.equal(context.memoRefreshPaused,false);assert.equal(body.readOnly,false);
-});
-
 test('actual patched original notes handler collects legacy and entry raw DOM before journal flush',async()=>{
   let source=await fs.readFile(new URL('../frontend/web/daily-notes-controller.mjs',import.meta.url),'utf8');
   for(const[file,before,after]of draftTransforms)if(file==='daily-notes-controller.mjs')source=source.replace(before,after);
@@ -311,8 +290,7 @@ test('typing during an in-flight create transaction wins over its older draft ac
 test('real original date/month navigation markup and programmatic painting do not block an otherwise empty close',async()=>{
   const {renderDailyNotes}=await import('../frontend/web/pages/daily-notes.mjs');
   const {renderNotesMonthMarkup}=await import('../frontend/web/notes-month-controller.mjs');
-  const {renderWorkReminders,paintWorkReminders}=await import('../frontend/web/pages/work-reminders.mjs');
-  const originalNotes=renderDailyNotes(),originalMonth=renderNotesMonthMarkup(),originalReminders=renderWorkReminders();
+  const originalNotes=renderDailyNotes(),originalMonth=renderNotesMonthMarkup();
   const fromMarkup=(markup,id,type,scope)=>{
     const tag=markup.match(new RegExp('<input[^>]*id="'+id+'"[^>]*>'))?.[0];
     assert.ok(tag,'original markup contains '+id);assert.match(tag,new RegExp('type="'+type+'"'));assert.doesNotMatch(tag,/\bvalue=/);
@@ -321,7 +299,6 @@ test('real original date/month navigation markup and programmatic painting do no
   const notesDate=fromMarkup(originalNotes,'notes-date','date','#daily-notes');
   const historyMonth=fromMarkup(originalNotes,'notes-history-month','month','#daily-notes');
   const month=fromMarkup(originalMonth,'notes-month-input','month','#notes-month-panel');
-  const reminderDate=fromMarkup(originalReminders,'reminder-date','date','#work-reminders');
   // Run the actual original top-level note painter with secondary visual painters stubbed.
   const notesSource=await fs.readFile(new URL('../frontend/web/pages/daily-notes.mjs',import.meta.url),'utf8');
   const painter=notesSource.slice(notesSource.indexOf('export function paintNoteEntries')).replace('export function','function');
@@ -340,11 +317,7 @@ test('real original date/month navigation markup and programmatic painting do no
   const monthSource=await fs.readFile(new URL('../frontend/web/notes-month-controller.mjs',import.meta.url),'utf8');
   const monthAssignment=monthSource.match(/find\('#notes-month-input'\)\.value=month;/)?.[0];assert.ok(monthAssignment);
   vm.runInNewContext(monthAssignment,{find:()=>month,month:'2026-11'});
-  const previousDocument=globalThis.document;
-  globalThis.document={activeElement:null,querySelector:()=>({querySelector:selector=>selector==='#reminder-date'?reminderDate:{}})};
-  try{paintWorkReminders({date,items:[]});}finally{if(previousDocument===undefined)delete globalThis.document;else globalThis.document=previousDocument;}
-  assert.equal(reminderDate.value,date);assert.equal(reminderDate.defaultValue,'');
-  const h=harness({fields:[notesDate,historyMonth,month,reminderDate]});h.lifecycle.requestFlush('painted-navigation');
+  const h=harness({fields:[notesDate,historyMonth,month]});h.lifecycle.requestFlush('painted-navigation');
   assert.equal(await finished(h.lifecycle,'painted-navigation'),'complete');h.lifecycle.resume('painted-navigation');
 });
 

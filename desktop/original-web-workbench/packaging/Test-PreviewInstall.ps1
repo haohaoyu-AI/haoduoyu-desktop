@@ -1,0 +1,98 @@
+[CmdletBinding()]param([Parameter(Mandatory)][string]$Package,[Parameter(Mandatory)][string]$Evidence,[Parameter(Mandatory)][string]$ToastXml)
+$ErrorActionPreference = 'Stop'
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows') {throw 'Use an ephemeral Windows Actions runner.'}
+$msi = (Get-ChildItem -LiteralPath $Package -Filter '*.msi').FullName
+if (@($msi).Count -ne 1) {throw 'Expected one MSI'}
+$info=Get-Content (Join-Path $Package 'installer-input.json') -Raw | ConvertFrom-Json
+if ($info.delivery_kind -cne 'windows_desktop_preview') {throw 'Expected the preview family'}
+New-Item -ItemType Directory -Path $Evidence -Force | Out-Null
+$markers=@()
+foreach ($name in @('HaoduoyuDesktop','HaoduoyuDesktopPreview')) {
+    $dir=Join-Path $env:LOCALAPPDATA "$name/v1"
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    $file=Join-Path $dir ("ci-" + [guid]::NewGuid() + ".txt")
+    [IO.File]::WriteAllText($file,'synthetic queue/draft marker')
+    $markers+=$file
+}
+function Invoke-Installer($verb,$installer=$msi) {
+    $log=Join-Path $Evidence ("$verb-" + [IO.Path]::GetFileName($installer) + ".log")
+    $process=Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/$verb `"$installer`" /qn /norestart /l*v `"$log`""
+    if ($process.ExitCode -ne 0) {throw "msiexec /$verb failed: $($process.ExitCode)"}
+}
+$programs=[Environment]::GetFolderPath('Programs')
+$link=Join-Path $programs '好多鱼工作台 体验版/好多鱼工作台 体验版.lnk'
+# A tiny registered product with the real 3.0.5 upgrade family exercises MSI's
+# related-product detection without launching an older app on the network.
+$fixture=Join-Path $Evidence 'stable-family.msi'
+$wxs=Join-Path $Evidence 'stable-family.wxs'
+@'
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Haoduoyu stable family test fixture" Manufacturer="CI" Version="3.0.5" Scope="perUser" UpgradeCode="C5979D93-B039-5389-8F05-872676F842A3">
+    <StandardDirectory Id="LocalAppDataFolder"><Component Id="StableMarker" Guid="1D760680-E0CE-476B-848F-A885B88B208C">
+      <RegistryValue Root="HKCU" Key="Software\HaoduoyuCiFixture" Name="Stable305" Type="integer" Value="1" KeyPath="yes" />
+    </Component></StandardDirectory>
+    <Feature Id="Main"><ComponentRef Id="StableMarker" /></Feature>
+  </Package>
+</Wix>
+'@ | Set-Content -LiteralPath $wxs
+& "$env:RUNNER_TEMP/wix/wix.exe" build $wxs -arch x64 -o $fixture
+if ($LASTEXITCODE) {throw 'Stable-family fixture build failed'}
+Invoke-Installer i $fixture
+# Reuse the published preview without starting either desktop client.
+$previousName='Haoduoyu.DesktopPreview-3.5.0-preview-win-x64.msi'
+$previous=Join-Path $env:RUNNER_TEMP $previousName
+gh run download 46874736824 --repo $env:GITHUB_REPOSITORY --name windows-integration-installer --dir $env:RUNNER_TEMP
+if ($LASTEXITCODE) {throw 'Could not download the previous preview from this repository'}
+if ((Get-FileHash $previous -Algorithm SHA256).Hash -ine 'f49fd1ed27d4e5cbe23f9b0549dbf61a80b3d40310eeba9e2558d87ac26fc425') {
+    throw 'Previous preview checksum mismatch'
+}
+Invoke-Installer i $previous
+& (Join-Path $PSScriptRoot 'Capture-WindowEvidence.ps1') -Phase before -Evidence "$env:RUNNER_TEMP/window-evidence" -Link $link
+# An owner who turned on 「登录 Windows 时只显示桌面挂件」 keeps it across updates, although every
+# build installs into its own versioned folder and the old one is removed.
+$runPath='HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$staleWidget='"' + (Join-Path $env:LOCALAPPDATA 'Programs\Haoduoyu\DesktopPreview\3.5.0-preview-000000000000\App\Haoduoyu.OriginalUi.exe') + '" --widget'
+Set-ItemProperty -LiteralPath $runPath -Name 'HaoduoyuDesktopPreview.Widget' -Value $staleWidget
+Invoke-Installer i
+$widgetLogin=(Get-Item -LiteralPath $runPath).GetValue('HaoduoyuDesktopPreview.Widget')
+if ($widgetLogin -notmatch '^"([^"]+\\App\\Haoduoyu\.OriginalUi\.exe)" --widget$' -or !(Test-Path -LiteralPath $Matches[1] -PathType Leaf) -or
+    $Matches[1].IndexOf($info.identity,[StringComparison]::OrdinalIgnoreCase) -lt 0) {
+    throw "The widget sign-in entry did not follow the update: $widgetLogin"
+}
+& (Join-Path $PSScriptRoot 'Capture-WindowEvidence.ps1') -Phase after -Evidence "$env:RUNNER_TEMP/window-evidence" -Link $link
+$windowsInstaller=New-Object -ComObject WindowsInstaller.Installer
+$related=@($windowsInstaller.RelatedProducts('{'+$info.upgrade_code.Trim('{}').ToUpperInvariant()+'}'))
+if ($related.Count -ne 1 -or $windowsInstaller.ProductInfo($related[0],'VersionString') -ne $info.version) {
+    throw 'Expected exactly one upgraded preview of the current version'
+}
+try {
+    if (!(Test-Path -LiteralPath $link)) {throw 'Start menu entry missing'}
+    $handler='HKCU:\Software\Classes\haoduoyudesktoppreview\shell\open\command'
+    if ((Get-Item -LiteralPath $handler).GetValue('') -notmatch 'DesktopPreview.*Haoduoyu\.OriginalUi\.exe" "%1"') {throw 'Protocol registration differs'}
+    $run=Get-Item 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+    if ($run.GetValue('HaoduoyuDesktopPreview')) {throw 'New preview must start with login launch disabled'}
+    Copy-Item $ToastXml (Join-Path $Evidence 'toast.xml')
+    & powershell.exe -NoProfile -File (Join-Path $PSScriptRoot 'Capture-PreviewToast.ps1') -Evidence $Evidence
+    if ($LASTEXITCODE -ne 0) {throw 'Toast check failed'}
+} finally {Invoke-Installer x}
+$remaining=Get-Item -LiteralPath $handler -ErrorAction SilentlyContinue
+if ((Test-Path -LiteralPath $link) -or ($remaining -and $remaining.GetValue(''))) {throw 'Preview shell registration remains'}
+# Uninstall may remove the whole Run key once it is empty.
+$runAfter=Get-Item -LiteralPath $runPath -ErrorAction SilentlyContinue
+if ($runAfter -and $runAfter.GetValue('HaoduoyuDesktopPreview.Widget')) {throw 'The widget sign-in entry remains after uninstall'}
+# Turned on only after installing (no earlier choice to carry over): uninstall must still remove it.
+Remove-ItemProperty -LiteralPath $runPath -Name 'HaoduoyuDesktopPreview.Widget' -ErrorAction SilentlyContinue
+Invoke-Installer i
+$fresh=Get-Item -LiteralPath $runPath -ErrorAction SilentlyContinue
+if ($fresh -and $fresh.GetValue('HaoduoyuDesktopPreview.Widget')) {throw 'A fresh install turned on the widget sign-in entry'}
+$freshCommand=(Get-Item -LiteralPath $handler).GetValue('') -replace ' "%1"$',' --widget'
+Set-ItemProperty -LiteralPath $runPath -Name 'HaoduoyuDesktopPreview.Widget' -Value $freshCommand
+Invoke-Installer x
+$freshAfter=Get-Item -LiteralPath $runPath -ErrorAction SilentlyContinue
+if ($freshAfter -and $freshAfter.GetValue('HaoduoyuDesktopPreview.Widget')) {throw 'A widget sign-in entry turned on after installing remains after uninstall'}
+if ((Get-Item -LiteralPath 'HKCU:\Software\HaoduoyuCiFixture').GetValue('Stable305') -ne 1) {throw 'The old MSI family was removed'}
+Invoke-Installer x $fixture
+foreach ($file in $markers) {
+    if ([IO.File]::ReadAllText($file) -cne 'synthetic queue/draft marker') {throw 'A data marker changed'}
+}
+'Preview installed and uninstalled with msiexec. The tested 3.5.0 preview (a7d218e) upgraded in place, a widget sign-in entry turned on after installing was removed on uninstall, the installed synthetic 3.0.5 family survived, and both user-data roots kept their synthetic markers.' | Set-Content (Join-Path $Evidence 'install-result.txt')

@@ -2,6 +2,7 @@
 // raw value against late controller paints until a real edit or identity change.
 const editorGuards = new WeakMap();
 const fieldIdentity = field => JSON.stringify([field.id, {...field.dataset}, field.form?.dataset?.date]);
+const isDiaryTitle = field => field.id === 'diary-title-input' && field.closest?.('#diary-title-form');
 export function localEditorPaintValue(field, proposed) {
   const guard = editorGuards.get(field);
   if (!guard) return proposed;
@@ -27,13 +28,15 @@ export function installLocalLifecycle({window, document, getRuntime, getReadyRun
     return Boolean(entry && field.type === entry[0] && field.closest?.(entry[1]));
   };
   const supported = field => field.type !== 'password' && (['todo-text','todo-future-text','memo-title','memo-body','notes-editor'].includes(field.id) ||
-    Boolean(field.dataset?.noteEntryEditor));
+    isDiaryTitle(field) || Boolean(field.dataset?.noteEntryEditor));
   const editable = field => !field.disabled && !field.readOnly && !['button','submit','reset','hidden','checkbox','radio','range','color','file'].includes(field.type);
   function unsupportedFields(targetDocument = document, extraSupported = new Set()) {
     // Non-composer transient forms are deliberately not claimed as protected.
     // Their nonempty content blocks close rather than being silently discarded.
     return [...targetDocument.querySelectorAll('input,textarea')].filter(field => {
       if (!editable(field) || supported(field) || extraSupported.has(field) || navigationOnly(field)) return false;
+      const desktopEdits = window.haoduoyuDesktopClose;
+      if (desktopEdits) return desktopEdits.changed(field);
       const type = field.type || 'text';
       if (['date','month','week','time','datetime-local','number','search'].includes(type))
         return Boolean(String(field.value || '')) || String(field.value || '') !== String(field.defaultValue || '');
@@ -117,17 +120,19 @@ export function installLocalLifecycle({window, document, getRuntime, getReadyRun
     let readyRuntime = null;
     const bindComposerProof = (field, value, runtime) => {
       const journal = runtime?.composerDrafts;
-      const kind = value.id === 'todo-text' ? 'todo' : value.id === 'todo-future-text' ? 'future' : null;
+      const kind = value.id === 'todo-text' ? 'todo' : value.id === 'todo-future-text' ? 'future' :
+        isDiaryTitle(field) ? 'diary-title' : null;
       if (!kind || !journal?.snapshot || !journal?.wasConsumed) return;
-      const identity = kind === 'todo' ? value.form.dataset.date : '';
+      const identity = kind === 'todo' ? value.form.dataset.date : kind === 'diary-title' ? value.dataset.date : '';
+      if (kind === 'diary-title' && !identity) return;
       const capability = journal.snapshot(kind,identity);
       if (capability.text === value.value) record.composerProofs.set(field,{journal,capability,kind,identity});
     };
     record.consumedValue = field => {
       const proof = record.composerProofs.get(field), value = record.snapshots.get(field);
       if (proof && record.runtime && record.runtime.composerDrafts !== proof.journal) return undefined;
-      return proof && value?.value === proof.capability.text && proof.journal.wasConsumed(proof.capability)
-        ? proof.journal.read(proof.kind,proof.identity) : undefined;
+      if (!proof || value?.value !== proof.capability.text || !proof.journal.wasConsumed(proof.capability)) return undefined;
+      return proof.kind === 'diary-title' ? value.value.trim() : proof.journal.read(proof.kind,proof.identity);
     };
     const waits = [], protectedFields = new Set(), required = [], unsupported = [], documents = new Set();
     let capturing = true; const captureErrors = [];
@@ -226,7 +231,7 @@ export function installLocalLifecycle({window, document, getRuntime, getReadyRun
       const validate = () => {
         for (const [target, original] of record.documentFields) {
           if ([...target.querySelectorAll('input,textarea')].some(field => !original.has(field) && !navigationOnly(field) &&
-              (supported(field) || Boolean(String(field.value || '')))))
+              (supported(field) || (window.haoduoyuDesktopClose ? window.haoduoyuDesktopClose.changed(field) : Boolean(String(field.value || ''))))))
             throw new Error('关闭采集后页面出现了新的未采集输入，已阻止关闭。请核对当前页面后重试。');
         }
         if (record.stages.some(stage => !record.validField(stage.field)))

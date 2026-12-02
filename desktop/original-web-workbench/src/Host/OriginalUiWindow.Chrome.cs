@@ -1,285 +1,241 @@
-using System.Runtime.InteropServices;
+using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
-using System.Windows.Shell;
-using System.Windows.Threading;
+using System.Windows.Media.Animation;
 using Haoduoyu.OriginalUi.Policy;
+using Microsoft.Web.WebView2.Core;
 
 namespace Haoduoyu.OriginalUi;
 
 internal sealed partial class OriginalUiWindow
 {
-    private readonly Grid chromeRoot = new();
-    private readonly Border captionBackdrop = new()
-    {
-        Height = HeaderlessChromeLayout.CaptionHeight, VerticalAlignment = VerticalAlignment.Top,
-        IsHitTestVisible = false, Focusable = false, Visibility = Visibility.Collapsed
-    };
-    private readonly VisualBrush pageEdge = new()
-    {
-        AutoLayoutContent = false, ViewboxUnits = BrushMappingMode.Absolute,
-        ViewportUnits = BrushMappingMode.Absolute, Stretch = Stretch.Fill, TileMode = TileMode.FlipX
-    };
-    private readonly Border captionDrawer = new();
-    private readonly VisualBrush drawerPadding = new()
-    {
-        AutoLayoutContent = false, ViewboxUnits = BrushMappingMode.Absolute, Stretch = Stretch.Fill
-    };
-    private double? drawerLeft;
-    private readonly HeaderlessWindowControls windowControls = new();
-    private readonly DispatcherTimer chromeTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
-    private bool chromeReading, chromeClosed, chromeInputPending;
-    private bool mayRemoveCaptionInset = true;
-    private HeaderlessChromeLayout chromeLayout;
-    private int chromeEpoch;
-    private HwndSource? chromeSource;
+    // The system owns the entire non-client area, including resize, drag, snap and caption buttons.
+    private readonly Grid windowSurface = new();
+    private readonly Border splash = new() { Background=new SolidColorBrush(Color.FromRgb(238,231,226)),
+        Child=new TextBlock { Text="好多鱼工作台",FontSize=22,Foreground=new SolidColorBrush(Color.FromRgb(36,50,63)),
+            VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Center } };
+    private bool revealed;
+    private bool surfaceClosed;
+    private int userZoom=100;
+    private int pageRgb=0xEEE7E2; // Website --color-background until its stylesheet has loaded.
+    private static readonly int[] ZoomLevels=[75,85,100,110,125,150,175,200];
+    private string WindowFile => Path.Combine(Path.GetDirectoryName(profileDirectory)!,"window-placement.json");
+    [StructLayout(LayoutKind.Sequential)] private struct Pt { public int X,Y; }
+    [StructLayout(LayoutKind.Sequential)] private struct Rect { public int Left,Top,Right,Bottom; }
+    [StructLayout(LayoutKind.Sequential)] private struct Placement { public int Length,Flags,Show; public Pt Min,Max; public Rect Normal; }
+    private sealed record SavedWindow(int Left,int Top,int Right,int Bottom,bool Maximized,int Zoom);
+    [DllImport("user32.dll")] private static extern bool GetWindowPlacement(IntPtr hwnd,ref Placement p);
+    [DllImport("user32.dll")] private static extern bool SetWindowPlacement(IntPtr hwnd,ref Placement p);
+    [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd,int attr,ref int value,int size);
 
-    private void InitializeHeaderlessChrome(UIElement content)
+    private bool loadingOffscreen;
+    /// <summary>The workbench has not been on screen this session (widget-only sign-in), so there is
+    /// no new position, size or maximized state to remember.</summary>
+    private bool workbenchUnseen;
+    private Placement? deferredPlacement;
+    private System.Windows.Point? visibleOrigin;
+    /// <summary>Load the workbench unseen: off-screen, without a taskbar button or focus. Its page,
+    /// local database and sync start as usual; the window itself appears only when asked for.</summary>
+    internal void LoadOffscreen()
     {
-        // WindowChrome extends the client into the old title area, retaining the native
-        // system menu, resize styles and Windows shortcuts.
-        WindowChrome.SetWindowChrome(this, new WindowChrome
-        {
-            CaptionHeight = 0, CornerRadius = new CornerRadius(0), GlassFrameThickness = new Thickness(0),
-            ResizeBorderThickness = new Thickness(HeaderlessChromeLayout.Edge), UseAeroCaptionButtons = false
-        });
-        chromeRoot.Children.Add(content);
-        captionBackdrop.Child = captionDrawer;
-        chromeRoot.Children.Add(captionBackdrop);
-        chromeRoot.Children.Add(windowControls);
-        Content = chromeRoot;
-        browser.SizeChanged += (_, _) => UpdateCaptionBackdrop();
-        ApplyChromeLayout(HeaderlessChromeLayout.Find(Width, Height, null));
-        windowControls.MinimizeRequested += () => SystemCommands.MinimizeWindow(this);
-        windowControls.ToggleMaximizeRequested += ToggleChromeMaximize;
-        // This follows the existing Closing/flush handshake without bypassing it.
-        windowControls.CloseRequested += () => SystemCommands.CloseWindow(this);
-        windowControls.DragRequested += args =>
-        {
-            args.Handled = true;
-            var twice = args.ClickCount == 2;
-            _ = VerifyDragRegionAsync(() =>
-            {
-                if (twice) ToggleChromeMaximize();
-                else if (Mouse.LeftButton == MouseButtonState.Pressed)
-                    try { DragMove(); } catch (InvalidOperationException) { /* Mouse released before dispatch. */ }
-            });
+        loadingOffscreen=true; workbenchUnseen=true; ShowActivated=false; ShowInTaskbar=false;
+        visibleOrigin=new System.Windows.Point(Left,Top);
+        Left=SystemParameters.VirtualScreenLeft-Width-400; Top=SystemParameters.VirtualScreenTop-Height-400;
+    }
+    /// <summary>Leave the off-screen load: back where its first show belongs, with a taskbar button.</summary>
+    private void EndOffscreen(bool placed=false)
+    {
+        if(!loadingOffscreen)return;
+        loadingOffscreen=false;
+        // A remembered placement already moved the window; the default position would only flash.
+        if(visibleOrigin is {} origin && !placed){Left=origin.X;Top=origin.Y;}
+        visibleOrigin=null;
+        ShowActivated=true; ShowInTaskbar=true;
+    }
+    /// <summary>Hide the loaded off-screen workbench until it is asked for.</summary>
+    private void ParkOffscreenWindow()
+    {
+        if(!loadingOffscreen)return;
+        Hide();
+        EndOffscreen();
+    }
+    /// <summary>Apply the remembered placement before the workbench first appears (after a widget-only
+    /// launch). A hidden window is moved while still hidden, so it never shows at the default position.</summary>
+    private bool ApplyDeferredPlacement()
+    {
+        if(deferredPlacement is not {} p)return false;
+        deferredPlacement=null;
+        var hwnd=new WindowInteropHelper(this).Handle;
+        if(hwnd==IntPtr.Zero)return false;
+        if(IsVisible){SetWindowPlacement(hwnd,ref p);return true;}
+        var maximized=p.Show==3;
+        p.Show=0; // SW_HIDE: set the restored bounds without showing anything yet.
+        SetWindowPlacement(hwnd,ref p);
+        if(maximized)WindowState=WindowState.Maximized;
+        return true;
+    }
+
+    private void InitializeWindowSurface(UIElement content)
+    {
+        if (content is DockPanel dock) { DockPanel.SetDock(caption, Dock.Top); dock.Children.Insert(0, caption); }
+        // The caption row stays usable while the page loads: the startup surface starts below it.
+        splash.Margin = new Thickness(0, WorkbenchCaption.RowHeight, 0, 0);
+        windowSurface.Children.Add(content);windowSurface.Children.Add(splash);Content=windowSurface;
+        InstallCaption();
+        if (SystemParameters.HighContrast) {
+            splash.Background = SystemColors.WindowBrush;
+            ((TextBlock)splash.Child).Foreground = SystemColors.WindowTextBrush;
+        }
+        Background=splash.Background;
+        browser.DefaultBackgroundColor=SystemParameters.HighContrast
+            ? System.Drawing.SystemColors.Window : System.Drawing.Color.FromArgb(255,238,231,226);
+        SourceInitialized+=(_,_)=>{
+            ApplyCaptionMaterial();
+            var source = HwndSource.FromHwnd(new WindowInteropHelper(this).Handle);
+            source?.AddHook(OnCaptionSettingsChanged);
+            if(recoveryWorkspace is not null || !File.Exists(WindowFile))return;
+            try {
+                var saved=JsonSerializer.Deserialize<SavedWindow>(File.ReadAllText(WindowFile));
+                if(saved is null || saved.Right<=saved.Left || saved.Bottom<=saved.Top)return;
+                if(ZoomLevels.Contains(saved.Zoom))userZoom=saved.Zoom;
+                var p=new Placement{Length=Marshal.SizeOf<Placement>(),Show=saved.Maximized?3:1,
+                    Normal=new Rect{Left=saved.Left,Top=saved.Top,Right=saved.Right,Bottom=saved.Bottom}};
+                // WINDOWPLACEMENT uses workspace coordinates. Windows relocates a disconnected monitor.
+                // A workbench loading unseen (widget-only launch) applies it on its first real show.
+                if(loadingOffscreen)deferredPlacement=p;
+                else SetWindowPlacement(new WindowInteropHelper(this).Handle,ref p);
+            }catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException){}
         };
-        windowControls.MenuRequested += args =>
-        {
-            args.Handled = true;
-            var point = PointToScreen(args.GetPosition(this));
-            _ = VerifyDragRegionAsync(() => SystemCommands.ShowSystemMenu(this, point));
-        };
-        PreviewKeyDown += (_, args) =>
-        {
-            if (args.Key == Key.System && args.SystemKey == Key.Space)
-            {
-                args.Handled = true; SystemCommands.ShowSystemMenu(this, PointToScreen(new Point(8, 8)));
-            }
-        };
-        // Only the transparent drag region depends on the last measured page.
-        browser.PreviewMouseDown += (_, _) => InvalidateChromeGeometry();
-        browser.PreviewMouseWheel += (_, _) => InvalidateChromeGeometry();
-        browser.PreviewKeyDown += (_, _) => InvalidateChromeGeometry();
-        browser.ZoomFactorChanged += (_, _) => InvalidateChromeGeometry();
-        DpiChanged += (_, _) => InvalidateChromeGeometry();
-        SizeChanged += (_, _) => InvalidateChromeGeometry();
-        StateChanged += (_, _) => { windowControls.SetMaximized(WindowState == WindowState.Maximized); InvalidateChromeGeometry(); };
-        chromeTimer.Tick += async (_, _) => await RefreshChromeGeometryAsync();
-        SourceInitialized += (_, _) =>
-        {
-            chromeSource = HwndSource.FromHwnd(new WindowInteropHelper(this).Handle);
-            chromeSource?.AddHook(ChromeWindowProc);
-        };
-        Loaded += (_, _) => chromeTimer.Start();
-        Closed += (_, _) =>
-        {
-            chromeClosed = true; chromeEpoch++; chromeTimer.Stop();
-            chromeSource?.RemoveHook(ChromeWindowProc); chromeSource = null;
+        Closing+=(_,_)=>SavePlacement();
+        SystemParameters.StaticPropertyChanged+=OnSystemLookChanged;
+        Closed += (_, _) => {
+            surfaceClosed = true;
+            SystemParameters.StaticPropertyChanged -= OnSystemLookChanged;
         };
     }
-
-    private void ToggleChromeMaximize()
+    private IntPtr OnCaptionSettingsChanged(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-        if (WindowState == WindowState.Maximized) SystemCommands.RestoreWindow(this);
-        else SystemCommands.MaximizeWindow(this);
-    }
-
-    private void InvalidateChromeGeometry()
-    {
-        chromeEpoch++;
-        mayRemoveCaptionInset = true;
-        if (!chromeLayout.ReserveCaption)
-            ApplyChromeLayout(chromeLayout with { Drag = null });
-    }
-
-    private void ApplyChromeLayout(HeaderlessChromeLayout layout)
-    {
-        if (chromeRoot.Children[0] is DockPanel page)
-            page.Margin = new Thickness(0, layout.ReserveCaption ? HeaderlessChromeLayout.CaptionHeight : 0, 0, 0);
-        chromeLayout = layout;
-        if ((layout.ReserveCaption && !failed) != (captionBackdrop.Visibility == Visibility.Visible))
-            UpdateCaptionBackdrop();
-        windowControls.Apply(layout);
-    }
-
-    private void UpdateCaptionBackdrop()
-    {
-        // Extend the live top edge into the reserved inset, including a drawer and
-        // its dimmed backdrop. The web page itself still starts below the hit targets.
-        if (chromeLayout.ReserveCaption && !failed && browser.ActualWidth > HeaderlessChromeLayout.RightInset &&
-            browser.ActualHeight >= 2)
-        {
-            // Exclude the scrollbar gutter. Flip the last few DIPs of the page out
-            // to the frame edge without shifting the split where a drawer begins.
-            var surfaceWidth = browser.ActualWidth - HeaderlessChromeLayout.RightInset;
-            pageEdge.Viewbox = new Rect(0, 0.5, surfaceWidth, 1);
-            pageEdge.Viewport = new Rect(0, 0, surfaceWidth, HeaderlessChromeLayout.CaptionHeight);
-            pageEdge.Visual = browser;
-            captionBackdrop.Background = pageEdge;
-            captionBackdrop.Visibility = Visibility.Visible;
-            if (drawerLeft is double left && left + 3 <= browser.ActualWidth)
-            {
-                // A scrolling title or metric can cross the top pixel. Extend the
-                // drawer's empty left padding instead of stretching those glyphs.
-                drawerPadding.Viewbox = new Rect(left + 2, 0.5, 1, 1);
-                drawerPadding.Visual = browser;
-                captionDrawer.Margin = new Thickness(left, 0, 0, 0);
-                captionDrawer.Background = drawerPadding;
-            }
-            else
-            {
-                captionDrawer.Background = null;
-                drawerPadding.Visual = null;
-            }
-        }
-        else
-        {
-            captionBackdrop.Visibility = Visibility.Collapsed;
-            captionBackdrop.Background = null;
-            pageEdge.Visual = null;
-            captionDrawer.Background = null;
-            drawerPadding.Visual = null;
-        }
-    }
-
-    private async Task VerifyDragRegionAsync(Action action)
-    {
-        if (chromeClosed || chromeInputPending || chromeLayout.Drag is not { } rect) return;
-        chromeInputPending = true;
-        var epoch = chromeEpoch;
-        try
-        {
-            if (!chromeLayout.ReserveCaption && !failed)
-            {
-                var width = browser.ActualWidth; var height = browser.ActualHeight;
-                var geometry = await ReadChromeGeometryAsync(width, height);
-                if (chromeClosed || epoch != chromeEpoch || width != browser.ActualWidth || height != browser.ActualHeight ||
-                    !HeaderlessChromeLayout.IsRegionClear(rect, width, height, geometry.Occupied)) return;
-            }
-            action();
-        }
-        catch (Exception) { /* Geometry failure cancels the native command; never replay unknown page input. */ }
-        finally { chromeInputPending = false; await RefreshChromeGeometryAsync(); }
-    }
-
-    private async Task<(ChromeRect[]? Occupied, double? DrawerLeft)> ReadChromeGeometryAsync(double width, double height)
-    {
-        var reply = await Core.ExecuteScriptAsync(HeaderlessPageGeometry.Read + "(" + JsonSerializer.Serialize(width) + ")")
-            .WaitAsync(TimeSpan.FromSeconds(2));
-        if (reply.Length > 262144) throw new InvalidDataException("Viewport geometry is oversized.");
-        using var json = JsonDocument.Parse(reply);
-        var value = json.RootElement;
-        if (value.ValueKind != JsonValueKind.Object) return default;
-        var cssWidth = value.GetProperty("width").GetDouble(); var cssHeight = value.GetProperty("height").GetDouble();
-        if (!double.IsFinite(cssWidth) || !double.IsFinite(cssHeight) || cssWidth <= 0 || cssHeight <= 0)
-            throw new InvalidDataException("Invalid viewport dimensions.");
-        var sx = width / cssWidth; var sy = height / cssHeight;
-        var rects = value.GetProperty("rects").EnumerateArray().Select(item => new ChromeRect(
-            item[0].GetDouble() * sx, item[1].GetDouble() * sy, item[2].GetDouble() * sx, item[3].GetDouble() * sy)).ToArray();
-        if (rects.Length > 2048 || !rects.All(rect => rect.Valid)) return default;
-        var edge = value.GetProperty("drawerLeft");
-        double? left = edge.ValueKind == JsonValueKind.Number ? edge.GetDouble() * sx : null;
-        return (rects, left is >= 0 && left < width ? left : null);
-    }
-
-    private async Task RefreshChromeGeometryAsync()
-    {
-        if (chromeClosed || chromeInputPending || recoveryStaging || WindowState == WindowState.Minimized) return;
-        if (failed)
-        {
-            ApplyChromeLayout(HeaderlessChromeLayout.Find(chromeRoot.ActualWidth, chromeRoot.ActualHeight, null));
-            return;
-        }
-        if (chromeReading) return;
-        if (!ready.Task.IsCompletedSuccessfully || !IsVisible) return;
-        var epoch = chromeEpoch;
-        var width = browser.ActualWidth; var height = browser.ActualHeight;
-        chromeReading = true;
-        try
-        {
-            var geometry = await ReadChromeGeometryAsync(width, height);
-            if (chromeClosed || failed || epoch != chromeEpoch || width != browser.ActualWidth || height != browser.ActualHeight) return;
-            if (drawerLeft != geometry.DrawerLeft)
-            {
-                drawerLeft = geometry.DrawerLeft;
-                UpdateCaptionBackdrop();
-            }
-            var layout = HeaderlessChromeLayout.Find(width, height, geometry.Occupied);
-            if (chromeLayout.ReserveCaption && !layout.ReserveCaption)
-            {
-                // Shrinking the viewport can itself alter responsive content. Try removing
-                // an inset once per user, route or window change to avoid a feedback loop.
-                if (!mayRemoveCaptionInset) return;
-                mayRemoveCaptionInset = false;
-            }
-            ApplyChromeLayout(layout);
-        }
-        catch (Exception)
-        {
-            if (!chromeClosed && !failed && epoch == chromeEpoch)
-                ApplyChromeLayout(HeaderlessChromeLayout.Find(chromeRoot.ActualWidth, chromeRoot.ActualHeight, null));
-        }
-        finally { chromeReading = false; }
-    }
-
-    private void ShowChromeFailureContent(UIElement content)
-    {
-        InvalidateChromeGeometry();
-        if (content is FrameworkElement error)
-            error.Margin = new Thickness(error.Margin.Left, HeaderlessChromeLayout.CaptionHeight + error.Margin.Top,
-                error.Margin.Right, error.Margin.Bottom);
-        chromeRoot.Children.RemoveAt(0); chromeRoot.Children.Insert(0, content);
-        _ = RefreshChromeGeometryAsync();
-    }
-
-    private IntPtr ChromeWindowProc(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
-    {
-        if (message != 0x0024) return IntPtr.Zero; // WM_GETMINMAXINFO
-        var monitor = MonitorFromWindow(hwnd, 2); // nearest monitor, not primary-monitor assumptions
-        var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
-        if (!GetMonitorInfo(monitor, ref info)) return IntPtr.Zero;
-        var bounds = HeaderlessChromeLayout.WorkArea(info.Monitor.Left, info.Monitor.Top,
-            info.Work.Left, info.Work.Top, info.Work.Right, info.Work.Bottom);
-        var limits = Marshal.PtrToStructure<MinMaxInfo>(lParam);
-        limits.MaxPosition = new NativePoint(bounds.X, bounds.Y);
-        limits.MaxSize = new NativePoint(bounds.Width, bounds.Height);
-        // WPF keeps DPI-aware minimum track sizes; only maximize work area is adjusted.
-        Marshal.StructureToPtr(limits, lParam, false); handled = true;
+        const int settingChanged = 0x001A, themeChanged = 0x031A;
+        if (message is settingChanged or themeChanged) ApplyCaptionMaterial();
         return IntPtr.Zero;
     }
 
-    [StructLayout(LayoutKind.Sequential)] private struct NativePoint(int x, int y) { public int X = x; public int Y = y; }
-    [StructLayout(LayoutKind.Sequential)] private struct NativeRect { public int Left, Top, Right, Bottom; }
-    [StructLayout(LayoutKind.Sequential)] private struct MonitorInfo { public int Size; public NativeRect Monitor, Work; public int Flags; }
-    [StructLayout(LayoutKind.Sequential)] private struct MinMaxInfo { public NativePoint Reserved, MaxSize, MaxPosition, MinTrackSize, MaxTrackSize; }
-    [DllImport("user32.dll")] private static extern IntPtr MonitorFromWindow(IntPtr hwnd, int flags);
-    [DllImport("user32.dll", CharSet = CharSet.Auto)] [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
+    private void OnSystemLookChanged(object? sender,System.ComponentModel.PropertyChangedEventArgs e)=>Dispatcher.InvokeAsync(ApplyCaptionMaterial);
+    private void ApplyCaptionMaterial(){
+        var hwnd=new WindowInteropHelper(this).Handle;
+        int red=pageRgb>>16, green=(pageRgb>>8)&255, blue=pageRgb&255;
+        bool systemColors=SystemParameters.HighContrast;
+        caption.ApplyPalette(Color.FromRgb((byte)red,(byte)green,(byte)blue),systemColors);
+        if(hwnd==IntPtr.Zero || !OperatingSystem.IsWindowsVersionAtLeast(10,0,17763))return;
+        int dark=!systemColors && red*299+green*587+blue*114<128000 ? 1 : 0;
+        int darkAttribute=OperatingSystem.IsWindowsVersionAtLeast(10,0,19041)?20:19;
+        DwmSetWindowAttribute(hwnd,darkAttribute,ref dark,sizeof(int));
+        if (OperatingSystem.IsWindowsVersionAtLeast(10,0,22000)) {
+            int caption=systemColors ? -1 : red | (green<<8) | (blue<<16);
+            DwmSetWindowAttribute(hwnd,35,ref caption,sizeof(int)); // DWMWA_CAPTION_COLOR uses COLORREF.
+        }
+        if (OperatingSystem.IsWindowsVersionAtLeast(10,0,22621)) {
+            int material=systemColors || SystemParameters.IsRemoteSession?1:2;
+            DwmSetWindowAttribute(hwnd,38,ref material,sizeof(int));
+        }
+    }
+    private void SavePlacement(){
+        // A session that never showed the workbench must not overwrite its remembered placement.
+        if(recoveryWorkspace is not null || workbenchUnseen || loadingOffscreen || deferredPlacement is not null)return;
+        var p=new Placement{Length=Marshal.SizeOf<Placement>()};
+        if(!GetWindowPlacement(new WindowInteropHelper(this).Handle,ref p))return;
+        try{
+            var r=p.Normal;var s=new SavedWindow(r.Left,r.Top,r.Right,r.Bottom,p.Show==3 || p.Show==2 && (p.Flags&2)!=0,userZoom);
+            var tmp=WindowFile+".tmp";Directory.CreateDirectory(Path.GetDirectoryName(WindowFile)!);
+            File.WriteAllText(tmp,JsonSerializer.Serialize(s));File.Move(tmp,WindowFile,true);
+        }catch(Exception e) when(e is IOException or UnauthorizedAccessException){}
+    }
+    private async Task RevealLoadedPageAfterTimeoutAsync()
+    {
+        await Task.Delay(TimeSpan.FromSeconds(3));
+        if (!surfaceClosed && !Dispatcher.HasShutdownStarted) RevealContent();
+    }
+    private void RevealContent(){
+        if(revealed || failed)return;
+        revealed=true;
+        _=ShowWidgetTipSoonAsync();
+        if (!SystemParameters.ClientAreaAnimation) {
+            windowSurface.Children.Remove(splash);
+            return;
+        }
+        var fade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(160));
+        fade.Completed += (_, _) => windowSurface.Children.Remove(splash);
+        splash.BeginAnimation(OpacityProperty, fade);
+    }
+    private async Task ShowWidgetTipSoonAsync(){
+        // Let the page settle on screen first; a widget-only launch shows it on the first ShowWorkspace.
+        await Task.Delay(1200);
+        if(!surfaceClosed && !Dispatcher.HasShutdownStarted)MaybeShowWidgetTip();
+    }
+    private void ShowChromeFailureContent(UIElement content){
+        // Keep the caption (title, version, drag area) above the explanation.
+        (caption.Parent as Panel)?.Children.Remove(caption);
+        var failure=new DockPanel();DockPanel.SetDock(caption,Dock.Top);failure.Children.Add(caption);failure.Children.Add(content);
+        windowSurface.Children.Clear();windowSurface.Children.Add(failure);
+    }
+    private static void OpenExternal(string url){
+        if(!Uri.TryCreate(url,UriKind.Absolute,out var uri) || uri.Scheme is not ("https" or "http") ||
+            uri.Host=="haoduoyu.original-ui.invalid" || uri.UserInfo.Length>0)return;
+        try{Process.Start(new ProcessStartInfo(uri.AbsoluteUri){UseShellExecute=true});}catch(System.ComponentModel.Win32Exception){}
+    }
+    private void ConnectWindowSurface(CoreWebView2 core){
+        if(IsWorkbenchBundle)core.Settings.IsWebMessageEnabled=true;
+        core.Settings.IsZoomControlEnabled=false;core.Settings.IsPinchZoomEnabled=false;
+        browser.ZoomFactor=userZoom/100d;
+        if (IsWorkbenchBundle) {
+            ConnectCloseState(core);
+            browser.MouseLeave += async (_, _) => {
+                if (surfaceClosed || flushingClose || failed || !IsVisible || Dispatcher.HasShutdownStarted ||
+                    !ready.Task.IsCompletedSuccessfully) return;
+                try {
+                    // Clear Chromium's hit target, including nested links and cards, on crossing the HWND.
+                    await core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent",
+                        """{"type":"mouseMoved","x":-1,"y":-1}""");
+                } catch (Exception) {
+                    // Hover cleanup is best effort. A failed renderer call must not escape the WPF event.
+                }
+            };
+        }
+#if DEBUG
+        PreviewKeyDown += (_, e) => {
+            if (e.Key == System.Windows.Input.Key.F12) { core.OpenDevToolsWindow(); e.Handled = true; }
+        };
+#endif
+        core.ContextMenuRequested+=(_,e)=>{
+            if(!e.ContextMenuTarget.IsEditable){e.Handled=true;return;}
+            for(int i=e.MenuItems.Count-1;i>=0;i--)
+                if(e.MenuItems[i].Name is not ("cut" or "copy" or "paste" or "selectAll" or "undo" or "redo"))e.MenuItems.RemoveAt(i);
+        };
+        core.WebMessageReceived+=(_,e)=>{
+            if(e.Source!=core.Source || !RequestPolicy.IsDocumentNavigation(e.Source))return;
+            var msg=e.WebMessageAsJson;
+            if(msg.StartsWith("\"app-caption:",StringComparison.Ordinal) && msg.EndsWith('"') &&
+                int.TryParse(msg.AsSpan(13,msg.Length-14),System.Globalization.NumberStyles.None,
+                    System.Globalization.CultureInfo.InvariantCulture,out int rgb) && rgb is >=0 and <=0xFFFFFF && pageRgb!=rgb) {
+                pageRgb=rgb;
+                ApplyCaptionMaterial();
+            }
+            if(msg=="\"app-ready\"")RevealContent();
+            if(msg=="\"app-refresh\""){
+#if DESKTOP_PRODUCTION
+                WakeWebsiteSync();
+#endif
+            }
+            if(msg.StartsWith("\"app-zoom:",StringComparison.Ordinal) && msg.EndsWith('"') &&
+                int.TryParse(msg.AsSpan(10,msg.Length-11),out var zoom) && ZoomLevels.Contains(zoom)){
+                userZoom=zoom;browser.ZoomFactor=zoom/100d;SavePlacement();
+            }
+            if(msg=="\"app-zoom:get\"")core.PostWebMessageAsJson(JsonSerializer.Serialize(new {kind="app-zoom",value=userZoom}));
+        };
+    }
 }

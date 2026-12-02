@@ -1,9 +1,6 @@
 #if DESKTOP_PRODUCTION
-using System.Net.NetworkInformation;
 using System.Globalization;
 using System.Web;
-using System.Windows;
-using System.Windows.Controls;
 using System.Windows.Threading;
 using Haoduoyu.OriginalUi.Policy;
 using Microsoft.Web.WebView2.Core;
@@ -12,9 +9,6 @@ namespace Haoduoyu.OriginalUi;
 
 internal sealed partial class OriginalUiWindow
 {
-    private readonly TextBlock websiteSyncStatus = new() { Visibility = Visibility.Collapsed,
-        Margin = new Thickness(16, 3, 16, 5), TextWrapping = TextWrapping.Wrap, FontSize = 12,
-        Foreground = SystemColors.WindowTextBrush, Background = SystemColors.WindowBrush };
     private ReadOnlySyncTransport? websiteSyncTransport;
     private readonly DispatcherTimer websiteSyncTimer = new();
     private readonly CancellationTokenSource websiteSyncLifetime = new();
@@ -25,7 +19,7 @@ internal sealed partial class OriginalUiWindow
     private DateTime syncNotBefore;
     private string? selectedTodoDay, lastExactDay;
     private bool selectedDayChanged;
-    internal string WebsiteSyncStatus => websiteSyncStatus.Text;
+    internal string WebsiteSyncStatus { get; private set; } = "等待首次同步";
 
     internal void EnableWebsiteSync(ReadOnlySyncTransport transport)
     {
@@ -35,18 +29,12 @@ internal sealed partial class OriginalUiWindow
         websiteSyncTransport = transport;
         websiteSyncTimer.Tick += (_, _) => WakeWebsiteSync();
         Activated += (_, _) => WakeWebsiteSync();
-        NetworkChange.NetworkAvailabilityChanged += Online;
+        InstallNetworkMonitor(transport);
         Closed += (_, _) => {
             websiteSyncTimer.Stop();
-            NetworkChange.NetworkAvailabilityChanged -= Online;
             websiteSyncLifetime.Cancel();
             transport.Dispose();
         };
-        void Online(object? sender, NetworkAvailabilityEventArgs args)
-        {
-            if (args.IsAvailable && !Dispatcher.HasShutdownStarted)
-                Dispatcher.BeginInvoke(new Action(WakeWebsiteSync));
-        }
     }
 
     private void ConnectWebsiteSyncWake(CoreWebView2 core)
@@ -65,6 +53,7 @@ internal sealed partial class OriginalUiWindow
             selectedDayChanged = true;
             if (day is not null) WakeWebsiteSync();
         };
+        core.WebMessageReceived += (_, message) => OnProxyMessage(core, message);
         core.WebMessageReceived += (_, message) => {
             if (message.WebMessageAsJson == "\"haoduoyu:todo-local-change\"" &&
                 RequestPolicy.IsDocumentNavigation(message.Source) && RequestPolicy.IsDocumentNavigation(core.Source) &&
@@ -75,8 +64,15 @@ internal sealed partial class OriginalUiWindow
 
     private void SetWebsiteSyncStatus(string text)
     {
-        websiteSyncStatus.Text = text;
-        websiteSyncStatus.Visibility = text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        WebsiteSyncStatus = text;
+        if(tray is not null){var tip=App.ProductTitle+" · "+text;tray.Text=tip.Length<=63?tip:tip[..62]+"…";}
+        PostDesktopSyncStatus();
+    }
+
+    private void PostDesktopSyncStatus()
+    {
+        if (ready.Task.IsCompletedSuccessfully && !failed && !flushingClose && RequestPolicy.IsDocumentNavigation(Core.Source))
+            Core.PostWebMessageAsJson(System.Text.Json.JsonSerializer.Serialize(new {kind="desktop-sync-status",text=WebsiteSyncStatus}));
     }
 
     private async void WakeWebsiteSync()
@@ -86,10 +82,14 @@ internal sealed partial class OriginalUiWindow
         if (DateTime.UtcNow < syncNotBefore) return;
         if (syncing) { syncAgain = true; return; }
         syncing = true;
+        SyncStarted();
         websiteSyncTimer.Stop();
         var retrySoon = false;
         var retryAfter = TimeSpan.Zero;
-        var token = websiteSyncLifetime.Token;
+        // One round may not hang the loop: a stalled request or page call ends the round, which is retried.
+        using var round = CancellationTokenSource.CreateLinkedTokenSource(websiteSyncLifetime.Token);
+        round.CancelAfter(TimeSpan.FromMinutes(2));
+        var token = round.Token;
         var epoch = importDocumentEpoch;
         void RequireCurrent()
         {
@@ -112,10 +112,16 @@ internal sealed partial class OriginalUiWindow
                         await DownloadIntoWorkspaceAsync(transport, token);
                         bootstrapChecked = true;
                         await Core.ExecuteScriptAsync("window.dispatchEvent(new Event('haoduoyu:native-todo-committed'))");
+                        await Core.ExecuteScriptAsync("window.dispatchEvent(new Event('haoduoyu:website-read-refreshed'))");
+                        nextWebsiteMirror = DateTime.UtcNow.AddMinutes(5);
+#if DESKTOP_NATIVE_STICKY_CANDIDATE
+                        refreshWidget?.Invoke();
+#endif
                     }
                     catch (Exception) when (!token.IsCancellationRequested)
                     {
                         // A separate review/report endpoint can be offline while the todo feed is healthy.
+                        // A returning connection retries at once (see OnConnectionRestored).
                         nextBootstrapAttempt = DateTime.UtcNow.AddMinutes(2);
                         bootstrapWaiting = true;
                     }
@@ -124,6 +130,7 @@ internal sealed partial class OriginalUiWindow
             var conflict = false;
             var waiting = false;
             var confirming = false;
+            var textWaiting = false;
             async Task<DesktopTodoPlan> Reconcile(WebsiteTodoWindow window)
             {
                 RequireCurrent();
@@ -131,10 +138,17 @@ internal sealed partial class OriginalUiWindow
                 RequireCurrent();
                 transport.RememberVerifiedTodoWindow(window);
                 if (plan.Changed > 0)
+                {
                     await Core.ExecuteScriptAsync("window.dispatchEvent(new Event('haoduoyu:native-todo-committed'))");
+#if DESKTOP_NATIVE_STICKY_CANDIDATE
+                    // Website changes reach the widget now instead of on its next slow check.
+                    refreshWidget?.Invoke();
+#endif
+                }
                 conflict |= plan.Conflicts > 0;
-                waiting |= !window.CanWrite && plan.Pending > 0;
-                confirming |= window.CanWrite && plan.Pending > 0 && plan.PendingDates.Length == 0;
+                textWaiting |= plan.TextPending > 0;
+                waiting |= !window.CanWrite && plan.Pending > plan.TextPending;
+                confirming |= window.CanWrite && plan.Pending > plan.TextPending && plan.PendingDates.Length == 0;
                 var next = 0;
                 try
                 {
@@ -142,16 +156,17 @@ internal sealed partial class OriginalUiWindow
                     {
                         RequireCurrent();
                         var item = plan.Operations[next++];
-                        string outcome;
-                        try { outcome = await transport.WriteTodoAsync(window, item, token); }
-                        catch (WebsiteReadException error) when (error.Status == 429)
+                        DesktopWriteResult result;
+                        try { result = await transport.WriteTodoAsync(window, item, token); }
+                        catch (WebsiteReadException error) when (error.Status is 412 or 429 || error.Message=="OFFLINE_SCOPE_CHANGED")
                         {
                             RequireCurrent();
                             await bridge.FinishDesktopTodoSyncAsync(window.Scope, item.OperationId, "retry");
                             throw;
                         }
                         RequireCurrent();
-                        await bridge.FinishDesktopTodoSyncAsync(window.Scope, item.OperationId, outcome);
+                        var outcome=result.Outcome;
+                        await bridge.FinishDesktopTodoSyncAsync(window.Scope, item.OperationId, outcome,result.Current);
                         conflict |= outcome == "conflict";
                         retrySoon |= outcome == "accepted";
                         if (outcome is "retry" or "unknown") { waiting = true; break; }
@@ -171,8 +186,9 @@ internal sealed partial class OriginalUiWindow
             var recentPlan = await Reconcile(recent);
             var days = new SortedSet<string>(recentPlan.PendingDates, StringComparer.Ordinal);
             var coverage = recent.Window.GetProperty("coverage");
+            var latestDate = coverage.GetProperty("to").GetString();
             if (selectedTodoDay is {} viewed && (string.CompareOrdinal(viewed,coverage.GetProperty("from").GetString()) < 0 ||
-                string.CompareOrdinal(viewed,coverage.GetProperty("to").GetString()) > 0)) days.Add(viewed);
+                string.CompareOrdinal(viewed,latestDate) > 0)) days.Add(viewed);
             if (days.Count > 0)
             {
                 var day = selectedDayChanged && selectedTodoDay is {} selected && days.Contains(selected) ? selected :
@@ -186,10 +202,14 @@ internal sealed partial class OriginalUiWindow
             SetWebsiteSyncStatus(conflict ? "待办有冲突，本机与网站的更改均已保留。" :
                 waiting ? "待办已保存在本机，正在等待网站同步。" :
                 confirming ? "正在核对待办是否已同步。" :
+                textWaiting ? "待办文字已保存在本机，网站更新后会自动同步。" :
                 bootstrapWaiting ? "部分网站资料仍待下载，将在后台重试。" : "");
-            syncFailures = waiting ? Math.Min(syncFailures + 1, 4) : 0;
+            await Core.ExecuteScriptAsync("window.dispatchEvent(new Event('haoduoyu:desktop-status'))");
+            if (bootstrapChecked && !retrySoon)
+                _ = RefreshWebsiteReadMirrorAsync(transport, recent, latestDate, epoch, websiteSyncLifetime.Token);
+            syncFailures = waiting ? Math.Min(syncFailures + 1, 8) : 0;
         }
-        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (websiteSyncLifetime.IsCancellationRequested) { }
         catch (TodoImportException error) when (error.Code == "IMPORT_DOCUMENT_CHANGED") { }
         catch (Exception error)
         {
@@ -198,20 +218,22 @@ internal sealed partial class OriginalUiWindow
                 retryAfter = TimeSpan.FromMilliseconds(Math.Min(TimeSpan.FromDays(1).TotalMilliseconds, limit.RetryAfterMs));
                 syncNotBefore = DateTime.UtcNow + retryAfter;
             }
-            if (!token.IsCancellationRequested && !failed && !flushingClose)
+            if (!websiteSyncLifetime.IsCancellationRequested && !failed && !flushingClose)
                 SetWebsiteSyncStatus(error is WebsiteReadException { Message: "OFFLINE_SCOPE_CHANGED" } or
                     TodoImportException { Code: "OFFLINE_SCOPE_CHANGED" }
-                    ? "网站工作区与本机绑定不一致，待办同步已暂停。"
+                    ? "网站工作区与本机绑定不一致，待办同步已暂停，将自动重新核对。"
                     : "待办暂未同步，资料已保存在本机，将自动重试。");
-            syncFailures = Math.Min(syncFailures + 1, 4);
+            syncFailures = Math.Min(syncFailures + 1, 8);
         }
         finally
         {
             syncing = false;
-            if (!token.IsCancellationRequested && !failed)
+            SyncFinished();
+            if (!websiteSyncLifetime.IsCancellationRequested && !failed)
             {
-                var delay = TimeSpan.FromSeconds(syncFailures > 0 ? 15 * (1 << syncFailures) :
-                    syncAgain || retrySoon ? 2 : IsActive ? 60 : 300);
+                // 2 s, 5 s, 15 s, 30 s, then every minute until the website answers again.
+                var delay = syncFailures > 0 ? RetrySchedule.After(syncFailures) :
+                    TimeSpan.FromSeconds(syncAgain || retrySoon ? 2 : IsActive ? 60 : 300);
                 websiteSyncTimer.Interval = retryAfter > delay ? retryAfter : delay;
                 syncAgain = false;
                 websiteSyncTimer.Start();

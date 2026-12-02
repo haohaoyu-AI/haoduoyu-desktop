@@ -1,87 +1,222 @@
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using System.Text.Json;
 
 namespace Haoduoyu.NativeSticky;
 
+/// <summary>What the small icon beside the date shows. Nothing is written out in the widget; the detail is a tooltip.</summary>
+public enum WidgetNotice { None, Review, Offline, Problem }
+
 public sealed class StickyViewModel(LocalTodoClient client, DateOnly date, bool syntheticPreview = false) : INotifyPropertyChanged
 {
+    private static readonly string[] Observable = typeof(StickyViewModel).GetProperties()
+        .Select(property => property.Name).Where(name => name != nameof(Draft)).ToArray();
     private TodoDay? day;
-    private bool busy, showCompleted;
-    private string draft = "", status = "尚未读取本机待办";
+    private IReadOnlyList<NativeNote> notes = [];
+    private string[] labels = [];
+    private bool busy, writing, notesTab, completedExpanded, noteWork, offline;
+    private string draft = "", status = "", offlineDetail = OfflineHint;
+    /// <summary>A hint for a click that gave up waiting; the running operation shows it again when it ends.</summary>
+    private string? deferredNotice;
     public event PropertyChangedEventHandler? PropertyChanged;
-    public DateOnly Date { get; } = date;
+    public DateOnly Date { get; private set; } = date;
     public bool Busy => busy;
+    /// <summary>A user write is waiting for its local receipt. A background read never blocks closing.</summary>
+    public bool Writing => writing;
     public bool CanWrite => day is not null && !busy && !client.WriteOutcomeUnknown;
+    /// <summary>Controls stay usable during a background refresh; user actions queue behind it.</summary>
+    public bool CanInteract => day is not null && !client.WriteOutcomeUnknown;
     public bool HasDraft => draft.Length != 0;
-    public string Draft { get => draft; set { draft = value; Changed(); } }
-    public string Status => syntheticPreview ? "合成预览 · 未连接资料 · 实色降级效果" : status;
+    public string Draft { get => draft; set { draft = value; Changed(); Changed(nameof(HasDraft)); } }
+
+    /// <summary>The 待办 | 碎碎念 tabs: the list and the box below follow the tab.</summary>
+    public bool NotesTab { get => notesTab; set { if (notesTab == value) return; notesTab = value; NotifyAll(); } }
+    /// <summary>Completed todos fold into one quiet line at the end of the list.</summary>
+    public bool CompletedExpanded { get => completedExpanded; set { completedExpanded = value; Changed(); } }
+    /// <summary>The 生活 / 工作 switch inside the note box.</summary>
+    public bool NoteWork { get => noteWork; set { noteWork = value; Changed(); Changed(nameof(CategoryLabel)); } }
+    public string CategoryLabel => noteWork ? "工作" : "生活";
+    public string Placeholder => notesTab ? "记一句…" : "待办…";
+
+    public IReadOnlyList<NativeTodo> PendingItems => day?.Items.Where(row => !row.Completed).ToArray() ?? [];
+    public IReadOnlyList<NativeTodo> CompletedItems => day?.Items.Where(row => row.Completed).ToArray() ?? [];
+    public IReadOnlyList<NativeNote> Notes => notes;
+    /// <summary>Existing, unarchived labels offered after "#" in the note box.</summary>
+    public IReadOnlyList<string> Labels => labels;
     public int PendingCount => day?.Items.Count(row => !row.Completed) ?? 0;
     public int CompletedCount => day?.Items.Count(row => row.Completed) ?? 0;
-    public string PendingLabel => "待完成  " + PendingCount;
-    public string CompletedLabel => "已完成  " + CompletedCount;
-    public string RemainingLabel => day is null ? "等待本机资料" : PendingCount == 0 ? "今天的待办已完成" : "还有 " + PendingCount + " 项待完成";
-    public string DateLabel => Date.ToString("M 月 d 日") + " · " + new[] { "周日", "周一", "周二", "周三", "周四", "周五", "周六" }[(int)Date.DayOfWeek];
-    public bool ShowCompleted { get => showCompleted; set { showCompleted = value; NotifyAll(); } }
-    public IReadOnlyList<NativeTodo> VisibleItems => day?.Items.Where(row => row.Completed == showCompleted).ToArray() ?? [];
+    public int NoteCount => notes.Count;
+    public bool HasCompleted => CompletedCount > 0;
+    public bool TodosEmpty => day is not null && day.Items.Count == 0;
+    public bool NotesEmpty => day is not null && notes.Count == 0;
+    public string DateLabel => Date.ToString("M月d日") + " " + new[] { "周日", "周一", "周二", "周三", "周四", "周五", "周六" }[(int)Date.DayOfWeek];
+    public string ShortDate => Date.Month + "/" + Date.Day;
+    /// <summary>The collapsed capsule: "12/2 · 3".</summary>
+    public string CapsuleLabel => ShortDate + " · " + PendingCount;
+
+    /// <summary>The problem the icon reports, or "" when there is none.</summary>
+    public string Status => status;
+    public WidgetNotice Notice => status.Length > 0 ? WidgetNotice.Problem : offline ? WidgetNotice.Offline
+        : !syntheticPreview && day?.NotesForReview > 0 ? WidgetNotice.Review : WidgetNotice.None;
+    public string NoticeText => Notice switch {
+        WidgetNotice.Problem => status, WidgetNotice.Offline => offlineDetail, WidgetNotice.Review => ReviewHint, _ => "" };
+    public const string OfflineHint = "离线：改动先存在本机，联网后自动同步";
+    /// <summary>Widget notes stay on this computer until the main window writes them back; the website
+    /// only accepts a note on its own day, so older ones need the owner's look in the main window.</summary>
+    public const string ReviewHint = "有往日挂件碎碎念未确认写回。网站只收北京时间当天的新记录，点击查看原文。";
+    public const string UnknownHint = "保存结果尚未确认，请在主窗口核对。输入仍保留。";
+
+    /// <summary>The host reports the website connection; the widget itself always writes to this computer first.</summary>
+    public void SetOffline(bool value, string? detail = null)
+    {
+        offline = value;
+        offlineDetail = string.IsNullOrWhiteSpace(detail) ? OfflineHint : detail;
+        Changed(nameof(Notice)); Changed(nameof(NoticeText));
+    }
 
     public bool TryClose()
     {
         if (client.WriteOutcomeUnknown)
         {
-            status = "保存结果尚未确认，便签已保留。请核对主界面，暂不关闭。";
+            status = "保存结果尚未确认，挂件先不关闭。请在主窗口核对。";
             NotifyAll(); return false;
         }
-        if (!busy && !HasDraft) return true;
-        status = busy ? "正在确认本机操作，请稍候。" : "输入尚未添加，请先添加或清空后关闭。";
+        if (!writing && !HasDraft) return true;
+        status = writing ? "正在确认本机操作，请稍候。" : "输入尚未添加，请先添加或清空后关闭。";
         NotifyAll(); return false;
     }
 
-    public Task<bool> RefreshAsync() => RunAsync(async () => { day = await client.ReadAsync(Date); status = "已读取本机待办"; }, preserveDraft: true);
+    public Task<bool> ChangeDateAsync(DateOnly date) => RunAsync(async () => {
+        var next = await client.ReadAsync(date);
+        if (Date != date) notes = [];
+        day=next; Date=date; status=Settled();
+        await ReadNotesQuietly(date);
+    });
+    public Task<bool> RefreshAsync() => RunAsync(async () => {
+        day = await client.ReadAsync(Date); status = Settled();
+        await ReadNotesQuietly(Date);
+    });
+    /// <summary>Labels are optional: a failed read leaves "#" without suggestions and keeps the typed text.</summary>
+    public async Task LoadLabelsAsync()
+    {
+        try { labels = await client.AvailableLabelsAsync(); }
+        catch (Exception error) when (error is LocalTodoApiException or InvalidDataException or KeyNotFoundException or
+            InvalidOperationException or JsonException) { return; }
+        Changed(nameof(Labels));
+    }
     public Task AddAsync() => day is null ? Task.CompletedTask : RunAsync(async () =>
     {
         var originalDraft = draft;
         var saved = await client.CreateAsync(Date, originalDraft);
-        if (draft == originalDraft) draft = "";
-        Merge(saved); status = "已保存到本机";
-    });
+        if (draft == originalDraft) ClearDraft();
+        Merge(saved); status = "";
+    }, queue: true);
+    /// <summary>Saves the box as a note in the chosen category; recognised "#标签" become labels and leave the text.</summary>
+    public async Task AddNoteAsync()
+    {
+        if (!CanInteract) return;
+        if (labels.Length == 0 && draft.IndexOfAny(['#', '＃']) >= 0) await LoadLabelsAsync();
+        await RunAsync(async () => {
+            var original = draft;
+            var (text, tags) = NoteTags.Extract(original, labels);
+            var saved = await client.CreateNoteAsync(Date, text, noteWork ? "work" : "life", tags);
+            if (draft == original) ClearDraft();
+            notes = notes.Where(note => note.Id != saved.Id).Append(saved)
+                .OrderBy(note => note.CreatedAt ?? DateTimeOffset.MaxValue).ThenBy(note => note.Id, StringComparer.Ordinal).ToArray();
+            status = "";
+        }, queue: true);
+    }
+    public Task IncrementAsync(NativeTodo row) => RunAsync(async () => {
+        // A refresh may have landed while this click waited; count the newest version of the same row.
+        var current = Current(row);
+        if (!current.CanCount) return;
+        Merge(await client.IncrementAsync(current)); status = "";
+    }, queue: true);
     public Task CompleteAsync(NativeTodo row, bool completed) => day is null ? Task.CompletedTask : RunAsync(async () =>
     {
-        var saved = await client.SetCompletedAsync(row, completed);
-        Merge(saved); status = "已保存到本机";
-    });
+        var current = Current(row);
+        if (current.Completed == completed) return;
+        var saved = await client.SetCompletedAsync(current, completed);
+        if (completed) await Task.Delay(CompletionPause); // let the check mark settle before the row folds away
+        Merge(saved); status = "";
+    }, queue: true);
+    public static TimeSpan CompletionPause { get; set; } = TimeSpan.FromMilliseconds(180);
+    private NativeTodo Current(NativeTodo row) => day?.Items.FirstOrDefault(item => item.Id == row.Id) ?? row;
+    private string Settled() => client.WriteOutcomeUnknown ? UnknownHint : "";
+    private void ClearDraft() { draft = ""; Changed(nameof(Draft)); Changed(nameof(HasDraft)); }
+
+    private async Task ReadNotesQuietly(DateOnly target)
+    {
+        // Notes are a second list on the same day; a failed note read keeps the last list and never hides the todos.
+        try { notes = await client.ReadNotesAsync(target); }
+        catch (Exception error) when (error is LocalTodoApiException { Code: not "WORKSPACE_CHANGED" } or InvalidDataException or
+            KeyNotFoundException or InvalidOperationException or JsonException) { }
+    }
 
     private void Merge(NativeTodo saved)
     {
         if (day is null) throw new InvalidOperationException("Load before editing.");
-        day = day with { Items = day.Items.Where(row => row.Id != saved.Id).Append(saved).ToArray() };
+        var index = day.Items.ToList().FindIndex(row => row.Id == saved.Id);
+        var items = day.Items.ToList();
+        if (index < 0) items.Add(saved); else items[index] = saved; // keep the row where the owner saw it
+        day = day with { Items = items };
     }
-    private async Task<bool> RunAsync(Func<Task> work, bool preserveDraft = false)
+    private async Task<bool> RunAsync(Func<Task> work, bool queue = false)
     {
-        if (busy) return false;
-        void Notify()
+        // Only the UI thread starts work, so the first resumed waiter claims the slot before others look.
+        for (var waited = 0; busy && queue && waited < 200; waited++) await Task.Delay(25);
+        if (busy)
         {
-            if (!preserveDraft) { NotifyAll(); return; }
-            foreach (var property in new[] { nameof(Busy), nameof(CanWrite), nameof(Status), nameof(PendingCount),
-                nameof(CompletedCount), nameof(PendingLabel), nameof(CompletedLabel), nameof(RemainingLabel), nameof(VisibleItems) })
-                Changed(property);
+            if (!queue) return false;
+            // Say so instead of silently dropping the click; repainting also resets a ticked box.
+            const string busyNotice = "主窗口正忙，这次没有保存，请再点一次。";
+            status = busyNotice; deferredNotice = busyNotice;
+            NotifyAll(); return false;
         }
-        busy = true; Notify();
+        var reload = false;
+        DateOnly? moveTo = null;
+        busy = true; writing = queue; NotifyAll();
         try { await work(); return true; }
         catch (LocalTodoApiException error)
         {
+            // Every code except WRITE_OUTCOME_UNKNOWN is a definite "nothing was written": writing stays open.
+            reload = queue && error.Code is "VERSION_CONFLICT" or "RECORD_DELETED" or "NOT_FOUND" or "NOTES_TODAY_ONLY";
+            if (error.Code == "NOTES_TODAY_ONLY") moveTo = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(8));
             status = error.Code switch {
-                "VERSION_CONFLICT" => "这项待办已有更新，请刷新后核对。",
-                "WORKSPACE_CHANGED" => "工作区已变化，请从原工作区重新打开便签。",
-                "WRITE_OUTCOME_UNKNOWN" => "保存结果尚未确认，请核对主界面。输入仍保留。",
-                _ => "本次未保存，输入仍保留。"
+                "VERSION_CONFLICT" or "RECORD_DELETED" => "这项待办在别处改过，已更新，请再点一次。",
+                "NOT_FOUND" => "这项待办已不在本机，列表已更新。",
+                "NOTES_TODAY_ONLY" => "日期刚变，请再按一次回车，记到今天。",
+                "NOTES_LIMIT" => "今天的碎碎念或自建标签已到上限，这条没有保存。",
+                "LABEL_UNAVAILABLE" => "选中的标签已归档或删除，请换一个标签再保存。",
+                "NOT_SENT" or "IMPORT_BUSY" => "主窗口正忙或在重新载入，这次没有保存，请再试一次。",
+                "WORKSPACE_CHANGED" => "主窗口已重新载入或出错，请从主窗口重新打开挂件。",
+                "WRITE_OUTCOME_UNKNOWN" => UnknownHint,
+                _ => "这次没有保存，输入仍保留。"
             };
         }
         catch (ArgumentException error) { status = error.Message; }
         catch { status = "未能读取或确认本机资料，输入仍保留。"; }
-        finally { busy = false; Notify(); }
+        finally
+        {
+            busy = false; writing = false;
+            // Keep a waiting click's hint visible: the operation it waited for must not overwrite it.
+            // An unknown write outcome outranks it: that message must stay until the owner checks.
+            if (deferredNotice is not null && !client.WriteOutcomeUnknown) status = deferredNotice;
+            deferredNotice = null;
+            NotifyAll();
+        }
+        // Show the newest local state; the message above stays so the owner knows what to do next.
+        if (reload) _ = RunAsync(async () => {
+            var target = moveTo ?? Date;
+            day = await client.ReadAsync(target);
+            if (Date != target) notes = [];
+            Date = target;
+            await ReadNotesQuietly(target);
+        });
         return false;
     }
-    private void NotifyAll() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(null));
+    /// <summary>Everything but the draft: re-reading the draft would move the caret while the owner types.</summary>
+    private void NotifyAll() { foreach (var name in Observable) Changed(name); }
     private void Changed([CallerMemberName] string? name = null) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 }
 

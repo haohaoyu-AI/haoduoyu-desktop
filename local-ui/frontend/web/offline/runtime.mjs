@@ -466,8 +466,47 @@ async function readCachedOffline(context, path, guard) {
       {entries: cached.data.entries.map(entry => ({...entry, can_edit: false}))} : {})} : cached.data;
   await context.refresh(); return data;
 }
+async function offlineDispatch(context, mutate, path, input = {}, readRetried = false) {
+  const {state, cache, features} = context;
+  const {offlineGuard: guard = () => {}, requireNetwork = false, ...options} = input;
+  guard();
+  const method = (options.method || 'GET').toUpperCase(), route = writableRoute(path, options, features);
+  const memo = features.memos && memoRoute(path);
+  const noteRoute = noteMutationRoute(path, options, features);
+  if (noteRoute) return context.noteMutations.mutate(path, options, noteRoute, guard);
+  if (path === '/auth/me' && method === 'GET') return options.context || options.signal ? context.authenticate(options) : context.verify();
+  if (['/auth/login', '/auth/logout'].includes(path) && method === 'POST') {
+    const value = await context.request(path, labelRequestOptions(path, options, features));
+    await context.invalidate({forget: true});
+    return value;
+  }
+  if (route) return mutate(path, options, route, guard);
+  if (memo && method === 'PUT') return mutateMemo(context, path, options, guard);
+  if (method !== 'GET' || !offlineReadRoute(path)) return unmanaged(context, path, options, guard);
+  if (offlineReadRoute(path).kind === 'todo') context.lastTodoPath = path;
+  try {
+    if (context.online() && state.identity) await context.verifyScope();
+    guard();
+    const owner = state.scope, generation = context.generation;
+    const baseline = owner ? await (memo ? context.memos.fence(path) : cache.fence(path)) : undefined;
+    guard();
+    const value = await context.request(path, labelRequestOptions(path, options, features));
+    guard();
+    if (owner !== state.scope || generation !== context.generation) throw fail('身份范围已变化，本次读取已取消。', 'OFFLINE_SCOPE_CHANGED');
+    if (offlineReadRoute(path).kind === 'todo') state.partial = false;
+    if (!state.scope) return value;
+    const projection = await rememberRead(context, path, value, baseline, memo);
+    // Note CAS must compare against the actual server row, even if another tab has queued a local edit.
+    return requireNetwork ? value : projection;
+  } catch (error) {
+    if ([401, 403].includes(error.status)) { await context.invalidate({forget: true}); throw error; }
+    if (error.code === 'OFFLINE_CACHE_CHANGED' && !readRetried) return offlineDispatch(context, mutate, path, input, true);
+    if (requireNetwork || !networkFailure(error)) throw error;
+    return readCachedOffline(context, path, guard);
+  }
+}
 function mutationActions(context) {
-  const {state, cache, now, uuid, outbox, features} = context;
+  const {state, cache, now, uuid, outbox} = context;
   async function mutate(path, options, route, guard) {
     guard();
     if (!state.scope || !state.identity) throw fail('请先联网读取此工作台，再保存离线内容。', 'OFFLINE_SCOPE_REQUIRED');
@@ -509,40 +548,7 @@ function mutationActions(context) {
     if (context.online()) context.scheduleRetry();
     return structuredClone(entity.local);
   }
-  async function call(path, input = {}, readRetried = false) {
-    const {offlineGuard: guard = () => {}, ...options} = input;
-    guard();
-    const method = (options.method || 'GET').toUpperCase(), route = writableRoute(path, options, features);
-    const memo = features.memos && memoRoute(path);
-    const noteRoute = noteMutationRoute(path, options, features);
-    if (noteRoute) return context.noteMutations.mutate(path, options, noteRoute, guard);
-    if (path === '/auth/me' && method === 'GET') return options.context || options.signal ? context.authenticate(options) : context.verify();
-    if (['/auth/login', '/auth/logout'].includes(path) && method === 'POST') {
-      const value = await context.request(path, labelRequestOptions(path, options, features)); await context.invalidate({forget: true}); return value;
-    }
-    if (route) return mutate(path, options, route, guard);
-    if (memo && method === 'PUT') return mutateMemo(context, path, options, guard);
-    if (method !== 'GET' || !offlineReadRoute(path)) return unmanaged(context, path, options, guard);
-    if (offlineReadRoute(path).kind === 'todo') context.lastTodoPath = path;
-    try {
-      if (context.online() && state.identity) await context.verifyScope();
-      guard();
-      const owner = state.scope, generation = context.generation;
-      const baseline = owner ? await (memo ? context.memos.fence(path) : cache.fence(path)) : undefined;
-      guard();
-      const value = await context.request(path, labelRequestOptions(path, options, features));
-      guard();
-      if (owner !== state.scope || generation !== context.generation) throw fail('身份范围已变化，本次读取已取消。', 'OFFLINE_SCOPE_CHANGED');
-      if (offlineReadRoute(path).kind === 'todo') state.partial = false;
-      if (!state.scope) return value;
-      return await rememberRead(context, path, value, baseline, memo);
-    } catch (error) {
-      if ([401, 403].includes(error.status)) { await context.invalidate({forget: true}); throw error; }
-      if (error.code === 'OFFLINE_CACHE_CHANGED' && !readRetried) return call(path, input, true);
-      if (!networkFailure(error)) throw error;
-      return readCachedOffline(context, path, guard);
-    }
-  }
+  const call = (path, input, readRetried) => offlineDispatch(context, mutate, path, input, readRetried);
   return {call, mutate};
 }
 function lifecycleActions(context) {
@@ -652,6 +658,41 @@ async function acceptMovedTodo(context, {source, todo}, token) {
     return Array.isArray(day?.data?.items) ? 'saved' : 'refresh';
   });
 }
+// A to-do note is saved straight to the server (it is not an offline queue operation). Reflect the
+// confirmed note and version in the cached row, so queued edits and cached reads do not fall back to
+// the older version and the person does not see the note disappear.
+async function acceptTodoNote(context, type, row, token) {
+  const active = () => token && context.state.scope === token.scope &&
+    context.state.verifiedScope === token.scope && context.generation === token.generation;
+  if (!active() || !['todo', 'unscheduled_todo'].includes(type) || !row?.id || !Number.isSafeInteger(row.version)) return 'refresh';
+  const id = type + ':' + row.id, key = entityKey(token.scope, id);
+  const result = await context.db.transaction(['entities', 'outbox', 'conflicts'], 'readwrite', async tx => {
+    if (!active()) return 'refresh';
+    const [operations, conflicts] = await Promise.all([tx.getAll('outbox'), tx.getAll('conflicts')]);
+    if (operations.some(op => op.scope === token.scope && op.entity_id === id && !['done', 'archived'].includes(op.status)) ||
+        conflicts.some(conflict => conflict.scope === token.scope && conflict.resolved_at === null &&
+          (conflict.operation?.entity_id || conflict.entity_id) === id)) return 'pending';
+    const old = await tx.get('entities', key);
+    if (!old?.server) return 'missing';
+    if (old.dirty) return 'pending';
+    if (old.server.version > row.version) return 'refresh';
+    const server = {...old.server, version: row.version, updated_at: row.updated_at || old.server.updated_at};
+    if (row.note) server.note = row.note; else delete server.note;
+    if (typeof row.text === 'string' && row.text) server.text = row.text;
+    await tx.put('entities', {...old, server});
+    return 'saved';
+  });
+  if (result === 'saved' && active()) { await context.refresh(); context.broadcast(); }
+  return result;
+}
+// True once this to-do has no queued, sending or conflicting offline operation.
+async function todoSettled(context, type, todoId) {
+  const owner = context.state.scope;
+  if (!owner) return true;
+  const id = type + ':' + todoId;
+  const [pending, conflicts] = await Promise.all([context.outbox.list(owner), context.outbox.conflicts.list(owner)]);
+  return !pending.some(op => op.entity_id === id) && !conflicts.some(row => (row.operation?.entity_id || row.entity_id) === id);
+}
 export function createOfflineRuntime(options) {
   const context = runtimeContext(options);
   Object.assign(context, identityActions(context), stateActions(context), syncActions(context), lifecycleActions(context));
@@ -703,6 +744,8 @@ export function createOfflineRuntime(options) {
     },
     // Confirmed server moves are reflected without discarding local edits.
     acceptMovedTodo: (move, token) => acceptMovedTodo(context, move, token),
+    acceptTodoNote: (type, row, token) => acceptTodoNote(context, type, row, token),
+    todoSettled: (type, id) => todoSettled(context, type, id),
     queue: context.queue, resolve: context.resolve, invalidate: context.invalidate, state: context.state,
     localRead: async path => (await context.cache.read(path)).data,
     retainDrafts: drafts.capture, retainedDrafts: drafts.list, retainedDraftRecords: drafts.records,

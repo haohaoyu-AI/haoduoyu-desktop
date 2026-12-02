@@ -1,0 +1,220 @@
+name: Desktop CI
+on:
+  pull_request:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  widget-design:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: desktop/native-sticky-prototype/global.json
+      - name: Enable desktop transparency on the temporary runner
+        run: |
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+          New-Item $key -Force | Out-Null
+          New-ItemProperty $key -Name EnableTransparency -Value 1 -PropertyType DWord -Force | Out-Null
+      - working-directory: desktop/native-sticky-prototype
+        run: dotnet run --project Renderer -c Release -- "$env:RUNNER_TEMP/widget-design"
+      - uses: actions/checkout@v4
+        with:
+          ref: a7d218e531caf377a34c37d6ff5e7dc889028d65
+          path: widget-baseline
+          persist-credentials: false
+      - name: Capture the 3.5 widget with the identical screen recorder and backdrop
+        run: |
+          Copy-Item desktop/native-sticky-prototype/Renderer/Program.cs widget-baseline/desktop/native-sticky-prototype/Renderer/Program.cs -Force
+          Copy-Item desktop/native-sticky-prototype/Renderer/architecture.jpg widget-baseline/desktop/native-sticky-prototype/Renderer/architecture.jpg
+          Push-Location widget-baseline/desktop/native-sticky-prototype
+          dotnet run --project Renderer -c Release -- --baseline "$env:RUNNER_TEMP/widget-design/baseline"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-widget-design
+          path: ${{ runner.temp }}/widget-design/
+      - working-directory: desktop/native-sticky-prototype
+        run: dotnet run --project Tests -c Release
+      - working-directory: desktop/native-sticky-prototype
+        run: dotnet run --project UiTests -c Release
+  shared-tests:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: haohaoyu-AI/haoduoyu-web
+          # Isolated Worker fixture for the desktop text contract in website PR #231.
+          ref: c5e87bb8c018aa430792a03249cc6e4440e7b42e
+          path: website-fixture
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci
+        working-directory: website-fixture
+      - run: npm run build
+        working-directory: website-fixture
+      - run: npm ci
+        working-directory: local-ui
+      - run: npm run build
+        working-directory: local-ui
+      - name: Shared local-ui tests with isolated Worker and D1
+        working-directory: local-ui
+        env:
+          HAODUOYU_DESKTOP_TODO_WORKER: ${{ github.workspace }}/website-fixture
+        run: npm run test:shared
+  desktop:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: desktop/original-web-workbench/global.json
+      - run: npm ci
+        working-directory: local-ui
+      - name: Test desktop sync transport
+        working-directory: desktop/original-web-workbench
+        run: dotnet run --project tests/DesktopTodoTransport -c Release
+      - name: Test the native data bridge (queueing, lost receipts, reloads)
+        working-directory: desktop/original-web-workbench
+        run: dotnet run --project tests/TodoBridgeTests -c Release
+      - name: Render and exercise the actual WPF capture window
+        working-directory: desktop/original-web-workbench
+        run: dotnet run --project tests/QuickCapturePreview -c Release -- "$env:RUNNER_TEMP/capture-preview"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-quick-capture
+          path: ${{ runner.temp }}/capture-preview/
+          if-no-files-found: error
+      - name: Build Windows host and native sticky window
+        working-directory: desktop/original-web-workbench
+        run: |
+          $addon = Join-Path $env:RUNNER_TEMP desktop-import.js
+          node ../../local-ui/scripts/build-desktop-import-addon.mjs $addon
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet build src/Host -c Release -p:DesktopProduction=true -p:DesktopPreview=true -p:DesktopNativeStickyCandidate=true "-p:DesktopImportAddonPath=$addon"
+      - name: Install WiX and package unsigned MSI
+        run: |
+          dotnet tool install wix --version 4.0.6 --tool-path "$env:RUNNER_TEMP/wix"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./desktop/original-web-workbench/packaging/Build-ReadOnlyInstaller.ps1 -Production -Preview -OutputRoot "$env:RUNNER_TEMP/desktop-package" -WixPath "$env:RUNNER_TEMP/wix/wix.exe"
+      - uses: actions/checkout@v4
+        with:
+          repository: imniko/SetDPI
+          ref: fb11d54403d825a38c96314d081af66ca00522a9
+          path: dpi-fixture
+          persist-credentials: false
+      - uses: microsoft/setup-msbuild@v2
+      - name: Build the isolated runner's Windows display scale control
+        run: |
+          # The pinned CLI uses only strcmp from its ATL string header. Use the standard header on Actions.
+          $source = Get-Content dpi-fixture/SetDpi.cpp -Raw
+          Set-Content dpi-fixture/SetDpi.cpp ($source.Replace('#include <cstringt.h>', '#include <cstring>'))
+          msbuild dpi-fixture/SetDpi.vcxproj /nologo /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143 "/p:OutDir=$env:RUNNER_TEMP/dpi-tool/"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (!(Test-Path "$env:RUNNER_TEMP/dpi-tool/SetDpi.exe")) { throw 'Missing display scale control' }
+      - name: Prepare the Windows recorder and isolated synthetic data
+        run: |
+          python -m pip install imageio-ffmpeg==0.6.0
+          ./local-ui/node_modules/.bin/esbuild.cmd desktop/screenshots/seed-window.mjs --bundle "--outfile=$env:RUNNER_TEMP/window-seed.js"
+      - name: Upgrade the released preview, verify coexistence and data retention, and try a shell toast
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./desktop/original-web-workbench/packaging/Test-PreviewInstall.ps1 -Package "$env:RUNNER_TEMP/desktop-package/msi" -Evidence "$env:RUNNER_TEMP/install-evidence" -ToastXml "$env:RUNNER_TEMP/capture-preview/light/toast-todo.xml"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-install-toast-evidence
+          path: |
+            ${{ runner.temp }}/install-evidence/*.txt
+            ${{ runner.temp }}/install-evidence/*.png
+            ${{ runner.temp }}/install-evidence/*.xml
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-app-feel
+          path: |
+            ${{ runner.temp }}/window-evidence/**/*.mp4
+            ${{ runner.temp }}/window-evidence/**/*.png
+            ${{ runner.temp }}/window-evidence/**/*.txt
+            !${{ runner.temp }}/window-evidence/**/frames/**
+          if-no-files-found: warn
+      - name: Validate the Release assets and changelog against the built MSI
+        run: ./desktop/original-web-workbench/packaging/Prepare-GitHubRelease.ps1 -BuildRoot "$env:RUNNER_TEMP/desktop-package" -Bundle "$env:RUNNER_TEMP/release-assets"
+      - name: Upload the verified installer for independent integration acceptance
+        # Integration branches are accepted from a manual run of the exact commit; the trial installer comes from that run.
+        if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' && (github.head_ref == 'codex/desktop-36-batch-a' || github.head_ref == 'codex/desktop-3.3-integration' || github.head_ref == 'codex/desktop-glass-widget' || github.head_ref == 'claude/desktop-35-integration-fixes')
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-integration-installer
+          path: |
+            ${{ runner.temp }}/release-assets/*.msi
+            ${{ runner.temp }}/release-assets/SHA256SUMS.txt
+            ${{ runner.temp }}/release-assets/notes.md
+          if-no-files-found: error
+  screenshots:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: haohaoyu-AI/haoduoyu-web
+          ref: c5e87bb8c018aa430792a03249cc6e4440e7b42e
+          path: website-fixture
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Prepare screenshot runner
+        run: |
+          sudo apt-get update -qq
+          # Some regional mirrors stall on the 61 MB font package. Use a bounded download
+          # and verify it against the signed Ubuntu package index before installing it.
+          apt-cache show fonts-noto-cjk > "$RUNNER_TEMP/font-package"
+          package=$(awk '/^Filename:/{print $2; exit}' "$RUNNER_TEMP/font-package")
+          checksum=$(awk '/^SHA256:/{print $2; exit}' "$RUNNER_TEMP/font-package")
+          font="$RUNNER_TEMP/fonts-noto-cjk.deb"
+          for mirror in https://archive.ubuntu.com/ubuntu https://mirrors.edge.kernel.org/ubuntu; do
+            if curl -fLsS --connect-timeout 10 --max-time 90 "$mirror/$package" -o "$font" &&
+              echo "$checksum  $font" | sha256sum --check --status; then break; fi
+          done
+          echo "$checksum  $font" | sha256sum --check
+          sudo apt-get install -y "$font"
+          npm install --prefix desktop/screenshots --no-save playwright@1.56.1 pngjs@7.0.0
+          desktop/screenshots/node_modules/.bin/playwright install --with-deps chromium
+      - name: Build the original website and desktop local-ui
+        run: |
+          npm ci --prefix website-fixture
+          npm ci --prefix local-ui
+          node local-ui/scripts/verify-provenance.mjs --source website-fixture
+          npm run build --prefix website-fixture
+          node local-ui/scripts/build.mjs --desktop-sticky-refresh "$RUNNER_TEMP/current"
+      - name: Compare five pages and editing states against the unmodified website
+        run: node desktop/screenshots/capture.mjs "$RUNNER_TEMP/current/site" website-fixture screenshots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: desktop-website-parity
+          path: screenshots/
+          if-no-files-found: error

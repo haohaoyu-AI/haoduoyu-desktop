@@ -57,3 +57,20 @@ test('一句话加待办 falls back to adding as typed, since the AI reader need
   const api = fixture();
   assert.deepEqual(await api('/todo-parse', post({text: '下周看一部电影'})), {needs_model: false, off: true, local_only: true});
 });
+
+test('editing future text through the common route keeps the note, repeat, deadline, ID and completion', async () => {
+  const api = fixture(), id=ID(11), todo='/todos/'+id, future='/unscheduled-todos/'+id;
+  await api('/unscheduled-todos',post({id,text:'旧的合成待办',period:'2026-W47',recurrence:'week',due_date:'2026-11-20'}));
+  await api(future,patch({completed:true,version:1}));
+  await api(todo+'/note',patch({note:'备注照旧',version:2}));
+  const saved=await api(todo+'/text',patch({text:' 新的合成待办 ',version:3}));
+  assert.deepEqual([saved.id,saved.text,saved.completed,saved.note,saved.period,saved.recurrence,saved.due_date,saved.version],
+    [id,'新的合成待办',true,'备注照旧','2026-W47','week','2026-11-20',4]);
+  assert.equal((await api(todo+'/text',patch({text:'新的合成待办',version:3}))).version,4);
+  await assert.rejects(api(todo+'/text',patch({text:'不覆盖新版本',version:3})),{status:409});
+  await assert.rejects(api(todo+'/text',patch({text:' '.repeat(4),version:4})),{status:400});
+  await assert.rejects(api(todo+'/text',patch({text:'合'.repeat(501),version:4})),{status:400});
+  assert.deepEqual((await api('/unscheduled-todos')).items,[saved]);
+  await api(future,{method:'DELETE',body:{version:4}});
+  await assert.rejects(api(todo+'/text',patch({text:'不修改已删除记录',version:5})),{status:404});
+});

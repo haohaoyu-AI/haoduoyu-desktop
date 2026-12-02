@@ -1,26 +1,37 @@
-import {renderOpenAiRun, openAiLogin} from './openai-review.mjs';
 import {e} from '../core/dom.mjs';
 import {dailyNotesToday} from '../core/daily-notes-state.mjs';
 import {renderSafeMarkdown} from '../core/safe-markdown.mjs';
 import {visibleWorkReminders} from '../core/work-reminders-state.mjs';
-import {decisionCards,decisionCount,decisionHistory} from './ai-decisions.mjs';
+import {decisionCards,decisionCount,decisionHistory,openDecisionCount} from './ai-decisions.mjs';
 
 export function renderAiReports() {
+  // 待拍板 sits on top of the page (no tab of its own); below it, 日报 and 周报 switch.
+  // Two cards of the same width: 待拍板, then 汇报 with its 日报 / 周报 switch in the card's own header.
   return `<section id="ai-reports" aria-label="AI 日报">
-    <div>
-      <div class="page-tabs segmented ai-daily-tabs" role="group" aria-label="AI 日报模块">
-        <button class="btn" type="button" data-ai-daily-tab="reminders" aria-pressed="false">待拍板<span class="ai-tab-count"
-          id="ai-decision-count"></span></button>
-        <button class="btn" type="button" data-ai-daily-tab="reports" aria-pressed="true">AI汇报</button>
-      </div>
+    <div class="ai-board">
+      <section class="ai-panel ai-decision-top" aria-labelledby="ai-decision-title">
+        <p id="ai-reminder-status" role="status"></p><div id="ai-reminder-list"></div>
+        <details class="ai-decision-more"><summary data-ai-decision-history>看前 7 天的待拍板</summary>
+        <div id="ai-decision-history"></div></details>
+      </section>
+      <section class="ai-panel ai-report-panel" aria-labelledby="ai-report-panel-title">
+      <header class="ai-panel-head"><h2 id="ai-report-panel-title">汇报</h2>
+      <div class="page-tabs segmented ai-daily-tabs" role="group" aria-label="汇报类型">
+        <button class="btn" type="button" data-ai-daily-tab="onepage" aria-pressed="true">一页纸</button>
+        <button class="btn" type="button" data-ai-daily-tab="reports" aria-pressed="false">日报</button>
+        <button class="btn" type="button" data-ai-daily-tab="weekly" aria-pressed="false">周报</button>
+      </div></header>
+      <section data-ai-daily-panel="onepage"><p id="ai-onepage-status" role="status"></p>
+        <div id="ai-onepage" aria-live="polite"></div></section>
+      <section data-ai-daily-panel="reports" hidden>
       <div class="ai-calendar-layout"><button class="btn ai-calendar-step" type="button" data-ai-report-month="-1" aria-label="上个月">‹</button>
         <div class="ai-calendar-body"><h2 id="ai-report-date-title" aria-live="polite"></h2><div id="ai-report-calendar"></div></div>
         <button class="btn ai-calendar-step" type="button" data-ai-report-month="1" aria-label="下个月">›</button></div>
-      <section data-ai-daily-panel="reminders" hidden><p id="ai-reminder-status" role="status"></p><div id="ai-reminder-list"></div>
-        <div class="ai-decision-more"><button class="btn text" type="button" data-ai-decision-history>看前 7 天的待拍板</button>
-        <div id="ai-decision-history"></div></div></section>
-      <section data-ai-daily-panel="reports"><p id="ai-report-list-status" role="status"></p>
+      <p id="ai-report-list-status" role="status"></p>
       <div id="ai-report-dayhead"></div><div id="ai-report-list" aria-live="polite"></div><div id="ai-experiments" class="content-review ai-experiments"></div>
+      </section>
+      <section data-ai-daily-panel="weekly" hidden><p id="ai-weekly-status" role="status"></p>
+        <div id="ai-weekly-list" class="content-review"></div></section>
       </section>
     </div>
   </section>`;
@@ -106,7 +117,7 @@ export function paintAiReports(items, error = '', loading = false, selectedDate 
     const stamp = validDate ? `${submissionDay} ${timeFormatter.format(date)}（北京时间）` : String(row.created_at ?? '未知');
     const author = String(row.author ?? '');
     const group = reportGroup(author);
-    groups[group].push(`<article class="card field-spaced" style="overflow-wrap:anywhere" title="提交于 ${e(stamp)}">` +
+    groups[group].push(`<article class="card field-spaced ai-report-card" title="提交于 ${e(stamp)}">` +
       `<p><strong class="${reportAuthorClass(author)}">${e(author)}：</strong></p>` +
       `<div class="ai-report-markdown">${renderSafeMarkdown(body)}</div></article>`);
   }
@@ -123,13 +134,18 @@ export function paintAiDailyReminders(data, error = '', loading = false) {
   if (!root) return;
   root.querySelector('#ai-reminder-status').textContent = error || (loading ? '正在读取工作提醒…' : '');
   const items = visibleWorkReminders(data?.items || []), count = items.length ? decisionCount(items) : 0;
-  const badge = root.querySelector('#ai-decision-count');
-  if (badge) badge.textContent = count ? String(count) : '';
   const date = data?.date || dailyNotesToday(), day = date === dailyNotesToday() ? `今天 · ${reportDayTitle(date)}` : reportDayTitle(date);
-  root.querySelector('#ai-reminder-list').innerHTML = items.length ?
-    `<h3 class="ai-decision-head">${e(day)}<span> · ${count ? `${count} 件待你拍板` : '没有要你拍板的事'}</span></h3>` +
-    '<p class="ai-decision-how">看完去和 Grok 说就行；完整内容在「AI汇报」。</p>' + decisionCards(items) :
-    loading || error ? '' : '<p>暂无工作提醒</p>';
+  const open = items.length ? openDecisionCount(items) : 0;
+  const box = root.querySelector('#ai-reminder-list');
+  if (loading || error) { box.innerHTML = ''; return; }
+  // Nothing waiting (none today, or Grok has marked every one 已采纳 / 已否决 / 待定): one quiet line.
+  if (!open) {
+    box.innerHTML = `<h2 class="ai-decision-head" id="ai-decision-title">待拍板<span>${e(day)}</span></h2>` +
+      `<p class="ai-decision-done"><span aria-hidden="true">✓</span> ${count ? '今天的都拍完了' : '今天没有要你拍板的事'}</p>`;
+    return;
+  }
+  box.innerHTML = `<h2 class="ai-decision-head" id="ai-decision-title">待拍板 <b>${open}</b><span>${e(day)}</span></h2>` +
+    '<p class="ai-decision-how">看完去和 Grok 说就行；完整内容在下面的日报里。</p>' + decisionCards(items);
 }
 /** Earlier days of 待拍板, loaded only when asked for. */
 export function paintDecisionHistory(days, {loading = false, error = ''} = {}) {
@@ -137,14 +153,6 @@ export function paintDecisionHistory(days, {loading = false, error = ''} = {}) {
   if (!box) return;
   box.innerHTML = error ? `<p class="body-summary-error">${e(error)}</p>` : loading ? '<p class="muted">正在读取…</p>' :
     decisionHistory(days);
-}
-
-export function paintOpenAiDiary(items = [], {error = '', loading = false, owner = true} = {}) {
-  const root = document.querySelector('#ai-diagnosis');
-  if (!root) return;
-  root.querySelector('#openai-diary-status').textContent = error || (loading ? '正在读取分析记录…' : '');
-  root.querySelector('#openai-diary-list').innerHTML = !owner ? openAiLogin : loading || error ? '' :
-    items.length ? items.map(renderOpenAiRun).join('') : '<p>这一天没有 OpenAI API 分析记录。</p>';
 }
 
 const WEEKDAYS = ['周日','周一','周二','周三','周四','周五','周六'];
@@ -197,7 +205,7 @@ function todayReports(today, list) {
   const order = ['Grok bot', 'Gemini', 'GPT', '其他作者'];
   const sorted = [...list].sort((a, b) => order.indexOf(reportGroup(a.author)) - order.indexOf(reportGroup(b.author)) ||
     String(a.created_at).localeCompare(String(b.created_at)));
-  return `<section class="ai-today">${head}${sorted.map(row => `<article class="ai-today-report" style="overflow-wrap:anywhere">` +
+  return `<section class="ai-today">${head}${sorted.map(row => `<article class="ai-today-report">` +
     `<p><strong class="${reportAuthorClass(row.author)}">${e(String(row.author ?? ''))}：</strong></p>` +
     `<div class="ai-report-markdown">${renderSafeMarkdown(reportContent(row.content).body)}</div></article>`).join('')}</section>`;
 }
@@ -207,4 +215,20 @@ export function paintAiReportDayHead(date) {
   if (head) head.innerHTML = date ? '<button type="button" class="notes-read-back" data-ai-report-back="1">← 返回时间轴</button>' +
     `<h3 class="notes-read-title">${e(reportDayTitle(date))} 的汇报</h3>` +
     `<p class="notes-read-sub">汇报的是前一天（${e(reportDayTitle(new Date(Date.parse(date + 'T00:00:00Z') - 86400000).toISOString().slice(0, 10)))}）做的事</p>` : '';
+}
+
+/** 一页纸: a report whose author is 「一页纸」 (optionally followed by the writer, e.g. 一页纸·小鱼). */
+export const isOnePager = row => /^一页纸(?:$|[\s·|｜:：（(-])/.test(String(row?.author ?? ''));
+
+/** Only the newest 一页纸 is shown; it replaces the previous one rather than stacking up. */
+export function paintOnePager(items, {loading = false, error = ''} = {}) {
+  const box = document.querySelector('#ai-reports #ai-onepage'), status = document.querySelector('#ai-reports #ai-onepage-status');
+  if (!box || !status) return;
+  const row = (items || []).filter(isOnePager).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0];
+  status.textContent = error || (loading ? '正在读取一页纸…' : row ? '' : '还没有一页纸。AI 每天整理一次，写好后这里会自动显示。');
+  if (!row) { box.innerHTML = ''; return; }
+  const when = new Date(row.created_at), writer = String(row.author).replace(/^一页纸[\s·|｜:：（(-]*/, '').replace(/[）)]$/, '');
+  const stamp = Number.isFinite(when.getTime()) ? `${dateFormatter.format(when)} ${timeFormatter.format(when)}` : '';
+  box.innerHTML = `<article class="ai-onepage-card"><p class="notes-read-sub">更新于 ${e(stamp)}${writer ? ' · ' + e(writer) : ''}</p>` +
+    `<div class="ai-report-markdown">${renderSafeMarkdown(reportContent(row.content).body)}</div></article>`;
 }

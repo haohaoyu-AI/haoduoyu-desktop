@@ -1,95 +1,42 @@
-/* Keep the website's glass surfaces, type scale and responsive navigation. */
-@media (forced-colors: none) and (pointer: fine) {
-  html {
-    scrollbar-width: thin;
-    scrollbar-color: color-mix(in srgb, var(--color-text-secondary) 84%, transparent) transparent;
-  }
+/* Only native-host dialogs that the user has opened. Website pages use their own stylesheet. */
+dialog.desktop-transfer[open], dialog.desk-system-dialog[open] {
+  color:var(--ink); background:var(--surface,#fff); border:1px solid var(--line);
+  border-radius:var(--radius,12px); padding:20px; max-width:min(620px,92vw); max-height:84vh;
 }
+dialog.desktop-transfer::backdrop,dialog.desk-system-dialog::backdrop {background:rgb(0 0 0 / .3)}
+dialog.desktop-transfer label,dialog.desk-system-dialog label {display:grid;gap:4px;margin-block:8px}
+dialog.desktop-transfer button,dialog.desk-system-dialog button {margin:3px}
+#desktop-command-list {margin-top:12px;max-height:50vh;overflow:auto}
+#desktop-command-list button {text-align:left}
 
-@media (forced-colors: none) {
-  .sidebar a.nav-item[aria-current="page"] {
-    position: relative;
-  }
-
-  .sidebar a.nav-item[aria-current="page"]::before {
-    content: "";
-    position: absolute;
-    inset-inline-start: 0;
-    top: 50%;
-    translate: 0 -50%;
-    width: 3px;
-    height: 16px;
-    border-radius: var(--radius-pill);
-    background: var(--color-primary);
-    pointer-events: none;
-  }
-
-  /* A single surface keeps each check box, its text and its menu on one line. */
-  #todo-items:has(> .daily-todo-row:not([hidden])) {
-    background: var(--color-white-a-35);
-    border: 1px solid var(--glass-edge);
-    border-radius: var(--radius-16);
-  }
-
-  #todo-items > .daily-todo-row {
-    padding-inline: clamp(8px, 1.25vw, 16px);
-  }
-
-  #todo-items > .daily-todo-row:first-child { border-start-start-radius: inherit; border-start-end-radius: inherit; }
-  #todo-items > .daily-todo-row:last-child { border-end-start-radius: inherit; border-end-end-radius: inherit; }
-
-  #todo-items > .daily-todo-row:focus-within,
-  #content-review .review-articles-table tr[data-review-row]:focus-within {
-    background-color: var(--color-white-a-74);
-  }
-
-  #content-review .review-articles-table [data-label="发布时间"],
-  #content-review .review-stat > strong.review-stat-empty {
-    color: var(--color-text-secondary);
-  }
-
-  #content-review .review-stat > strong.review-stat-empty {
-    font-weight: var(--font-weight-medium);
-  }
-
-  :is(#notes-history, #ai-reports, #review-article-library) .notes-tl-foot,
-  .todo-settings label[for="todo-completed-mode"] {
-    color: var(--color-text-secondary);
-  }
+/* Only the desktop host supplies this stylesheet. Keep the site's cards and typography. */
+html, #app :is(.sidebar,.table-scroll,.notes-history,.sidebar .nav-list,.review-benchmark-table-wrap), :is(#app,#overlay,dialog) .modal-body {
+  scrollbar-color:auto;scrollbar-width:auto;
 }
-
-#content-review .review-articles-table .review-title-button {
-  font-weight: var(--font-weight-semibold);
+html body { margin:0;padding:0 }
+html #app .shell { width:100%;max-width:none;min-height:100dvh;margin:0;border:0;border-radius:0;box-shadow:none;overflow:visible }
+@media (min-width:761px) {
+  #app .shell > .sidebar {top:0;height:100dvh;max-height:100dvh;border-radius:0}
 }
-
-#daily-notes .note-entry-saved .note-entry-reader,
-:is(#notes-history, #ai-reports) .notes-read-text {
-  max-inline-size: 64ch;
-  line-height: 1.8;
+html #app .workspace {min-width:0}
+::-webkit-scrollbar {width:9px;height:9px}
+::-webkit-scrollbar-button {display:none;width:0;height:0}
+::-webkit-scrollbar-track,::-webkit-scrollbar-corner {background:transparent}
+::-webkit-scrollbar-thumb {background:rgba(82,76,72,.32);border:2px solid transparent;background-clip:padding-box;border-radius:6px}
+::-webkit-scrollbar-thumb:hover {background-color:rgba(82,76,72,.65)}
+#app #daily-todos .daily-todo-row {border-radius:0;transition:none}
+:where(#app) :where(button,a,[role=tab],[data-nav]):focus-visible {outline:2px solid var(--color-focus);outline-offset:2px}
+#app :is(button,a):focus:not(:focus-visible) {outline:none}
+#app :is(button,[data-nav],[role=tab]) {transition:transform 100ms ease-out;user-select:none}
+#app :is(button,[data-nav],[role=tab]):hover:not(:disabled) {filter:brightness(.96)}
+#app :is(button,[data-nav],[role=tab]):active:not(:disabled) {transform:translateY(1px);filter:brightness(.91)}
+#app {user-select:none}
+#app :is(input,textarea,[contenteditable=true],article p,pre,.daily-todo-text,.note-entry-reader,.idea-title-text,.idea-body,.ai-report-markdown,.review-markdown) {user-select:text}
+#app :is(img,a) {-webkit-user-drag:none}
+@media(prefers-reduced-motion:reduce) {
+  #app :is(button,[data-nav],[role=tab]) {transition:none;transform:none}
 }
-
-.todo-settings .todo-list-options {
-  gap: var(--space-12);
-  margin-block: 0;
-}
-
-.todo-settings label[for="todo-completed-mode"] {
-  font-size: var(--fs-sm);
-  font-weight: var(--font-weight-medium);
-}
-
-@media (hover: hover) and (pointer: fine) and (forced-colors: none) {
-  #todo-items > .daily-todo-row:hover,
-  #content-review .review-articles-table tr[data-review-row]:hover {
-    background-color: var(--color-white-a-74);
-  }
-
-  #content-review .review-articles-table tr[data-review-row]:hover .review-title-button,
-  #content-review .review-articles-table .review-title-button:focus-visible {
-    color: var(--color-primary-hover);
-  }
-
-  :is(#notes-history, #ai-reports) button.notes-tl-day:hover .notes-tl-card {
-    border-color: var(--color-control-hover-border);
-  }
+@media(forced-colors:active){
+  ::-webkit-scrollbar-thumb {background:ButtonText}
+  #app #daily-todos .daily-todo-row:hover {outline:1px solid Highlight}
 }

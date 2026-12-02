@@ -17,6 +17,25 @@ internal sealed partial class ReadOnlySyncTransport
     // These are the site's aliases for the account and the rules it inherits.
     private static readonly string[] PlaybookAccounts = [ReviewAccount, "vzi", "整体", "global", "头条", "toutiao"];
 
+#if DESKTOP_PRODUCTION
+    internal async Task<(WebsiteReviewSnapshot Review, List<JsonElement> AiReports)> ReadWebsiteMirrorAsync(
+        WebsiteTodoWindow verifiedRecent, CancellationToken cancellation)
+    {
+        if (verifiedRecent.RequestedDate is not null || verifiedRecent.Revision is not long revision)
+            throw new WebsiteReadException("REVIEW_CHANGED", 409);
+        var review = await DownloadReviewAsync(cancellation);
+        if (review.SourceScope != verifiedRecent.Scope) throw new WebsiteReadException("OFFLINE_SCOPE_CHANGED");
+        if (review.Revision != revision.ToString(CultureInfo.InvariantCulture))
+            throw new WebsiteReadException("REVIEW_CHANGED", 409);
+        var reports = await DownloadAiReportsAsync(cancellation);
+        var after = await ReadVerifiedScopeAsync(cancellation);
+        if (ReadText(after, "scope_id") != verifiedRecent.Scope)
+            throw new WebsiteReadException("OFFLINE_SCOPE_CHANGED");
+        if (WorkbenchRevision(after) != revision) throw new WebsiteReadException("REVIEW_CHANGED", 409);
+        return (review, reports);
+    }
+#endif
+
     internal async Task<WebsiteReviewSnapshot> DownloadReviewAsync(CancellationToken token)
     {
         var scope = await ReadReviewScopeAsync(token);

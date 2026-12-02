@@ -1,9 +1,11 @@
 import {assertOfflineData} from '../offline/db.mjs';
-import {LOCAL_DATABASE_NAME, LOCAL_OWNER_ID, LOCAL_SCOPE, fail, invalid, unsupported, clone, idOf, queryOnly, canonical, beijingDay} from './common.mjs';
+import {LOCAL_DATABASE_NAME, LOCAL_OWNER_ID, LOCAL_SCOPE, fail, invalid, unsupported, clone, idOf, queryOnly, canonical, beijingDay, exact, bodyText} from './common.mjs';
 import {todosRoute} from './todos.mjs';
 import {notesRoute} from './notes.mjs';
 import {memosRoute} from './memos.mjs';
 import {reviewRoute} from './review.mjs';
+import {ideasRoute} from './ideas.mjs';
+import {diaryTitlesRoute} from './diary-titles.mjs';
 export {LOCAL_DATABASE_NAME, LOCAL_OWNER_ID, LOCAL_SCOPE};
 
 const websiteOnly = [
@@ -82,6 +84,9 @@ export function createLocalApi({db, now = Date.now, uuid = () => globalThis.cryp
           queryOnly(url.searchParams); result = {id: ownerId, username: '本机工作区', publicBusiness: true, localOnly: true};
         } else if (method === 'GET' && ctx.path === '/accounts') {
           queryOnly(url.searchParams); result = ctx.list('account');
+        } else if (method === 'GET' && ctx.path === '/workbench-snapshot/scope') {
+          queryOnly(url.searchParams);
+          result = {complete:true, projection:'current', scope_id:scope, scope_only:true};
         } else if (method === 'GET' && ctx.path === '/workbench-snapshot/index') {
           queryOnly(url.searchParams, ['version']);
           if (url.searchParams.get('version') !== '2') throw invalid();
@@ -91,17 +96,24 @@ export function createLocalApi({db, now = Date.now, uuid = () => globalThis.cryp
           // 一句话加待办 needs the website's AI. Offline the page adds the sentence as typed
           // (未来待办 still reads 下周 / 每周 / 月底 with its local word list).
           queryOnly(url.searchParams); result = {needs_model: false, off: true, local_only: true};
+        } else if (method === 'POST' && ctx.path === '/note-suggest') {
+          exact(body, ['text', 'labels', ...(Object.hasOwn(body, 'current') ? ['current'] : [])]);
+          bodyText(body.text);
+          if (!Array.isArray(body.labels) || Object.hasOwn(body, 'current') && !Array.isArray(body.current)) throw invalid();
+          result = {needs_model: false, off: true};
         } else if (/^\/(todos|unscheduled-todos|todo-templates|todo-preferences)(\/|$)/.test(ctx.path)) result = await todosRoute(ctx);
+        else if (ctx.path.startsWith('/diary-titles/')) result = await diaryTitlesRoute(ctx);
         else if (/^\/(note-entries|daily-notes)(\/|$)/.test(ctx.path)) result = await notesRoute(ctx, options.headers || {});
         else if (/^\/memos(\/|$)/.test(ctx.path)) result = await memosRoute(ctx);
         else if (/^\/(review|ai-reports|work-reminders)(\/|$)/.test(ctx.path)) result = await reviewRoute(ctx);
+        else if (/^\/ideas(?:\/|$)/.test(ctx.path)) result = await ideasRoute(ctx);
         else throw unsupported();
         // Internal capabilities compare-clear a composer or confirm one exact
         // recovered-note snapshot in the same item/receipt transaction.
         // JSON request bodies cannot supply executable callbacks.
         if (typeof options.localDraftCommit === 'function' &&
             (method === 'POST' && ['/todos','/unscheduled-todos'].includes(ctx.path) ||
-             method === 'PUT' && /^\/note-entries\/[a-f0-9-]{36}$/i.test(ctx.path)))
+             method === 'PUT' && (/^\/note-entries\/[a-f0-9-]{36}$/i.test(ctx.path) || ctx.path.startsWith('/diary-titles/'))))
           await options.localDraftCommit(tx, result);
         active(); return result;
       });
@@ -110,8 +122,15 @@ export function createLocalApi({db, now = Date.now, uuid = () => globalThis.cryp
       throw Object.assign(new Error('本机存储失败，未确认保存。请保留草稿并核对已有记录。', {cause: error}), {code: 'LOCAL_STORAGE_FAILURE', localNotSaved: true});
     }
     // Abort after a committed transaction must not be represented as an uncommitted write.
-    if (writing && globalThis.__haoduoyuDesktopTodoSync === true && /^\/todos(?:\/|$)/.test(url.pathname)) {
-      try { globalThis.chrome?.webview?.postMessage('haoduoyu:todo-local-change'); }
+    if (writing && globalThis.__haoduoyuDesktopTodoSync === true &&
+        (/^\/todos(?:\/|$)/.test(url.pathname) || /^\/note-entries\/[^/]+(?:\/restore)?$/.test(url.pathname) ||
+          /^\/ideas\/[^/]+\/convert$/.test(url.pathname) ||
+          /^\/unscheduled-todos\/[^/]+\/extra$/.test(url.pathname))) {
+      try {
+        globalThis.chrome?.webview?.postMessage('haoduoyu:todo-local-change');
+        if(url.pathname.startsWith('/ideas/'))globalThis.dispatchEvent(new CustomEvent('haoduoyu:idea-committed',
+          {detail:{ideaId:value.id,todoId:options.body?.todo_id}}));
+      }
       catch { /* The native timer also picks up the durable receipt. */ }
     }
     return options.envelope ? {data: value} : value;

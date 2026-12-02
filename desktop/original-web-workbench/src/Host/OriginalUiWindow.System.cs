@@ -1,0 +1,184 @@
+#if DESKTOP_PRODUCTION
+using System.IO;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Threading;
+using Haoduoyu.OriginalUi.Policy;
+using Microsoft.Win32;
+using Windows.UI.Notifications;
+using Forms = System.Windows.Forms;
+
+namespace Haoduoyu.OriginalUi;
+
+internal sealed partial class OriginalUiWindow
+{
+    internal static string Protocol => App.ProductionWorkspaceName.ToLowerInvariant();
+    private sealed record Preferences(bool Resident=false, bool Alerts=false,bool WidgetStartup=false,bool KeepWidget=false);
+    private sealed record Notice(TrayRow Row, DateTimeOffset Next, Guid Open, Guid Complete, Guid Later);
+    private static readonly JsonSerializerOptions SystemJson = new(JsonSerializerDefaults.Web);
+    private readonly DispatcherTimer systemTimer = new() { Interval=TimeSpan.FromMinutes(1) };
+    private Forms.NotifyIcon? tray;
+    private Forms.ContextMenuStrip? trayMenu;
+    private Preferences preferences = new();
+    private Dictionary<string,Notice> notices = new();
+    private bool systemBusy, exiting, closeWhenWidgetCloses;
+    private string SystemData => Path.Combine(Path.GetDirectoryName(profileDirectory)!,"System");
+    private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+
+    private T LoadSystem<T>(string file,T fallback) {
+        var path = Path.Combine(SystemData,file);
+        return File.Exists(path) ? JsonSerializer.Deserialize<T>(File.ReadAllText(path),SystemJson) ?? fallback : fallback;
+    }
+    private void SaveSystem<T>(string file,T value) {
+        Directory.CreateDirectory(SystemData);
+        var path = Path.Combine(SystemData,file);
+        var temp = path+".tmp";
+        File.WriteAllText(temp,JsonSerializer.Serialize(value,SystemJson));
+        File.Move(temp,path,true);
+    }
+    /// <summary>Show the workbench on request (tray, start menu, widget). Its first show after a
+    /// widget-only launch restores the remembered position; closing the widget no longer exits.</summary>
+    internal void ShowWorkspace() {
+        closeWhenWidgetCloses=false;
+        // Asked for while still loading unseen: end that load here, so the widget's readiness never hides it again.
+        // The remembered place is applied first, so the first show is already in the right spot.
+        EndOffscreen(ApplyDeferredPlacement()); workbenchUnseen=false;
+        Show();
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        Activate();
+        if (ready.Task.IsCompletedSuccessfully) MaybeShowWidgetTip();
+    }
+    private static string WidgetLoginCommand() =>
+        $"\"{Environment.ProcessPath ?? throw new InvalidOperationException("无法确定程序位置。")}\" --widget";
+    /// <summary>The widget's sign-in entry names this program's versioned install folder, which every
+    /// update replaces. While the setting is on, point the entry at the running program.</summary>
+    internal void RepairWidgetLogin() {
+        try {
+            if (!LoadSystem("preferences.json",new Preferences()).WidgetStartup) return;
+            using var key=Registry.CurrentUser.CreateSubKey(RunKey);
+            var name=App.ProductionWorkspaceName+".Widget";
+            var command=WidgetLoginCommand();
+            if (!string.Equals(key.GetValue(name) as string,command,StringComparison.Ordinal)) key.SetValue(name,command);
+        } catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException or JsonException or InvalidOperationException) { }
+    }
+    private bool AutoStarts() {
+        using var key = Registry.CurrentUser.OpenSubKey(RunKey);
+        return key?.GetValue(App.ProductionWorkspaceName) is string value && !string.IsNullOrWhiteSpace(value);
+    }
+    private void SystemSetting(string message) {
+        string error="";
+        try {
+            var parts=message.Split(':');
+            if (parts.Length==4 && bool.TryParse(parts[3],out var enabled)) {
+                if (parts[2] is "startup" or "widgetStartup") {
+                    using var key=Registry.CurrentUser.CreateSubKey(RunKey);
+                    var widget=parts[2]=="widgetStartup";
+                    var name=App.ProductionWorkspaceName+(widget?".Widget":"");
+                    if (enabled && widget) {
+                        // Only the widget appears at sign-in; the workbench loads in the background.
+                        key.SetValue(name,WidgetLoginCommand());
+                    }
+                    else if (enabled) {
+                        var explorer=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"explorer.exe");
+                        var link=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs),App.ProductTitle,App.ProductTitle+".lnk");
+                        key.SetValue(name,$"\"{explorer}\" \"{link}\"");
+                    }
+                    else key.DeleteValue(name,false);
+                    if(widget){var next=preferences with {WidgetStartup=enabled};SaveSystem("preferences.json",next);preferences=next;}
+                } else if (parts[2] is "resident" or "alerts" or "keepWidget") {
+                    var next=parts[2]=="resident"?preferences with {Resident=enabled}:parts[2]=="keepWidget"?preferences with {KeepWidget=enabled}:preferences with {Alerts=enabled};
+                    SaveSystem("preferences.json",next);preferences=next;
+                    if(tray is not null)tray.Visible=preferences.Resident;
+                }
+            }
+            Core.PostWebMessageAsJson(JsonSerializer.Serialize(new {kind="system-settings",resident=preferences.Resident,
+                widgetStartup=preferences.WidgetStartup,keepWidget=preferences.KeepWidget,startup=AutoStarts(),alerts=preferences.Alerts,error}));
+        } catch (Exception ex) {
+            Core.PostWebMessageAsJson(JsonSerializer.Serialize(new {kind="system-settings",resident=preferences.Resident,
+                widgetStartup=preferences.WidgetStartup,keepWidget=preferences.KeepWidget,startup=false,alerts=preferences.Alerts,error=ex.Message}));
+        }
+    }
+    private void InstallSystemTray() {
+        try {
+            preferences=LoadSystem("preferences.json",preferences);
+            notices=LoadSystem("notices.json",notices);
+            var icon=System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!) ?? System.Drawing.SystemIcons.Application;
+            tray=new Forms.NotifyIcon {Icon=icon, Text=App.ProductTitle, Visible=preferences.Resident};
+            tray.MouseUp+=async (_,args)=>{
+                if(args.Button==Forms.MouseButtons.Left){ShowWorkspace();return;}
+                if(args.Button!=Forms.MouseButtons.Right)return;
+                try{
+                    var data=(await EvaluateSystem("snapshot",null)).Deserialize<TraySnapshot>(SystemJson);
+                    if(data is null)return;
+                    trayMenu?.Dispose();
+                    trayMenu=TrayMenu.Build(data,row=>_ = RunTrayAction("toggle",row),ShowWorkspace,()=>{exiting=true;Close();});
+#if DESKTOP_NATIVE_STICKY_CANDIDATE
+                    trayMenu.Items.Insert(0,new Forms.ToolStripMenuItem(WidgetOpen ? "关闭桌面挂件" : "打开桌面挂件", null, async (_,_)=>await ToggleWidgetAsync()));
+#endif
+                    trayMenu.Show(Forms.Cursor.Position);
+                }catch{ShowWorkspace();}
+            };
+            systemTimer.Tick+=async (_,_)=>await ProcessSystemAsync();
+            systemTimer.Start();
+            Closed+=(_,_)=>{systemTimer.Stop();trayMenu?.Dispose();tray.Dispose();icon.Dispose();};
+        }catch(Exception e){ SetWebsiteSyncStatus("系统托盘不可用："+e.Message); }
+    }
+    private async Task<JsonElement> EvaluateSystem(string action,TrayRow? row) {
+        if(failed || flushingClose || !ready.Task.IsCompletedSuccessfully || !RequestPolicy.IsDocumentNavigation(Core.Source))
+            throw new InvalidOperationException("工作台尚未就绪");
+        var expression="globalThis.haoduoyuSystem("+JsonSerializer.Serialize(action)+","+JsonSerializer.Serialize(row,SystemJson)+")";
+        var response=await Core.CallDevToolsProtocolMethodAsync("Runtime.evaluate",JsonSerializer.Serialize(new {expression,awaitPromise=true,returnByValue=true}));
+        using var json=JsonDocument.Parse(response);
+        return json.RootElement.GetProperty("result").GetProperty("value").Clone();
+    }
+    private async Task<bool> RunTrayAction(string action,TrayRow row) {
+        try {
+            if ((await EvaluateSystem(action,row)).ValueKind==JsonValueKind.True)return true;
+        }catch(Exception){ }
+        ShowWorkspace(); SetWebsiteSyncStatus("记录已变化或尚未就绪，请在工作台核对。"); return false;
+    }
+    internal void WakeSystem() => _ = ProcessSystemAsync();
+    private async Task ProcessSystemAsync() {
+        if(systemBusy||!ready.Task.IsCompletedSuccessfully||failed||flushingClose)return;
+        systemBusy=true;
+        try {
+            var dir=App.ActivationDirectory;
+            if(Directory.Exists(dir) && await Core.ExecuteScriptAsync("typeof globalThis.haoduoyuSystem==='function'")!="true")return;
+            if(Directory.Exists(dir))foreach(var path in Directory.EnumerateFiles(dir,"*.action").Take(64)){
+                if(!Guid.TryParseExact(Path.GetFileNameWithoutExtension(path),"N",out var token)||token==Guid.Empty)continue;
+                var entry=notices.FirstOrDefault(p=>p.Value.Open==token||p.Value.Complete==token||p.Value.Later==token);
+                if(entry.Key is not null){
+                    var n=entry.Value;
+                    if(n.Row.Date==DateTime.UtcNow.AddHours(8).ToString("yyyy-MM-dd")){
+                        if(token==n.Later)notices[entry.Key]=n with {Next=DateTimeOffset.UtcNow.AddMinutes(15),Later=Guid.Empty};
+                        else if(token==n.Open){ShowWorkspace();await EvaluateSystem(n.Row.Kind=="work"?"work":"open",n.Row);}
+                        else if(n.Row.Kind=="todo" && (await EvaluateSystem("complete",n.Row)).ValueKind!=JsonValueKind.True){ShowWorkspace();SetWebsiteSyncStatus("待办已变化，请在工作台核对。");}
+                        SaveSystem("notices.json",notices);
+                    }
+                }
+                File.Delete(path);
+            }
+            if(!preferences.Alerts||DateTime.UtcNow.AddHours(8).Hour<9)return;
+            var data=(await EvaluateSystem("alerts",null)).Deserialize<TraySnapshot>(SystemJson);
+            if(data is null)return;
+            foreach(var old in notices.Where(p=>p.Value.Row.Date!=data.Day).Select(p=>p.Key).ToArray())notices.Remove(old);
+            foreach(var row in data.Alerts){
+                var key=row.Date+"|"+row.Kind+"|"+row.Id;
+                if(notices.TryGetValue(key,out var prev)&&prev.Next>DateTimeOffset.UtcNow)continue;
+                var item=new Notice(row,DateTimeOffset.MaxValue,Guid.NewGuid(),Guid.NewGuid(),Guid.NewGuid());
+                notices[key]=item;SaveSystem("notices.json",notices);
+                try { ShowNotification(item); }
+                catch {notices.Remove(key);SaveSystem("notices.json",notices);throw;}
+                break; // Space notifications across timer ticks.
+            }
+        }catch(Exception e){SetWebsiteSyncStatus("系统提醒暂不可用："+e.Message);}
+        finally{systemBusy=false;}
+    }
+    private static void ShowNotification(Notice notice){
+        var xml=NotificationContent.Create(Protocol,notice.Row,notice.Open,notice.Complete,notice.Later);
+        var doc=new Windows.Data.Xml.Dom.XmlDocument();doc.LoadXml(xml.ToString());
+        var toast=new ToastNotification(doc){ExpirationTime=DateTimeOffset.UtcNow.AddHours(24)};
+        ToastNotificationManager.CreateToastNotifier(App.ProductionWorkspaceName).Show(toast);
+    }
+}
+#endif

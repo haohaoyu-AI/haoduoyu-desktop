@@ -15,8 +15,7 @@ internal sealed partial class OriginalUiWindow : Window
 {
     private readonly AssetCatalog assets;
     private readonly string profileDirectory;
-    // CompositionControl permits native WPF hit targets above actual blank webpage
-    // regions; the HWND-based WebView2 control would hide those targets (airspace).
+    // Composition keeps the native startup surface above WebView2 until the first page is ready.
     private readonly WebView2CompositionControl browser = new() { AllowExternalDrop = false, AllowDrop = false };
     private readonly TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     internal Task Ready => ready.Task;
@@ -55,8 +54,7 @@ internal sealed partial class OriginalUiWindow : Window
         recoveryStaging = staging;
         Title = recoveryWorkspace is null ? "好多鱼 · 本机网页工作台" : "好多鱼 · 恢复工作区 " + recoveryWorkspace.Id;
         if (SyntheticTrial.Enabled) Title += SyntheticTrial.CaptionSuffix;
-        // Keep standard native window styles and system keyboard commands. WindowChrome
-        // extends the client into the caption area without adding a visible title row.
+        // Let the native frame lay out the client area at each monitor DPI.
         WindowStyle = WindowStyle.SingleBorderWindow;
         ResizeMode = ResizeMode.CanResize;
         WindowState = WindowState.Normal;
@@ -69,10 +67,6 @@ internal sealed partial class OriginalUiWindow : Window
         Left = bounds.Left; Top = bounds.Top;
         WindowStartupLocation = WindowStartupLocation.Manual;
         var layout = new DockPanel();
-#if DESKTOP_PRODUCTION
-        DockPanel.SetDock(websiteSyncStatus, Dock.Bottom);
-        layout.Children.Add(websiteSyncStatus);
-#endif
         if (showLocalDataTools)
         {
             localDataMenu = new ContextMenu();
@@ -81,10 +75,16 @@ internal sealed partial class OriginalUiWindow : Window
             layout.Children.Add(localDataTools);
         }
         layout.Children.Add(browser);
-        InitializeHeaderlessChrome(layout);
+        InitializeWindowSurface(layout);
         Loaded += async (_, _) => await InitializeAsync();
         Closing += OnClosing;
-        Closed += (_, _) => browser.Dispose();
+        Closed += (_, _) =>
+        {
+#if DESKTOP_PRODUCTION
+            StopDesktopVoice();
+#endif
+            browser.Dispose();
+        };
     }
 
     private Border CreateLocalDataTools(ContextMenu dataMenu)
@@ -100,9 +100,6 @@ internal sealed partial class OriginalUiWindow : Window
         dataMenu.Items.Add(inspect);
         if (SupportsNativeData)
         {
-#if DESKTOP_NATIVE_STICKY_CANDIDATE
-            if (!recoveryStaging) AddNativeSticky(dataMenu);
-#endif
             var backup = new MenuItem { Header = "备份本机数据" };
             backup.Click += (_, _) =>
             {
@@ -194,17 +191,43 @@ internal sealed partial class OriginalUiWindow : Window
             if (websiteSyncTransport is not null)
             {
                 ConnectWebsiteSyncWake(core);
+                InstallCapture();
+                InstallSystemTray();
+                core.WebMessageReceived += OnWorkspaceRequest;
+                core.WebMessageReceived += (_, args) => {
+                    if (args.Source != core.Source || !RequestPolicy.IsDocumentNavigation(core.Source)) return;
+                    var message = args.WebMessageAsJson;
+                    if (message.StartsWith("\"haoduoyu:system:",StringComparison.Ordinal) && message.Length < 80)
+                        SystemSetting(JsonSerializer.Deserialize<string>(message)!);
+                    else if (message == "\"haoduoyu:quick-capture\"") OpenCapture();
+                    else if (message == "\"haoduoyu:sync-status:get\"") PostDesktopSyncStatus();
+                    else if (message.StartsWith("\"haoduoyu:capture-key:", StringComparison.Ordinal)) {
+                        var requested = QuickCaptureWindow.Keys.FirstOrDefault(k => message == $"\"haoduoyu:capture-key:{k}\"");
+                        var result = "";
+                        if (requested != System.Windows.Input.Key.None)
+                            result = ChangeCaptureKey(requested) ? "快捷键已保存" : "快捷键不可用，原设置已保留";
+                        core.PostWebMessageAsJson(JsonSerializer.Serialize(new {kind="capture-key", key=captureKey.ToString(), message=result}));
+                    }
+                };
                 // A UI capability hint. All privileged operations remain in the isolated controller.
                 var origin = new Uri(RequestPolicy.StartUrl).GetLeftPart(UriPartial.Authority);
                 await core.AddScriptToExecuteOnDocumentCreatedAsync(
                     $"if(self===top && location.origin==={JsonSerializer.Serialize(origin)}) " +
                     "Object.defineProperty(globalThis,'__haoduoyuDesktopTodoSync',{value:true});");
+                if (NoteSuggestionsEnabled) await ConnectNoteSuggestionsAsync(core);
             }
+            if (VoiceEnabled) await ConnectDesktopVoiceAsync(core);
 #endif
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
             if (SupportsNativeData && !recoveryStaging) EnableNativeStickyEntry(core);
 #endif
-            settings.AreDevToolsEnabled = false; settings.AreDefaultContextMenusEnabled = false;
+            #if DEBUG
+            settings.AreDevToolsEnabled = true;
+#else
+            settings.AreDevToolsEnabled = false;
+#endif
+            settings.AreDefaultContextMenusEnabled = IsWorkbenchBundle;
+            ConnectWindowSurface(core);
             settings.AreBrowserAcceleratorKeysEnabled = false; settings.IsStatusBarEnabled = false;
             settings.IsPasswordAutosaveEnabled = false; settings.IsGeneralAutofillEnabled = false;
             settings.IsBuiltInErrorPageEnabled = false; settings.IsSwipeNavigationEnabled = false;
@@ -217,16 +240,21 @@ internal sealed partial class OriginalUiWindow : Window
                 try
                 {
                     if (RequestPolicy.TryAssetRequest(args.Request.Uri, args.Request.Method, assets, out var asset))
+                    {
+                        var headers = RequestPolicy.SecurityHeaders;
+#if DESKTOP_PRODUCTION
+                        if (VoiceEnabled && RequestPolicy.IsDocumentNavigation(args.Request.Uri)) headers = VoiceDocumentHeaders;
+#endif
                         args.Response = environment.CreateWebResourceResponse(new MemoryStream(asset!.Bytes.ToArray(), false), 200, "OK",
-                            "Content-Type: " + asset.MimeType + "\r\n" + RequestPolicy.SecurityHeaders);
+                            "Content-Type: " + asset.MimeType + "\r\n" + headers);
+                    }
                     else { BlockedRequests++; args.Response = Denied(environment); }
                 }
                 catch { BlockedRequests++; args.Response = Denied(environment); }
             };
-            core.NavigationStarting += (_, args) => { if (!RequestPolicy.IsDocumentNavigation(args.Uri)) { args.Cancel = true; BlockedNavigations++; } };
+            core.NavigationStarting += (_, args) => { if (!RequestPolicy.IsDocumentNavigation(args.Uri)) { args.Cancel = true; BlockedNavigations++; if(args.IsUserInitiated && IsWorkbenchBundle)OpenExternal(args.Uri); } };
             core.SourceChanged += (_, args) =>
             {
-                InvalidateChromeGeometry();
                 // SourceChanged also covers history.pushState/replaceState in the frozen SPA.
                 UpdateLocalDataTools(core.Source);
                 if (!args.IsNewDocument) return;
@@ -234,9 +262,22 @@ internal sealed partial class OriginalUiWindow : Window
                 importBridge = null;
             };
             core.FrameNavigationStarting += (_, args) => { args.Cancel = true; BlockedNavigations++; };
-            core.NewWindowRequested += (_, args) => { args.Handled = true; BlockedPopups++; };
+            core.NewWindowRequested += (_, args) => { args.Handled = true; BlockedPopups++; if(args.IsUserInitiated && IsWorkbenchBundle)OpenExternal(args.Uri); };
             core.LaunchingExternalUriScheme += (_, args) => { args.Cancel = true; BlockedNavigations++; };
-            core.PermissionRequested += (_, args) => { args.State = CoreWebView2PermissionState.Deny; args.SavesInProfile = false; args.Handled = true; BlockedPermissions++; };
+            core.PermissionRequested += (_, args) =>
+            {
+                args.SavesInProfile = false;
+                args.Handled = true;
+#if DESKTOP_PRODUCTION
+                if (CanRequestVoicePermission(core, args))
+                {
+                    args.State = CoreWebView2PermissionState.Default;
+                    return;
+                }
+#endif
+                args.State = CoreWebView2PermissionState.Deny;
+                BlockedPermissions++;
+            };
             core.ServerCertificateErrorDetected += (_, args) => args.Action = CoreWebView2ServerCertificateErrorAction.Cancel;
             core.BasicAuthenticationRequested += (_, args) => args.Cancel = true;
             core.ClientCertificateRequested += (_, args) => { args.Cancel = true; args.Handled = true; };
@@ -246,7 +287,12 @@ internal sealed partial class OriginalUiWindow : Window
             {
                 if (args.IsSuccess && RequestPolicy.IsDocumentNavigation(core.Source))
                 {
-                    ready.TrySetResult();
+                    var firstReady=ready.TrySetResult();
+#if DESKTOP_PRODUCTION && DESKTOP_NATIVE_STICKY_CANDIDATE
+                    if(firstReady) _=OpenWidgetWhenReadyAsync();
+#endif
+                    if (!IsWorkbenchBundle) RevealContent();
+                    else if (!revealed) _ = RevealLoadedPageAfterTimeoutAsync();
                     UpdateLocalDataTools(core.Source);
 #if DESKTOP_PRODUCTION
                     WakeWebsiteSync();
@@ -275,6 +321,27 @@ internal sealed partial class OriginalUiWindow : Window
                 const sheet = new CSSStyleSheet();
                 sheet.replaceSync({{JsonSerializer.Serialize(css)}});
                 document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+                const observeCaption = () => {
+                    let last;
+                    const update = () => {
+                        const match = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(getComputedStyle(document.body).backgroundColor);
+                        if (!match) return;
+                        const rgb = Number(match[1])*65536 + Number(match[2])*256 + Number(match[3]);
+                        if (rgb !== last) { last = rgb; chrome.webview.postMessage("app-caption:"+rgb); }
+                    };
+                    const observer = new MutationObserver(update);
+                    for (const el of [document.documentElement,document.body])
+                        observer.observe(el,{attributes:true,attributeFilter:["class","style","data-theme"]});
+                    matchMedia("(prefers-color-scheme: dark)").addEventListener("change",update);
+                    update();
+                };
+                document.addEventListener("DOMContentLoaded",observeCaption,{once:true});
+                const ready = () => {
+                    if (!document.querySelector("#main .page-head,#main #page-header,#app [role=alert]")) return false;
+                    requestAnimationFrame(()=>requestAnimationFrame(()=>chrome.webview.postMessage("app-ready")));return true;
+                };
+                if(!ready()){const observer=new MutationObserver(()=>{if(ready())observer.disconnect();});
+                    observer.observe(document,{subtree:true,childList:true});}
             })();
             """);
     }
@@ -292,10 +359,32 @@ internal sealed partial class OriginalUiWindow : Window
     }
     private async void OnClosing(object? sender, CancelEventArgs args)
     {
+#if DESKTOP_PRODUCTION
+        if (tray is not null && preferences.Resident && !exiting && !failed && !closeAuthorized) { args.Cancel=true; Hide(); return; }
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
-        if (!TryCloseNativeSticky()) { args.Cancel = true; return; }
+        // The tray's 「退出」 sets exiting and always exits, even when the widget is kept.
+        if(preferences.KeepWidget && stickyWindow!=null && !closeAuthorized && !failed && !exiting) {
+            args.Cancel=true; closeWhenWidgetCloses=true; Hide(); return;
+        }
 #endif
-        if (closeAuthorized || failed || !ready.Task.IsCompletedSuccessfully) return;
+        StopDesktopVoice(VoiceEnabled && !failed && ready.Task.IsCompletedSuccessfully ? Core : null);
+#endif
+#if DESKTOP_NATIVE_STICKY_CANDIDATE
+        if (!TryCloseNativeSticky()) {
+#if DESKTOP_PRODUCTION
+            exiting = false; // the widget kept the program open: a later × follows the tray/keep-widget settings again
+#endif
+            args.Cancel = true; return;
+        }
+#endif
+        if (closeAuthorized) return;
+        if (IsWorkbenchBundle) {
+            if ((failed || !ready.Task.IsCompletedSuccessfully) && lastEdits.Length == 0) return;
+            args.Cancel = true;
+            await CloseWorkbenchAsync();
+            return;
+        }
+        if (failed || !ready.Task.IsCompletedSuccessfully) return;
         args.Cancel = true;
         if (flushingClose) return;
         flushingClose = true;
@@ -321,9 +410,14 @@ internal sealed partial class OriginalUiWindow : Window
         catch (Exception ex)
         {
             CloseFailure = ex.Message;
+#if DESKTOP_PRODUCTION
+            exiting = false;
+#endif
             // Resume is narrowly scoped to this request token. Queue it even after a renderer timeout.
             try { await Core.ExecuteScriptAsync("window.haoduoyuLocalLifecycle?.resume('" + id + "')").WaitAsync(TimeSpan.FromSeconds(2)); }
             catch { /* A failed renderer may be unreachable. Never clear its profile to recover. */ }
+            // The window stays open: make sure it is on screen, not hidden behind a closed widget.
+            RevealForCloseQuestion();
             MessageBox.Show(this, "尚未确认全部编辑已保存，窗口已保留。请检查页面保存提示后重试关闭。不会清除或重置任何本机数据。\n\n" + ex.Message,
                 "暂未关闭", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
@@ -339,6 +433,12 @@ internal sealed partial class OriginalUiWindow : Window
     {
         if (failed) return;
         failed = true; LastFailure = message;
+#if DESKTOP_PRODUCTION
+        StopDesktopVoice();
+#endif
+#if DESKTOP_PRODUCTION && DESKTOP_NATIVE_STICKY_CANDIDATE
+        if (loadingOffscreen) Dispatcher.InvokeAsync(ShowWorkspace); // never fail unseen
+#endif
         UpdateLocalDataTools(null);
         ready.TrySetException(new InvalidOperationException(message));
         browser.Visibility = Visibility.Collapsed;

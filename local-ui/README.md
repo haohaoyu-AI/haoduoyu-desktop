@@ -4,14 +4,14 @@ This is a separate, unshipped development branch. It preserves the website inter
 
 ## Provenance
 
-The website release on 2026-11-17 deployed source commit
-`6e13a0a1587f87bd32c3cd0f791ee203f7c105f9` with public shell
-`b83c3ef483cfd6b9d44b8df648c6d7840685a95679bf39a85202b89a1c9a5bbd`.
-The readable frontend reproduces the deployed `app.js` byte for byte
-(1,118,018 bytes). Anonymous static requests also matched the versioned
-stylesheets, favicon and web manifest. The standalone build uses the pinned
-application HTML, before Cloudflare's edge injects its analytics beacon.
-[Production release](https://github.com/haohaoyu-AI/haoduoyu-web/actions/runs/43995746887)
+Windows 3.2.0-preview is checked against website main `c5e87bb8c018aa430792a03249cc6e4440e7b42e`. The website UI source and resources are unchanged from the asset release below.
+
+The Windows 3.0.6 frontend comes from website production release #141 on
+2026-11-30, source `287b0b9b2d9accef774595f27af0d1b8fb08c613`. The readable
+modules reproduce the deployed JavaScript bundle. The commit, tree, shell
+version and individual resource digests are recorded in
+`frontend/source-provenance.json`.
+[Production release](https://github.com/haohaoyu-AI/haoduoyu-web/actions/runs/46371389875)
 
 Run `node local-ui/scripts/verify-provenance.mjs` to check the 14 recorded
 public files and reproduce the website's JavaScript bundle with the pinned

@@ -71,6 +71,19 @@ export function createStandaloneRuntime({db, now = Date.now, uuid = () => crypto
   };
   const token = () => ({scope:LOCAL_SCOPE, generation:0, localOnly:true});
   const emit = () => { for (const listener of listeners) listener({...state}); };
+  async function desktopQueue() {
+    const protocol='desktop-auto-todos-v1', key=(...parts)=>JSON.stringify([LOCAL_SCOPE,...parts]);
+    return db.transaction(['meta','outbox','conflicts','entities'],'readonly',async tx=>{
+      const binding=await tx.get('meta',key(protocol,'binding'));
+      const matches=row=>binding && row.protocol===protocol && row.scope===binding.value.scope;
+      const operations=[];
+      for(const item of (await tx.getAll('outbox')).filter(matches)){
+        const entity=await tx.get('entities',key('todo',item.operation.id));
+        operations.push({status:item.status,local:entity?.value??item.operation.body});
+      }
+      return {operations,conflicts:[],desktopConflicts:(await tx.getAll('conflicts')).filter(matches).length};
+    });
+  }
   const unavailable = () => { throw Object.assign(new Error('这是独立本机版本，没有线上同步队列。原内容保留。'), {code:'LOCAL_ONLY',status:409}); };
   return {
     state, composerDrafts, composerReady,
@@ -83,11 +96,17 @@ export function createStandaloneRuntime({db, now = Date.now, uuid = () => crypto
       const snapshot = options.localDraftSnapshot;
       const recoveredNote = options.localRecoveredNoteSave;
       const clean = {...options}; delete clean.localDraftSnapshot; delete clean.localDraftCommit; delete clean.localRecoveredNoteSave;
+      const draftInput = clean.localDraftInput;
+      delete clean.localDraftInput;
       if (snapshot && recoveredNote) throw new Error('保存请求包含不匹配的草稿凭据。');
       if (snapshot) {
-        const expectedPath = snapshot.kind === 'todo' ? '/todos' : snapshot.kind === 'future' ? '/unscheduled-todos' : null;
-        if (path !== expectedPath || String(options.method).toUpperCase() !== 'POST' ||
-            snapshot.text.trim() !== options.body?.text || snapshot.kind === 'todo' && snapshot.identity !== options.body?.date)
+        const diaryTitle = snapshot.kind === 'diary-title';
+        const expectedPath = diaryTitle ? '/diary-titles/' + snapshot.identity :
+          snapshot.kind === 'todo' ? '/todos' : snapshot.kind === 'future' ? '/unscheduled-todos' : null;
+        const input = diaryTitle ? options.body?.title :
+          snapshot.kind === 'future' && typeof draftInput === 'string' ? draftInput : options.body?.text;
+        if (path !== expectedPath || String(options.method).toUpperCase() !== (diaryTitle ? 'PUT' : 'POST') ||
+            snapshot.text.trim() !== input || snapshot.kind === 'todo' && snapshot.identity !== options.body?.date)
           throw new Error('草稿与保存内容不匹配，未清除输入。');
         const hook = composerDrafts.commitHook(snapshot);
         await composerDrafts.flush();
@@ -101,11 +120,15 @@ export function createStandaloneRuntime({db, now = Date.now, uuid = () => crypto
       }
       return service(path, clean);
     },
+    async refreshDesktopStatus() {
+      const {operations,desktopConflicts}=await desktopQueue();
+      Object.assign(state,{pending:operations.length,conflicts:desktopConflicts});emit();
+    },
     async sync() { await flushAllDrafts(); return {...state}; },
     async refresh() { await flushAllDrafts(); emit(); return {...state}; },
     start() { return () => {}; }, stop() {},
     captureRateLimitContext:token, async recordRateLimit() {},
-    async queue() { return {operations:[],conflicts:[]}; },
+    async queue() { return globalThis.__haoduoyuDesktopTodoSync ? desktopQueue() : {operations:[],conflicts:[]}; },
     resolve:unavailable, invalidate:unavailable,
     readMemo:path => service(path), localRead:path => service(path),
     // Original month UI safely falls back to local per-day reads.

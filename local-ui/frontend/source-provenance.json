@@ -1,20 +1,20 @@
 {
   "schema": 1,
   "website": "https://haoduoyu.xyz",
-  "sourceCommit": "6e13a0a1587f87bd32c3cd0f791ee203f7c105f9",
-  "sourceTree": "ad1a2985c4961c399fd9b5da8bf82b3c63ee267b",
-  "originalShell": "b83c3ef483cfd6b9d44b8df648c6d7840685a95679bf39a85202b89a1c9a5bbd",
-  "releaseRun": "https://github.com/haohaoyu-AI/haoduoyu-web/actions/runs/43995746887",
-  "workerVersion": "ee2e5363-8bd0-46e0-89ce-a565d672f996",
-  "workerSha256": "e9f99dae1471f217cb6cd178ba231005b760c892c718faf7bf2e77e70b7ad4b4",
+  "sourceCommit": "c5e87bb8c018aa430792a03249cc6e4440e7b42e",
+  "sourceTree": "f69a2f1c81951f9b97c7f9ec90b52942a55b7c85",
+  "originalShell": "231d9a06ec754d98d4ff898e43cb38c3185e993f747f65646d97d12642a589b6",
+  "releaseRun": "https://github.com/haohaoyu-AI/haoduoyu-web/actions/runs/46371389875",
+  "workerVersion": "ac615f4d-e7ed-42a0-9851-a0cc97dc9ecc",
+  "workerSha256": "1a44845d049ab25d4b5de4a0ea78ce463c27eaadf4c410c2f0c332e44da47013",
   "assets": {
     "index.html": {
       "bytes": 2334,
-      "sha256": "767c90621acc9953af57836a824fb4633f7ff4294e19c8f493ef903025c1c887"
+      "sha256": "b5d975994bb80a2677a9542f08183b13c0307c187114a77ed0cf1e0dc6a201c5"
     },
     "app.js": {
-      "bytes": 1118018,
-      "sha256": "3dc4b647d2d64b97c0a7f318a4005960ce36ed66125b7d971020f0e3f4e62453"
+      "bytes": 1033721,
+      "sha256": "d189f91d8b1f2de47340d5436aa3ff96f30344864ffb2b9e675dab0f12f39ae3"
     },
     "favicon.svg": {
       "bytes": 385,
@@ -25,12 +25,12 @@
       "sha256": "b13e69559fb1b5a5d54a14bfc3fb59427b96c15860219ca2cd97f907d5d4d281"
     },
     "tokens.css": {
-      "bytes": 11728,
-      "sha256": "9613bcbaba412086d86e006f8178dcc23682f35bcaf515d9e43f7bc78b75af02"
+      "bytes": 12179,
+      "sha256": "07ac57a959eacb5195775cdb8572da56f4fb1a58ef7ae9e717e89d5de7204885"
     },
     "style.css": {
-      "bytes": 53801,
-      "sha256": "c64653bba04dabaeca8e319089a13591d36151f57f3f574a3b155d0ad704b1ca"
+      "bytes": 53784,
+      "sha256": "62d2b4a8057f7104d0e40dd9945b5b6a2c5066f3cca4859f04317fccc8d7a2c8"
     },
     "memos.css": {
       "bytes": 11107,
@@ -41,12 +41,12 @@
       "sha256": "571e37644b7e1e55b039f1d4da2e00173a10b1c91ba00c96148bb2872ae1efba"
     },
     "workbench.css": {
-      "bytes": 87822,
-      "sha256": "012765db30f912234462054303026ff6e7f7b7d5c57c54ad1af43cfab3056b17"
+      "bytes": 103014,
+      "sha256": "e7f3003138d757380075241afba195042422a9241da4f3d22d3df0110dc139e3"
     },
     "mobile.css": {
-      "bytes": 16583,
-      "sha256": "ce1da77686ff4e114139a258c1d2c80bc6f2a844544cea828eccc135d08424a0"
+      "bytes": 13223,
+      "sha256": "3dbf2ffaa5a77ae9512e9de800f5f4bf5c5283d79859de56f0de425a5b60b413"
     },
     "sw-update.css": {
       "bytes": 1095,
@@ -57,12 +57,17 @@
       "sha256": "ceb710bb10d345409d0437274dc1dd79c5152b1de874c7c10f290edc0f21ed7c"
     },
     "review.css": {
-      "bytes": 68141,
-      "sha256": "b42a56349cedb549c9696c44ce1a3494f62fab398e5205754988a9688b42334d"
+      "bytes": 120985,
+      "sha256": "4202c34ab73d61c1d09c784dcefaa08f6b49726dd3c8d6fb20f0b0d201f1ed68"
     },
     "sw.js": {
       "bytes": 11281,
-      "sha256": "aa4108ada91582fb24cd99274dba39fc0556c5a0ec64b7ac9a31e4c9e21cf8bf"
+      "sha256": "1e73f7f85bb44f547f2c764aff8ee6a6e6779733a58b97e37d319fc4e2832979"
     }
-  }
+  },
+  "generatedAssets": [
+    "index.html",
+    "sw.js"
+  ],
+  "assetReleaseCommit": "287b0b9b2d9accef774595f27af0d1b8fb08c613"
 }

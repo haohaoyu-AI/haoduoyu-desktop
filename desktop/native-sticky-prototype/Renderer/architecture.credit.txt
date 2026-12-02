@@ -1,0 +1,5 @@
+architecture.jpg — photograph by danielbuechele, licensed CC BY 2.0.
+https://www.flickr.com/photos/danielbuechele/6061409035/
+https://creativecommons.org/licenses/by/2.0/
+Unmodified china.jpg from scikit-learn/sklearn/datasets/images.
+The design comparison crops and blurs the photograph and overlays a synthetic text window.

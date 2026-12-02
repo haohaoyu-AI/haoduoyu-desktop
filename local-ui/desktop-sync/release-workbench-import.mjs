@@ -1,4 +1,4 @@
-import {LOCAL_DATABASE_NAME, LOCAL_SCOPE, digest, plain} from '../frontend/web/local/common.mjs';
+import {LOCAL_DATABASE_NAME, LOCAL_SCOPE, canonical, digest, plain} from '../frontend/web/local/common.mjs';
 import {OFFLINE_STORES, openOfflineDB} from '../frontend/web/offline/db.mjs';
 import {isInitialEmptyComposer} from '../import-planning/logical-backup.mjs';
 import {websiteReviewReader} from '../frontend/web/local/website-review-cache.mjs';
@@ -6,6 +6,7 @@ import {verifyWorkbenchWindow} from './engine/window-sync.mjs';
 import {snapshotReadBudget, SNAPSHOT_PULL_LIMITS} from './engine/sync.mjs';
 
 const receiptKey = JSON.stringify([LOCAL_SCOPE, 'website-bootstrap', 'v1']);
+const mirrorKey = JSON.stringify([LOCAL_SCOPE, 'website-read-mirror', 'v1']);
 const syncBindingKey = JSON.stringify([LOCAL_SCOPE, 'desktop-auto-todos-v1', 'binding']);
 const revisionKey = JSON.stringify([LOCAL_SCOPE, 'meta', 'revision']);
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
@@ -139,7 +140,35 @@ async function plan({scope,windows,aiReports}) {
   summary.unmapped=summary.skippedLabels+summary.skippedFutureTodos+summary.skippedNoteEntries;
   summary.historyDays=seenDays.size;
   const fingerprint=await digest({format:1,scope,windows:proofs.sort(),ai:aiHashes.sort()});
-  return {rows,summary,fingerprint};
+  const revision = windows[0].index.workbench_revision;
+  return {rows,summary,fingerprint,mirrorRevision:Number.isSafeInteger(revision) && revision >= 0 ? revision : null};
+}
+
+/** Only the two website-owned projections used by AI Daily can change here. */
+async function refreshDailyMirror(tx, scope, {rows,summary,fingerprint,mirrorRevision}) {
+  const {coverageFrom,coverageTo} = summary;
+  const previous = (await tx.get('meta',mirrorKey))?.value;
+  if (previous) {
+    requireValue(previous.scope === scope,'OFFLINE_SCOPE_CHANGED');
+    requireValue(previous.revision <= mirrorRevision && previous.coverageTo <= coverageTo,'REVIEW_CHANGED');
+    if (previous.revision === mirrorRevision && previous.coverageTo === coverageTo) {
+      requireValue(previous.fingerprint === fingerprint,'REVIEW_CHANGED');
+      return false;
+    }
+  }
+  const incoming = new Map(rows.filter(row => row.kind === 'ai-report' || row.kind === 'work-reminder')
+    .map(row => [row.key,row]));
+  for (const row of await tx.getAll('entities')) {
+    const mirrored = row.kind === 'ai-report' || row.kind === 'work-reminder' &&
+      row.value?.date >= coverageFrom && row.value.date <= coverageTo;
+    if (row.scope !== LOCAL_SCOPE || !mirrored) continue;
+    const next = incoming.get(row.key);
+    if (!next) await tx.delete('entities',row.key);
+    else if (canonical(next.value) === canonical(row.value)) incoming.delete(row.key);
+  }
+  for (const row of incoming.values()) await tx.put('entities',row);
+  await tx.put('meta',{key:mirrorKey,value:{scope,revision:mirrorRevision,coverageTo,fingerprint}});
+  return true;
 }
 
 export async function desktopWebsiteBootstrapState(_args, {db, openWebsiteReviewDatabase}) {
@@ -166,7 +195,8 @@ export async function importWebsiteWorkbench(input,{db, initializeConnected=fals
       const receipt=await tx.get('meta',receiptKey);
       if (receipt) {
         requireValue(receipt.value.scope === input.scope && (initializeConnected || receipt.value.fingerprint === fingerprint),'IMPORT_CONFLICT');
-        return {...summary,repeated:true};
+        const refresh = initializeConnected && prepared.mirrorRevision !== null;
+        return {...summary,repeated:!refresh || !await refreshDailyMirror(tx,input.scope,prepared)};
       }
       let missing=rows;
       if (binding) {
@@ -185,6 +215,8 @@ export async function importWebsiteWorkbench(input,{db, initializeConnected=fals
       const revision=missing.reduce((max,row)=>Math.max(max,row.value.change_seq || 0),current);
       await Promise.all([...missing.map(row=>tx.put('entities',row)), tx.put('meta',{key:revisionKey,value:revision}),
         tx.put('meta',{key:receiptKey,value:{scope:input.scope,fingerprint}})]);
+      if (initializeConnected && prepared.mirrorRevision !== null)
+        await refreshDailyMirror(tx,input.scope,prepared);
       return {...summary,repeated:false};
     });
   } finally { if (!db) database.close(); }

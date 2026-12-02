@@ -1,10 +1,13 @@
 import {LOCAL_DATABASE_NAME, LOCAL_OWNER_ID, dateOf, digest} from '../frontend/web/local/common.mjs';
 import {openOfflineDB} from '../frontend/web/offline/db.mjs';
+import {olderWidgetNotes,markWidgetNote} from '../frontend/web/local/widget-note-review.mjs';
+import {todoCountChange} from '../frontend/web/core/todo-count.mjs';
 import {createLocalApi} from '../frontend/web/local/api.mjs';
 import {exportDesktopBackup, inspectDesktopBackupText, restoreDesktopBackupToRecoveryProfile} from './logical-backup.mjs';
 import {ImportPlanningError, planTodoImport, TODO_TARGET_FORMAT} from './todos.mjs';
 import {createDesktopTodoImportSession} from './transaction.mjs';
 import {saveWebsiteReview} from '../frontend/web/local/website-review-cache.mjs';
+import {mirrorTarget, readMirror, mergeMirror} from '../frontend/web/local/website-readonly.mjs';
 import {desktopWebsiteBootstrapState, importWebsiteWorkbench} from '../desktop-sync/release-workbench-import.mjs';
 import {prepareDesktopTodoSync, finishDesktopTodoSync} from '../desktop-sync/desktop-todo-sync.mjs';
 
@@ -12,7 +15,10 @@ const ORIGIN = 'https://haoduoyu.original-ui.invalid';
 const SOURCE_LIMIT = 1024 * 1024;
 const encoder = new TextEncoder();
 const jobIdPattern = /^[A-Za-z0-9_-]{1,64}$/;
-const stickyErrors = new Set(['VALIDATION_ERROR', 'VERSION_CONFLICT', 'RECORD_DELETED', 'IDEMPOTENCY_CONFLICT', 'LOCAL_STORAGE_FAILURE']);
+// Widget errors the local API marks as definitely not saved. Any other not-saved refusal is
+// reported as LOCAL_NOT_SAVED, so the widget never mistakes it for an unknown outcome.
+const stickyErrors = new Set(['VALIDATION_ERROR', 'VERSION_CONFLICT', 'RECORD_DELETED', 'IDEMPOTENCY_CONFLICT', 'LOCAL_STORAGE_FAILURE',
+  'NOTES_TODAY_ONLY', 'NOTES_LIMIT', 'NOT_FOUND', 'LABEL_UNAVAILABLE', 'LOCAL_NOT_SAVED']);
 const exposedCodes = new Set([
   'IMPORT_BAD_REQUEST', 'IMPORT_SOURCE_INVALID', 'IMPORT_SOURCE_LIMIT', 'IMPORT_BATCH_LIMIT',
   'IMPORT_CONFLICT', 'IMPORT_REVIEW_REQUIRED', 'IMPORT_STALE', 'IMPORT_BACKUP_REQUIRED',
@@ -101,15 +107,17 @@ export function createDesktopImportController({openDatabase = openDesktopDatabas
       let handle;
       if (op === 'prepareDesktopTodoSync') {
         const fields = ['scope', 'window', 'canWrite'];
+        if (Object.hasOwn(args, 'canWriteText')) fields.push('canWriteText');
         if (Object.hasOwn(args, 'requestedDate')) {
           fields.push('requestedDate');
           if (args.requestedDate !== null) dateOf(args.requestedDate);
         }
         requireFields(args, fields);
-        if (typeof args.canWrite !== 'boolean') fail('IMPORT_BAD_REQUEST');
+        if (typeof args.canWrite !== 'boolean' || Object.hasOwn(args, 'canWriteText') && typeof args.canWriteText !== 'boolean')
+          fail('IMPORT_BAD_REQUEST');
         handle = prepareDesktopTodoSync;
       } else if (op === 'finishDesktopTodoSync') {
-        requireFields(args, ['scope', 'operationId', 'outcome']);
+        requireFields(args, Object.hasOwn(args,'current')?['scope','operationId','outcome','current']:['scope','operationId','outcome']);
         handle = finishDesktopTodoSync;
       } else {
         requireFields(args, []);
@@ -141,7 +149,7 @@ export function createDesktopImportController({openDatabase = openDesktopDatabas
       const db = await openDatabase();
       try {
         const day = await createLocalApi({db})('/todos?date=' + date);
-        return await digest(day.items);
+        return await digest([day.items,(await olderWidgetNotes(db,date)).length]);
       } finally { db.close(); }
     }
     if (op === 'stickyTodo') {
@@ -151,14 +159,40 @@ export function createDesktopImportController({openDatabase = openDesktopDatabas
       if (typeof path !== 'string') fail('IMPORT_BAD_REQUEST');
       if (method === 'GET' && /^\/todos\?date=\d{4}-\d{2}-\d{2}$/.test(path) && body === null) {
         // The ordinary dated list has no request body.
+      } else if (method === 'GET' && path === '/note-entries/labels' && body === null) {
+        // Read existing labels through the shared local API.
+      } else if (method === 'GET' && /^\/note-entries\?date=\d{4}-\d{2}-\d{2}&category=(life|work)$/.test(path) && body === null) {
+        // Today's notes for the widget's 碎碎念 tab, one category at a time, read through the shared local API.
+      } else if (method === 'PUT' && /^\/note-entries\/[a-f0-9-]{36}$/.test(path)) {
+        requireFields(body, ['category','date','text','version','save_id','labels']);
+        if (body.version !== 0 || path !== '/note-entries/'+body.save_id) fail('IMPORT_BAD_REQUEST');
+      } else if (method === 'POST' && /^\/todos\/[a-f0-9-]{36}\/count$/.test(path)) {
+        requireFields(body, ['version']);
       } else if (method === 'POST' && path === '/todos') requireFields(body, ['id', 'date', 'text']);
       else if (method === 'PATCH' && /^\/todos\/[a-f0-9-]{36}$/.test(path)) requireFields(body, ['completed', 'version']);
       else fail('IMPORT_BAD_REQUEST');
       const db = await openDatabase();
       try {
-        return await createLocalApi({db})(path, method === 'GET' ? {method} : {method, body});
+        const api = createLocalApi({db});
+        if (path.endsWith('/count')) {
+          const itemPath = path.slice(0,-6);
+          const current = await api(itemPath);
+          if (body.version !== current.version) fail('VERSION_CONFLICT');
+          const note = todoCountChange(current.note, 'add');
+          if (note === null) fail('VALIDATION_ERROR');
+          return await api(itemPath+'/note', {method:'PATCH', body:{version:body.version,note}});
+        }
+        if(method==='PUT') return await api(path,{method,body,localDraftCommit:markWidgetNote});
+        const result=await api(path, method === 'GET' ? {method} : {method, body});
+        if(method==='GET' && path.startsWith('/todos?')) result.widgetNotesForReview=(await olderWidgetNotes(db,result.today)).length;
+        // The 碎碎念 tab also shows today's website notes, read-only, from the cache the main window keeps.
+        if(method==='GET' && path.startsWith('/note-entries?')) {
+          const target = mirrorTarget(path);
+          try { return mergeMirror(target, result, await readMirror(db, target), 3); } catch { return result; }
+        }
+        return result;
       } catch (error) {
-        if (error?.localNotSaved === true && stickyErrors.has(error.code)) fail(error.code);
+        if (error?.localNotSaved === true) fail(stickyErrors.has(error.code) ? error.code : 'LOCAL_NOT_SAVED');
         throw error;
       } finally { db.close(); }
     }

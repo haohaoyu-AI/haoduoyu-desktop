@@ -5,8 +5,10 @@ param(
     [string]$DotnetPath = 'dotnet',
     [string]$WixPath = 'wix',
     [string]$NugetConfig,
-    [switch]$Production
+    [switch]$Production,
+    [switch]$Preview
 )
+if ($Preview -and !$Production) { throw 'Preview requires the production feature set.' }
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if (!$IsWindows -or ![Environment]::Is64BitProcess) { throw 'Use 64-bit PowerShell 7 on Windows.' }
@@ -84,9 +86,11 @@ try {
     RequireSuccess 'Shared frontend adoption'
     & python (Join-Path $toolsDir 'verify-shared-bundle.py') $pin
     RequireSuccess 'Host assets verification'
-    $productVersion = if ($Production) { '3.0.3' } else { '3.0.2' }
-    $flags = @('-p:DesktopNativeStickyCandidate=true', "-p:Version=$productVersion",
+    $productVersion = if ($Preview) { '3.6.0-preview' } elseif ($Production) { '3.0.6' } else { '3.0.2' }
+    $buildMinute = [DateTime]::UtcNow.AddHours(8).ToString('MMddHHmm',[Globalization.CultureInfo]::InvariantCulture)
+    $flags = @("-p:DesktopBuildMinute=$buildMinute",'-p:DesktopNativeStickyCandidate=true', "-p:Version=$productVersion",
         "-p:DesktopImportAddonPath=$stickyAddon","-p:PathMap=$native=/_/native")
+    if ($Preview) { $flags += '-p:DesktopPreview=true' }
     $verb = 'build'
     if ($Production) {
         $flags += @('-p:DesktopProduction=true','-p:DebugType=None','-p:DebugSymbols=false')
@@ -151,7 +155,8 @@ try {
     $source = (Get-Content (Join-Path $repo 'local-ui/frontend/source-provenance.json') -Raw | ConvertFrom-Json).sourceCommit
     if ($Production) {
         $profileProduct = $assembly.GetType('Haoduoyu.OriginalUi.App').GetField('ProductionWorkspaceName','Static,NonPublic').GetRawConstantValue()
-        if ($profileProduct -cne 'HaoduoyuDesktop') { throw 'Compiled production workspace does not match.' }
+        $expectedProfile = if ($Preview) { 'HaoduoyuDesktopPreview' } else { 'HaoduoyuDesktop' }
+        if ($profileProduct -cne $expectedProfile) { throw 'Compiled production workspace does not match.' }
     } else {
         $profileProduct = $assembly.GetType('Haoduoyu.OriginalUi.SyntheticTrial').GetField('WorkspaceDirectoryName', 'Static,NonPublic').GetRawConstantValue()
         if ($profileProduct -cne 'HaoduoyuWindowsPreview20261118R3.1') { throw 'Compiled candidate profile does not match this installer.' }

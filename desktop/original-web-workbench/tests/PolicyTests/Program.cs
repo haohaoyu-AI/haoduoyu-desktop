@@ -21,6 +21,12 @@ byte[] Manifest(string dir) => JsonSerializer.SerializeToUtf8Bytes(new { schemaV
 var valid = Fixture("valid"); var catalog = AssetCatalog.Load(valid.site, valid.manifest);
 Check(catalog.Paths.Count == 2, "loads pinned synthetic assets");
 Check(RequestPolicy.IsDocumentNavigation(RequestPolicy.StartUrl), "local document query allowed");
+Check(RequestPolicy.IsVoiceDocument(RequestPolicy.StartUrl), "initial desktop todo route permits voice");
+Check(RequestPolicy.IsVoiceDocument(RequestPolicy.Origin + "/index.html?page=notes&notes_category=work"), "daily notes route permits voice");
+foreach (var url in new[] { RequestPolicy.Origin + "/", RequestPolicy.Origin + "/?page=review",
+    RequestPolicy.Origin + "/?page=todos&page=notes", RequestPolicy.Origin + "/app.js?page=todos",
+    "https://haoduoyu.xyz/?page=todos" })
+    Check(!RequestPolicy.IsVoiceDocument(url), "voice rejects routes outside the local editor");
 Check(RequestPolicy.IsDocumentNavigation(RequestPolicy.Origin + "/index.html?page=memos#draft"), "same document routes allowed");
 Check(RequestPolicy.TryAssetRequest(RequestPolicy.Origin + "/app.js?__shell=abc", "GET", catalog, out _), "query not interpreted as asset path");
 foreach (var url in new[] { "https://example.com/", "http://haoduoyu.original-ui.invalid/", "file:///C:/Windows/win.ini", "javascript:alert(1)", "data:text/html,x", "about:blank", "mailto:a@b", "ms-settings:", "blob:" + RequestPolicy.Origin + "/1", RequestPolicy.Origin + ":443/", "https://haoduoyu.original-ui.invalid.evil/", "https://user@haoduoyu.original-ui.invalid/", RequestPolicy.Origin + "/../index.html", RequestPolicy.Origin + "/%2e%2e/index.html", RequestPolicy.Origin + "/%69ndex.html", RequestPolicy.Origin + "/./index.html", RequestPolicy.Origin + "/foo\\index.html", RequestPolicy.Origin + "//index.html", RequestPolicy.Origin + "/index.html\n" })
@@ -83,4 +89,5 @@ foreach (var size in new[] { 0d, -1d, double.NaN, double.PositiveInfinity })
     try { StartupWindowBounds.Fit(0, 0, size, 768); throw new Exception("Invalid work area accepted."); }
     catch (ArgumentOutOfRangeException) { Check(true, "invalid work area rejected: " + size); }
 }
+passed += await VoiceTransportTests.RunAsync();
 Console.WriteLine($"PASS total={passed}; synthetic fixtures retained at {root}");

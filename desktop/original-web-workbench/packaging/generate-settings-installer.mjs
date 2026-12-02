@@ -57,7 +57,8 @@ export function generate({packageRoot, outputRoot}) {
   const manifestBytes = readFileSync(join(packageRoot,'SHA256-manifest.json'));
   const manifest = JSON.parse(manifestBytes.toString('utf8').replace(/^\uFEFF/,''));
   const readonly = ['HaoduoyuWindowsPreview20261118', 'HaoduoyuWindowsPreview20261118R2', 'HaoduoyuWindowsPreview20261118R3', 'HaoduoyuWindowsPreview20261118R3.1'].includes(manifest.profileProduct);
-  const production = manifest.profileProduct === 'HaoduoyuDesktop';
+  const preview = manifest.profileProduct === 'HaoduoyuDesktopPreview';
+  const production = preview || manifest.profileProduct === 'HaoduoyuDesktop';
   if ((!readonly && !production && manifest.profileProduct !== 'HaoduoyuSettingsCandidate') || !Array.isArray(manifest.files) || !manifest.files.length)
     throw Error('Unknown desktop workspace or missing payload inventory');
   const seen = new Set();
@@ -94,12 +95,16 @@ export function generate({packageRoot, outputRoot}) {
   }
   const family = manifest.profileProduct.slice('Haoduoyu'.length);
   const revision = family.slice('WindowsPreview20261118'.length);
-  const title = production ? '好多鱼工作台' : readonly ? `好多鱼 Windows 只读同步候选 ${revision}`.trimEnd() : '好多鱼 设置入口候选';
-  const version = production ? '3.0.3' : readonly ? '3.0.2' : '0.1.1';
-  const identity = `${version}-${manifestHash.slice(0,12)}`;
+  const title = preview ? '好多鱼工作台 体验版' : production ? '好多鱼工作台' : readonly ? `好多鱼 Windows 只读同步候选 ${revision}`.trimEnd() : '好多鱼 设置入口候选';
+  const version = preview ? '3.6.0' : production ? '3.0.6' : readonly ? '3.0.2' : '0.1.1';
+  const identity = `${version}${preview ? '-preview' : ''}-${manifestHash.slice(0,12)}`;
+  const appId = manifest.profileProduct;
+  const runKey=['Software','Microsoft','Windows','CurrentVersion','Run'].join(String.fromCharCode(92));
+  const protocolKey = ['Software','Classes',appId.toLowerCase()].join(String.fromCharCode(92));
+  const commandKey = [protocolKey,'shell','open','command'].join(String.fromCharCode(92));
   const registryKey = ['Software','Haoduoyu',family,'Installer',identity].join(String.fromCharCode(92));
   const productCode = guid((production ? 'haoduoyu-desktop-product:' : 'settings-candidate-product:') + manifestHash);
-  const upgradeCode = guid(production ? 'haoduoyu-desktop-windows-per-user-x64' : 'settings-candidate-side-by-side:' + manifestHash);
+  const upgradeCode = guid(preview ? 'haoduoyu-desktop-preview-per-user-x64' : production ? 'haoduoyu-desktop-windows-per-user-x64' : 'settings-candidate-side-by-side:' + manifestHash);
   files.push({path:'SHA256-manifest.json',bytes:manifestBytes.length,sha256:manifestHash});
   files.sort((a,b)=>a.path.localeCompare(b.path,'en'));
   const directories = new Set(['']);
@@ -111,10 +116,12 @@ export function generate({packageRoot, outputRoot}) {
   const lines = ['<?xml version="1.0" encoding="utf-8"?>','<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">',
     `  <Package Name="${title} ${identity}" Manufacturer="Haoduoyu" Version="${version}" Language="2052" Scope="perUser" ProductCode="${productCode}" UpgradeCode="${upgradeCode}" InstallerVersion="500" Compressed="yes">`,
     `    <SummaryInformation Description="${production ? 'Haoduoyu Windows desktop' : 'Unsigned synthetic desktop candidate'}" />`,
-    ...(production ? ['    <MajorUpgrade DowngradeErrorMessage="已安装较新版本的好多鱼工作台。" Schedule="afterInstallInitialize" />'] : []),
+    ...(preview ? ['    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="已安装较新体验版。" Schedule="afterInstallInitialize" />'] : production ? ['    <MajorUpgrade DowngradeErrorMessage="已安装较新版本的好多鱼工作台。" Schedule="afterInstallInitialize" />'] : []),
     readonly || production ? '    <MediaTemplate EmbedCab="yes" CompressionLevel="none" />' : '    <MediaTemplate EmbedCab="yes" />',
     '    <Launch Condition="NOT ALLUSERS" Message="This package supports current-user installation only." />',
     '    <Launch Condition="VersionNT64" Message="64-bit Windows is required." />',
+    ...(production ? [`    <Property Id="EXISTINGLOGIN"><RegistrySearch Id="ReadLoginChoice" Root="HKCU" Key="${runKey}" Name="${appId}" Type="raw" Bitness="always64" /></Property>`] : []),
+    ...(preview ? [`    <Property Id="EXISTINGWIDGETLOGIN"><RegistrySearch Id="ReadWidgetLoginChoice" Root="HKCU" Key="${runKey}" Name="${appId}.Widget" Type="raw" Bitness="always64" /></Property>`] : []),
     '    <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />',
     '    <Property Id="REBOOT" Value="ReallySuppress" />',
     '    <Property Id="ARPNOMODIFY" Value="1" />',
@@ -135,10 +142,30 @@ export function generate({packageRoot, outputRoot}) {
     '    <StandardDirectory Id="ProgramMenuFolder">',
     `      <Directory Id="CandidateMenuFolder" Name="${production ? title : title+' '+identity}">`,
     `        <Component Id="CandidateShortcut" Guid="${guid('shortcut:'+identity)}" Bitness="always64">`,
-    `          <Shortcut Id="LaunchCandidate" Name="${title}" Target="${production ? '[#'+identifier('F_','App/Haoduoyu.OriginalUi.exe')+']' : '[CandidateInstallFolder]Open-Settings-Candidate.cmd'}" WorkingDirectory="CandidateInstallFolder" />`,
+    `          <Shortcut Id="LaunchCandidate" Name="${title}" Target="${production ? '[#'+identifier('F_','App/Haoduoyu.OriginalUi.exe')+']' : '[CandidateInstallFolder]Open-Settings-Candidate.cmd'}" WorkingDirectory="CandidateInstallFolder"${production ? '><ShortcutProperty Key="System.AppUserModel.ID" Value="'+appId+'" /><ShortcutProperty Key="System.AppUserModel.ToastActivatorCLSID" Value="{'+guid('protocol-toast:'+appId)+'}" /></Shortcut>' : ' />'}`,
+    ...(production ? [
+      `          <RegistryValue Root="HKCU" Key="${runKey}" Name="${appId}" Type="string" Value="[EXISTINGLOGIN]" />`,
+      `          <RegistryValue Root="HKCU" Key="${protocolKey}" Type="string" Value="URL:${appId}" />`,
+      `          <RegistryValue Root="HKCU" Key="${protocolKey}" Name="URL Protocol" Type="string" Value="" />`,
+      `          <RegistryValue Root="HKCU" Key="${commandKey}" Type="string" Value="&quot;[#${identifier('F_','App/Haoduoyu.OriginalUi.exe')}]&quot; &quot;%1&quot;" />`
+    ] : []),
     '          <RemoveFolder Id="RemoveCandidateMenu" On="uninstall" />',
     `          <RegistryValue Root="HKCU" Key="${xml(registryKey)}" Name="Shortcut" Type="integer" Value="1" KeyPath="yes" />`,
-    '        </Component>','      </Directory>','    </StandardDirectory>',
+    '        </Component>',
+    // The widget's sign-in entry names the versioned program folder, which this install replaces.
+    // Keep the owner's choice, but point it at this build's program.
+    ...(production && preview ? [
+      `        <Component Id="WidgetLogin" Guid="${guid('widget-login:'+identity)}" Condition="EXISTINGWIDGETLOGIN" Bitness="always64">`,
+      `          <RegistryValue Root="HKCU" Key="${runKey}" Name="${appId}.Widget" Type="string" Value="&quot;[#${identifier('F_','App/Haoduoyu.OriginalUi.exe')}]&quot; --widget" />`,
+      `          <RegistryValue Root="HKCU" Key="${xml(registryKey)}" Name="WidgetLogin" Type="integer" Value="1" KeyPath="yes" />`,
+      '        </Component>',
+      // Otherwise the install still owns the entry's name (as it does the main sign-in entry), so an entry
+      // the owner turns on after installing is removed on uninstall instead of pointing at a deleted program.
+      `        <Component Id="WidgetLoginOff" Guid="${guid('widget-login-off:'+identity)}" Condition="NOT EXISTINGWIDGETLOGIN" Bitness="always64">`,
+      `          <RegistryValue Root="HKCU" Key="${runKey}" Name="${appId}.Widget" Type="string" Value="[EXISTINGWIDGETLOGIN]" />`,
+      `          <RegistryValue Root="HKCU" Key="${xml(registryKey)}" Name="WidgetLoginOff" Type="integer" Value="1" KeyPath="yes" />`,
+      '        </Component>'] : []),
+    '      </Directory>','    </StandardDirectory>',
     ...(production ? [
       '    <StandardDirectory Id="DesktopFolder">',
       `      <Component Id="DesktopShortcut" Guid="${guid('desktop-shortcut:'+identity)}" Bitness="always64">`,
@@ -148,7 +175,8 @@ export function generate({packageRoot, outputRoot}) {
     ] : []),
     `    <Feature Id="SettingsCandidate" Title="${production ? title : 'Synthetic settings candidate'}" Level="1">`,
     '      <ComponentGroupRef Id="CandidatePayload" />','      <ComponentRef Id="CandidateShortcut" />',
-    ...(production ? ['      <ComponentRef Id="DesktopShortcut" />'] : []),'    </Feature>',
+    ...(production ? ['      <ComponentRef Id="DesktopShortcut" />'] : []),
+    ...(production && preview ? ['      <ComponentRef Id="WidgetLogin" />','      <ComponentRef Id="WidgetLoginOff" />'] : []),'    </Feature>',
     '  </Package>','  <Fragment>','    <ComponentGroup Id="CandidatePayload">');
   for (const file of files) {
     const dir = file.path.includes('/') ? file.path.slice(0,file.path.lastIndexOf('/')) : '';
@@ -167,11 +195,11 @@ export function generate({packageRoot, outputRoot}) {
   lines.push('      </Component>','    </ComponentGroup>','  </Fragment>','</Wix>');
   mkdirSync(outputRoot,{recursive:true});
   writeFileSync(join(outputRoot,'SettingsCandidate.wxs'),lines.join('\n')+'\n');
-  const report = {schema:'haoduoyu-settings-installer-input-v1',delivery_kind:production ? 'windows_desktop' : 'unsigned_synthetic_candidate',version,identity,
+  const report = {schema:'haoduoyu-settings-installer-input-v1',delivery_kind:preview ? 'windows_desktop_preview' : production ? 'windows_desktop' : 'unsigned_synthetic_candidate',version,identity,
     product_code:productCode,upgrade_code:upgradeCode,package_root:packageRoot,manifest_sha256:manifestHash,
     install_directory:`%LOCALAPPDATA%\\Programs\\Haoduoyu\\${family}\\${identity}`,
     data_directory:`%LOCALAPPDATA%\\${manifest.profileProduct}\\v1`,data_directory_owned:false,
-    side_by_side:!production,automatic_launch:false,automatic_sync:production,automatic_updates:false,
+    side_by_side:preview || !production,automatic_launch:false,automatic_sync:production,automatic_updates:false,
     retained_trial_files:files.filter(file=>file.path.startsWith('App/TrialFiles/')).map(file=>file.path),files};
   writeFileSync(join(outputRoot,'installer-input.json'),JSON.stringify(report,null,2)+'\n');
   return report;

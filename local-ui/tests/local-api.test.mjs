@@ -14,6 +14,37 @@ const group = (saveId, version = 0, title = '测试分组') => ({title, position
 const memo = (saveId, version = 0, body = '虚构本机笔记') => ({title: '测试笔记', group_id: ID(1), body, position: 1, version, save_id: ID(saveId)});
 const rejects = (work, code) => assert.rejects(work, error => error.code === code);
 
+test('local label suggestions return recent literal matches and never change a note', async () => {
+  let clock = time - 181 * 86_400_000;
+  const {api} = fixture({now: () => clock});
+  const oldDate = new Date(clock).toISOString().slice(0, 10);
+  await api('/note-entries/' + ID(80), request('PUT', {...note(81, 0, 'Orbital old'), date:oldDate}));
+  clock = time;
+  await api('/note-entries/labels', request('POST', {name:'Orbital', save_id:ID(82)}));
+  await api('/note-entries/' + ID(83), request('PUT', note(84, 0, 'orbital local note')));
+  await api('/note-entries/' + ID(85), request('PUT', {...note(86, 0, 'Orbital already tagged'), labels:['Orbital']}));
+  await api('/note-entries/' + ID(87), request('PUT', note(88, 0, 'other local note')));
+  const data = await api('/note-entries/label-backfill', request('POST', {label:'Orbital'}));
+  assert.equal(data.scanned, 2);
+  assert.deepEqual(data.items, [{id:ID(83), category:'life', date:today, text:'orbital local note', version:1}]);
+  const unchanged = await api('/note-entries/' + ID(83));
+  assert.equal(unchanged.version, 1);
+  assert.ok(!unchanged.labels.includes('Orbital'));
+  await rejects(api('/note-entries/label-backfill', request('POST', {label:'Missing'})), 'NOT_FOUND');
+});
+
+test('idea status restored from versioned note gives dropped text precedence over live links', async () => {
+  const {api} = fixture(), path = '/note-entries/' + ID(91);
+  await api(path, request('PUT', {...note(92, 0, '合成想法'), labels:['想法池']}));
+  await api('/ideas/' + ID(91) + '/convert', request('POST', {todo_id:ID(93), date:today, text:'合成行动'}));
+  assert.equal((await api('/ideas')).items[0].status, 'todo');
+  await api(path, request('PUT', {category:'life', date:today, version:1, text:'合成想法\n状态：不做了（11/8）', save_id:ID(94)}));
+  assert.equal((await api('/ideas')).items[0].status, 'dropped');
+  await api(path, request('PUT', {category:'life', date:today, version:2, text:'合成想法\n状态：想法池', save_id:ID(95)}));
+  assert.equal((await api('/ideas')).items[0].status, 'todo');
+  assert.equal((await api('/todos/' + ID(93))).completed, false);
+});
+
  test('local identity, isolated namespace and true empty collections', async () => {
   const {db, api} = fixture();
   assert.notEqual(LOCAL_DATABASE_NAME, 'haoduoyu-offline');
