@@ -71,6 +71,7 @@ public partial class App : Application
             widgetListener=ThreadPool.RegisterWaitForSingleObject(widgetRequested,(_,_)=>Dispatcher.InvokeAsync(window.OpenWidgetFromLaunch),null,Timeout.Infinite,false);
             if (widgetLaunch) window.LaunchForWidget();
             window.RepairWidgetLogin();
+            window.StartRecorderQueue(root);
 #else
             widgetListener=ThreadPool.RegisterWaitForSingleObject(widgetRequested,(_,_)=>Dispatcher.InvokeAsync(ShowWindow),null,Timeout.Infinite,false);
 #endif

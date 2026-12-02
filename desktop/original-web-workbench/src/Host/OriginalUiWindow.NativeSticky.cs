@@ -15,6 +15,10 @@ namespace Haoduoyu.OriginalUi;
 
 internal sealed partial class OriginalUiWindow
 {
+#if DESKTOP_PRODUCTION
+    private Recorder.WidgetRecorder? widgetRecorder;
+    internal void StartRecorderQueue(string workspace) => widgetRecorder=new Recorder.WidgetRecorder(workspace);
+#endif
     private GlassTodoWindow? stickyWindow;
     private Action? refreshWidget;
     /// <summary>The expanded rectangle, pin, appearance and whether the widget was folded into its capsule.
@@ -171,6 +175,9 @@ internal sealed partial class OriginalUiWindow
 #endif
             if (IsCurrent()) await Core.ExecuteScriptAsync("window.dispatchEvent(new Event('haoduoyu:review-widget-notes'))");
         };
+#if DESKTOP_PRODUCTION
+        widgetRecorder?.Attach(window);
+#endif
         RememberWidget(window);
         stickyWindow = window;
         window.IsVisibleChanged += (_, _) => UpdateWidgetButton();
