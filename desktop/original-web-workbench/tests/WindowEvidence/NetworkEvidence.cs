@@ -44,6 +44,7 @@ internal static class NetworkEvidence
     {
         internal volatile bool Online;
         internal volatile int DelayMs;
+        internal JsonElement Snapshot;
         internal readonly ConcurrentQueue<string> Requests = new();
         internal readonly ConcurrentDictionary<string, (int Score, int Version)> Scores = new();
         internal readonly ConcurrentQueue<string> ScoreWrites = new();
@@ -64,7 +65,7 @@ internal static class NetworkEvidence
                 data = new { scope_id = Scope, scope_only = true, complete = true, projection = "current",
                     generated_at = "2026-12-02T00:00:00Z", workbench_revision = 1, write_scope_guard = "desktop-todo-expected-scope-v1" };
             else if (path == "/api/v1/workbench-snapshot?window=recent&version=2")
-                data = new { index = new { scope_id = Scope, complete = true, workbench_revision = 1, write_scope_guard = "desktop-todo-expected-scope-v1" } };
+                data = Snapshot;
             else if (request.Method == HttpMethod.Get && day.Success)
             {
                 var known = Scores.TryGetValue(day.Groups[1].Value, out var row);
@@ -96,7 +97,7 @@ internal static class NetworkEvidence
     private static object? Call(object target, string name, params object?[] args) =>
         (target.GetType().GetMethod(name, Members) ?? throw new Exception("The installed app has no " + name + ".")).Invoke(target, args);
 
-    internal static int Run(Application app, AssetCatalog assets, string profile, string data, string directory, string installed)
+    internal static int Run(Application app, AssetCatalog assets, string profile, string data, string directory, string installed, string seed)
     {
         var site = new Site();
         var window = new OriginalUiWindow(assets, profile, Path.Combine(data, "Recovery"), false) { Title = "好多鱼工作台 体验版" };
@@ -160,13 +161,8 @@ internal static class NetworkEvidence
                 await Task.Delay(300);
                 await SaveWindow(window, directory, "score-offline-queued");
 
-                // The workspace binding normally comes from the first todo sync, which needs a real website window.
-                await Js($$$"""
-                    (async()=>{const db=await new Promise((ok,no)=>{const r=indexedDB.open('haoduoyu-standalone-local-v1');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error);});
-                      const key=JSON.stringify(['local:v1:00000000-0000-4000-8000-000000000001','desktop-auto-todos-v1','binding']);
-                      await new Promise((ok,no)=>{const tx=db.transaction('meta','readwrite');tx.objectStore('meta').put({key,value:{scope:'{{{Scope}}}'}});tx.oncomplete=ok;tx.onerror=()=>no(tx.error);});
-                      db.close();return true;})()
-                    """);
+                await core.ExecuteScriptAsync(await File.ReadAllTextAsync(seed));
+                site.Snapshot = await Js($"window.networkEvidenceSnapshot('{Scope}')");
 
                 // 3. The connection returns. Windows reports a network change; no restart, no click.
                 var before = site.Requests.Count;
@@ -177,6 +173,7 @@ internal static class NetworkEvidence
                     (int)Get(window, "ConnectionRestores") >= 1 && State() == "Online"), "queued score sent after reconnecting", 40);
                 if (!site.Requests.Skip(before).Any(r => r == "online GET /api/v1/workbench-snapshot?window=recent&version=2"))
                     throw new Exception("Todo sync did not resume after the connection returned.");
+                await Until(async () => (await Js("window.networkEvidenceTodoImported()")).GetBoolean(), "website todo imported");
                 var write = site.ScoreWrites.Single();
                 if (!Regex.IsMatch(write, @"score=8 version=0 save_id=[0-9a-f-]{36}$")) throw new Exception("Unexpected score write " + write);
                 await UntilJs("!document.querySelector('#daily-score-status')?.textContent.includes('已记在本机')", "score re-read after upload", 20);

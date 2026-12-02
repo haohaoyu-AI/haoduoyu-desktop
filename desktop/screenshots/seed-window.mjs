@@ -37,3 +37,20 @@ window.widgetEvidenceCounted=async()=>{
     return id;
   }finally{db.close();}
 };
+
+// Generate a verified website snapshot for the installed-window reconnect scenario.
+import {syntheticRecentWindow} from '../../local-ui/tests/fixtures/release-workbench.mjs';
+window.networkEvidenceSnapshot = async scope => {
+  const snapshot = await syntheticRecentWindow({scope, day:beijingDay(Date.now())});
+  snapshot.index.workbench_revision = 1;
+  snapshot.index.write_scope_guard = 'desktop-todo-expected-scope-v1';
+  return snapshot;
+};
+window.networkEvidenceTodoImported = async () => {
+  const db = await openOfflineDB({name:LOCAL_DATABASE_NAME});
+  try {
+    const api = createLocalApi({db});
+    const todos = await api('/todos?date=' + beijingDay(Date.now()));
+    return todos.items.some(row => row.text === '合成待办：核对桌面导入');
+  } finally { db.close(); }
+};
