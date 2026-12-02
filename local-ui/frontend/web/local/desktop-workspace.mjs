@@ -118,7 +118,7 @@ export function installDesktopWorkspace() {
     const database=await db(),notes=await olderWidgetNotes(database);
     openModal('确认挂件碎碎念','<section id="widget-note-review"></section>');
     const panel=document.querySelector('#widget-note-review');
-    panel.append(element('p','muted','这些是需要核对的往日挂件碎碎念。核对原文后可以确认保留在本机。'));
+    panel.append(element('p','muted','网站只接受北京时间当天新增的碎碎念。当天没有写回的记录已无法补传；点「确认保留在本机」后，原文会继续留在这台电脑上。'));
     if(!notes.length)panel.append(element('p','','暂无待确认的碎碎念。'));
     for(const row of notes){
       const entry=element('article','desk-system-card');

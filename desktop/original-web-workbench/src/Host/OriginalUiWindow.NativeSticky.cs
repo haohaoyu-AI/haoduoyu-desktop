@@ -19,7 +19,7 @@ internal sealed partial class OriginalUiWindow
     private Action? refreshWidget;
     /// <summary>The expanded rectangle, pin, appearance and whether the widget was folded into its capsule.
     /// A folded widget keeps its capsule at the expanded rectangle's top-right corner.</summary>
-    private sealed record WidgetPlacement(int Left,int Top,int Right,int Bottom,bool Pinned, WidgetAppearance Appearance=WidgetAppearance.System, bool Collapsed=false, WidgetCorner Corner=WidgetCorner.Free,string? Monitor=null,bool DesktopLayer=false,bool ScreenPixels=false);
+    private sealed record WidgetPlacement(int Left,int Top,int Right,int Bottom,bool Pinned, WidgetAppearance Appearance=WidgetAppearance.System, bool Collapsed=false, WidgetCorner Corner=WidgetCorner.Free,string? Monitor=null,bool DesktopLayer=false,bool ScreenPixels=false,bool AutoSnapped=false);
     [DllImport("user32.dll")] private static extern bool SetWindowPos(nint hwnd,nint after,int x,int y,int width,int height,uint flags);
     private void RememberWidget(GlassTodoWindow window)
     {
@@ -46,10 +46,10 @@ internal sealed partial class OriginalUiWindow
                 if(!GetWindowPlacement(handle.Handle,ref placement))return null;
                 r=placement.Normal;
             }
-            if (!window.Collapsed) return new(r.Left,r.Top,r.Right,r.Bottom,window.Topmost,window.Appearance,false,window.Corner,window.MonitorName,window.DesktopLayerWanted,window.DesktopLayer);
+            if (!window.Collapsed) return new(r.Left,r.Top,r.Right,r.Bottom,window.Topmost,window.Appearance,false,window.Corner,window.MonitorName,window.DesktopLayerWanted,window.DesktopLayer,window.AutoSnapped);
             // Folded: save the size to open again, anchored at the capsule's top-right corner.
             var (width,height)=window.ExpandedPixels;
-            return new(r.Right-width,r.Top,r.Right,r.Top+height,window.Topmost,window.Appearance,true,window.Corner,window.MonitorName,window.DesktopLayerWanted,window.DesktopLayer);
+            return new(r.Right-width,r.Top,r.Right,r.Top+height,window.Topmost,window.Appearance,true,window.Corner,window.MonitorName,window.DesktopLayerWanted,window.DesktopLayer,window.AutoSnapped);
         }
         window.SourceInitialized+=(_,_)=>{
             try {
@@ -58,7 +58,7 @@ internal sealed partial class OriginalUiWindow
                     window.SetAppearance(saved.Appearance);
                     Restore(saved);
                     if (saved.Collapsed) window.SetCollapsed(true);
-                    window.ChooseCorner(saved.Corner,saved.Monitor);
+                    window.PlaceCorner(saved.Corner,saved.Monitor,saved.AutoSnapped);
                     if(saved.DesktopLayer)window.RestoreDesktopLayer();
                     window.EnsureOnScreen();
                 }
