@@ -8,6 +8,7 @@ using System.Windows.Markup;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 
 namespace Haoduoyu.NativeSticky.Mockups;
 
@@ -79,11 +80,6 @@ internal static class Program
         var scene = Scene(size.Width + Margin * 2, size.Height + Margin * 2, dark, out var wall);
         AddGlass(scene, wall, new Rect(Margin, Margin, size.Width, size.Height), 8, dark, widget);
         Layout(scene);
-        if (state.DoneExpanded && widget.FindName("TodoScroll") is ScrollViewer scroll)
-        {
-            scroll.ScrollToEnd();
-            Layout(scene);
-        }
         if (overlay == Overlay.Menu) AddMenu(scene, wall, widget, dark);
         if (overlay == Overlay.StatusTip) AddTip(scene, widget, dark, "离线：改动先存在本机，联网后自动同步");
         return Snapshot(scene);
@@ -100,7 +96,7 @@ internal static class Program
             var scene = Scene(448, 140, dark, out var wall);
             // Collapsing keeps the widget's top-right corner, where the "—" button was clicked.
             AddGlass(scene, wall, new Rect(448 - Margin - size.Width, 54, size.Width, size.Height), 8, dark, capsule);
-            AddCursor(scene, new Point(448 - Margin - size.Width / 2 + 6, 54 + size.Height / 2 + 2));
+            AddCursor(scene, new Point(448 - Margin - 12, 54 + size.Height / 2 + 3));
             stack.Children.Add(scene);
         }
         Measure(stack);
@@ -288,7 +284,7 @@ internal static class Program
         var row = new Grid { Height = 28 };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(28) });
         row.ColumnDefinitions.Add(new ColumnDefinition());
-        if (hover) row.Children.Add(new Border { CornerRadius = new CornerRadius(4), Background = B(theme, "HoverFill") });
+        if (hover) row.Children.Add(new Border { CornerRadius = new CornerRadius(4), Background = B(theme, "Track") });
         if (hover) Grid.SetColumnSpan(row.Children[0], 2);
         if (check)
             row.Children.Add(new TextBlock
@@ -315,7 +311,7 @@ internal static class Program
             Child = new TextBlock { Text = text, FontFamily = Ui, FontSize = 12, Foreground = B(theme, "Ink") },
         };
         Place(scene, tip, origin.X - 6, origin.Y + 10);
-        AddCursor(scene, new Point(origin.X + anchor.ActualWidth / 2 - 1, origin.Y - anchor.ActualHeight / 2));
+        AddCursor(scene, new Point(origin.X + anchor.ActualWidth / 2 + 4, origin.Y - anchor.ActualHeight / 2 + 4));
     }
 
     private static void AddCursor(Canvas scene, Point at)
@@ -348,8 +344,12 @@ internal static class Program
         return Snapshot(root, 1.5);
     }
 
+    /// <summary>Lets deferred data binding run before text is measured (no window or message loop here).</summary>
+    private static void Flush() => Dispatcher.CurrentDispatcher.Invoke(DispatcherPriority.ApplicationIdle, new Action(() => { }));
+
     private static Size Measure(FrameworkElement element)
     {
+        Flush();
         element.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         var width = double.IsNaN(element.Width) ? Math.Ceiling(element.DesiredSize.Width) : element.Width;
         var height = double.IsNaN(element.Height) ? Math.Ceiling(element.DesiredSize.Height) : element.Height;
@@ -367,6 +367,7 @@ internal static class Program
 
     private static BitmapSource Snapshot(FrameworkElement element, double scale = Scale)
     {
+        Flush();
         Layout(element);
         var bitmap = new RenderTargetBitmap(Px(element.Width, scale), Px(element.Height, scale), 96 * scale, 96 * scale, PixelFormats.Pbgra32);
         bitmap.Render(element);
@@ -449,7 +450,17 @@ public sealed class MockState
     private static MockState Base(bool noteTab = false, bool doneExpanded = false, bool pinned = false, bool offline = false) => new()
     {
         NoteTab = noteTab, DoneExpanded = doneExpanded, Pinned = pinned, Offline = offline,
-        Pending =
+        // With the completed group open, one fewer row keeps the whole list in view (no half-scrolled row).
+        Pending = doneExpanded ? PendingRows.Where(row => row.Text != "核对本周的选题清单").ToArray() : PendingRows,
+        Done =
+        [
+            new() { Text = "预约周五的理发", Completed = true },
+            new() { Text = "取快递", Completed = true },
+        ],
+        Notes = NoteRows,
+    };
+
+    private static readonly MockTodo[] PendingRows =
         [
             new() { Text = "整理今天的阅读笔记" },
             new() { Text = "给绿植浇水", Count = "2/∞", CanCount = true },
@@ -458,21 +469,16 @@ public sealed class MockState
             new() { Text = "傍晚散步半小时，顺便看看街角新开的那家书店" },
             new() { Text = "核对本周的选题清单" },
             new() { Text = "喝水", Count = "8/8" },
-        ],
-        Done =
-        [
-            new() { Text = "预约周五的理发", Completed = true },
-            new() { Text = "取快递", Completed = true },
-        ],
-        Notes =
+        ];
+
+    private static readonly MockNote[] NoteRows =
         [
             new() { Time = "08:42", Text = "地铁上读完那篇长文，结构比想象中清楚" },
             new() { Time = "10:15", Text = "选题会：下周先做城市骑行那篇", Work = true },
             new() { Time = "12:30", Text = "新开的面馆味道一般，窗边的光很好" },
             new() { Time = "15:06", Text = "采访提纲第三部分要重写，问题太散，先列关键人物再排顺序", Work = true },
             new() { Time = "17:48", Text = "下班前把桌面清空了" },
-        ],
-    };
+        ];
 
     public static MockState Todo() => Base();
     public static MockState Note() => Base(noteTab: true);
