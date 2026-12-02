@@ -26,6 +26,8 @@ Set-Content "$temp/website-version.txt" 'A'
 Capture 'first-offline'
 $p=Start-Fixture
 try {
+    Capture 'backup-failure'
+    Capture 'backup-retry'
     Capture 'online'
     Set-Content "$temp/website-offline" 'disconnect'
     Capture 'offline-reopen'

@@ -8,10 +8,13 @@ internal sealed partial class OriginalUiWindow
 {
     private sealed class WebsiteStickyTransport(OriginalUiWindow window) : ILocalTodoTransport
     {
-        public string WorkspaceToken => window.WidgetDocument() ? window.profileDirectory + "|public" : "";
+        public string WorkspaceToken => window.profileDirectory + "|public";
         public Task<JsonElement> CallAsync(string path, string method, JsonElement? body, CancellationToken cancellation)
         {
             cancellation.ThrowIfCancellationRequested();
+            if (method == "PUT" && body is {} note && path.StartsWith("/note-entries/", StringComparison.Ordinal) &&
+                Guid.TryParseExact(path["/note-entries/".Length..], "D", out var noteId))
+                return window.SubmitWidgetNoteAsync(noteId, note);
             if (!window.WidgetDocument()) throw new LocalTodoApiException("NOT_SENT", true);
             if (method == "GET" && path.StartsWith("/todos?date=", StringComparison.Ordinal))
                 return window.ReadWidgetRows(path[12..]);
@@ -25,8 +28,6 @@ internal sealed partial class OriginalUiWindow
             if (method == "POST" && path == "/todos") return window.WebsiteCallAsync("createTodo", value);
             var parts = path.Trim('/').Split('/');
             if (parts.Length < 2 || !Guid.TryParseExact(parts[1], "D", out var id)) throw new LocalTodoApiException("NOT_SENT", true);
-            if (method == "PUT" && parts[0] == "note-entries")
-                return Task.FromResult(window.SaveWidgetDraft(id,value));
             if (parts[0] == "todos" && method == "PATCH")
                 return window.WebsiteCallAsync("setCompleted", new { id, completed = value.GetProperty("completed"), version = value.GetProperty("version") });
             if (parts[0] == "todos" && parts.Length == 3 && parts[2] == "count" && method == "POST")

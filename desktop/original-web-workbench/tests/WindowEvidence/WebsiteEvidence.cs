@@ -32,9 +32,13 @@ internal static class WebsiteEvidence
     {
         if (Dns.GetHostAddresses("haoduoyu.xyz").Any(ip => !IPAddress.IsLoopback(ip))) throw new IOException("Live site is not isolated");
         var fresh = phase == "website-clean-install";
-        var root = Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!, fresh ? "fresh-install-profile" : "live-website-profile");
+        var backupTest = phase is "website-backup-failure" or "website-backup-retry";
+        var root = Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,
+            backupTest ? "backup-retry-profile" : fresh ? "fresh-install-profile" : "live-website-profile");
         if (fresh && Directory.Exists(root)) throw new IOException("Fresh-install scenario requires a new user profile");
         var profile = FileSystemTrust.PrepareProfile(root);
+        var backupFolder = Path.Combine(Path.GetDirectoryName(profile)!, "3.5-3.6 本机旧记录");
+        if (phase == "website-backup-failure") File.WriteAllText(backupFolder,"保留合成原文");
         var window = new OriginalUiWindow(assets, profile, Path.Combine(profile,"Recovery"),false);
         // WindowEvidence also builds against the previous installed MSI.
         typeof(OriginalUiWindow).GetProperty("LiveWebsite", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(window,true);
@@ -109,6 +113,15 @@ internal static class WebsiteEvidence
                     }
                     var version=(await Evaluate("document.querySelector('meta[name=haoduoyu-shell-version]').content")).GetString();
                     var oldVersion=Path.Combine(evidence,"website-A.txt");
+                    if (phase == "website-backup-failure") {
+                        if (Find<Button>(window,b=>b.Content as string=="旧资料待处理")==null ||
+                            File.ReadAllText(backupFolder)!="保留合成原文")
+                            throw new IOException("Backup failure must preserve the original and show the warning while the site is usable");
+                        File.Move(backupFolder,backupFolder+".fixture");
+                    }
+                    if (phase == "website-backup-retry" && (!File.Exists(Path.Combine(backupFolder,"清单.json")) ||
+                        Find<Button>(window,b=>b.Content as string=="旧资料待处理")!=null))
+                        throw new IOException("Backup did not succeed on restart");
                     if(phase=="website-online"){
                         await Evaluate("(async()=>{await navigator.serviceWorker.ready;return true})()");
                         File.WriteAllText(oldVersion,version);
@@ -141,6 +154,20 @@ internal static class WebsiteEvidence
                         if(version==File.ReadAllText(oldVersion))throw new IOException("Restart still shows the previous site");
                         if(!(await Evaluate("window.haoduoyuDesktop?.version===1")).GetBoolean())throw new IOException("Desktop bridge unavailable");
                         File.WriteAllText(Path.Combine(evidence,"website-B.txt"),version);
+                        var media = await Evaluate("""
+                            (async()=>{
+                                const stream = await navigator.mediaDevices.getUserMedia({audio:true});
+                                const audio = stream.getAudioTracks().some(track=>track.readyState==='live');
+                                stream.getTracks().forEach(track=>track.stop());
+                                try {
+                                    const video = await navigator.mediaDevices.getUserMedia({video:true});
+                                    video.getTracks().forEach(track=>track.stop());
+                                    return false;
+                                } catch (error) { return audio && error.name==='NotAllowedError'; }
+                            })()
+                            """);
+                        if (!media.GetBoolean()) throw new IOException("Expected microphone access only on the trusted document");
+                        File.WriteAllText(Path.Combine(evidence,"website-microphone.txt"),"顶层网页已取得合成麦克风音轨，摄像头请求被拒绝。");
                         await WebsiteParity.Compare(window.Core,evidence);
                         await WidgetEvidence.LiveWebsite(window,Evaluate,evidence);
                         await WebsiteMigrationEvidence.Verify(window,Evaluate);

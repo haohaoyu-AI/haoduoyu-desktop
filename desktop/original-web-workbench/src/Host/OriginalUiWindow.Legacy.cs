@@ -9,6 +9,7 @@ namespace Haoduoyu.OriginalUi;
 
 internal sealed partial class OriginalUiWindow
 {
+    private string? legacyWarning;
     private string LegacyFolder => Path.Combine(Path.GetDirectoryName(profileDirectory)!, "3.5-3.6 本机旧记录");
     // Use one inert document on the old origin. Never boot its scripts or start either old writer.
     private async Task BackupLegacyAsync(CoreWebView2 core, CoreWebView2Environment env)
@@ -98,6 +99,9 @@ internal sealed partial class OriginalUiWindow
                 }
             }
             await File.WriteAllTextAsync(Path.Combine(staging, "清单.json"), JsonSerializer.Serialize(counts));
+            // Preserve a previous incomplete export and publish the newly finished one in its place.
+            if (Directory.Exists(LegacyFolder))
+                Directory.Move(LegacyFolder, LegacyFolder + ".未完成." + Guid.NewGuid().ToString("N"));
             Directory.Move(staging, LegacyFolder);
         }
         finally {

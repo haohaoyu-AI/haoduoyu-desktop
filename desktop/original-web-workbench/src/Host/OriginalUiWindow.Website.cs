@@ -28,7 +28,7 @@ internal sealed partial class OriginalUiWindow
     {
         var environment = await CoreWebView2Environment.CreateAsync(null, profileDirectory,
             new CoreWebView2EnvironmentOptions(IsolatedWebsiteFixture
-                ? "--no-proxy-server --host-resolver-rules=\"MAP haoduoyu.xyz 127.0.0.1, MAP * ~NOTFOUND\"" : "")
+                ? "--use-fake-device-for-media-stream --no-proxy-server --host-resolver-rules=\"MAP haoduoyu.xyz 127.0.0.1, MAP * ~NOTFOUND\"" : "")
             { ExclusiveUserDataFolderAccess = true, AllowSingleSignOnUsingOSPrimaryAccount = false });
         await browser.EnsureCoreWebView2Async(environment);
         var core = Core;
@@ -41,11 +41,17 @@ internal sealed partial class OriginalUiWindow
         core.Settings.AreBrowserAcceleratorKeysEnabled = false;
         core.Settings.IsStatusBarEnabled = false;
         core.Settings.AreDefaultContextMenusEnabled = true;
-        await BackupLegacyAsync(core, environment);
-        InstallCachedNavigation(core, environment);
+        try {
+            await BackupLegacyAsync(core, environment);
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
-        CarryLegacyWidgetDrafts();
+            CarryLegacyWidgetDrafts();
 #endif
+        } catch (Exception ex) {
+            legacyWarning = "旧资料备份或交接未完成，原库已保留，下次启动会重试。\n" + ex.Message;
+            System.Diagnostics.Trace.TraceWarning(legacyWarning);
+            caption.AddDesktopCommand("旧资料待处理", ShowWebsiteSettings);
+        }
+        InstallCachedNavigation(core, environment);
         caption.AddDesktopCommand("桌面设置", ShowWebsiteSettings);
         caption.AddDesktopCommand("Windows 听写", BeginWebsiteDictation);
         core.NavigationStarting += (_, e) => {
@@ -57,9 +63,15 @@ internal sealed partial class OriginalUiWindow
         core.FrameNavigationStarting += (_, e) => e.Cancel = true;
         core.LaunchingExternalUriScheme += (_, e) => e.Cancel = true;
         core.DownloadStarting += OnDownloadStarting;
-        core.PermissionRequested += (_, e) => {
+        core.FrameCreated += (_, frame) => frame.Frame.PermissionRequested += (_, e) => {
             e.SavesInProfile = false;
             e.State = CoreWebView2PermissionState.Deny;
+            e.Handled = true;
+        };
+        core.PermissionRequested += (_, e) => {
+            e.SavesInProfile = false;
+            e.State = e.PermissionKind == CoreWebView2PermissionKind.Microphone && IsWebsite(e.Uri) && IsWebsite(core.Source)
+                ? CoreWebView2PermissionState.Allow : CoreWebView2PermissionState.Deny;
             e.Handled = true;
         };
         core.ServerCertificateErrorDetected += (_, e) => e.Action = CoreWebView2ServerCertificateErrorAction.Cancel;

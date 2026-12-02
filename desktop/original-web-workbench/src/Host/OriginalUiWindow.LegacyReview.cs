@@ -52,7 +52,7 @@ internal sealed partial class OriginalUiWindow
 
     private async Task CarryPendingTodosAsync()
     {
-        if (!File.Exists(Path.Combine(LegacyFolder,"outbox.jsonl"))) return;
+        if (legacyWarning != null || !File.Exists(Path.Combine(LegacyFolder,"outbox.jsonl"))) return;
         try {
             var scope=await CurrentWebsiteScope();
             if (scope==null)return;

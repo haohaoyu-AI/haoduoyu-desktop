@@ -155,6 +155,30 @@ internal static class WidgetEvidence
             await evaluate("haoduoyuDesktop.createTodo({id:crypto.randomUUID(),date:new Date(Date.now()+28800000).toISOString().slice(0,10),text:'网页到挂件'})");
             await Wait(()=>Item(rows,"网页到挂件")!=null,"website commit in native window");
             area=System.Windows.Forms.Screen.PrimaryScreen!.Bounds;Snap(directory,"live-website-data");
+            Click((RadioButton)view.FindName("NoteTab"));
+            var notes=(ItemsControl)view.FindName("NoteRows");
+            await Wait(()=>notes.IsVisible && notes.Items.Count>0,"website notes in the native widget");
+            input.Text="当天挂件直接传网站";
+            Press((Button)view.FindName("SaveDraft"));
+            await Wait(()=>input.Text=="" && Item(notes,"当天挂件直接传网站")!=null,"native note save");
+            var id=(string)Prop(Item(notes,"当天挂件直接传网站"),"Id")!;
+            var saved=await evaluate("fetch('/api/v1/note-entries/"+id+"',{cache:'no-store'}).then(r=>r.json()).then(r=>r.data)");
+            if (saved.GetProperty("text").GetString()!="当天挂件直接传网站" || saved.GetProperty("id").GetString()!=id)
+                throw new IOException("An independent website request did not find the new widget note");
+            var flag=Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"reject-widget-note");
+            File.WriteAllText(flag,"fail one synthetic note write");
+            try {
+                input.Text="网站无法确认时保留的原文";
+                Press((Button)view.FindName("SaveDraft"));
+                await Wait(()=>input.Text=="" && Item(notes,"网站无法确认时保留的原文")!=null,"offline widget note retained");
+                var pendingId=(string)Prop(Item(notes,"网站无法确认时保留的原文"),"Id")!;
+                var folder=(string)typeof(Haoduoyu.OriginalUi.OriginalUiWindow).GetProperty("WidgetDraftsFolder",
+                    BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(main)!;
+                using var pending=JsonDocument.Parse(File.ReadAllBytes(Path.Combine(folder,pendingId+".json")));
+                if(File.Exists(Path.Combine(folder,id+".json")) || pending.RootElement.GetProperty("text").GetString()!="网站无法确认时保留的原文")
+                    throw new IOException("Successful and unconfirmed notes were not distinguished");
+            } finally {File.Delete(flag);}
+            File.WriteAllText(Path.Combine(directory,"widget-live-notes.txt"),"当天碎碎念经独立网站请求读回，失败时以原 ID 留存本机。");
         } finally {widget.Close();}
     }
 

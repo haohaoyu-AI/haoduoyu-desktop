@@ -43,16 +43,37 @@ internal sealed partial class OriginalUiWindow
             File.Move(path+".tmp",path);
         }
     }
-    private JsonElement SaveWidgetDraft(Guid id, JsonElement input)
+    private static bool MatchesWidgetNote(JsonElement saved, JsonElement row)
+    {
+        return saved.GetProperty("id").GetGuid() == row.GetProperty("id").GetGuid() &&
+            saved.GetProperty("text").GetString() == row.GetProperty("text").GetString() &&
+            saved.GetProperty("date").GetString() == row.GetProperty("date").GetString() &&
+            saved.GetProperty("category").GetString() == row.GetProperty("category").GetString() &&
+            saved.GetProperty("labels").EnumerateArray().Select(x => x.GetString()).ToHashSet()
+                .SetEquals(row.GetProperty("labels").EnumerateArray().Select(x => x.GetString()));
+    }
+
+    private async Task<JsonElement> SubmitWidgetNoteAsync(Guid id, JsonElement input)
     {
         var row = JsonSerializer.SerializeToElement(new { id, version=1, created_at=DateTimeOffset.UtcNow,
             date=input.GetProperty("date"), category=input.GetProperty("category"), text=input.GetProperty("text"),labels=input.GetProperty("labels") });
+        if (WidgetDocument() && row.GetProperty("date").GetString() == DateTime.UtcNow.AddHours(8).ToString("yyyy-MM-dd")) {
+            try {
+                var saved = await WebsiteCallAsync("createNote", row);
+                if (MatchesWidgetNote(saved,row) && saved.GetProperty("version").GetInt64()==1) return saved;
+            } catch (Exception ex) {
+                System.Diagnostics.Trace.TraceWarning("挂件碎碎念未获网站确认：" + ex.Message);
+            }
+        }
+        // A lost receipt may follow a successful write. Keep the original ID for reconciliation.
         var file = Path.Combine(WidgetDraftsFolder,id+".json");
         FileSystemTrust.RejectLinksInExistingPath(file);
         Directory.CreateDirectory(WidgetDraftsFolder);
         File.WriteAllText(file+".tmp",row.GetRawText());
         File.Move(file+".tmp",file);
-        return row;
+        var pending = JsonNode.Parse(row.GetRawText())!.AsObject();
+        pending["pendingWebsite"] = true;
+        return JsonSerializer.SerializeToElement(pending);
     }
 
     private async Task<JsonElement> ReadWidgetRows(string date, string? category = null)
@@ -97,9 +118,7 @@ internal sealed partial class OriginalUiWindow
                 var day=await WebsiteCallAsync("readNotes",new {date,category});
                 var saved=day.GetProperty("entries").EnumerateArray().FirstOrDefault(item=>item.GetProperty("id").GetString()==id.ToString());
                 if(saved.ValueKind==JsonValueKind.Undefined) saved=await WebsiteCallAsync("createNote",row);
-                if(saved.GetProperty("id").GetGuid()!=id || saved.GetProperty("text").ToString()!=row.GetProperty("text").ToString() ||
-                   saved.GetProperty("date").ToString()!=date || saved.GetProperty("category").ToString()!=category ||
-                   !saved.GetProperty("labels").EnumerateArray().Select(x=>x.GetString()).ToHashSet().SetEquals(row.GetProperty("labels").EnumerateArray().Select(x=>x.GetString())))
+                if(!MatchesWidgetNote(saved,row))
                     throw new IOException("网站已有其他内容，请核对双方原文。");
                 var confirmed=Directory.CreateDirectory(Path.Combine(WidgetDraftsFolder,"已确认"));
                 File.Move(Path.Combine(WidgetDraftsFolder,id+".json"),Path.Combine(confirmed.FullName,id+".json"));

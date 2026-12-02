@@ -24,6 +24,11 @@ const server = createServer({pfx: await readFile(resolve(temp,'website-test.pfx'
     const url = new URL(req.url, 'https://haoduoyu.xyz');
     if (req.headers.host !== 'haoduoyu.xyz') {res.writeHead(403).end();return;}
     if (url.pathname.startsWith('/api/v1/')) {
+      if(req.method==='PUT' && url.pathname.startsWith('/api/v1/note-entries/') &&
+        await access(resolve(temp,'reject-widget-note')).then(()=>true,()=>false)) {
+        res.writeHead(503,{'content-type':'application/json'}).end(JSON.stringify({error:{code:'FIXTURE_UNAVAILABLE'}}));
+        return;
+      }
       const chunks=[];
       for await (const part of req) chunks.push(part);
       const result=await app.respond(url.pathname.slice(7)+url.search,req.method,
