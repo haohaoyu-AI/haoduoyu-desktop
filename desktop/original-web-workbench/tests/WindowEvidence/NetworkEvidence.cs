@@ -335,7 +335,11 @@ internal static class NetworkEvidence
         var dpi = VisualTreeHelper.GetDpi(card);
         var paint = new RenderTargetBitmap(Math.Max(1, (int)Math.Ceiling(card.ActualWidth * dpi.DpiScaleX)),
             Math.Max(1, (int)Math.Ceiling(card.ActualHeight * dpi.DpiScaleY)), dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
-        paint.Render(card);
+        // Rendering the card itself would apply its margin as an offset and cut off its right edge.
+        var unshifted = new DrawingVisual();
+        using (var context = unshifted.RenderOpen())
+            context.DrawRectangle(new VisualBrush(card), null, new System.Windows.Rect(0, 0, card.ActualWidth, card.ActualHeight));
+        paint.Render(unshifted);
         var encoder = new PngBitmapEncoder();
         encoder.Frames.Add(BitmapFrame.Create(paint));
         using var stream = new MemoryStream();

@@ -49,9 +49,36 @@ internal static class InstalledDictationEvidence
             foreach(var type in new[]{"mousePressed","mouseReleased"})
                 await core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent",JsonSerializer.Serialize(new{type,x=xy[0],y=xy[1],button="left",clickCount=1}));
         }
+        // What the page saw, for the failure report: a dropped click looks the same as a broken recorder.
+        async Task<string> PageState()=>await core.ExecuteScriptAsync("""
+            JSON.stringify({visibility:document.visibilityState,focus:document.hasFocus(),
+              activation:navigator.userActivation?.isActive??null,probe:window.speechProbe,
+              mic:document.querySelector('[data-voice-target=todo]')?.className??null,
+              pressed:document.querySelector('[data-voice-target=todo]')?.getAttribute('aria-pressed')??null,
+              toasts:[...document.querySelectorAll('.toast,[role=status]')].map(e=>e.textContent.trim()).filter(Boolean).slice(-4)})
+            """);
+        var retries="";
         async Task<string> Start(int count){
-            await ClickMic();
-            await until($"speechProbe.starts==={count}");
+            // A window shown again repaints its page first; a click before that can be dropped by the recorder,
+            // which ignores clicks without fresh user activation. Wait for the page, and click again only
+            // when no recording began, so one click can never stop a recording the other one started.
+            await until("document.visibilityState==='visible'");
+            for(var attempt=1;;attempt++){
+                await ClickMic();
+                var started=false;
+                for(var n=0;n<40 && !started;n++){
+                    started=await core.ExecuteScriptAsync($"speechProbe.starts==={count}")=="true";
+                    if(!started)await Task.Delay(75);
+                }
+                if(started)break;
+                var recording=await core.ExecuteScriptAsync("document.querySelector('[data-voice-target=todo]')?.getAttribute('aria-pressed')==='true'")=="true";
+                if(attempt>=2 || recording){
+                    var detail=await PageState();
+                    File.WriteAllText(Path.Combine(directory,"speech-start-timeout.txt"),$"start {count}, attempt {attempt}: {detail}");
+                    throw new Exception($"Close probe did not reach speechProbe.starts==={count} after {attempt} click(s): {detail}");
+                }
+                retries+=$"Start {count}: the first click after re-show was not taken ({await PageState()}); clicked again.\n";
+            }
             var id=JsonSerializer.Deserialize<string>(await core.ExecuteScriptAsync("speechProbe.id"))!;
             core.PostWebMessageAsJson(JsonSerializer.Serialize(new{type="haoduoyu:speech",id,@event="ready"}));
             return id;
@@ -95,6 +122,6 @@ internal static class InstalledDictationEvidence
         File.WriteAllText(Path.Combine(directory,"speech-integration.txt"),
             "Pending microphone permission + tray hide: late stream released without starting recognition.\n"+
             "Ctrl+2 and Ctrl+N protected interim text. Resident close stopped capture and retained the on-screen draft.\n"+
-            "Reopening allowed another dictation session. No website audio upload was requested.\n");
+            "Reopening allowed another dictation session. No website audio upload was requested.\n"+retries);
     }
 }
