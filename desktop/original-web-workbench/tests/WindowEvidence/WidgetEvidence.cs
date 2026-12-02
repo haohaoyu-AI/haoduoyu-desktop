@@ -255,7 +255,22 @@ internal static class WidgetEvidence
             capsule.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,
                 PresentationSource.FromVisual(capsule)!,0,System.Windows.Input.Key.Return){RoutedEvent=UIElement.KeyDownEvent});
             await Wait(()=>Math.Abs(restored.ActualWidth-bounds.Width)<3 && Math.Abs(restored.ActualHeight-bounds.Height)<3,"original expanded size");
+            Press((Button)restoredView.FindName("More"));
+            var menu=(Popup)restoredView.FindName("MoreMenu");
+            await Wait(()=>menu.IsOpen,"placement menu");
+            var corner=(ComboBox)restoredView.FindName("CornerChoice");
+            corner.SelectedIndex=4;
+            Click((CheckBox)restoredView.FindName("DesktopChoice"));
+            await Wait(()=>Equals(Prop(restored,"DesktopLayer"),true) && !restored.Topmost,"desktop layer clears pin");
             restored.Close();
+            await Wait(()=>Widget==null,"desktop widget closed");
+            await js(toggle);
+            await Wait(()=>Widget is {IsVisible:true} && Equals(Prop(Widget,"DesktopLayer"),true) &&
+                Prop(Widget,"Corner")?.ToString()=="BottomRight","desktop layer and corner restored");
+            var desk=Widget!;
+            Press((Button)((FrameworkElement)desk.Content).FindName("Pin"));
+            await Wait(()=>desk.Topmost && Equals(Prop(desk,"DesktopLayer"),false),"pin leaves the desktop layer");
+            desk.Close();
         }finally{timer.Stop();main.Show();}
     }
 }

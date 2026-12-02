@@ -122,18 +122,22 @@ internal static class Program
                 }
                 var layer=widget.GetType().GetMethod("SetDesktopLayer")!;
                 if(!Equals(layer.Invoke(widget,[true]),true))throw new IOException("Desktop shell refused the widget.");
+                var cover=new Window {WindowState=WindowState.Maximized,Content=new TextBlock{Text="普通窗口 · 覆盖桌面挂件",FontSize=28}};
+                cover.Show(); cover.Activate(); Flush();
+                var centre=widget.PointToScreen(new Point(widget.ActualWidth/2,widget.ActualHeight/2));
+                var probe=new ScreenPoint{X=(int)centre.X,Y=(int)centre.Y};
+                if(WindowFromPoint(probe)!=new WindowInteropHelper(cover).Handle)throw new IOException("Ordinary foreground window did not cover the widget.");
                 shell.ToggleDesktop();
                 try {
                     Flush(); System.Threading.Thread.Sleep(600); Flush();
-                    var centre=widget.PointToScreen(new Point(widget.ActualWidth/2,widget.ActualHeight/2));
-                    var hit=WindowFromPoint(new ScreenPoint { X=(int)centre.X,Y=(int)centre.Y });
+                    var hit=WindowFromPoint(probe);
                     var root=GetAncestor(hwnd,2);
                     bool enumerated=false;
                     EnumWindows((top,_)=>{enumerated |= top==root;return !enumerated;},0);
                     File.AppendAllText(Path.Combine(output,"桌面层验证.txt"),$"Win+D: visible={IsWindowVisible(hwnd)} hit={hit==hwnd} parent={GetParent(hwnd)} rootEnumerated={enumerated}\n");
                     CaptureArea(output,$"显示桌面-{theme}.png",0,0,DeskWidth(),DeskHeight());
                     if(!IsWindowVisible(hwnd)||hit!=hwnd||!enumerated)throw new IOException("Win+D desktop hit test failed.");
-                } finally {shell.ToggleDesktop(); Flush(); layer.Invoke(widget,[false]);}
+                } finally {shell.ToggleDesktop(); Flush(); cover.Close(); layer.Invoke(widget,[false]);}
             }
         } finally {widget.Close(); Marshal.FinalReleaseComObject(shell);}
     }
