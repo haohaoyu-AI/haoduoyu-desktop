@@ -13,6 +13,7 @@ internal sealed partial class OriginalUiWindow
 {
     private const string WebsiteHome = "https://haoduoyu.xyz/";
     private bool websiteReady;
+    private bool cachedOnly;
     private int websiteGeneration;
     private Border? websiteError;
     private string WebsiteDraft => Path.Combine(Path.GetDirectoryName(profileDirectory)!, "断网草稿.json");
@@ -38,7 +39,8 @@ internal sealed partial class OriginalUiWindow
         core.Settings.IsStatusBarEnabled = false;
         core.Settings.AreDefaultContextMenusEnabled = true;
         await BackupLegacyAsync(core, environment);
-        caption.AddDesktopSettings(ShowWebsiteSettings);
+        caption.AddDesktopCommand("桌面设置", ShowWebsiteSettings);
+        caption.AddDesktopCommand("Windows 听写", BeginWebsiteDictation);
         core.NavigationStarting += (_, e) => {
             if (!IsWebsite(e.Uri)) { e.Cancel = true; return; }
             websiteReady = false;
@@ -75,6 +77,7 @@ internal sealed partial class OriginalUiWindow
                     {
                         if (generation != websiteGeneration || surfaceClosed) return;
                         websiteReady = true;
+                        if (cachedOnly) await SetCacheOnlyAsync(false);
                         if (websiteError != null) windowSurface.Children.Remove(websiteError);
                         websiteError = null;
                         RevealContent();
@@ -119,6 +122,26 @@ internal sealed partial class OriginalUiWindow
             throw new InvalidOperationException("网站未确认操作，请核对原记录。");
         return doc.RootElement.GetProperty("result").TryGetProperty("value", out var value) ? value.Clone() : default;
     }
+    private async Task SetCacheOnlyAsync(bool value)
+    {
+        await Core.CallDevToolsProtocolMethodAsync("Network.emulateNetworkConditions",
+            JsonSerializer.Serialize(new { offline = value, latency = 0, downloadThroughput = -1, uploadThroughput = -1 }));
+        cachedOnly = value;
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
+    private void BeginWebsiteDictation()
+    {
+        if (!IsActive || !websiteReady || !IsWebsite(Core.Source)) return;
+        browser.Focus();
+        // The Windows voice typing panel targets the editor that already owns the caret.
+        keybd_event(0x5B, 0, 0, UIntPtr.Zero);
+        keybd_event(0x48, 0, 0, UIntPtr.Zero);
+        keybd_event(0x48, 0, 2, UIntPtr.Zero);
+        keybd_event(0x5B, 0, 2, UIntPtr.Zero);
+    }
+
     private OfflineDraft? ReadOfflineDraft()
     {
         FileSystemTrust.RejectLinksInExistingPath(WebsiteDraft);
@@ -164,14 +187,12 @@ internal sealed partial class OriginalUiWindow
         panel.Children.Add(status);
         var retry = new Button { Content = "重试", Margin = new Thickness(0,12,0,4) };
         retry.Click += async (_, _) => {
-            await Core.CallDevToolsProtocolMethodAsync("Network.emulateNetworkConditions",
-                """{"offline":false,"latency":0,"downloadThroughput":-1,"uploadThroughput":-1}""");
+            await SetCacheOnlyAsync(false);
             Core.Navigate(WebsiteHome);
         };
         var cache = new Button { Content = "用上次缓存" };
         cache.Click += async (_, _) => {
-            await Core.CallDevToolsProtocolMethodAsync("Network.emulateNetworkConditions",
-                """{"offline":true,"latency":0,"downloadThroughput":-1,"uploadThroughput":-1}""");
+            await SetCacheOnlyAsync(true);
             Core.Navigate(WebsiteHome);
             status.Text = "正在打开网站保留的缓存；没有缓存时可继续写草稿。";
         };

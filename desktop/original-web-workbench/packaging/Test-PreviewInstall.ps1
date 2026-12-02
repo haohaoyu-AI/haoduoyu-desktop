@@ -60,6 +60,9 @@ if ($widgetLogin -notmatch '^"([^"]+\\App\\Haoduoyu\.OriginalUi\.exe)" --widget$
     throw "The widget sign-in entry did not follow the update: $widgetLogin"
 }
 & (Join-Path $PSScriptRoot 'Capture-WindowEvidence.ps1') -Phase after -Evidence "$env:RUNNER_TEMP/window-evidence" -Link $link
+$activation=(Get-Item 'HKCU:\Software\Classes\haoduoyudesktoppreview\shell\open\command').GetValue('')
+if ($activation -notmatch '^"([^"]+)"') {throw 'Installed executable missing'}
+& (Join-Path $PSScriptRoot 'Test-LiveWebsite.ps1') -AppDir (Split-Path -Parent $Matches[1]) -Evidence "$env:RUNNER_TEMP/window-evidence/live"
 $windowsInstaller=New-Object -ComObject WindowsInstaller.Installer
 $related=@($windowsInstaller.RelatedProducts('{'+$info.upgrade_code.Trim('{}').ToUpperInvariant()+'}'))
 if ($related.Count -ne 1 -or $windowsInstaller.ProductInfo($related[0],'VersionString') -ne $info.version) {

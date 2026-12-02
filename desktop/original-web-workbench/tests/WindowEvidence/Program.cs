@@ -51,6 +51,7 @@ internal static class Scenario
         var assets=AssetCatalog.Load(Path.Combine(installed,"site"),bytes.ToArray());
         var data=Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"evidence-profile-"+(phase is "reopen" || phase.StartsWith("widget",StringComparison.Ordinal)?"after":phase));
         var profile=FileSystemTrust.PrepareProfile(data);
+        if(phase.StartsWith("website-",StringComparison.Ordinal))return WebsiteEvidence.Run(app,assets,phase,directory);
         if(phase=="close")return CloseEvidence.Run(app,assets,profile,directory);
         if(phase=="network")return NetworkEvidence.Run(app,assets,profile,data,directory,installed,seed);
         var window=new OriginalUiWindow(assets,profile,Path.Combine(data,"Recovery"),false){Title="好多鱼工作台 体验版"};

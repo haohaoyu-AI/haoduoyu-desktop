@@ -134,6 +134,18 @@ jobs:
         run: |
           python -m pip install imageio-ffmpeg==0.6.0
           ./local-ui/node_modules/.bin/esbuild.cmd desktop/screenshots/seed-window.mjs --bundle "--outfile=$env:RUNNER_TEMP/window-seed.js"
+      - uses: actions/checkout@v4
+        with:
+          repository: haohaoyu-AI/haoduoyu-web
+          ref: 6cadbd6668e7af8c24474cce2a53a4ba54e984b5
+          path: live-website
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build the isolated live website for the installed WebView2
+        working-directory: live-website
+        run: |
+          npm ci
+          npm run build
       - name: Upgrade the released preview, verify coexistence and data retention, and try a shell toast
         env:
           GH_TOKEN: ${{ github.token }}
