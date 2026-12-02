@@ -128,6 +128,31 @@ internal sealed partial class OriginalUiWindow
             Closed+=(_,_)=>{systemTimer.Stop();trayMenu?.Dispose();tray.Dispose();icon.Dispose();};
         }catch(Exception e){ SetWebsiteSyncStatus("系统托盘不可用："+e.Message); }
     }
+    private DateTimeOffset workRemindersChecked;
+    private string? workRemindersDay;
+    private TrayRow[] websiteWorkReminders=[];
+    private async Task<TrayRow[]> ReadWebsiteWorkReminders(string day) {
+        if (workRemindersDay==day && DateTimeOffset.UtcNow-workRemindersChecked<TimeSpan.FromMinutes(15))return websiteWorkReminders;
+        if (workRemindersDay!=day)websiteWorkReminders=[];
+        var generation=websiteGeneration;
+        try {
+            var expression="location.origin==='https://haoduoyu.xyz' && fetch('/api/v1/work-reminders?date='+"+
+                JsonSerializer.Serialize(day)+",{redirect:'error',signal:AbortSignal.timeout(5000)}).then(r=>r.ok?r.json():null).then(r=>r?.data?.items)";
+            var response=await Core.CallDevToolsProtocolMethodAsync("Runtime.evaluate",
+                JsonSerializer.Serialize(new {expression,awaitPromise=true,returnByValue=true}));
+            using var doc=JsonDocument.Parse(response);
+            if(generation==websiteGeneration && doc.RootElement.GetProperty("result").TryGetProperty("value",out var items) &&
+               items.ValueKind==JsonValueKind.Array) {
+                websiteWorkReminders=items.EnumerateArray()
+                    .Where(item=>!item.TryGetProperty("source_key",out var source) || source.GetString()!="tencent.daily-summary")
+                    .Select(item=>new TrayRow(item.GetProperty("id").ToString(),item.GetProperty("summary").ToString(),
+                        item.GetProperty("version").GetInt32(),false,"work",day)).ToArray();
+                workRemindersDay=day;
+                workRemindersChecked=DateTimeOffset.UtcNow;
+            }
+        } catch(Exception) { /* The tray still shows the available to-do list when reminders cannot be read. */ }
+        return websiteWorkReminders;
+    }
     private async Task<JsonElement> EvaluateSystem(string action,TrayRow? row) {
         if (LiveWebsite)
         {
@@ -136,13 +161,21 @@ internal sealed partial class OriginalUiWindow
                 var day = await WebsiteCallAsync("readTodos", date);
                 var rows = day.GetProperty("items").EnumerateArray().Select(item => new TrayRow(item.GetProperty("id").ToString(),
                     item.GetProperty("text").ToString(),item.GetProperty("version").GetInt32(),item.GetProperty("completed").GetBoolean(),"todo",date)).ToArray();
-                return JsonSerializer.SerializeToElement(new TraySnapshot(date, rows.Length, rows,rows.Where(item=>!item.Completed).ToArray()),SystemJson);
+                var reminders=action=="alerts" ? await ReadWebsiteWorkReminders(date) : Array.Empty<TrayRow>();
+                return JsonSerializer.SerializeToElement(new TraySnapshot(date,rows.Length,rows,
+                    reminders.Concat(rows.Where(item=>!item.Completed)).ToArray()),SystemJson);
             }
             if (row is not null && action is ("toggle" or "complete")) {
                 await WebsiteCallAsync("setCompleted",new {id=row.Id,version=row.Version,completed=action=="complete" || !row.Completed});
                 return JsonSerializer.SerializeToElement(true);
             }
-            if (row is not null && action=="open") await WebsiteCallAsync("openTodo", new {id=row.Id});
+            if (row is not null && action=="open") {
+                await WebsiteCallAsync("openTodo", new {id=row.Id});
+                return JsonSerializer.SerializeToElement(true);
+            }
+            if (action=="work" && websiteReady && IsWebsite(Core.Source))
+                return JsonSerializer.SerializeToElement(await Core.ExecuteScriptAsync(
+                    "(()=>{const link=document.querySelector('[data-nav=ai-reports]');link?.click();return !!link})()")=="true");
             return JsonSerializer.SerializeToElement(false);
         }
         if(failed || flushingClose || !ready.Task.IsCompletedSuccessfully || !RequestPolicy.IsDocumentNavigation(Core.Source))

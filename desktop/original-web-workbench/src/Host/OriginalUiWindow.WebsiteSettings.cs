@@ -24,7 +24,7 @@ internal sealed partial class OriginalUiWindow
             panel.Children.Add(option);
         }
         Choice("登录 Windows 时启动主窗口", "startup", AutoStarts());
-        Choice("北京时间 09:00 后提醒今日待办", "alerts", preferences.Alerts);
+        Choice("北京时间 09:00 后提醒今日工作和待办", "alerts", preferences.Alerts);
         Choice("关闭主窗口时保留托盘", "resident", preferences.Resident);
         Choice("登录 Windows 时只显示挂件", "widgetStartup", preferences.WidgetStartup);
         Choice("关闭主窗口时保留挂件", "keepWidget", preferences.KeepWidget);

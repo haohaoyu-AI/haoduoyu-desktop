@@ -165,7 +165,7 @@ internal sealed partial class OriginalUiWindow
             if (MessageBox.Show(this, draft.Text, "将断网草稿交给网站，添加为待办？",
                 MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
             var result = await WebsiteCallAsync("createTodo", new {id = draft.Id, date = draft.Date, text = draft.Text});
-            if (result.GetProperty("id").GetGuid() == draft.Id && result.GetProperty("text").GetString() == draft.Text &&
+            if (result.GetProperty("id").GetGuid() == draft.Id && result.GetProperty("text").GetString() == draft.Text.Trim() &&
                 result.GetProperty("date").GetString() == draft.Date && ReadOfflineDraft() == draft)
                 File.Delete(WebsiteDraft);
         } catch (Exception ex) { MessageBox.Show(this, "断网草稿仍在本机。\n" + ex.Message); }

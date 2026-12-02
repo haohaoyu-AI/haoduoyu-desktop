@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using Microsoft.Web.WebView2.Core;
 using Haoduoyu.OriginalUi;
 using Haoduoyu.OriginalUi.Policy;
@@ -30,7 +31,10 @@ internal static class WebsiteEvidence
     internal static int Run(Application app, AssetCatalog assets, string phase, string evidence)
     {
         if (Dns.GetHostAddresses("haoduoyu.xyz").Any(ip => !IPAddress.IsLoopback(ip))) throw new IOException("Live site is not isolated");
-        var profile = FileSystemTrust.PrepareProfile(Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!, "live-website-profile"));
+        var fresh = phase == "website-clean-install";
+        var root = Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!, fresh ? "fresh-install-profile" : "live-website-profile");
+        if (fresh && Directory.Exists(root)) throw new IOException("Fresh-install scenario requires a new user profile");
+        var profile = FileSystemTrust.PrepareProfile(root);
         var window = new OriginalUiWindow(assets, profile, Path.Combine(profile,"Recovery"),false);
         // WindowEvidence also builds against the previous installed MSI.
         typeof(OriginalUiWindow).GetProperty("LiveWebsite", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(window,true);
@@ -51,7 +55,7 @@ internal static class WebsiteEvidence
         int code = 1;
         window.Loaded += async (_, _) => {
             try {
-                if (phase == "website-first-offline") {
+                if (phase == "website-first-offline" || fresh) {
                     TextBox? editor = null;
                     for (int n=0;n<150 && editor == null;n++) {
                         await Task.Delay(200);
@@ -62,17 +66,28 @@ internal static class WebsiteEvidence
                     void Check(string file, string expected) {
                         if(!File.ReadAllText(Path.Combine(folder,file)).Contains(expected,StringComparison.Ordinal))throw new IOException("Missing migrated "+expected);
                     }
-                    Check("entities.jsonl","synthetic-old-note");Check("outbox.jsonl","synthetic-uncertain");
-                    Check("conflicts.jsonl","preserve local");Check("conflicts.jsonl","preserve website");Check("本机编辑草稿.json","synthetic-editor-text");
-                    if(!File.Exists(Path.Combine(Path.GetDirectoryName(profile)!,"挂件待确认","dada0000-0000-4000-8000-000000000001.json")))
-                        throw new IOException("Historical note not retained in review");
+                    if (fresh) {
+                        using var manifest=JsonDocument.Parse(File.ReadAllBytes(Path.Combine(folder,"清单.json")));
+                        if(manifest.RootElement.EnumerateObject().Any()) throw new IOException("Fresh-install profile contained old records");
+                    } else {
+                        Check("entities.jsonl","synthetic-old-note");Check("outbox.jsonl","synthetic-uncertain");
+                        Check("conflicts.jsonl","preserve local");Check("conflicts.jsonl","preserve website");Check("本机编辑草稿.json","synthetic-editor-text");
+                        if(!File.Exists(Path.Combine(Path.GetDirectoryName(profile)!,"挂件待确认","dada0000-0000-4000-8000-000000000001.json")))
+                            throw new IOException("Historical note not retained in review");
+                    }
                     editor.Text = "断网首装合成待办";
                     var draft=Path.Combine(Path.GetDirectoryName(profile)!,"断网草稿.json");
                     var bytes=File.ReadAllBytes(draft);
                     using var saved=JsonDocument.Parse(bytes);
                     if(saved.RootElement.GetProperty("Text").GetString()!=editor.Text) throw new IOException("Offline draft differed");
-                    // Keep the fixture draft aside while independently measuring a clean site and its SW.
-                    File.Move(draft,Path.Combine(evidence,"synthetic-draft.json"),true);
+                    editor.UpdateLayout();
+                    var bitmap=new RenderTargetBitmap((int)window.ActualWidth,(int)window.ActualHeight,96,96,PixelFormats.Pbgra32);
+                    bitmap.Render(window);
+                    var encoder=new PngBitmapEncoder();
+                    encoder.Frames.Add(BitmapFrame.Create(bitmap));
+                    using(var stream=File.Create(Path.Combine(evidence,phase+".png")))encoder.Save(stream);
+                    // Keep the upgrade fixture draft aside while independently measuring the real service worker.
+                    if(!fresh)File.Move(draft,syntheticFile,true);
                 } else {
                     if(phase=="website-cached-recovery"){
                         Button? cache=null;

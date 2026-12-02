@@ -93,6 +93,11 @@ Remove-ItemProperty -LiteralPath $runPath -Name 'HaoduoyuDesktopPreview.Widget' 
 Invoke-Installer i
 $fresh=Get-Item -LiteralPath $runPath -ErrorAction SilentlyContinue
 if ($fresh -and $fresh.GetValue('HaoduoyuDesktopPreview.Widget')) {throw 'A fresh install turned on the widget sign-in entry'}
+$freshActivation=(Get-Item -LiteralPath $handler).GetValue('')
+if ($freshActivation -notmatch '^"([^"]+)"') {throw 'Fresh installation lacks executable'}
+$freshApp=Split-Path -Parent $Matches[1]
+dotnet run --project (Join-Path $PSScriptRoot '../tests/WindowEvidence/WindowEvidence.csproj') -c Release "-p:AppDir=$freshApp" -- $freshApp website-clean-install "$env:RUNNER_TEMP/window-evidence/live" "$env:RUNNER_TEMP/window-seed.js"
+if ($LASTEXITCODE) {throw 'Fresh offline installation did not preserve the first local draft'}
 $freshCommand=(Get-Item -LiteralPath $handler).GetValue('') -replace ' "%1"$',' --widget'
 Set-ItemProperty -LiteralPath $runPath -Name 'HaoduoyuDesktopPreview.Widget' -Value $freshCommand
 Invoke-Installer x
