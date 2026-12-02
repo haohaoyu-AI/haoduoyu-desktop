@@ -4,7 +4,8 @@ using System.Text.Json;
 
 namespace Haoduoyu.OriginalUi.Recorder;
 
-internal sealed class RecordingQueue(string store)
+internal sealed class RecordingQueue(string store,HttpClient http,Func<CancellationToken,Task<string?>> accessToken,
+    Func<string> geminiKey,Func<bool> online)
 {
     private readonly SemaphoreSlim gate=new(1);
     internal string Notice { get; private set; }="可以录音";
@@ -24,11 +25,12 @@ internal sealed class RecordingQueue(string store)
                 if(job.Phase is "done" or "capturing") continue;
                 Notice=job.Status;
                 if(job.Blocked || job.Paused && !retry || !retry && job.RetryAfter>DateTimeOffset.UtcNow) continue;
-                if(!System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable()){Notice="已存本机 · 等待联网";return;}
+                if(!online()){Notice="已存本机 · 等待联网";return;}
                 try
                 {
-                    if(RecorderOAuth.Grant() is not {} grant){Notice="已存本机 · 请在录音设置连接 Drive";return;}
-                    var drive=new RecordingDrive(RecorderOAuth.Http,await RecorderOAuth.Access(grant,cancel),store);
+                    var token=await accessToken(cancel);
+                    if(token==null){Notice="已存本机 · 请在录音设置连接 Drive";return;}
+                    var drive=new RecordingDrive(http,token,store);
                     if(job.Phase=="queued")
                     {
                         if(await drive.Archive(job,dir,false,cancel))
@@ -40,9 +42,9 @@ internal sealed class RecordingQueue(string store)
                     }
                     if(job.Phase=="audio")
                     {
-                        string key=RecorderSecrets.Read("Gemini");
+                        string key=geminiKey();
                         if(key.Length==0){Notice="原音已存 Drive · 请设置 Gemini";continue;}
-                        await new RecordingGemini(RecorderOAuth.Http,key,store).Generate(job,dir,cancel);
+                        await new RecordingGemini(http,key,store).Generate(job,dir,cancel);
                         job.Phase="text";job.Save(dir);
                     }
                     await drive.Archive(job,dir,true,cancel);

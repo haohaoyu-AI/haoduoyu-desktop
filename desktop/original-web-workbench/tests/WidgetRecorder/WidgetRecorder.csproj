@@ -8,5 +8,6 @@
     <Compile Include="../../src/Host/Recorder/RecordingJob.cs"/>
     <Compile Include="../../src/Host/Recorder/RecordingGemini.cs"/>
     <Compile Include="../../src/Host/Recorder/RecordingDrive.cs"/>
+    <Compile Include="../../src/Host/Recorder/RecordingQueue.cs"/>
   </ItemGroup>
 </Project>

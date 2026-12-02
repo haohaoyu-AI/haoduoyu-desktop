@@ -53,6 +53,22 @@ try
     File.Delete(Path.Combine(dir,"segment-0.json"));fake.Block=true;
     try{await gemini.Generate(job,dir,default);throw new Exception("Safety block ignored");}
     catch(RecordingIssue issue) when(issue.Blocked){}
+    bool online=false;
+    fake.Block=false;
+    var queued=new RecordingJob{Phase="queued",Seconds=1};
+    string pending=Directory.CreateDirectory(Path.Combine(dir,queued.Id)).FullName;
+    File.Copy(Path.Combine(dir,RecordingFiles.Audio),Path.Combine(pending,RecordingFiles.Audio));
+    queued.Save(pending);
+    var queue=new RecordingQueue(dir,http,_=>Task.FromResult<string?>("test"),()=>"test",()=>online);
+    await queue.Run(false,default);
+    if(fake.ModelCalls!=2 || !queue.Notice.Contains("等待联网"))throw new Exception("Offline job not retained");
+    online=true;
+    await queue.Run(false,default);
+    var receipt=JsonSerializer.Deserialize<RecordingJob>(File.ReadAllText(Path.Combine(pending,"job.json")))!;
+    if(receipt.Phase!="done" || fake.ModelCalls!=3 || !File.Exists(Path.Combine(pending,RecordingFiles.Audio)))
+        throw new Exception("Queued recording did not finish after reconnection");
+    await queue.Run(true,default);
+    if(fake.ModelCalls!=3)throw new Exception("Completed job billed again");
     Console.WriteLine("Windows synthetic MP3, early diary metadata, four archive files, restart deduplication, usage, and safety refusal verified.");
 }
 finally {Directory.Delete(dir,true);}

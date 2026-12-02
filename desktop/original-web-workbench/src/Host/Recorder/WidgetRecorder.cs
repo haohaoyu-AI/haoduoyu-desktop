@@ -27,7 +27,10 @@ internal sealed class WidgetRecorder
     internal WidgetRecorder(string root)
     {
         store=Path.Combine(root,"WidgetRecordings");
-        Directory.CreateDirectory(store);queue=new(store);
+        Directory.CreateDirectory(store);
+        queue=new(store,RecorderOAuth.Http,async cancel=>RecorderOAuth.Grant() is {} grant ?
+            await RecorderOAuth.Access(grant,cancel) : null,()=>RecorderSecrets.Read("Gemini"),
+            System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable);
         // The app is single-instance per profile. Recover an interrupted capture before starting the worker.
         foreach(var dir in Directory.EnumerateDirectories(store))
         {
