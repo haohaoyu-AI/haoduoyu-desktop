@@ -1,0 +1,57 @@
+#if DESKTOP_PRODUCTION
+using System.Diagnostics;
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+
+namespace Haoduoyu.OriginalUi;
+
+internal sealed partial class OriginalUiWindow
+{
+    private async void ShowWebsiteSettings()
+    {
+        string version="未读取";
+        if(websiteReady && IsWebsite(Core.Source)) {
+            try { version=await Core.ExecuteScriptAsync("document.querySelector('meta[name=haoduoyu-shell-version]')?.content"); }
+            catch(Exception) { version="页面暂不可用"; }
+        }
+        var panel = new StackPanel { Margin = new Thickness(22), MaxWidth = 480 };
+        panel.Children.Add(new TextBlock { Text = "安装包 " + WorkbenchCaption.VersionLabel });
+        panel.Children.Add(new TextBlock { Text = "当前网站版本 " + version.Trim('"'), TextWrapping = TextWrapping.Wrap });
+        void Choice(string label, string setting, bool enabled) {
+            var option = new CheckBox { Content = label, IsChecked = enabled, Margin = new Thickness(0,8,0,2) };
+            option.Click += (_, _) => SystemSetting("haoduoyu:system:" + setting + ":" + (option.IsChecked == true));
+            panel.Children.Add(option);
+        }
+        Choice("登录 Windows 时启动主窗口", "startup", AutoStarts());
+        Choice("北京时间 09:00 后提醒今日工作和待办", "alerts", preferences.Alerts);
+        Choice("关闭主窗口时保留托盘", "resident", preferences.Resident);
+        Choice("登录 Windows 时只显示挂件", "widgetStartup", preferences.WidgetStartup);
+        Choice("关闭主窗口时保留挂件", "keepWidget", preferences.KeepWidget);
+        panel.Children.Add(new TextBlock { Margin = new Thickness(0,12,0,4), TextWrapping = TextWrapping.Wrap,
+            Text = "旧记录按原日期保存在本机。往日碎碎念无法提交给网站；结果未确认的写入保留原文与队列。" });
+        if (legacyWarning != null) panel.Children.Add(new TextBlock {Text = legacyWarning, TextWrapping = TextWrapping.Wrap});
+        var backup = new Button {Content = "查看 3.5 / 3.6 本机旧记录", IsEnabled = legacyWarning == null};
+        backup.Click += (_, _) => ShowLegacyReview();
+        panel.Children.Add(backup);
+#if DESKTOP_NATIVE_STICKY_CANDIDATE
+        var review = new Button {Content="查看待确认的挂件碎碎念"};
+        review.Click += (_, _) => ReviewWidgetDrafts();
+        panel.Children.Add(review);
+#endif
+        var folder = new Button {Content="打开迁移前的本机备份", IsEnabled = legacyWarning == null};
+        folder.Click += (_, _) => Process.Start(new ProcessStartInfo(LegacyFolder) { UseShellExecute = true });
+        panel.Children.Add(folder);
+        var closeDrafts = new Button {Content="打开关窗草稿"};
+        closeDrafts.Click += (_, _) => {
+            Haoduoyu.OriginalUi.Policy.FileSystemTrust.RejectLinksInExistingPath(DraftFolder);
+            Directory.CreateDirectory(DraftFolder);
+            Process.Start(new ProcessStartInfo(DraftFolder) {UseShellExecute=true});
+        };
+        panel.Children.Add(closeDrafts);
+        var dialog = new Window { Owner = this, Content = panel, Title = "桌面设置", SizeToContent = SizeToContent.WidthAndHeight,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner };
+        dialog.ShowDialog();
+    }
+}
+#endif

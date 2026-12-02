@@ -62,6 +62,13 @@ internal sealed partial class OriginalUiWindow
     }
     private async Task<bool> SaveCaptureAsync(string kind, string text, Guid id, string date)
     {
+        if (LiveWebsite)
+        {
+            if (failed || flushingClose || !websiteReady) return false;
+            var receipt = kind == "todo" ? await WebsiteCallAsync("createTodo",new {id,date,text}) :
+                await WebsiteCallAsync("createNote",new {id,date,text,category="life",labels=new[]{"生活"}});
+            return receipt.GetProperty("id").GetGuid()==id && receipt.GetProperty("date").ToString()==date && receipt.GetProperty("text").ToString()==text;
+        }
         if (failed || flushingClose || !RequestPolicy.IsDocumentNavigation(Core.Source)) return false;
         var input = JsonSerializer.Serialize(new {kind,text,id,date});
         var response = await Core.CallDevToolsProtocolMethodAsync("Runtime.evaluate",

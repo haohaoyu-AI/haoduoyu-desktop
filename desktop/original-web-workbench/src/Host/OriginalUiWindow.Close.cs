@@ -50,13 +50,20 @@ internal sealed partial class OriginalUiWindow
 
     private async Task InspectEdits(CancellationToken token)
     {
-        var json = await Core.ExecuteScriptAsync("window.haoduoyuDesktopClose?.snapshot()").WaitAsync(token);
+        var json = await Core.ExecuteScriptAsync(LiveWebsite ? "window.haoduoyuDesktop?.snapshot()" : "window.haoduoyuDesktopClose?.snapshot()").WaitAsync(token);
         using var doc = JsonDocument.Parse(json);
         ReadEditedFields(doc.RootElement);
     }
 
     private async Task<bool> FlushLocalEdits(string id, CancellationToken token)
     {
+#if DESKTOP_PRODUCTION
+        if (LiveWebsite)
+        {
+            await WebsiteCallAsync("flushDrafts", null).WaitAsync(token);
+            return true;
+        }
+#endif
         var result = await Core.ExecuteScriptAsync($"window.haoduoyuLocalLifecycle?.requestFlush('{id}')").WaitAsync(token);
         while (result == "\"pending\"") {
             await Task.Delay(40, token);
@@ -89,14 +96,24 @@ internal sealed partial class OriginalUiWindow
         var flushStarted = false;
         try {
             using var deadline = new CancellationTokenSource(CloseDeadline);
+            var initialFlushConfirmed = false;
             try {
                 if (!failed) await InspectEdits(deadline.Token);
                 if (!failed && lastEdits.Length == 0) {
                     flushStarted = true;
-                    await FlushLocalEdits(id, deadline.Token);
+                    initialFlushConfirmed = await FlushLocalEdits(id, deadline.Token);
                 }
             } catch (Exception ex) { CloseFailure = ex.Message; }
-            if (lastEdits.Length == 0) { AuthorizeWindowClose(); return; }
+            if (lastEdits.Length == 0) {
+#if DESKTOP_PRODUCTION
+                if(LiveWebsite && websiteReady && !initialFlushConfirmed) {
+                    RevealForCloseQuestion();
+                    if(MessageBox.Show(this,"网站未确认草稿已保存。仍要退出吗？","关窗草稿",
+                        MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+                }
+#endif
+                AuthorizeWindowClose(); return;
+            }
 
             // Closing the widget of a widget-only session can land here with the workbench hidden.
             // Never ask (or stay open) out of sight: a refused close would leave an invisible process.

@@ -39,19 +39,24 @@ $wxs=Join-Path $Evidence 'stable-family.wxs'
 if ($LASTEXITCODE) {throw 'Stable-family fixture build failed'}
 Invoke-Installer i $fixture
 # Reuse the published preview without starting either desktop client.
-$previousName='Haoduoyu.DesktopPreview-3.5.0-preview-win-x64.msi'
+$previousName='Haoduoyu.DesktopPreview-3.6.0-preview-win-x64.msi'
 $previous=Join-Path $env:RUNNER_TEMP $previousName
-gh run download 46874736824 --repo $env:GITHUB_REPOSITORY --name windows-integration-installer --dir $env:RUNNER_TEMP
+gh run download 46943838494 --repo $env:GITHUB_REPOSITORY --name windows-integration-installer --dir $env:RUNNER_TEMP
 if ($LASTEXITCODE) {throw 'Could not download the previous preview from this repository'}
-if ((Get-FileHash $previous -Algorithm SHA256).Hash -ine 'f49fd1ed27d4e5cbe23f9b0549dbf61a80b3d40310eeba9e2558d87ac26fc425') {
+if ((Get-FileHash $previous -Algorithm SHA256).Hash -ine 'd32e58b2da0dbe22274aa82abadb10c0caa240d691c6db6ab4e2c39e24e89d76') {
     throw 'Previous preview checksum mismatch'
 }
 Invoke-Installer i $previous
 & (Join-Path $PSScriptRoot 'Capture-WindowEvidence.ps1') -Phase before -Evidence "$env:RUNNER_TEMP/window-evidence" -Link $link
+$previousCommand=(Get-Item 'HKCU:\Software\Classes\haoduoyudesktoppreview\shell\open\command').GetValue('')
+if ($previousCommand -notmatch '^"([^"]+)"') {throw 'Missing installed 3.6 executable'}
+$previousApp=Split-Path -Parent $Matches[1]
+dotnet run --project (Join-Path $PSScriptRoot '../tests/WindowEvidence/WindowEvidence.csproj') -c Release "-p:AppDir=$previousApp" -- $previousApp legacy-seed "$env:RUNNER_TEMP/window-evidence/live" "$env:RUNNER_TEMP/window-seed.js"
+if ($LASTEXITCODE) {throw 'Could not seed 3.6 data before upgrade'}
 # An owner who turned on 「登录 Windows 时只显示桌面挂件」 keeps it across updates, although every
 # build installs into its own versioned folder and the old one is removed.
 $runPath='HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
-$staleWidget='"' + (Join-Path $env:LOCALAPPDATA 'Programs\Haoduoyu\DesktopPreview\3.5.0-preview-000000000000\App\Haoduoyu.OriginalUi.exe') + '" --widget'
+$staleWidget='"' + (Join-Path $env:LOCALAPPDATA 'Programs\Haoduoyu\DesktopPreview\3.6.0-preview-000000000000\App\Haoduoyu.OriginalUi.exe') + '" --widget'
 Set-ItemProperty -LiteralPath $runPath -Name 'HaoduoyuDesktopPreview.Widget' -Value $staleWidget
 Invoke-Installer i
 $widgetLogin=(Get-Item -LiteralPath $runPath).GetValue('HaoduoyuDesktopPreview.Widget')
@@ -60,6 +65,9 @@ if ($widgetLogin -notmatch '^"([^"]+\\App\\Haoduoyu\.OriginalUi\.exe)" --widget$
     throw "The widget sign-in entry did not follow the update: $widgetLogin"
 }
 & (Join-Path $PSScriptRoot 'Capture-WindowEvidence.ps1') -Phase after -Evidence "$env:RUNNER_TEMP/window-evidence" -Link $link
+$activation=(Get-Item 'HKCU:\Software\Classes\haoduoyudesktoppreview\shell\open\command').GetValue('')
+if ($activation -notmatch '^"([^"]+)"') {throw 'Installed executable missing'}
+& (Join-Path $PSScriptRoot 'Test-LiveWebsite.ps1') -AppDir (Split-Path -Parent $Matches[1]) -Evidence "$env:RUNNER_TEMP/window-evidence/live"
 $windowsInstaller=New-Object -ComObject WindowsInstaller.Installer
 $related=@($windowsInstaller.RelatedProducts('{'+$info.upgrade_code.Trim('{}').ToUpperInvariant()+'}'))
 if ($related.Count -ne 1 -or $windowsInstaller.ProductInfo($related[0],'VersionString') -ne $info.version) {
@@ -85,6 +93,11 @@ Remove-ItemProperty -LiteralPath $runPath -Name 'HaoduoyuDesktopPreview.Widget' 
 Invoke-Installer i
 $fresh=Get-Item -LiteralPath $runPath -ErrorAction SilentlyContinue
 if ($fresh -and $fresh.GetValue('HaoduoyuDesktopPreview.Widget')) {throw 'A fresh install turned on the widget sign-in entry'}
+$freshActivation=(Get-Item -LiteralPath $handler).GetValue('')
+if ($freshActivation -notmatch '^"([^"]+)"') {throw 'Fresh installation lacks executable'}
+$freshApp=Split-Path -Parent $Matches[1]
+dotnet run --project (Join-Path $PSScriptRoot '../tests/WindowEvidence/WindowEvidence.csproj') -c Release "-p:AppDir=$freshApp" -- $freshApp website-clean-install "$env:RUNNER_TEMP/window-evidence/live" "$env:RUNNER_TEMP/window-seed.js"
+if ($LASTEXITCODE) {throw 'Fresh offline installation did not preserve the first local draft'}
 $freshCommand=(Get-Item -LiteralPath $handler).GetValue('') -replace ' "%1"$',' --widget'
 Set-ItemProperty -LiteralPath $runPath -Name 'HaoduoyuDesktopPreview.Widget' -Value $freshCommand
 Invoke-Installer x
@@ -95,4 +108,4 @@ Invoke-Installer x $fixture
 foreach ($file in $markers) {
     if ([IO.File]::ReadAllText($file) -cne 'synthetic queue/draft marker') {throw 'A data marker changed'}
 }
-'Preview installed and uninstalled with msiexec. The tested 3.5.0 preview (a7d218e) upgraded in place, a widget sign-in entry turned on after installing was removed on uninstall, the installed synthetic 3.0.5 family survived, and both user-data roots kept their synthetic markers.' | Set-Content (Join-Path $Evidence 'install-result.txt')
+'Preview installed and uninstalled with msiexec. The tested 3.6.0 preview (4e369c1) upgraded in place, a widget sign-in entry turned on after installing was removed on uninstall, the installed synthetic 3.0.5 family survived, and both user-data roots kept their synthetic markers.' | Set-Content (Join-Path $Evidence 'install-result.txt')
