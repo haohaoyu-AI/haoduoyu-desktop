@@ -50,9 +50,13 @@ internal static class Scenario
         using var bytes=new MemoryStream();manifest.CopyTo(bytes);
         var assets=AssetCatalog.Load(Path.Combine(installed,"site"),bytes.ToArray());
         var data=Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"evidence-profile-"+(phase is "reopen" || phase.StartsWith("widget",StringComparison.Ordinal)?"after":phase));
+        var firstStart=phase is "first-start" or "first-start-open";
+        // A first start begins from a profile folder that has never existed: no records, no binding, no website cache.
+        if(firstStart && Directory.Exists(data)){Console.Error.WriteLine("Not a clean profile: "+data);return 1;}
         var profile=FileSystemTrust.PrepareProfile(data);
         if(phase=="close")return CloseEvidence.Run(app,assets,profile,directory);
         if(phase=="network")return NetworkEvidence.Run(app,assets,profile,data,directory,installed,seed);
+        if(firstStart)return FirstStartEvidence.Run(app,assets,profile,data,directory,installed,seed,phase=="first-start-open");
         var window=new OriginalUiWindow(assets,profile,Path.Combine(data,"Recovery"),false){Title="好多鱼工作台 体验版"};
         using var appIcon=System.Drawing.Icon.ExtractAssociatedIcon(Path.Combine(installed,"Haoduoyu.OriginalUi.exe"));
         if(appIcon is not null)window.Icon=System.Windows.Interop.Imaging.CreateBitmapSourceFromHIcon(appIcon.Handle,Int32Rect.Empty,System.Windows.Media.Imaging.BitmapSizeOptions.FromEmptyOptions());

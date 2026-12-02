@@ -71,3 +71,21 @@ window.networkEvidenceMirror = async () => {
     };
   } finally { db.close(); }
 };
+
+// First start (installed-window harness only): what the page stored by itself, read straight from IndexedDB
+// in one read-only transaction, without the local API, so the probe cannot trigger a sync or a refresh.
+window.firstStartEvidenceState = async todo => {
+  const db = await openOfflineDB({name:LOCAL_DATABASE_NAME});
+  try {
+    const day = beijingDay(Date.now());
+    const [notes, future, entities] = await db.transaction(['meta','entities'], 'readonly', async tx =>
+      [(await tx.get('meta', NOTES_KEY))?.value, (await tx.get('meta', FUTURE_KEY))?.value, await tx.getAll('entities')]);
+    const texts = entities.map(row => row.value?.text).filter(text => typeof text === 'string');
+    return {
+      todo: texts.includes(todo),
+      notes: ['life','work'].flatMap(category => (notes?.days?.[day]?.[category]?.entries ?? []).map(row => row.text)),
+      future: (future?.items ?? []).map(row => row.text),
+      localCopies: texts.filter(text => text.includes('合成网站')),
+    };
+  } finally { db.close(); }
+};

@@ -1,0 +1,111 @@
+name: Desktop 3.5 first-start evidence
+# Isolated acceptance evidence for the already verified 3.5.0-preview installer of a7d218e: the MSI from
+# Desktop CI run 46874736824 is downloaded, checked against its recorded SHA-256 and installed unchanged
+# on a fresh runner. Nothing is built into, re-signed or re-published from it.
+on:
+  push:
+    branches: [claude/desktop-35-first-start-evidence]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  first-start:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      VERIFIED_RUN: '46874736824'
+      VERIFIED_SHA256: f49fd1ed27d4e5cbe23f9b0549dbf61a80b3d40310eeba9e2558d87ac26fc425
+      VERIFIED_COMMIT: a7d218e531caf377a34c37d6ff5e7dc889028d65
+      MSI_NAME: Haoduoyu.DesktopPreview-3.5.0-preview-win-x64.msi
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: desktop/original-web-workbench/global.json
+      - name: Download the installer verified for a7d218e (not rebuilt)
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-integration-installer
+          run-id: ${{ env.VERIFIED_RUN }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/verified-msi
+      - name: Check the installer's identity and that this runner never had the preview
+        run: |
+          $evidence = Join-Path $env:RUNNER_TEMP 'first-start-evidence'
+          New-Item -ItemType Directory -Force $evidence | Out-Null
+          $identity = Join-Path $evidence 'installer-identity.txt'
+          $dir = Join-Path $env:RUNNER_TEMP 'verified-msi'
+          $msi = Join-Path $dir $env:MSI_NAME
+          $hash = (Get-FileHash -LiteralPath $msi -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne $env:VERIFIED_SHA256) { throw "Installer checksum $hash differs from the verified $env:VERIFIED_SHA256" }
+          if ((Get-Content -LiteralPath (Join-Path $dir 'SHA256SUMS.txt') -Raw) -notmatch "$env:VERIFIED_SHA256\s+$([regex]::Escape($env:MSI_NAME))") { throw 'SHA256SUMS.txt does not list the verified installer' }
+          if ((Get-Content -LiteralPath (Join-Path $dir 'notes.md') -Raw) -notmatch $env:VERIFIED_COMMIT) { throw 'notes.md does not point to the verified commit' }
+          foreach ($path in @("$env:LOCALAPPDATA\HaoduoyuDesktopPreview", "$env:LOCALAPPDATA\Programs\Haoduoyu\DesktopPreview", 'HKCU:\Software\Classes\haoduoyudesktoppreview')) {
+            if (Test-Path -LiteralPath $path) { throw "Not a clean runner: $path exists" }
+          }
+          "MSI $env:MSI_NAME, $((Get-Item -LiteralPath $msi).Length) bytes, SHA-256 $hash" | Set-Content -LiteralPath $identity
+          "from Desktop CI run $env:VERIFIED_RUN (artifact windows-integration-installer), release notes point to $env:VERIFIED_COMMIT" | Add-Content -LiteralPath $identity
+          'runner had no preview data folder, install folder or protocol registration before installing' | Add-Content -LiteralPath $identity
+          Get-Content -LiteralPath $identity
+      - name: Install the verified MSI per user, unchanged
+        run: |
+          $evidence = Join-Path $env:RUNNER_TEMP 'first-start-evidence'
+          $identity = Join-Path $evidence 'installer-identity.txt'
+          $msi = Join-Path $env:RUNNER_TEMP "verified-msi/$env:MSI_NAME"
+          $process = Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/i `"$msi`" /qn /norestart /l*v `"$env:RUNNER_TEMP\install.log`""
+          if ($process.ExitCode -ne 0) { throw "msiexec /i failed: $($process.ExitCode)" }
+          $command = (Get-Item 'HKCU:\Software\Classes\haoduoyudesktoppreview\shell\open\command').GetValue('')
+          if ($command -notmatch '^"(?<exe>[^"]+Haoduoyu\.OriginalUi\.exe)" "%1"$') { throw 'Invalid preview activation command' }
+          $appDir = Split-Path -LiteralPath $Matches.exe
+          $version = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $appDir 'Haoduoyu.OriginalUi.dll')).ProductVersion
+          if ($version -notlike '3.5.0-preview*') { throw "Unexpected installed version $version" }
+          if ($version -match '\+([0-9a-f]{40})' -and $Matches[1] -ne $env:VERIFIED_COMMIT) { throw "Installed build $version is not $env:VERIFIED_COMMIT" }
+          "installed at $appDir; Haoduoyu.OriginalUi.dll product version $version" | Add-Content -LiteralPath $identity
+          "APP_DIR=$appDir" >> $env:GITHUB_ENV
+          Get-Content -LiteralPath $identity
+      - run: npm ci
+        working-directory: local-ui
+      - name: Bundle the harness's read-only page probe
+        run: |
+          ./local-ui/node_modules/.bin/esbuild.cmd desktop/screenshots/seed-window.mjs --bundle "--outfile=$env:RUNNER_TEMP/window-seed.js"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Build the installed-window harness against the installed app
+        id: harness
+        working-directory: desktop/original-web-workbench
+        run: |
+          dotnet build tests/WindowEvidence -c Release "-p:AppDir=$env:APP_DIR"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: First start, website reachable from the first request (pages opened after the data arrived)
+        working-directory: desktop/original-web-workbench
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'first-start-evidence'
+          $env:FIRST_START_SNAPSHOT = Join-Path $env:RUNNER_TEMP 'first-start-snapshot.json'
+          node tests/WindowEvidence/first-start-snapshot.mjs $env:FIRST_START_SNAPSHOT
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet run --no-build --project tests/WindowEvidence -c Release "-p:AppDir=$env:APP_DIR" -- $env:APP_DIR first-start $out "$env:RUNNER_TEMP/window-seed.js"
+          if ($LASTEXITCODE) { throw "first-start scenario failed with exit $LASTEXITCODE" }
+      - name: First start, website reachable from the first request (lists open before the data arrived)
+        if: ${{ !cancelled() && steps.harness.outcome == 'success' }}
+        working-directory: desktop/original-web-workbench
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'first-start-evidence'
+          $env:FIRST_START_SNAPSHOT = Join-Path $env:RUNNER_TEMP 'first-start-snapshot-open.json'
+          node tests/WindowEvidence/first-start-snapshot.mjs $env:FIRST_START_SNAPSHOT
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet run --no-build --project tests/WindowEvidence -c Release "-p:AppDir=$env:APP_DIR" -- $env:APP_DIR first-start-open $out "$env:RUNNER_TEMP/window-seed.js"
+          if ($LASTEXITCODE) { throw "first-start-open scenario failed with exit $LASTEXITCODE" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-first-start-evidence
+          path: |
+            ${{ runner.temp }}/first-start-evidence/*.png
+            ${{ runner.temp }}/first-start-evidence/*.txt
+          if-no-files-found: warn

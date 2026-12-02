@@ -343,10 +343,10 @@ internal static class NetworkEvidence
         return code;
     }
 
-    private static void Toggle(ToggleButton button) =>
+    internal static void Toggle(ToggleButton button) =>
         ((IToggleProvider)new ToggleButtonAutomationPeer(button).GetPattern(PatternInterface.Toggle)).Toggle();
 
-    private static IEnumerable<T> Descendants<T>(DependencyObject root) where T : DependencyObject
+    internal static IEnumerable<T> Descendants<T>(DependencyObject root) where T : DependencyObject
     {
         for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
         {
@@ -392,13 +392,13 @@ internal static class NetworkEvidence
         catch (Exception e) when (e is System.ComponentModel.Win32Exception or ExternalException) { }
     }
 
-    private static void SaveWidget(Window widget, string directory, string name)
+    internal static void SaveWidget(Window widget, string directory, string name)
     {
         using var image = Composed(widget, out _);
         image.Save(Path.Combine(directory, name + ".png"), ImageFormat.Png);
     }
 
-    private static async Task SaveWindow(OriginalUiWindow window, string directory, string name)
+    internal static async Task SaveWindow(OriginalUiWindow window, string directory, string name)
     {
         using var whole = Composed(window, out var bounds);
         // Paint the page from WebView2 itself, so the image is never a stale surface.
