@@ -5,7 +5,7 @@ import {movedFutureRecords,recordWebsiteMove,futureAliases} from './future-trans
 import {api} from './client.mjs';
 import {beijingDay,canonical,LOCAL_SCOPE} from './common.mjs';
 
-export function websiteRequest(bridge) {
+export function websiteRequest(bridge,{timeout=35000}={}) {
   return (scope,method,path,body={})=>new Promise((resolve,reject)=>{
     if(!bridge){reject(new Error('网站写回需要 Windows 工作台。'));return;}
     const id=crypto.randomUUID();
@@ -16,7 +16,7 @@ export function websiteRequest(bridge) {
       if(Object.hasOwn(r,'data'))resolve(r.data);
       else reject(Object.assign(new Error(r.code),{status:r.status}));
     }
-    const timer=setTimeout(()=>{done();reject(new Error('连接超时，请重新读取网站版本。'));},35000);
+    const timer=setTimeout(()=>{done();reject(Object.assign(new Error('连接超时，请重新读取网站版本。'),{code:'DESKTOP_REQUEST_TIMEOUT'}));},timeout);
     bridge.addEventListener('message',receive);
     bridge.postMessage(['workspace-edit',id,scope,method,path,body]);
   });

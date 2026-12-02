@@ -39,11 +39,11 @@ $wxs=Join-Path $Evidence 'stable-family.wxs'
 if ($LASTEXITCODE) {throw 'Stable-family fixture build failed'}
 Invoke-Installer i $fixture
 # Reuse the published preview without starting either desktop client.
-$previousName='Haoduoyu.DesktopPreview-3.3.0-preview-win-x64.msi'
+$previousName='Haoduoyu.DesktopPreview-3.4.0-preview-win-x64.msi'
 $previous=Join-Path $env:RUNNER_TEMP $previousName
-gh release download v3.3.0-preview --repo $env:GITHUB_REPOSITORY --pattern $previousName --dir $env:RUNNER_TEMP
+gh release download v3.4.0-preview --repo $env:GITHUB_REPOSITORY --pattern $previousName --dir $env:RUNNER_TEMP
 if ($LASTEXITCODE) {throw 'Could not download the previous preview from this repository'}
-if ((Get-FileHash $previous -Algorithm SHA256).Hash -ine 'decb357aab5e8aacdcbfa38c31beff34edd546162e64c5504463e622bbc95879') {
+if ((Get-FileHash $previous -Algorithm SHA256).Hash -ine 'a03bed62dcc1513f26cc47e6b96108b69fefe32c9ec792bf6f607d1257904737') {
     throw 'Previous preview checksum mismatch'
 }
 Invoke-Installer i $previous
@@ -80,9 +80,19 @@ if ((Test-Path -LiteralPath $link) -or ($remaining -and $remaining.GetValue(''))
 # Uninstall may remove the whole Run key once it is empty.
 $runAfter=Get-Item -LiteralPath $runPath -ErrorAction SilentlyContinue
 if ($runAfter -and $runAfter.GetValue('HaoduoyuDesktopPreview.Widget')) {throw 'The widget sign-in entry remains after uninstall'}
+# Turned on only after installing (no earlier choice to carry over): uninstall must still remove it.
+Remove-ItemProperty -LiteralPath $runPath -Name 'HaoduoyuDesktopPreview.Widget' -ErrorAction SilentlyContinue
+Invoke-Installer i
+$fresh=Get-Item -LiteralPath $runPath -ErrorAction SilentlyContinue
+if ($fresh -and $fresh.GetValue('HaoduoyuDesktopPreview.Widget')) {throw 'A fresh install turned on the widget sign-in entry'}
+$freshCommand=(Get-Item -LiteralPath $handler).GetValue('') -replace ' "%1"$',' --widget'
+Set-ItemProperty -LiteralPath $runPath -Name 'HaoduoyuDesktopPreview.Widget' -Value $freshCommand
+Invoke-Installer x
+$freshAfter=Get-Item -LiteralPath $runPath -ErrorAction SilentlyContinue
+if ($freshAfter -and $freshAfter.GetValue('HaoduoyuDesktopPreview.Widget')) {throw 'A widget sign-in entry turned on after installing remains after uninstall'}
 if ((Get-Item -LiteralPath 'HKCU:\Software\HaoduoyuCiFixture').GetValue('Stable305') -ne 1) {throw 'The old MSI family was removed'}
 Invoke-Installer x $fixture
 foreach ($file in $markers) {
     if ([IO.File]::ReadAllText($file) -cne 'synthetic queue/draft marker') {throw 'A data marker changed'}
 }
-'Preview installed and uninstalled with msiexec. The released 3.3.0 preview upgraded in place, the installed synthetic 3.0.5 family survived, and both user-data roots kept their synthetic markers.' | Set-Content (Join-Path $Evidence 'install-result.txt')
+'Preview installed and uninstalled with msiexec. The released 3.4.0 preview upgraded in place, a widget sign-in entry turned on after installing was removed on uninstall, the installed synthetic 3.0.5 family survived, and both user-data roots kept their synthetic markers.' | Set-Content (Join-Path $Evidence 'install-result.txt')

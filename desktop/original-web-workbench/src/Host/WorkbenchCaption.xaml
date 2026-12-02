@@ -1,0 +1,129 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- The caption row of the main window. Brushes are replaced in code for the page's light or dark
+         colour and for high contrast; the shapes and states live here. Colours come from tokens.css. -->
+    <SolidColorBrush x:Key="CaptionInk" Color="#24323F" />
+    <SolidColorBrush x:Key="CaptionQuietInk" Color="#737079" />
+    <SolidColorBrush x:Key="CaptionPillInk" Color="#24323F" />
+    <SolidColorBrush x:Key="CaptionPillFill" Color="#1224323F" />
+    <SolidColorBrush x:Key="CaptionPillEdge" Color="#2924323F" />
+    <SolidColorBrush x:Key="CaptionPillHover" Color="#2024323F" />
+    <SolidColorBrush x:Key="CaptionPillOnInk" Color="#A44E38" />
+    <SolidColorBrush x:Key="CaptionPillOnFill" Color="#F7E2D7" />
+    <SolidColorBrush x:Key="CaptionPillOnEdge" Color="#E0AE98" />
+    <SolidColorBrush x:Key="CaptionPillOnHover" Color="#F2D3C3" />
+    <SolidColorBrush x:Key="CaptionAccent" Color="#A44E38" />
+    <SolidColorBrush x:Key="CaptionWarning" Color="#80551E" />
+    <SolidColorBrush x:Key="CaptionWarningDot" Color="#C27C1E" />
+    <SolidColorBrush x:Key="CaptionTipFill" Color="#FFFFFAF7" />
+    <SolidColorBrush x:Key="CaptionTipEdge" Color="#40A44E38" />
+
+    <Style x:Key="CaptionPill" TargetType="ToggleButton">
+        <Setter Property="Foreground" Value="{DynamicResource CaptionPillInk}" />
+        <Setter Property="Background" Value="{DynamicResource CaptionPillFill}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource CaptionPillEdge}" />
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ToggleButton">
+                    <!-- The whole caption height is clickable; the visible pill is 24 px tall. -->
+                    <Grid Background="Transparent">
+                        <Border Height="24" VerticalAlignment="Center" CornerRadius="7" BorderThickness="1" Padding="8,0,10,0"
+                                Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}">
+                            <ContentPresenter VerticalAlignment="Center" />
+                        </Border>
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+        <Style.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="Background" Value="{DynamicResource CaptionPillHover}" />
+            </Trigger>
+            <Trigger Property="IsChecked" Value="True">
+                <Setter Property="Background" Value="{DynamicResource CaptionPillOnFill}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource CaptionPillOnEdge}" />
+                <Setter Property="Foreground" Value="{DynamicResource CaptionPillOnInk}" />
+            </Trigger>
+            <MultiTrigger>
+                <MultiTrigger.Conditions>
+                    <Condition Property="IsChecked" Value="True" />
+                    <Condition Property="IsMouseOver" Value="True" />
+                </MultiTrigger.Conditions>
+                <Setter Property="Background" Value="{DynamicResource CaptionPillOnHover}" />
+            </MultiTrigger>
+            <Trigger Property="IsPressed" Value="True">
+                <Setter Property="Opacity" Value="0.82" />
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+                <Setter Property="Opacity" Value="0.45" />
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+
+    <Style x:Key="CaptionLink" TargetType="Button">
+        <Setter Property="Foreground" Value="{DynamicResource CaptionAccent}" />
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Surface" Background="Transparent" CornerRadius="5" Padding="5,2">
+                        <TextBlock x:Name="Label" Text="{Binding Content, RelativeSource={RelativeSource TemplatedParent}}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Label" Property="TextDecorations" Value="Underline" />
+                            <Setter TargetName="Surface" Property="Background" Value="{DynamicResource CaptionPillFill}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="CaptionTipButton" TargetType="Button">
+        <Setter Property="Foreground" Value="{DynamicResource CaptionAccent}" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Surface" Background="{DynamicResource CaptionPillOnFill}" CornerRadius="6" Padding="10,3">
+                        <TextBlock Text="{Binding Content, RelativeSource={RelativeSource TemplatedParent}}" FontWeight="SemiBold" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Surface" Property="Background" Value="{DynamicResource CaptionPillOnHover}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="CaptionHintTip" TargetType="ToolTip">
+        <Setter Property="Foreground" Value="{DynamicResource CaptionInk}" />
+        <Setter Property="Background" Value="{DynamicResource CaptionTipFill}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource CaptionPillEdge}" />
+        <Setter Property="Padding" Value="9,5" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="MaxWidth" Value="320" />
+        <Setter Property="Placement" Value="Bottom" />
+        <Setter Property="VerticalOffset" Value="2" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ToolTip">
+                    <Border BorderThickness="1" CornerRadius="7" Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}" Padding="{TemplateBinding Padding}">
+                        <ContentPresenter>
+                            <ContentPresenter.Resources>
+                                <Style TargetType="TextBlock"><Setter Property="TextWrapping" Value="Wrap" /></Style>
+                            </ContentPresenter.Resources>
+                        </ContentPresenter>
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+</ResourceDictionary>

@@ -47,7 +47,7 @@ internal sealed partial class ReadOnlySyncTransport
             request.Content = new StringContent(json, Encoding.UTF8, "application/json");
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
             deadline.CancelAfter(TimeSpan.FromSeconds(25));
-            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+            using var response = await SendAsync(request, deadline.Token);
             if (!response.IsSuccessStatusCode || response.Content.Headers.ContentType?.MediaType != "application/json" ||
                 response.Content.Headers.ContentLength > MaxNoteSuggestionResponse) return null;
             await using var stream = await response.Content.ReadAsStreamAsync(deadline.Token);

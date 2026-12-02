@@ -65,6 +65,16 @@ internal sealed partial class OriginalUiWindow
         return result == "\"complete\"";
     }
 
+    private void RevealForCloseQuestion()
+    {
+        if (IsVisible && !loadingOffscreen) return;
+#if DESKTOP_PRODUCTION
+        ShowWorkspace();
+#else
+        Show();
+#endif
+    }
+
     private void AuthorizeWindowClose()
     {
         closeAuthorized = true;
@@ -88,6 +98,9 @@ internal sealed partial class OriginalUiWindow
             } catch (Exception ex) { CloseFailure = ex.Message; }
             if (lastEdits.Length == 0) { AuthorizeWindowClose(); return; }
 
+            // Closing the widget of a widget-only session can land here with the workbench hidden.
+            // Never ask (or stay open) out of sight: a refused close would leave an invisible process.
+            RevealForCloseQuestion();
             var choice = CloseDraftDialog.Choose(this);
             if (choice == CloseDraftChoice.Cancel) return;
             if (choice == CloseDraftChoice.Save) {
@@ -113,6 +126,7 @@ internal sealed partial class OriginalUiWindow
             AuthorizeWindowClose();
         } catch (Exception ex) {
             CloseFailure = ex.Message;
+            RevealForCloseQuestion();
             MessageBox.Show(this, "未能写入关窗草稿，编辑仍然打开。\n" + ex.Message, "本机保存失败");
         } finally {
             if (!closeAuthorized && flushStarted) {

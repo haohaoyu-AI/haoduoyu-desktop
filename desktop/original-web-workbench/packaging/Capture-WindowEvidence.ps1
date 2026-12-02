@@ -42,4 +42,7 @@ if($Phase -eq 'after'){
         dotnet run --no-build --project $project -c Release "-p:AppDir=$appDir" -- $appDir $widgetPhase $dir "$env:RUNNER_TEMP/window-seed.js"
         if($LASTEXITCODE){throw "Widget sign-in scenario $widgetPhase failed"}
     }
+    # Lose the website and get it back without restarting; caption, score queue and first-run tip evidence.
+    dotnet run --no-build --project $project -c Release "-p:AppDir=$appDir" -- $appDir network $dir "$env:RUNNER_TEMP/window-seed.js"
+    if($LASTEXITCODE){throw 'Disconnect and reconnect scenario failed'}
 }

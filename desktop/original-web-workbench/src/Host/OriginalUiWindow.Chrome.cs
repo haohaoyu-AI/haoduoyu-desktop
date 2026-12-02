@@ -48,11 +48,13 @@ internal sealed partial class OriginalUiWindow
         Left=SystemParameters.VirtualScreenLeft-Width-400; Top=SystemParameters.VirtualScreenTop-Height-400;
     }
     /// <summary>Leave the off-screen load: back where its first show belongs, with a taskbar button.</summary>
-    private void EndOffscreen()
+    private void EndOffscreen(bool placed=false)
     {
         if(!loadingOffscreen)return;
         loadingOffscreen=false;
-        if(visibleOrigin is {} origin){Left=origin.X;Top=origin.Y;visibleOrigin=null;}
+        // A remembered placement already moved the window; the default position would only flash.
+        if(visibleOrigin is {} origin && !placed){Left=origin.X;Top=origin.Y;}
+        visibleOrigin=null;
         ShowActivated=true; ShowInTaskbar=true;
     }
     /// <summary>Hide the loaded off-screen workbench until it is asked for.</summary>
@@ -62,16 +64,29 @@ internal sealed partial class OriginalUiWindow
         Hide();
         EndOffscreen();
     }
-    private void ApplyDeferredPlacement()
+    /// <summary>Apply the remembered placement before the workbench first appears (after a widget-only
+    /// launch). A hidden window is moved while still hidden, so it never shows at the default position.</summary>
+    private bool ApplyDeferredPlacement()
     {
-        if(deferredPlacement is not {} p)return;
+        if(deferredPlacement is not {} p)return false;
         deferredPlacement=null;
-        SetWindowPlacement(new WindowInteropHelper(this).Handle,ref p);
+        var hwnd=new WindowInteropHelper(this).Handle;
+        if(hwnd==IntPtr.Zero)return false;
+        if(IsVisible){SetWindowPlacement(hwnd,ref p);return true;}
+        var maximized=p.Show==3;
+        p.Show=0; // SW_HIDE: set the restored bounds without showing anything yet.
+        SetWindowPlacement(hwnd,ref p);
+        if(maximized)WindowState=WindowState.Maximized;
+        return true;
     }
 
     private void InitializeWindowSurface(UIElement content)
     {
+        if (content is DockPanel dock) { DockPanel.SetDock(caption, Dock.Top); dock.Children.Insert(0, caption); }
+        // The caption row stays usable while the page loads: the startup surface starts below it.
+        splash.Margin = new Thickness(0, WorkbenchCaption.RowHeight, 0, 0);
         windowSurface.Children.Add(content);windowSurface.Children.Add(splash);Content=windowSurface;
+        InstallCaption();
         if (SystemParameters.HighContrast) {
             splash.Background = SystemColors.WindowBrush;
             ((TextBlock)splash.Child).Foreground = SystemColors.WindowTextBrush;
@@ -113,9 +128,10 @@ internal sealed partial class OriginalUiWindow
     private void OnSystemLookChanged(object? sender,System.ComponentModel.PropertyChangedEventArgs e)=>Dispatcher.InvokeAsync(ApplyCaptionMaterial);
     private void ApplyCaptionMaterial(){
         var hwnd=new WindowInteropHelper(this).Handle;
-        if(hwnd==IntPtr.Zero || !OperatingSystem.IsWindowsVersionAtLeast(10,0,17763))return;
         int red=pageRgb>>16, green=(pageRgb>>8)&255, blue=pageRgb&255;
         bool systemColors=SystemParameters.HighContrast;
+        caption.ApplyPalette(Color.FromRgb((byte)red,(byte)green,(byte)blue),systemColors);
+        if(hwnd==IntPtr.Zero || !OperatingSystem.IsWindowsVersionAtLeast(10,0,17763))return;
         int dark=!systemColors && red*299+green*587+blue*114<128000 ? 1 : 0;
         int darkAttribute=OperatingSystem.IsWindowsVersionAtLeast(10,0,19041)?20:19;
         DwmSetWindowAttribute(hwnd,darkAttribute,ref dark,sizeof(int));
@@ -147,6 +163,7 @@ internal sealed partial class OriginalUiWindow
     private void RevealContent(){
         if(revealed || failed)return;
         revealed=true;
+        _=ShowWidgetTipSoonAsync();
         if (!SystemParameters.ClientAreaAnimation) {
             windowSurface.Children.Remove(splash);
             return;
@@ -155,7 +172,17 @@ internal sealed partial class OriginalUiWindow
         fade.Completed += (_, _) => windowSurface.Children.Remove(splash);
         splash.BeginAnimation(OpacityProperty, fade);
     }
-    private void ShowChromeFailureContent(UIElement content){windowSurface.Children.Clear();windowSurface.Children.Add(content);}
+    private async Task ShowWidgetTipSoonAsync(){
+        // Let the page settle on screen first; a widget-only launch shows it on the first ShowWorkspace.
+        await Task.Delay(1200);
+        if(!surfaceClosed && !Dispatcher.HasShutdownStarted)MaybeShowWidgetTip();
+    }
+    private void ShowChromeFailureContent(UIElement content){
+        // Keep the caption (title, version, drag area) above the explanation.
+        (caption.Parent as Panel)?.Children.Remove(caption);
+        var failure=new DockPanel();DockPanel.SetDock(caption,Dock.Top);failure.Children.Add(caption);failure.Children.Add(content);
+        windowSurface.Children.Clear();windowSurface.Children.Add(failure);
+    }
     private static void OpenExternal(string url){
         if(!Uri.TryCreate(url,UriKind.Absolute,out var uri) || uri.Scheme is not ("https" or "http") ||
             uri.Host=="haoduoyu.original-ui.invalid" || uri.UserInfo.Length>0)return;

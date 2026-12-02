@@ -41,10 +41,12 @@ internal sealed partial class OriginalUiWindow
     internal void ShowWorkspace() {
         closeWhenWidgetCloses=false;
         // Asked for while still loading unseen: end that load here, so the widget's readiness never hides it again.
-        EndOffscreen(); workbenchUnseen=false;
-        Show(); ApplyDeferredPlacement();
+        // The remembered place is applied first, so the first show is already in the right spot.
+        EndOffscreen(ApplyDeferredPlacement()); workbenchUnseen=false;
+        Show();
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         Activate();
+        if (ready.Task.IsCompletedSuccessfully) MaybeShowWidgetTip();
     }
     private static string WidgetLoginCommand() =>
         $"\"{Environment.ProcessPath ?? throw new InvalidOperationException("无法确定程序位置。")}\" --widget";
@@ -111,7 +113,7 @@ internal sealed partial class OriginalUiWindow
                     trayMenu?.Dispose();
                     trayMenu=TrayMenu.Build(data,row=>_ = RunTrayAction("toggle",row),ShowWorkspace,()=>{exiting=true;Close();});
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
-                    trayMenu.Items.Insert(0,new Forms.ToolStripMenuItem(stickyWindow == null ? "打开桌面挂件" : "关闭桌面挂件", null, async (_,_)=>await ToggleWidgetAsync()));
+                    trayMenu.Items.Insert(0,new Forms.ToolStripMenuItem(WidgetOpen ? "关闭桌面挂件" : "打开桌面挂件", null, async (_,_)=>await ToggleWidgetAsync()));
 #endif
                     trayMenu.Show(Forms.Cursor.Position);
                 }catch{ShowWorkspace();}
