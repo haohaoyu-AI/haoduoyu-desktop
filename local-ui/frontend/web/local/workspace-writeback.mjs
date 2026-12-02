@@ -1,5 +1,6 @@
 // Foreground transfers use the ordinary website routes. Dated todo background
 // sync still relies on its server-side expected-workspace precondition.
+import {acknowledgeWidgetNote} from './widget-note-review.mjs';
 import {movedFutureRecords,recordWebsiteMove,futureAliases} from './future-transfer.mjs';
 import {api} from './client.mjs';
 import {beijingDay,canonical,LOCAL_SCOPE} from './common.mjs';
@@ -179,6 +180,7 @@ export function installWriteback(boundScope,db) {
     if(canonical(await localRead())!==canonical(local))throw Object.assign(new Error(),{status:409});
     if(remote && equivalentContent(local,remote)){
       if(canonical(await webRead())!==canonical(remote))throw Object.assign(new Error(),{status:409});
+      if (['life','work'].includes(kind.value)) await acknowledgeWidgetNote(await db(),id);
       status.textContent='内容已一致。';return;
     }
     if(kind.value==='future'){
@@ -204,6 +206,7 @@ export function installWriteback(boundScope,db) {
       const fields=kind.value==='diary'?{title:local.title}:{category:local.category,date:local.date,text:local.text,labels:local.labels};
       await checked('PUT',source,{...fields,version:remote?.version??0,save_id:crypto.randomUUID()});
     }
+    if (['life','work'].includes(kind.value)) await acknowledgeWidgetNote(await db(),id);
     await inspect(id);status.textContent='已重新读取网站版本。';
   }
   async function download(){

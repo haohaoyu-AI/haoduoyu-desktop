@@ -13,7 +13,7 @@ namespace Haoduoyu.OriginalUi;
 internal sealed partial class OriginalUiWindow
 {
     internal static string Protocol => App.ProductionWorkspaceName.ToLowerInvariant();
-    private sealed record Preferences(bool Resident=false, bool Alerts=false);
+    private sealed record Preferences(bool Resident=false, bool Alerts=false,bool WidgetStartup=false,bool KeepWidget=false);
     private sealed record Notice(TrayRow Row, DateTimeOffset Next, Guid Open, Guid Complete, Guid Later);
     private static readonly JsonSerializerOptions SystemJson = new(JsonSerializerDefaults.Web);
     private readonly DispatcherTimer systemTimer = new() { Interval=TimeSpan.FromMinutes(1) };
@@ -21,7 +21,7 @@ internal sealed partial class OriginalUiWindow
     private Forms.ContextMenuStrip? trayMenu;
     private Preferences preferences = new();
     private Dictionary<string,Notice> notices = new();
-    private bool systemBusy, exiting;
+    private bool systemBusy, exiting, closeWhenWidgetCloses;
     private string SystemData => Path.Combine(Path.GetDirectoryName(profileDirectory)!,"System");
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
 
@@ -36,9 +36,28 @@ internal sealed partial class OriginalUiWindow
         File.WriteAllText(temp,JsonSerializer.Serialize(value,SystemJson));
         File.Move(temp,path,true);
     }
-    private void ShowWorkspace() {
-        Show(); if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+    /// <summary>Show the workbench on request (tray, start menu, widget). Its first show after a
+    /// widget-only launch restores the remembered position; closing the widget no longer exits.</summary>
+    internal void ShowWorkspace() {
+        closeWhenWidgetCloses=false;
+        // Asked for while still loading unseen: end that load here, so the widget's readiness never hides it again.
+        EndOffscreen(); workbenchUnseen=false;
+        Show(); ApplyDeferredPlacement();
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         Activate();
+    }
+    private static string WidgetLoginCommand() =>
+        $"\"{Environment.ProcessPath ?? throw new InvalidOperationException("无法确定程序位置。")}\" --widget";
+    /// <summary>The widget's sign-in entry names this program's versioned install folder, which every
+    /// update replaces. While the setting is on, point the entry at the running program.</summary>
+    internal void RepairWidgetLogin() {
+        try {
+            if (!LoadSystem("preferences.json",new Preferences()).WidgetStartup) return;
+            using var key=Registry.CurrentUser.CreateSubKey(RunKey);
+            var name=App.ProductionWorkspaceName+".Widget";
+            var command=WidgetLoginCommand();
+            if (!string.Equals(key.GetValue(name) as string,command,StringComparison.Ordinal)) key.SetValue(name,command);
+        } catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException or JsonException or InvalidOperationException) { }
     }
     private bool AutoStarts() {
         using var key = Registry.CurrentUser.OpenSubKey(RunKey);
@@ -49,25 +68,32 @@ internal sealed partial class OriginalUiWindow
         try {
             var parts=message.Split(':');
             if (parts.Length==4 && bool.TryParse(parts[3],out var enabled)) {
-                if (parts[2]=="startup") {
+                if (parts[2] is "startup" or "widgetStartup") {
                     using var key=Registry.CurrentUser.CreateSubKey(RunKey);
-                    if (enabled) {
+                    var widget=parts[2]=="widgetStartup";
+                    var name=App.ProductionWorkspaceName+(widget?".Widget":"");
+                    if (enabled && widget) {
+                        // Only the widget appears at sign-in; the workbench loads in the background.
+                        key.SetValue(name,WidgetLoginCommand());
+                    }
+                    else if (enabled) {
                         var explorer=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"explorer.exe");
                         var link=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs),App.ProductTitle,App.ProductTitle+".lnk");
-                        key.SetValue(App.ProductionWorkspaceName,$"\"{explorer}\" \"{link}\"");
+                        key.SetValue(name,$"\"{explorer}\" \"{link}\"");
                     }
-                    else key.DeleteValue(App.ProductionWorkspaceName,false);
-                } else if (parts[2] is "resident" or "alerts") {
-                    var next=parts[2]=="resident"?preferences with {Resident=enabled}:preferences with {Alerts=enabled};
+                    else key.DeleteValue(name,false);
+                    if(widget){var next=preferences with {WidgetStartup=enabled};SaveSystem("preferences.json",next);preferences=next;}
+                } else if (parts[2] is "resident" or "alerts" or "keepWidget") {
+                    var next=parts[2]=="resident"?preferences with {Resident=enabled}:parts[2]=="keepWidget"?preferences with {KeepWidget=enabled}:preferences with {Alerts=enabled};
                     SaveSystem("preferences.json",next);preferences=next;
                     if(tray is not null)tray.Visible=preferences.Resident;
                 }
             }
             Core.PostWebMessageAsJson(JsonSerializer.Serialize(new {kind="system-settings",resident=preferences.Resident,
-                startup=AutoStarts(),alerts=preferences.Alerts,error}));
+                widgetStartup=preferences.WidgetStartup,keepWidget=preferences.KeepWidget,startup=AutoStarts(),alerts=preferences.Alerts,error}));
         } catch (Exception ex) {
             Core.PostWebMessageAsJson(JsonSerializer.Serialize(new {kind="system-settings",resident=preferences.Resident,
-                startup=false,alerts=preferences.Alerts,error=ex.Message}));
+                widgetStartup=preferences.WidgetStartup,keepWidget=preferences.KeepWidget,startup=false,alerts=preferences.Alerts,error=ex.Message}));
         }
     }
     private void InstallSystemTray() {
@@ -84,6 +110,9 @@ internal sealed partial class OriginalUiWindow
                     if(data is null)return;
                     trayMenu?.Dispose();
                     trayMenu=TrayMenu.Build(data,row=>_ = RunTrayAction("toggle",row),ShowWorkspace,()=>{exiting=true;Close();});
+#if DESKTOP_NATIVE_STICKY_CANDIDATE
+                    trayMenu.Items.Insert(0,new Forms.ToolStripMenuItem(stickyWindow == null ? "打开桌面挂件" : "关闭桌面挂件", null, async (_,_)=>await ToggleWidgetAsync()));
+#endif
                     trayMenu.Show(Forms.Cursor.Position);
                 }catch{ShowWorkspace();}
             };

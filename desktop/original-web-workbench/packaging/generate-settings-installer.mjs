@@ -96,7 +96,7 @@ export function generate({packageRoot, outputRoot}) {
   const family = manifest.profileProduct.slice('Haoduoyu'.length);
   const revision = family.slice('WindowsPreview20261118'.length);
   const title = preview ? '好多鱼工作台 体验版' : production ? '好多鱼工作台' : readonly ? `好多鱼 Windows 只读同步候选 ${revision}`.trimEnd() : '好多鱼 设置入口候选';
-  const version = preview ? '3.3.0' : production ? '3.0.6' : readonly ? '3.0.2' : '0.1.1';
+  const version = preview ? '3.4.0' : production ? '3.0.6' : readonly ? '3.0.2' : '0.1.1';
   const identity = `${version}${preview ? '-preview' : ''}-${manifestHash.slice(0,12)}`;
   const appId = manifest.profileProduct;
   const runKey=['Software','Microsoft','Windows','CurrentVersion','Run'].join(String.fromCharCode(92));
@@ -121,6 +121,7 @@ export function generate({packageRoot, outputRoot}) {
     '    <Launch Condition="NOT ALLUSERS" Message="This package supports current-user installation only." />',
     '    <Launch Condition="VersionNT64" Message="64-bit Windows is required." />',
     ...(production ? [`    <Property Id="EXISTINGLOGIN"><RegistrySearch Id="ReadLoginChoice" Root="HKCU" Key="${runKey}" Name="${appId}" Type="raw" Bitness="always64" /></Property>`] : []),
+    ...(preview ? [`    <Property Id="EXISTINGWIDGETLOGIN"><RegistrySearch Id="ReadWidgetLoginChoice" Root="HKCU" Key="${runKey}" Name="${appId}.Widget" Type="raw" Bitness="always64" /></Property>`] : []),
     '    <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />',
     '    <Property Id="REBOOT" Value="ReallySuppress" />',
     '    <Property Id="ARPNOMODIFY" Value="1" />',
@@ -150,7 +151,15 @@ export function generate({packageRoot, outputRoot}) {
     ] : []),
     '          <RemoveFolder Id="RemoveCandidateMenu" On="uninstall" />',
     `          <RegistryValue Root="HKCU" Key="${xml(registryKey)}" Name="Shortcut" Type="integer" Value="1" KeyPath="yes" />`,
-    '        </Component>','      </Directory>','    </StandardDirectory>',
+    '        </Component>',
+    // The widget's sign-in entry names the versioned program folder, which this install replaces.
+    // Keep the owner's choice, but point it at this build's program.
+    ...(production && preview ? [
+      `        <Component Id="WidgetLogin" Guid="${guid('widget-login:'+identity)}" Condition="EXISTINGWIDGETLOGIN" Bitness="always64">`,
+      `          <RegistryValue Root="HKCU" Key="${runKey}" Name="${appId}.Widget" Type="string" Value="&quot;[#${identifier('F_','App/Haoduoyu.OriginalUi.exe')}]&quot; --widget" />`,
+      `          <RegistryValue Root="HKCU" Key="${xml(registryKey)}" Name="WidgetLogin" Type="integer" Value="1" KeyPath="yes" />`,
+      '        </Component>'] : []),
+    '      </Directory>','    </StandardDirectory>',
     ...(production ? [
       '    <StandardDirectory Id="DesktopFolder">',
       `      <Component Id="DesktopShortcut" Guid="${guid('desktop-shortcut:'+identity)}" Bitness="always64">`,
@@ -160,7 +169,8 @@ export function generate({packageRoot, outputRoot}) {
     ] : []),
     `    <Feature Id="SettingsCandidate" Title="${production ? title : 'Synthetic settings candidate'}" Level="1">`,
     '      <ComponentGroupRef Id="CandidatePayload" />','      <ComponentRef Id="CandidateShortcut" />',
-    ...(production ? ['      <ComponentRef Id="DesktopShortcut" />'] : []),'    </Feature>',
+    ...(production ? ['      <ComponentRef Id="DesktopShortcut" />'] : []),
+    ...(production && preview ? ['      <ComponentRef Id="WidgetLogin" />'] : []),'    </Feature>',
     '  </Package>','  <Fragment>','    <ComponentGroup Id="CandidatePayload">');
   for (const file of files) {
     const dir = file.path.includes('/') ? file.path.slice(0,file.path.lastIndexOf('/')) : '';

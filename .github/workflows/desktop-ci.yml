@@ -7,6 +7,21 @@ on:
 permissions:
   contents: read
 jobs:
+  widget-design:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: desktop/native-sticky-prototype/global.json
+      - working-directory: desktop/native-sticky-prototype
+        run: dotnet run --project Renderer -c Release -- "$env:RUNNER_TEMP/widget-design"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-widget-design
+          path: ${{ runner.temp }}/widget-design/
+      - working-directory: desktop/native-sticky-prototype
+        run: dotnet run --project Tests -c Release
   shared-tests:
     runs-on: windows-latest
     timeout-minutes: 12
@@ -57,6 +72,9 @@ jobs:
       - name: Test desktop sync transport
         working-directory: desktop/original-web-workbench
         run: dotnet run --project tests/DesktopTodoTransport -c Release
+      - name: Test the native data bridge (queueing, lost receipts, reloads)
+        working-directory: desktop/original-web-workbench
+        run: dotnet run --project tests/TodoBridgeTests -c Release
       - name: Render and exercise the actual WPF capture window
         working-directory: desktop/original-web-workbench
         run: dotnet run --project tests/QuickCapturePreview -c Release -- "$env:RUNNER_TEMP/capture-preview"
@@ -122,7 +140,7 @@ jobs:
       - name: Validate the Release assets and changelog against the built MSI
         run: ./desktop/original-web-workbench/packaging/Prepare-GitHubRelease.ps1 -BuildRoot "$env:RUNNER_TEMP/desktop-package" -Bundle "$env:RUNNER_TEMP/release-assets"
       - name: Upload the verified installer for independent integration acceptance
-        if: github.event_name == 'pull_request' && github.head_ref == 'codex/desktop-3.3-integration'
+        if: github.event_name == 'pull_request' && (github.head_ref == 'codex/desktop-3.3-integration' || github.head_ref == 'codex/desktop-glass-widget')
         uses: actions/upload-artifact@v4
         with:
           name: windows-integration-installer

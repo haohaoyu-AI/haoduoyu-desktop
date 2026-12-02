@@ -39,16 +39,26 @@ $wxs=Join-Path $Evidence 'stable-family.wxs'
 if ($LASTEXITCODE) {throw 'Stable-family fixture build failed'}
 Invoke-Installer i $fixture
 # Reuse the published preview without starting either desktop client.
-$previousName='Haoduoyu.DesktopPreview-3.2.0-preview-win-x64.msi'
+$previousName='Haoduoyu.DesktopPreview-3.3.0-preview-win-x64.msi'
 $previous=Join-Path $env:RUNNER_TEMP $previousName
-gh release download v3.2.0-preview --repo $env:GITHUB_REPOSITORY --pattern $previousName --dir $env:RUNNER_TEMP
+gh release download v3.3.0-preview --repo $env:GITHUB_REPOSITORY --pattern $previousName --dir $env:RUNNER_TEMP
 if ($LASTEXITCODE) {throw 'Could not download the previous preview from this repository'}
-if ((Get-FileHash $previous -Algorithm SHA256).Hash -ine '7e40734b88dd827045a5e4c8cae788372967637d434bb572311a8013c6b52e1a') {
+if ((Get-FileHash $previous -Algorithm SHA256).Hash -ine 'decb357aab5e8aacdcbfa38c31beff34edd546162e64c5504463e622bbc95879') {
     throw 'Previous preview checksum mismatch'
 }
 Invoke-Installer i $previous
 & (Join-Path $PSScriptRoot 'Capture-WindowEvidence.ps1') -Phase before -Evidence "$env:RUNNER_TEMP/window-evidence" -Link $link
+# An owner who turned on 「登录 Windows 时只显示桌面挂件」 keeps it across updates, although every
+# build installs into its own versioned folder and the old one is removed.
+$runPath='HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$staleWidget='"' + (Join-Path $env:LOCALAPPDATA 'Programs\Haoduoyu\DesktopPreview\3.4.0-preview-000000000000\App\Haoduoyu.OriginalUi.exe') + '" --widget'
+Set-ItemProperty -LiteralPath $runPath -Name 'HaoduoyuDesktopPreview.Widget' -Value $staleWidget
 Invoke-Installer i
+$widgetLogin=(Get-Item -LiteralPath $runPath).GetValue('HaoduoyuDesktopPreview.Widget')
+if ($widgetLogin -notmatch '^"([^"]+\\App\\Haoduoyu\.OriginalUi\.exe)" --widget$' -or !(Test-Path -LiteralPath $Matches[1] -PathType Leaf) -or
+    $Matches[1].IndexOf($info.identity,[StringComparison]::OrdinalIgnoreCase) -lt 0) {
+    throw "The widget sign-in entry did not follow the update: $widgetLogin"
+}
 & (Join-Path $PSScriptRoot 'Capture-WindowEvidence.ps1') -Phase after -Evidence "$env:RUNNER_TEMP/window-evidence" -Link $link
 $windowsInstaller=New-Object -ComObject WindowsInstaller.Installer
 $related=@($windowsInstaller.RelatedProducts('{'+$info.upgrade_code.Trim('{}').ToUpperInvariant()+'}'))
@@ -67,9 +77,12 @@ try {
 } finally {Invoke-Installer x}
 $remaining=Get-Item -LiteralPath $handler -ErrorAction SilentlyContinue
 if ((Test-Path -LiteralPath $link) -or ($remaining -and $remaining.GetValue(''))) {throw 'Preview shell registration remains'}
+# Uninstall may remove the whole Run key once it is empty.
+$runAfter=Get-Item -LiteralPath $runPath -ErrorAction SilentlyContinue
+if ($runAfter -and $runAfter.GetValue('HaoduoyuDesktopPreview.Widget')) {throw 'The widget sign-in entry remains after uninstall'}
 if ((Get-Item -LiteralPath 'HKCU:\Software\HaoduoyuCiFixture').GetValue('Stable305') -ne 1) {throw 'The old MSI family was removed'}
 Invoke-Installer x $fixture
 foreach ($file in $markers) {
     if ([IO.File]::ReadAllText($file) -cne 'synthetic queue/draft marker') {throw 'A data marker changed'}
 }
-'Preview installed and uninstalled with msiexec. The released 3.2.0 preview upgraded in place, the installed synthetic 3.0.5 family survived, and both user-data roots kept their synthetic markers.' | Set-Content (Join-Path $Evidence 'install-result.txt')
+'Preview installed and uninstalled with msiexec. The released 3.3.0 preview upgraded in place, the installed synthetic 3.0.5 family survived, and both user-data roots kept their synthetic markers.' | Set-Content (Join-Path $Evidence 'install-result.txt')

@@ -49,7 +49,7 @@ internal static class Scenario
         using var manifest=typeof(App).Assembly.GetManifestResourceStream("HostAssetManifest")!;
         using var bytes=new MemoryStream();manifest.CopyTo(bytes);
         var assets=AssetCatalog.Load(Path.Combine(installed,"site"),bytes.ToArray());
-        var data=Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"evidence-profile-"+(phase=="reopen"?"after":phase));
+        var data=Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"evidence-profile-"+(phase is "reopen" || phase.StartsWith("widget",StringComparison.Ordinal)?"after":phase));
         var profile=FileSystemTrust.PrepareProfile(data);
         if(phase=="close")return CloseEvidence.Run(app,assets,profile,directory);
         var window=new OriginalUiWindow(assets,profile,Path.Combine(data,"Recovery"),false){Title="好多鱼工作台 体验版"};
@@ -57,6 +57,56 @@ internal static class Scenario
         if(appIcon is not null)window.Icon=System.Windows.Interop.Imaging.CreateBitmapSourceFromHIcon(appIcon.Handle,Int32Rect.Empty,System.Windows.Media.Imaging.BitmapSizeOptions.FromEmptyOptions());
         window.EnableWebsiteSync(new ReadOnlySyncTransport(new NoNetwork()));
         int code=1;
+        if(phase.StartsWith("widget",StringComparison.Ordinal)){
+            // This tool also builds against the released preview, which lacks these members: bind late.
+            const System.Reflection.BindingFlags members=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.Public|System.Reflection.BindingFlags.NonPublic;
+            void Call(string name)=>(typeof(OriginalUiWindow).GetMethod(name,members)??throw new Exception("The installed app has no "+name+".")).Invoke(window,null);
+            var placementFile=(string)typeof(OriginalUiWindow).GetProperty("WindowFile",members)!.GetValue(window)!;
+            // widget-signal starts normally: the other sign-in entry's signal arrives before the page is ready.
+            if(phase!="widget-signal")Call("LaunchForWidget");
+            window.Loaded+=async(_,_)=>{
+                try{
+                    switch(phase){
+                    case "widget":
+                        if(window.IsVisible && window.Left+window.ActualWidth>SystemParameters.VirtualScreenLeft)
+                            throw new Exception("A widget-only launch put the workbench on screen.");
+                        await window.Ready.WaitAsync(TimeSpan.FromSeconds(90));
+                        await WidgetEvidence.LaunchOnly(window,directory);
+                        break;
+                    case "widget-early":
+                        // The owner opens the workbench (start menu, tray, the other sign-in entry) before the widget is up.
+                        if(window.Ready.IsCompleted)throw new Exception("The page was ready before the early request could be tested.");
+                        Call("ShowWorkspace");
+                        await window.Ready.WaitAsync(TimeSpan.FromSeconds(90));
+                        await WidgetEvidence.StaysOpen(window,directory,"launch-early");
+                        break;
+                    case "widget-signal":
+                        if(window.Ready.IsCompleted)throw new Exception("The page was ready before the early signal could be tested.");
+                        Call("OpenWidgetFromLaunch");
+                        await window.Ready.WaitAsync(TimeSpan.FromSeconds(90));
+                        await WidgetEvidence.StaysOpen(window,directory,"launch-signal");
+                        break;
+                    case "widget-close":
+                        // Closing the widget of a widget-only session exits without touching the workbench's remembered placement.
+                        var before=File.Exists(placementFile)?File.ReadAllBytes(placementFile):null;
+                        var closed=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                        window.Closed+=(_,_)=>closed.TrySetResult();
+                        await window.Ready.WaitAsync(TimeSpan.FromSeconds(90));
+                        await WidgetEvidence.CloseUnopened(window);
+                        await closed.Task.WaitAsync(TimeSpan.FromSeconds(30));
+                        var after=File.Exists(placementFile)?File.ReadAllBytes(placementFile):null;
+                        if(before is null ? after is not null : after is null || !before.AsSpan().SequenceEqual(after))
+                            throw new Exception("A session that never showed the workbench changed its remembered placement.");
+                        File.WriteAllText(Path.Combine(directory,"widget-close-placement.txt"),before is null?"(no saved placement)":System.Text.Encoding.UTF8.GetString(before));
+                        break;
+                    default: throw new Exception("Unknown widget phase "+phase);
+                    }
+                    code=0;
+                }catch(Exception e){Console.Error.WriteLine(e);File.WriteAllText(Path.Combine(directory,phase+"-error.txt"),e.ToString());}
+                app.Shutdown(code);
+            };
+            window.Show();app.Run();return code;
+        }
         window.Loaded+=async(_,_)=>{
             var capture=new LiveCapture(window,directory);
             if(phase=="reopen"){
@@ -186,6 +236,9 @@ internal static class Scenario
                 await Click("#site-nav .nav-item[data-nav=todos]");await Task.Delay(450);
                 await capture.Stop(recording);
                 if(phase=="after"){
+                    await Js(File.ReadAllText(seed));
+                    await WidgetEvidence.Run(window,Js,directory);
+                    capture.Mark("挂件离线写入、工作区双向可见、位置和置顶恢复");
                     await capture.Matrix(core);
                     await Js("chrome.webview.postMessage('app-zoom:125')");
                     await Until("Math.abs(devicePixelRatio-1.25*"+capture.NativeScale.ToString(System.Globalization.CultureInfo.InvariantCulture)+")<0.02");

@@ -25,8 +25,21 @@ $stride=[Math]::Max(1,[Math]::Floor(([int]$frameCount - 1)/7))
 if($LASTEXITCODE){throw 'Could not extract video contact sheet'}
 if($scenarioExit){throw "Live $Phase window scenario failed with exit $scenarioExit"}
 if($Phase -eq 'after'){
+    & $ffmpeg -y -hide_banner -loglevel error -framerate 7 -i "$dir/widget-frames/frame-%04d.png" -c:v libx264 -pix_fmt yuv420p "$dir/widget.mp4"
+    if($LASTEXITCODE){throw 'Widget recording encoding failed'}
+    Remove-Item "$dir/widget-frames" -Recurse -Force
+    $widgetFrames=python -c "import imageio_ffmpeg,sys;print(imageio_ffmpeg.count_frames_and_secs(sys.argv[1])[0])" "$dir/widget.mp4"
+    $widgetStride=[Math]::Max(1,[Math]::Floor(([int]$widgetFrames - 1)/11))
+    & $ffmpeg -y -hide_banner -loglevel error -i "$dir/widget.mp4" -vf "select='not(mod(n,$widgetStride))',scale=240:-2,tile=6x2" -frames:v 1 "$dir/widget-overview.png"
+    if($LASTEXITCODE){throw 'Could not extract the widget contact sheet'}
     dotnet run --no-build --project $project -c Release "-p:AppDir=$appDir" -- $appDir reopen $dir "$env:RUNNER_TEMP/window-seed.js"
     if($LASTEXITCODE){throw 'Reopened preview lost its window placement or zoom'}
     dotnet run --no-build --project $project -c Release "-p:AppDir=$appDir" -- $appDir close $dir "$env:RUNNER_TEMP/window-seed.js"
     if($LASTEXITCODE){throw 'Native close scenarios failed'}
+    dotnet run --no-build --project $project -c Release "-p:AppDir=$appDir" -- $appDir widget $dir "$env:RUNNER_TEMP/window-seed.js"
+    if($LASTEXITCODE){throw 'Widget-only sign-in launch failed'}
+    foreach($widgetPhase in @('widget-early','widget-signal','widget-close')){
+        dotnet run --no-build --project $project -c Release "-p:AppDir=$appDir" -- $appDir $widgetPhase $dir "$env:RUNNER_TEMP/window-seed.js"
+        if($LASTEXITCODE){throw "Widget sign-in scenario $widgetPhase failed"}
+    }
 }

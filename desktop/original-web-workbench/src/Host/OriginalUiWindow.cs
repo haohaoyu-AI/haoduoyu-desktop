@@ -290,7 +290,10 @@ internal sealed partial class OriginalUiWindow : Window
             {
                 if (args.IsSuccess && RequestPolicy.IsDocumentNavigation(core.Source))
                 {
-                    ready.TrySetResult();
+                    var firstReady=ready.TrySetResult();
+#if DESKTOP_PRODUCTION && DESKTOP_NATIVE_STICKY_CANDIDATE
+                    if(firstReady) _=OpenWidgetWhenReadyAsync();
+#endif
                     if (!IsWorkbenchBundle) RevealContent();
                     else if (!revealed) _ = RevealLoadedPageAfterTimeoutAsync();
                     UpdateLocalDataTools(core.Source);
@@ -361,10 +364,21 @@ internal sealed partial class OriginalUiWindow : Window
     {
 #if DESKTOP_PRODUCTION
         if (tray is not null && preferences.Resident && !exiting && !failed && !closeAuthorized) { args.Cancel=true; Hide(); return; }
+#if DESKTOP_NATIVE_STICKY_CANDIDATE
+        // The tray's 「退出」 sets exiting and always exits, even when the widget is kept.
+        if(preferences.KeepWidget && stickyWindow!=null && !closeAuthorized && !failed && !exiting) {
+            args.Cancel=true; closeWhenWidgetCloses=true; Hide(); return;
+        }
+#endif
         StopDesktopVoice(VoiceEnabled && !failed && ready.Task.IsCompletedSuccessfully ? Core : null);
 #endif
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
-        if (!TryCloseNativeSticky()) { args.Cancel = true; return; }
+        if (!TryCloseNativeSticky()) {
+#if DESKTOP_PRODUCTION
+            exiting = false; // the widget kept the program open: a later × follows the tray/keep-widget settings again
+#endif
+            args.Cancel = true; return;
+        }
 #endif
         if (closeAuthorized) return;
         if (IsWorkbenchBundle) {
@@ -399,6 +413,9 @@ internal sealed partial class OriginalUiWindow : Window
         catch (Exception ex)
         {
             CloseFailure = ex.Message;
+#if DESKTOP_PRODUCTION
+            exiting = false;
+#endif
             // Resume is narrowly scoped to this request token. Queue it even after a renderer timeout.
             try { await Core.ExecuteScriptAsync("window.haoduoyuLocalLifecycle?.resume('" + id + "')").WaitAsync(TimeSpan.FromSeconds(2)); }
             catch { /* A failed renderer may be unreachable. Never clear its profile to recover. */ }
@@ -419,6 +436,9 @@ internal sealed partial class OriginalUiWindow : Window
         failed = true; LastFailure = message;
 #if DESKTOP_PRODUCTION
         StopDesktopVoice();
+#endif
+#if DESKTOP_PRODUCTION && DESKTOP_NATIVE_STICKY_CANDIDATE
+        if (loadingOffscreen) Dispatcher.InvokeAsync(ShowWorkspace); // never fail unseen
 #endif
         UpdateLocalDataTools(null);
         ready.TrySetException(new InvalidOperationException(message));

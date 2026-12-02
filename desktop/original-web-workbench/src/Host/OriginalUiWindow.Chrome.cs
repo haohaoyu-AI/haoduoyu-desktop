@@ -33,6 +33,42 @@ internal sealed partial class OriginalUiWindow
     [DllImport("user32.dll")] private static extern bool SetWindowPlacement(IntPtr hwnd,ref Placement p);
     [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd,int attr,ref int value,int size);
 
+    private bool loadingOffscreen;
+    /// <summary>The workbench has not been on screen this session (widget-only sign-in), so there is
+    /// no new position, size or maximized state to remember.</summary>
+    private bool workbenchUnseen;
+    private Placement? deferredPlacement;
+    private System.Windows.Point? visibleOrigin;
+    /// <summary>Load the workbench unseen: off-screen, without a taskbar button or focus. Its page,
+    /// local database and sync start as usual; the window itself appears only when asked for.</summary>
+    internal void LoadOffscreen()
+    {
+        loadingOffscreen=true; workbenchUnseen=true; ShowActivated=false; ShowInTaskbar=false;
+        visibleOrigin=new System.Windows.Point(Left,Top);
+        Left=SystemParameters.VirtualScreenLeft-Width-400; Top=SystemParameters.VirtualScreenTop-Height-400;
+    }
+    /// <summary>Leave the off-screen load: back where its first show belongs, with a taskbar button.</summary>
+    private void EndOffscreen()
+    {
+        if(!loadingOffscreen)return;
+        loadingOffscreen=false;
+        if(visibleOrigin is {} origin){Left=origin.X;Top=origin.Y;visibleOrigin=null;}
+        ShowActivated=true; ShowInTaskbar=true;
+    }
+    /// <summary>Hide the loaded off-screen workbench until it is asked for.</summary>
+    private void ParkOffscreenWindow()
+    {
+        if(!loadingOffscreen)return;
+        Hide();
+        EndOffscreen();
+    }
+    private void ApplyDeferredPlacement()
+    {
+        if(deferredPlacement is not {} p)return;
+        deferredPlacement=null;
+        SetWindowPlacement(new WindowInteropHelper(this).Handle,ref p);
+    }
+
     private void InitializeWindowSurface(UIElement content)
     {
         windowSurface.Children.Add(content);windowSurface.Children.Add(splash);Content=windowSurface;
@@ -55,7 +91,9 @@ internal sealed partial class OriginalUiWindow
                 var p=new Placement{Length=Marshal.SizeOf<Placement>(),Show=saved.Maximized?3:1,
                     Normal=new Rect{Left=saved.Left,Top=saved.Top,Right=saved.Right,Bottom=saved.Bottom}};
                 // WINDOWPLACEMENT uses workspace coordinates. Windows relocates a disconnected monitor.
-                SetWindowPlacement(new WindowInteropHelper(this).Handle,ref p);
+                // A workbench loading unseen (widget-only launch) applies it on its first real show.
+                if(loadingOffscreen)deferredPlacement=p;
+                else SetWindowPlacement(new WindowInteropHelper(this).Handle,ref p);
             }catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException){}
         };
         Closing+=(_,_)=>SavePlacement();
@@ -91,7 +129,8 @@ internal sealed partial class OriginalUiWindow
         }
     }
     private void SavePlacement(){
-        if(recoveryWorkspace is not null)return;
+        // A session that never showed the workbench must not overwrite its remembered placement.
+        if(recoveryWorkspace is not null || workbenchUnseen || loadingOffscreen || deferredPlacement is not null)return;
         var p=new Placement{Length=Marshal.SizeOf<Placement>()};
         if(!GetWindowPlacement(new WindowInteropHelper(this).Handle,ref p))return;
         try{

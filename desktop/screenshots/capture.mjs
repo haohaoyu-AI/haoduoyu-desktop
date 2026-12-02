@@ -195,7 +195,9 @@ try{
     const dialog=page.getByRole('dialog',{name:'命令面板'});
     await dialog.getByRole('searchbox').fill('Windows 设置');await page.keyboard.press('Enter');
     const settings=page.getByRole('dialog',{name:'Windows 设置'});
+    await settings.waitFor({timeout:20000});
     const speech=settings.getByRole('region',{name:'语音识别方式'});
+    await speech.getByRole('radio',{name:/本地/}).waitFor({timeout:20000});
     assert.ok(await speech.getByRole('radio',{name:/本地/}).isChecked());
     await speech.getByRole('radio',{name:/云端/}).check();
     assert.equal(await page.evaluate(()=>localStorage.getItem('haoduoyu.desktop.speechMode')),'cloud');

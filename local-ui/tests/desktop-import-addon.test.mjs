@@ -252,3 +252,31 @@ test('conflicts and invalid backup data never expose a backup or apply a write',
   assert.deepEqual(await operation('commit', {previewId: nonconflicting.previewId, backupSha256: '0'.repeat(64)}), error('IMPORT_BACKUP_REQUIRED'));
   assert.deepEqual(await stores(db), before);
 });
+
+test('widget counts preserve note text and stale versions, notes share local storage and manual review', async () => {
+  const {olderWidgetNotes,acknowledgeWidgetNote}=await import('../frontend/web/local/widget-note-review.mjs');
+  const db=createMemoryDB(),main=createLocalApi({db});
+  const {operation}=fixture(db,async()=>db,true);
+  const call=(path,method,body)=>operation('stickyTodo',{method,path,body});
+  const {today}=await main('/todos?date='+DATE);
+  await main('/todos',{method:'POST',body:{id:A,date:today,text:'阅读'}});
+  await main('/todos/'+A+'/note',{method:'PATCH',body:{note:'2/∞ 次 · 读书笔记',version:1}});
+  const path='/todos/'+A+'/count';
+  assert.equal(ok(await call(path,'POST',{version:2})).note,'3/∞ 次 · 读书笔记');
+  assert.equal((await main('/todos/'+A)).version,3);
+  assert.deepEqual(await call(path,'POST',{version:2}),error('VERSION_CONFLICT'));
+  const note={version:0,save_id:B,date:today,text:'合成碎碎念',category:'work',labels:['工作']};
+  assert.equal(ok(await call('/note-entries/'+B,'PUT',note)).text,note.text);
+  assert.equal((await main('/note-entries/'+B)).category,'work');
+  // Definite local refusals keep their code, so the widget can say what happened and keep writing.
+  const C='20000000-0000-4000-8000-000000000003';
+  assert.deepEqual(await call('/note-entries/'+C,'PUT',{...note,save_id:C,date:'2000-01-01'}),error('NOTES_TODAY_ONLY'));
+  assert.deepEqual(await call('/todos/'+C+'/count','POST',{version:1}),error('NOT_FOUND'));
+  // The review list is one index row, not a scan of every receipt in meta.
+  assert.equal((await db.transaction(['meta'],'readonly',tx=>tx.getAll('meta'))).filter(row=>/widget-note-review/.test(row.key)).length,1);
+  assert.equal((await olderWidgetNotes(db,today)).length,0);
+  assert.deepEqual((await olderWidgetNotes(db,'9999-12-31')).map(row=>row.id),[B]);
+  await acknowledgeWidgetNote(db,B);
+  assert.equal((await olderWidgetNotes(db,'9999-12-31')).length,0);
+  assert.equal((await main('/note-entries/'+B)).text,note.text);
+});

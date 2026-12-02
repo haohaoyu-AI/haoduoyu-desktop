@@ -25,6 +25,7 @@ internal sealed class TodoImportBridge(CoreWebView2 core, Func<bool> currentDocu
     private const string ResourceName = "DesktopImportAddon";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private int? contextId;
+    private string? contextLoader;
     private readonly SemaphoreSlim serial = new(1);
     private bool stateUnknown;
 
@@ -79,7 +80,7 @@ internal sealed class TodoImportBridge(CoreWebView2 core, Func<bool> currentDocu
     internal Task<JsonElement> CallStickyTodoAsync(string path, string method, JsonElement? body)
     {
         if (!allowSticky) throw new TodoImportException("IMPORT_BAD_REQUEST");
-        return InvokeAsync<JsonElement>("stickyTodo", new { path, method, body }, mayWrite: method != "GET");
+        return InvokeAsync<JsonElement>("stickyTodo", new { path, method, body }, mayWrite: method != "GET", reportNotSent: method != "GET");
     }
 
     internal async Task<string?> TryReadStickyDayTokenAsync(string date)
@@ -136,17 +137,21 @@ internal sealed class TodoImportBridge(CoreWebView2 core, Func<bool> currentDocu
 
     private async Task<int> GetWorldAsync(CancellationToken cancellation)
     {
-        if (contextId is int world) return world;
+        // A reload of the same pinned document (the same IndexedDB workspace) destroys every
+        // isolated world. Rebind to the new document instead of evaluating in a stale context.
         var tree = await CallAsync("Page.getFrameTree", new { }, cancellation);
         var frame = tree.GetProperty("frameTree").GetProperty("frame");
         if (!RequestPolicy.IsDocumentNavigation(frame.GetProperty("url").GetString()) ||
             frame.TryGetProperty("parentId", out _))
             throw new TodoImportException("IMPORT_DOCUMENT_CHANGED");
         var frameId = frame.GetProperty("id").GetString();
+        var loader = frame.TryGetProperty("loaderId", out var loaderValue) ? loaderValue.GetString() : frameId;
+        if (contextId is int cached && loader == contextLoader) return cached;
+        contextId = null;
         var result = await CallAsync("Page.createIsolatedWorld", new {
             frameId, worldName = "haoduoyu-native-todo-import"
         }, cancellation);
-        world = result.GetProperty("executionContextId").GetInt32();
+        var world = result.GetProperty("executionContextId").GetInt32();
         using var resource = typeof(TodoImportBridge).Assembly.GetManifestResourceStream(ResourceName)
             ?? throw new TodoImportException("IMPORT_UNAVAILABLE");
         if (resource.Length is <= 0 or > 512 * 1024) throw new TodoImportException("IMPORT_UNAVAILABLE");
@@ -164,13 +169,17 @@ internal sealed class TodoImportBridge(CoreWebView2 core, Func<bool> currentDocu
 #endif
         await EvaluateAsync(script, world, cancellation);
         contextId = world;
+        contextLoader = loader;
         return world;
     }
 
-    private async Task<T> InvokeAsync<T>(string operation, object args, bool mayWrite)
+    // reportNotSent: a failure before the page controller accepted the request (page reloading,
+    // isolated world unavailable, document changed) is IMPORT_NOT_SENT, because nothing was written.
+    private async Task<T> InvokeAsync<T>(string operation, object args, bool mayWrite, bool reportNotSent = false)
     {
         if (!await serial.WaitAsync(TimeSpan.FromSeconds(25))) throw new TodoImportException("IMPORT_BUSY");
         var requested = false;
+        var answered = false;
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(25));
         try
         {
@@ -207,6 +216,7 @@ internal sealed class TodoImportBridge(CoreWebView2 core, Func<bool> currentDocu
                         var code = reply.GetProperty("code").GetString() ?? "IMPORT_INTERNAL";
                         if (code == "IMPORT_NO_JOB") throw new TodoImportException("IMPORT_STATE_UNKNOWN");
                         requested = false;
+                        answered = true;
                         throw new TodoImportException(code);
                     case "pending":
                         await Task.Delay(50, deadline.Token);
@@ -222,6 +232,11 @@ internal sealed class TodoImportBridge(CoreWebView2 core, Func<bool> currentDocu
             if (!mayWrite) throw new TodoImportException("IMPORT_READ_UNAVAILABLE");
             stateUnknown = true;
             throw new TodoImportException("IMPORT_STATE_UNKNOWN");
+        }
+        catch (Exception error) when (reportNotSent && !answered &&
+            error is not TodoImportException { Code: "IMPORT_STATE_UNKNOWN" or "IMPORT_BUSY" })
+        {
+            throw new TodoImportException("IMPORT_NOT_SENT");
         }
         finally { serial.Release(); }
     }

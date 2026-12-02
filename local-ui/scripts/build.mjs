@@ -127,6 +127,11 @@ if (stickyRefresh) transforms.push(
     'const cached = await websiteReviewReader(requested.account);\n    if (!current()) return;\n    const result = await readContentReviewDataWithRetry(cached ?? read,requested.account,current);'],
   ['review-controller.mjs', '  watchReviewAi(() => { if (root() && !vm.loading) paintContentReviewPage(); });',
     "  window.addEventListener('haoduoyu:website-read-refreshed', () => {\n    if (root() && !vm.loading && !vm.article && !root().contains(document.activeElement)) void loadContentReview(pageContext);\n  });\n  watchReviewAi(() => { if (root() && !vm.loading) paintContentReviewPage(); });"],
+  ['daily-notes-controller.mjs', 'notesEventsRegistered = true; registerNotesInputEvents();',
+    `notesEventsRegistered = true; registerNotesInputEvents();
+    window.addEventListener('haoduoyu:native-note-committed',()=>{
+      if(notesVisible() && !notesRefreshPaused)void readMixedNotes(dailyNotesRouteDate());
+    });`],
   ['local/main.mjs', "import {inputTodo} from '../pages/todos.mjs';",
     "import {inputTodo, refreshTodosForNative} from '../pages/todos.mjs';\nimport {installStickyTodoRefresh} from './sticky-refresh.mjs';"],
   ['local/main.mjs', 'init();', 'installStickyTodoRefresh({window, document, refresh:refreshTodosForNative});\ninit();'],

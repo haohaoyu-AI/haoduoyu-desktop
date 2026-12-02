@@ -1,5 +1,8 @@
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
 using System.Globalization;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Windows.Interop;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
@@ -13,64 +16,152 @@ namespace Haoduoyu.OriginalUi;
 internal sealed partial class OriginalUiWindow
 {
     private GlassTodoWindow? stickyWindow;
+    private Action? refreshWidget;
+    private sealed record WidgetPlacement(int Left,int Top,int Right,int Bottom,bool Pinned, WidgetAppearance Appearance=WidgetAppearance.System);
+    private void RememberWidget(GlassTodoWindow window)
+    {
+        var file=Path.Combine(Path.GetDirectoryName(profileDirectory)!,"widget-placement.json");
+        var placement=new Placement { Length=Marshal.SizeOf<Placement>(),Show=1 };
+        var handle=new WindowInteropHelper(window);
+        void Restore(WidgetPlacement saved)
+        {
+            if (saved.Right<=saved.Left || saved.Bottom<=saved.Top) return;
+            placement.Normal=new Rect { Left=saved.Left, Top=saved.Top, Right=saved.Right, Bottom=saved.Bottom };
+            placement.Show=1;
+            SetWindowPlacement(handle.Handle,ref placement);
+        }
+        WidgetPlacement? ReadPlacement()
+        {
+            if (!GetWindowPlacement(handle.Handle,ref placement)) return null;
+            var r=placement.Normal;
+            return new(r.Left,r.Top,r.Right,r.Bottom,window.Topmost,window.Appearance);
+        }
+        window.SourceInitialized+=(_,_)=>{
+            try {
+                if(File.Exists(file) && JsonSerializer.Deserialize<WidgetPlacement>(File.ReadAllText(file)) is {} saved) {
+                    window.Topmost=saved.Pinned;
+                    window.SetAppearance(saved.Appearance);
+                    Restore(saved);
+                }
+            } catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException) {}
+            var source=HwndSource.FromHwnd(handle.Handle);
+            if (source!=null) source.AddHook(DisplayChanged);
+        };
+        IntPtr DisplayChanged(IntPtr hwnd,int message,IntPtr wParam,IntPtr lParam,ref bool handled)
+        {
+            if(message==0x007E) window.Dispatcher.InvokeAsync(()=>{if(window.IsVisible && ReadPlacement() is {} current) Restore(current);});
+            return IntPtr.Zero;
+        }
+        void Save()
+        {
+            if (ReadPlacement() is not {} saved) return;
+            try {
+                File.WriteAllText(file+".tmp",JsonSerializer.Serialize(saved));
+                File.Move(file+".tmp",file,true);
+            } catch(Exception e) when(e is IOException or UnauthorizedAccessException) {}
+        }
+        window.Closing+=(_,_)=>Save();
+        // Save as soon as a move, resize, pin or appearance change ends, not only on close:
+        // a shutdown or crash must not lose the place the owner chose.
+        window.Loaded+=(_,_)=>{ window.AppearanceChanged+=(_,_)=>Save(); window.PlacementChanged+=(_,_)=>Save(); };
+    }
     private void EnableNativeStickyEntry(CoreWebView2 core)
     {
         core.Settings.IsWebMessageEnabled = true;
         core.WebMessageReceived += async (_, message) =>
         {
             if (RequestPolicy.IsNativeStickyOpenRequest(message.WebMessageAsJson, message.Source, core.Source))
-                await OpenNativeStickyAsync();
+                await ToggleWidgetAsync();
+            else if (message.WebMessageAsJson=="\"haoduoyu:todo-local-change\"" && message.Source==core.Source &&
+                RequestPolicy.IsDocumentNavigation(core.Source)) refreshWidget?.Invoke();
         };
     }
 
     private void AddNativeSticky(ContextMenu menu)
     {
-        var item = new MenuItem { Header = "打开桌面便签" };
+        var item = new MenuItem { Header = "打开或关闭桌面挂件" };
         menu.Items.Add(item);
         item.Click += async (_, _) =>
         {
             if (ready.Task.IsCompletedSuccessfully && !failed && RequestPolicy.IsSettingsDocument(Core.Source))
-                await OpenNativeStickyAsync();
+                await ToggleWidgetAsync();
         };
+    }
+
+    private Task ToggleWidgetAsync()
+    {
+        if (stickyWindow is null) return OpenNativeStickyAsync();
+        stickyWindow.Close();
+        return Task.CompletedTask;
     }
 
     private async Task OpenNativeStickyAsync()
     {
-            if (!SupportsNativeData || recoveryStaging || failed || flushingClose || !ready.Task.IsCompletedSuccessfully ||
+        if (!SupportsNativeData || recoveryStaging || failed || flushingClose || !ready.Task.IsCompletedSuccessfully ||
                 !RequestPolicy.IsDocumentNavigation(Core.Source)) return;
         if (stickyWindow is not null) { stickyWindow.Activate(); return; }
-        var epoch = importDocumentEpoch;
-        var bridge = GetDataBridge();
-        bool IsCurrent() => !failed && !flushingClose && importDocumentEpoch == epoch && IsVisible;
-        var transport = new StickyTransport(bridge, IsCurrent, profileDirectory, async () =>
+        bool IsCurrent() => !failed && !flushingClose && !recoveryStaging && RequestPolicy.IsDocumentNavigation(Core.Source);
+        var transport = new StickyTransport(GetDataBridge, IsCurrent, profileDirectory, async path =>
         {
             if (!IsCurrent()) return;
-            await Core.ExecuteScriptAsync("window.dispatchEvent(new Event('haoduoyu:native-todo-committed'))")
+#if DESKTOP_PRODUCTION
+            WakeWebsiteSync();
+#endif
+            var changeEvent=path.StartsWith("/note-entries/",StringComparison.Ordinal) ? "haoduoyu:native-note-committed" : "haoduoyu:native-todo-committed";
+            await Core.ExecuteScriptAsync($"window.dispatchEvent(new Event('{changeEvent}'))")
                 .WaitAsync(TimeSpan.FromSeconds(2));
         });
         var today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(8));
         var model = new StickyViewModel(new LocalTodoClient(transport), today);
-        var window = new GlassTodoWindow(model) { Title = "好多鱼 · 桌面便签" };
+        var window = new GlassTodoWindow(model) { Title = "好多鱼 · 桌面挂件" };
+        window.OpenRequested += async (_, row) => {
+#if DESKTOP_PRODUCTION
+            ShowWorkspace();
+#else
+            Show(); if (WindowState==WindowState.Minimized) WindowState=WindowState.Normal; Activate();
+#endif
+            if (row is null || !IsCurrent()) return;
+            var detail=JsonSerializer.Serialize(new { id=row.Id, date=row.Date.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture) });
+            try { await Core.ExecuteScriptAsync($"window.dispatchEvent(new CustomEvent('haoduoyu:open-widget-row',{{detail:{detail}}}))"); }
+            catch (InvalidOperationException) { /* Main window may be closing. */ }
+        };
+        RememberWidget(window);
         stickyWindow = window;
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         var polling = false;
         string? observed = null;
-        var date = today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        timer.Tick += async (_, _) =>
+
+        async void RefreshIfChanged()
         {
-            if (polling || model.Busy || !IsCurrent() || !window.IsVisible || !window.CanRefreshFromHost) return;
+            if (polling || model.Busy || !IsCurrent() || !window.IsVisible) return;
             polling = true;
             try
             {
-                var token = await bridge.TryReadStickyDayTokenAsync(date);
+                var day = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(8));
+                var date = day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                if (model.Date != day) {
+                    if (!await model.ChangeDateAsync(day)) return;
+                    observed=null;
+                }
+                var token = await GetDataBridge().TryReadStickyDayTokenAsync(date);
                 if (token is null || token == observed || stickyWindow != window ||
-                    !IsCurrent() || !window.CanRefreshFromHost) return;
+                    !IsCurrent()) return;
                 if (await model.RefreshAsync()) observed = token;
             }
             catch (Exception) { /* An unavailable read probe is retried on a later tick. */ }
             finally { polling = false; }
+        }
+        timer.Tick+=(_,_)=>RefreshIfChanged();
+        refreshWidget=RefreshIfChanged;
+        window.Closed += (_, _) => {
+            timer.Stop(); stickyWindow = null; refreshWidget=null;
+#if DESKTOP_PRODUCTION
+            if (closeWhenWidgetCloses && !IsVisible) {
+                closeWhenWidgetCloses=false; exiting=true;
+                Dispatcher.InvokeAsync(Close);
+            }
+#endif
         };
-        window.Closed += (_, _) => { timer.Stop(); stickyWindow = null; };
         try
         {
             window.Show();
@@ -78,12 +169,49 @@ internal sealed partial class OriginalUiWindow
         catch (InvalidOperationException)
         {
             stickyWindow = null;
-            MessageBox.Show(this, "暂时无法打开桌面便签。", "桌面便签", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(this, "暂时无法打开桌面挂件。", "桌面挂件", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
         await model.RefreshAsync();
         if (stickyWindow == window) timer.Start();
     }
+
+#if DESKTOP_PRODUCTION
+    /// <summary>Open the widget as soon as the page is ready (a widget-only launch, or its signal arriving
+    /// before the page finished loading).</summary>
+    private bool openWidgetWhenReady;
+    /// <summary>Started by 「登录 Windows 时只显示桌面挂件」: the workbench loads unseen and only the
+    /// widget appears. Closing the widget then exits, unless the tray keeps the workbench resident.</summary>
+    internal void LaunchForWidget()
+    {
+        openWidgetWhenReady = true;
+        LoadOffscreen();
+        // A page that is slow or never ready must not leave an invisible process behind: show the
+        // workbench, and still open the widget once the page is ready.
+        var fallback = new DispatcherTimer { Interval = TimeSpan.FromSeconds(45) };
+        fallback.Tick += (_, _) => { fallback.Stop(); if (loadingOffscreen && !ready.Task.IsCompleted) ShowWorkspace(); };
+        fallback.Start();
+    }
+    private async Task OpenWidgetWhenReadyAsync()
+    {
+        if (!openWidgetWhenReady) return;
+        openWidgetWhenReady = false;
+        try { await OpenNativeStickyAsync(); }
+        catch (Exception) { /* Falls back to the workbench below. */ }
+        // The owner asked for the workbench meanwhile (start menu, tray, the other sign-in entry): keep it.
+        if (!loadingOffscreen) return;
+        if (stickyWindow is null || failed) { ShowWorkspace(); return; }
+        ParkOffscreenWindow();
+        closeWhenWidgetCloses = !(tray is not null && preferences.Resident);
+    }
+    /// <summary>A widget-only launch while running: show the widget, leave the workbench as it is.</summary>
+    internal void OpenWidgetFromLaunch()
+    {
+        if (stickyWindow is not null) stickyWindow.Activate();
+        else if (ready.Task.IsCompletedSuccessfully) _ = OpenNativeStickyAsync();
+        else if (!ready.Task.IsCompleted) openWidgetWhenReady = true;
+    }
+#endif
 
     private bool TryCloseNativeSticky()
     {
@@ -93,7 +221,7 @@ internal sealed partial class OriginalUiWindow
         return false;
     }
 
-    private sealed class StickyTransport(TodoImportBridge bridge, Func<bool> isCurrent, string profile, Func<Task> notifyCommitted)
+    private sealed class StickyTransport(Func<TodoImportBridge> getBridge, Func<bool> isCurrent, string profile, Func<string,Task> notifyCommitted)
         : ILocalTodoTransport
     {
         private readonly string binding = profile + "|" + Guid.NewGuid().ToString("N");
@@ -105,18 +233,22 @@ internal sealed partial class OriginalUiWindow
             if (!isCurrent()) throw new LocalTodoApiException("WORKSPACE_CHANGED", true);
             try
             {
-                var value = await bridge.CallStickyTodoAsync(path, method, body);
+                var value = await getBridge().CallStickyTodoAsync(path, method, body);
                 if (method != "GET")
                 {
-                    try { await notifyCommitted(); }
+                    try { await notifyCommitted(path); }
                     catch { /* A paint notification cannot invalidate a committed transaction. */ }
                 }
                 return value;
             }
             catch (TodoImportException error) when (error.Code == "IDEMPOTENCY_CONFLICT")
             { throw new LocalTodoApiException("VERSION_CONFLICT", true); }
+            catch (TodoImportException error) when (error.Code == "IMPORT_NOT_SENT")
+            { throw new LocalTodoApiException("NOT_SENT", true); }
+            // Each of these is a definite refusal: the local API or controller wrote nothing.
             catch (TodoImportException error) when (error.Code is "VERSION_CONFLICT" or "RECORD_DELETED" or
-                "VALIDATION_ERROR" or "LOCAL_STORAGE_FAILURE" or "IMPORT_BAD_REQUEST" or "IMPORT_BUSY")
+                "VALIDATION_ERROR" or "LOCAL_STORAGE_FAILURE" or "IMPORT_BAD_REQUEST" or "IMPORT_BUSY" or
+                "NOTES_TODAY_ONLY" or "NOTES_LIMIT" or "NOT_FOUND" or "LABEL_UNAVAILABLE" or "LOCAL_NOT_SAVED")
             { throw new LocalTodoApiException(error.Code, true); }
         }
     }

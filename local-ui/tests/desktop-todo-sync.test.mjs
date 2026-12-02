@@ -1,4 +1,6 @@
 import test from 'node:test';
+import {createDesktopImportController} from '../import-planning/desktop-addon.mjs';
+import {setImmediate as yieldJob} from 'node:timers/promises';
 import assert from 'node:assert/strict';
 import {createMemoryDB} from '../frontend/web/offline/db.mjs';
 import {createLocalApi} from '../frontend/web/local/api.mjs';
@@ -33,9 +35,22 @@ test('upgrade discovers only standalone create receipts and projects website cha
   assert.equal((await all(db,'outbox')).length,0);
 });
 
-test('no network starts with a durable local receipt; reopening retries an unchanged version but never duplicates a committed create',async()=>{
+// The main window and the desktop widget create through the same local API and receipt queue.
+const createdOffline=[
+  ['main window',async(db,api)=>{await make(api,added);}],
+  ['desktop widget',async(db,api)=>{
+    const widget=createDesktopImportController({allowSticky:true,openDatabase:async()=>db});
+    widget.start('stickyTodo','offline-widget',{path:'/todos',method:'POST',body:{id:added,date:day,text:'合成待办 '+added.slice(-1)}});
+    let receipt;
+    do {await yieldJob();receipt=widget.poll('offline-widget');} while(receipt.state==='pending');
+    assert.equal(receipt.state,'ok');
+    assert.equal((await api('/todos/'+added)).id,added);
+  }],
+];
+for(const [source,create] of createdOffline)
+test('no network starts with a durable local receipt from the '+source+'; reopening retries an unchanged version but never duplicates a committed create',async()=>{
   const db=createMemoryDB(), api=createLocalApi({db});
-  await make(api,added);
+  await create(db,api);
   const offline={read:async()=>{throw Error('offline');}};
   await assert.rejects(runDesktopTodoSync({db,transport:offline}),/offline/);
   db.close();

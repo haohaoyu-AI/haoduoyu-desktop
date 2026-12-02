@@ -33,7 +33,9 @@ internal sealed class LiveCapture(OriginalUiWindow window,string directory)
     private static extern bool SetWindowPos(IntPtr hwnd,IntPtr insertAfter,int left,int top,int width,int height,uint flags);
     [DllImport("user32.dll")] private static extern bool IsZoomed(IntPtr hwnd);
     private IntPtr Handle=>new WindowInteropHelper(window).Handle;
-    private WebView2CompositionControl Browser=>Find<WebView2CompositionControl>(window)??throw new Exception("Missing installed WebView2");
+    // The control instance never changes; a DPI change can briefly re-template the window, so keep the first one found.
+    private WebView2CompositionControl? browser;
+    private WebView2CompositionControl Browser=>browser??=Find<WebView2CompositionControl>(window)??throw new Exception("Missing installed WebView2");
     private static T? Find<T>(DependencyObject parent) where T:DependencyObject{
         if(parent is T match)return match;
         for(int i=0;i<VisualTreeHelper.GetChildrenCount(parent);i++){var child=Find<T>(VisualTreeHelper.GetChild(parent,i));if(child!=null)return child;}

@@ -1,3 +1,4 @@
+import {olderWidgetNotes,acknowledgeWidgetNote} from './widget-note-review.mjs';
 import {installDesktopShell,showShortcutHelp,appendZoom} from './desktop-shell.mjs';
 import {api, setDesktopPageRequest} from './client.mjs';
 import {LOCAL_DATABASE_NAME,LOCAL_SCOPE} from './common.mjs';
@@ -38,6 +39,33 @@ export function installDesktopWorkspace() {
     window.addEventListener('haoduoyu:idea-committed',e=>links.check(true,e.detail));
     setTimeout(()=>links.check(),5000);
   }
+  let lastReview='';
+  async function checkOldWidgetNotes(){
+    const notes=await olderWidgetNotes(await db());
+    const key=notes.map(row=>row.id).sort().join();
+    if(key && key!==lastReview)toast('昨天及以前在挂件记的碎碎念还没写回网站，按 Ctrl+K 选「确认挂件碎碎念」查看。');
+    lastReview=key;
+  }
+  async function reviewWidgetNotes(){
+    const database=await db(),notes=await olderWidgetNotes(database);
+    openModal('确认挂件碎碎念','<section id="widget-note-review"></section>');
+    const panel=document.querySelector('#widget-note-review');
+    panel.append(element('p','muted','这些是在桌面挂件记、还没写回网站的碎碎念。网站只接受当天的碎碎念，请核对原文后确认保留在本机。'));
+    if(!notes.length)panel.append(element('p','','暂无待确认的碎碎念。'));
+    for(const row of notes){
+      const entry=element('article','desk-system-card');
+      entry.append(element('small','muted',row.date+' · '+(row.category==='life'?'生活':'工作')),
+        element('p','',row.text),button('确认保留在本机',async()=>{
+          await acknowledgeWidgetNote(database,row.id);await reviewWidgetNotes();
+        }));
+      panel.append(entry);
+    }
+  }
+  if(bridge){
+    const check=()=>{void checkOldWidgetNotes().catch(()=>{});};
+    window.addEventListener('online',check);window.addEventListener('focus',check);
+    setTimeout(check,1500);
+  }
   async function openTodo(date){
     nav('todos');
     for(let i=0;i<40;i++){
@@ -47,6 +75,16 @@ export function installDesktopWorkspace() {
     }
     return false;
   }
+  window.addEventListener('haoduoyu:open-widget-row',async event=>{
+    const {date,id}=event.detail;
+    if(!await openTodo(date))return;
+    document.querySelector('[data-action="todo-panel"][data-panel=""]')?.click();
+    for(let attempt=0;attempt<30;attempt++){
+      const row=document.querySelector('.daily-todo-row[data-id="'+CSS.escape(id)+'"]');
+      if(row){row.scrollIntoView({block:'center'});row.querySelector('.todo-row-menu')?.focus();return;}
+      await new Promise(done=>setTimeout(done,75));
+    }
+  });
   const system=systemIntegration(api,bridge,boundScope,request,openTodo);
   function settings(){
     openModal('Windows 设置','<div id="desktop-options" class="form-grid"></div>');
@@ -94,7 +132,7 @@ export function installDesktopWorkspace() {
     openModal('命令面板','<label class="field">搜索命令或待办<input id="desktop-command-query" type="search"></label><div id="desktop-command-list" class="form-grid"></div>');
     const input=document.getElementById('desktop-command-query'),list=document.getElementById('desktop-command-list');
     const commands=[...Array.from(document.querySelectorAll('#site-nav .nav-item[data-nav]'),node=>[node.textContent.trim(),()=>node.click()]),
-      ['快速记录',()=>bridge?.postMessage('haoduoyu:quick-capture')],['Windows 设置',settings],['快捷键帮助',showShortcutHelp],
+      ['快速记录',()=>bridge?.postMessage('haoduoyu:quick-capture')],['打开或关闭桌面挂件',()=>bridge?.postMessage('haoduoyu-open-native-sticky')],['确认挂件碎碎念',reviewWidgetNotes],['Windows 设置',settings],['快捷键帮助',showShortcutHelp],
       ['与网站核对并写回',writeback],['处理待办冲突',()=>conflicts(true)],['文章指标与复盘',review],
       ['核对待办关联',async()=>{await links.check(true);toast(links.status()||'暂无待核对关联');}],
       ['工作提醒',()=>system.showReminders()],['AI 待拍板',()=>system.showReminders(true)],

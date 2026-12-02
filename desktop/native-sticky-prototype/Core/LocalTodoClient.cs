@@ -24,8 +24,25 @@ public sealed class LocalTodoApiException(string code, bool localNotSaved) : Exc
 }
 
 public sealed record NativeTodo(string Id, DateOnly Date, string Text, bool Completed, long Version,
-    string? Note, JsonElement Original);
-public sealed record TodoDay(DateOnly Date, DateOnly Today, IReadOnlyList<NativeTodo> Items);
+    string? Note, JsonElement Original)
+{
+    private Match Tally => Regex.Match(Note ?? "", @"^\s*([0-9]{1,3})/([0-9]{1,3}|∞) ?次");
+    public bool Counted => Tally.Success;
+    /// <summary>Mirrors the website's todoCountChange("add"): open tallies stop at 999, targets (1–99) at their limit.</summary>
+    public bool CanCount
+    {
+        get
+        {
+            var tally = Tally;
+            if (!tally.Success) return false;
+            var done = int.Parse(tally.Groups[1].Value, CultureInfo.InvariantCulture);
+            if (tally.Groups[2].Value == "∞") return done < 999;
+            var target = int.Parse(tally.Groups[2].Value, CultureInfo.InvariantCulture);
+            return target is >= 1 and <= 99 && done < target;
+        }
+    }
+}
+public sealed record TodoDay(DateOnly Date, DateOnly Today, IReadOnlyList<NativeTodo> Items, int NotesForReview = 0);
 
 public sealed class LocalTodoClient(ILocalTodoTransport transport)
 {
@@ -49,7 +66,7 @@ public sealed class LocalTodoClient(ILocalTodoTransport transport)
             var rows = json.GetProperty("items").EnumerateArray().Select(ParseRow).ToArray();
             if (rows.Any(row => row.Date != date) || rows.Select(row => row.Id).Distinct(StringComparer.Ordinal).Count() != rows.Length)
                 throw new InvalidDataException("Mixed dates or duplicate todo identities.");
-            return new TodoDay(date, ParseDay(json.GetProperty("today").GetString()), rows);
+            return new TodoDay(date, ParseDay(json.GetProperty("today").GetString()), rows, json.TryGetProperty("widgetNotesForReview",out var review) ? review.GetInt32() : 0);
         }
         finally { serial.Release(); }
     }
@@ -71,8 +88,43 @@ public sealed class LocalTodoClient(ILocalTodoTransport transport)
             cancellation);
     }
 
-    private async Task<NativeTodo> WriteAsync(string path, string method, JsonElement body,
-        Func<NativeTodo, bool> matches, CancellationToken cancellation)
+    public Task<NativeTodo> IncrementAsync(NativeTodo row) =>
+        WriteAsync("/todos/" + row.Id + "/count", "POST", JsonSerializer.SerializeToElement(new {version=row.Version}),
+            saved => saved.Id == row.Id && saved.Version == row.Version+1, default);
+
+    public async Task<string[]> AvailableLabelsAsync()
+    {
+        RequireWorkspace();
+        var data = await transport.CallAsync("/note-entries/labels", "GET", null, default);
+        RequireWorkspace();
+        var archived = data.GetProperty("archived_labels").EnumerateArray().Select(row => row.GetProperty("name").GetString()).ToHashSet();
+        return data.GetProperty("labels").EnumerateArray().Select(row => row.GetProperty("name").GetString()!)
+            .Where(name => !archived.Contains(name)).ToArray();
+    }
+    public async Task CreateNoteAsync(DateOnly date, string text, string category, string[] selectedLabels)
+    {
+        var id=Guid.NewGuid().ToString("D");
+        var builtin=category=="work" ? "工作" : "生活";
+        var labels=new[]{builtin}.Concat(selectedLabels).Distinct().ToArray();
+        text=ValidateText(text, "碎碎念");
+        var payload=JsonSerializer.SerializeToElement(new {version=0,save_id=id,date=Day(date),text,category,labels});
+        await ConfirmWrite("/note-entries/"+id,"PUT",payload,json =>
+        {
+            if (json.GetProperty("id").GetString()!=id || json.GetProperty("version").GetInt64()!=1 ||
+                json.GetProperty("text").GetString()!=text || json.GetProperty("category").GetString()!=category)
+                throw new InvalidDataException("Unexpected note receipt.");
+            return true;
+        }, default);
+    }
+    private Task<NativeTodo> WriteAsync(string path, string method, JsonElement body,
+        Func<NativeTodo, bool> matches, CancellationToken cancellation) =>
+        ConfirmWrite(path, method, body, json => {
+            var saved=ParseRow(json);
+            if (!matches(saved)) throw new InvalidDataException("Unexpected todo receipt.");
+            return saved;
+        }, cancellation);
+
+    private async Task<T> ConfirmWrite<T>(string path, string method, JsonElement body, Func<JsonElement,T> confirm, CancellationToken cancellation)
     {
         await serial.WaitAsync(cancellation);
         try
@@ -84,9 +136,7 @@ public sealed class LocalTodoClient(ILocalTodoTransport transport)
             {
                 var json = await transport.CallAsync(path, method, body, cancellation);
                 RequireWorkspace(mayHaveWritten: true);
-                var saved = ParseRow(json);
-                if (!matches(saved)) throw new InvalidDataException("The local write reply does not match its request.");
-                return saved;
+                return confirm(json);
             }
             catch (LocalTodoApiException error) when (error.LocalNotSaved) { throw; }
             catch
@@ -131,19 +181,19 @@ public sealed class LocalTodoClient(ILocalTodoTransport transport)
     {
         if (version is < 1 or >= 9007199254740991) throw new ArgumentOutOfRangeException(nameof(version));
     }
-    public static string ValidateText(string text)
+    public static string ValidateText(string text, string kind = "待办")
     {
-        if (text is null || text.Length is 0 or > 500) throw new ArgumentException("待办须为 1–500 个字符。");
+        if (text is null || text.Length is 0 or > 500) throw new ArgumentException(kind + "须为 1–500 个字符。");
         for (var index = 0; index < text.Length; index++)
         {
             var value = text[index];
             if (value is <= '\u0008' or '\u000b' or '\u000c' or >= '\u000e' and <= '\u001f' or '\u007f')
-                throw new ArgumentException("待办包含无效控制字符。");
+                throw new ArgumentException(kind + "包含无效控制字符。");
             if (char.IsHighSurrogate(value))
             {
-                if (index + 1 >= text.Length || !char.IsLowSurrogate(text[++index])) throw new ArgumentException("待办文字编码无效。");
+                if (index + 1 >= text.Length || !char.IsLowSurrogate(text[++index])) throw new ArgumentException(kind + "文字编码无效。");
             }
-            else if (char.IsLowSurrogate(value)) throw new ArgumentException("待办文字编码无效。");
+            else if (char.IsLowSurrogate(value)) throw new ArgumentException(kind + "文字编码无效。");
         }
         // ECMAScript trim agrees with the existing local API, including BOM but excluding NEL.
         // .NET string.Trim has different Unicode whitespace semantics.
@@ -153,7 +203,7 @@ public sealed class LocalTodoClient(ILocalTodoTransport transport)
         var start = 0; var end = text.Length;
         while (start < end && TrimCharacter(text[start])) start++;
         while (end > start && TrimCharacter(text[end - 1])) end--;
-        if (start == end) throw new ArgumentException("待办须为 1–500 个字符。");
+        if (start == end) throw new ArgumentException(kind + "须为 1–500 个字符。");
         return text[start..end];
     }
 }

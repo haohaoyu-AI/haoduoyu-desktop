@@ -201,7 +201,7 @@ internal static class InstalledScenario
         var dataButton = (Button)layout.Children.OfType<Border>().Single().Child;
         dataButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, dataButton));
         Check(dataButton.ContextMenu.IsOpen,"settings menu opened for native sticky");
-        var stickyItem = dataButton.ContextMenu.Items.OfType<MenuItem>().Single(item => item.Header as string == "打开桌面便签");
+        var stickyItem = dataButton.ContextMenu.Items.OfType<MenuItem>().Single(item => item.Header as string == "打开或关闭桌面挂件");
         dataButton.ContextMenu.IsOpen = false;
         stickyItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent,stickyItem));
         await NativeTodoRestoreFlow.WaitUntil(() => Application.Current.Windows.OfType<Window>().Any(w => w.IsVisible && w.GetType().Name == "GlassTodoWindow"));

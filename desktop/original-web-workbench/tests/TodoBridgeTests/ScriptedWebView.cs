@@ -10,15 +10,27 @@ internal sealed record BridgeCall(string Method, string JobId, string? Operation
 internal sealed class CoreWebView2(Func<BridgeCall, Task<object>> respond)
 {
     public string Source => RequestPolicy.StartUrl;
+    // A reload keeps the URL but replaces the loader and destroys every isolated world.
+    public string LoaderId { get; set; } = "loader-1";
+    public int WorldsCreated { get; private set; }
+    private int liveWorld = -1;
+
+    public void Reload() { LoaderId += "+"; liveWorld = -1; }
 
     public async Task<string> CallDevToolsProtocolMethodAsync(string method, string payload)
     {
         if (method == "Page.getFrameTree")
-            return JsonSerializer.Serialize(new {frameTree = new {frame = new {id = "test-frame", url = Source}}});
-        if (method == "Page.createIsolatedWorld") return """{"executionContextId":17}""";
+            return JsonSerializer.Serialize(new {frameTree = new {frame = new {id = "test-frame", loaderId = LoaderId, url = Source}}});
+        if (method == "Page.createIsolatedWorld")
+        {
+            liveWorld = 17 + WorldsCreated++;
+            return JsonSerializer.Serialize(new {executionContextId = liveWorld});
+        }
         if (method != "Runtime.evaluate") throw new InvalidOperationException(method);
 
         using var input = JsonDocument.Parse(payload);
+        if (input.RootElement.GetProperty("contextId").GetInt32() != liveWorld)
+            throw new ArgumentException("Cannot find context with specified id");
         var expression = input.RootElement.GetProperty("expression").GetString()!;
         const string prefix = "globalThis.haoduoyuDesktopImport.";
         if (!expression.StartsWith(prefix, StringComparison.Ordinal))
