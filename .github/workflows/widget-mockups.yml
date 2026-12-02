@@ -1,0 +1,30 @@
+name: Widget 3.5 mockups
+# Renders the 3.5 widget layout candidates for the owner to choose from. Synthetic data only.
+on:
+  push:
+    branches: [claude/desktop-35-widget-mockups]
+    paths:
+      - desktop/native-sticky-prototype/Mockups/**
+      - .github/workflows/widget-mockups.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  render:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: desktop/native-sticky-prototype/global.json
+      - working-directory: desktop/native-sticky-prototype
+        run: dotnet run --project Mockups -c Release -- "$env:RUNNER_TEMP/widget35-mockups"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: widget35-mockups
+          path: ${{ runner.temp }}/widget35-mockups/
+          if-no-files-found: ignore

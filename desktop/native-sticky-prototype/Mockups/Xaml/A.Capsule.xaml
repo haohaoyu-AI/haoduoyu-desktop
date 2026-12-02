@@ -1,0 +1,14 @@
+<!-- Version A capsule: date · remaining, nothing else. Same glass, same 8px system corner. -->
+<Border xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Height="32" CornerRadius="8" BorderThickness="1" Padding="13,0"
+        Background="{DynamicResource GlassTint}" BorderBrush="{DynamicResource GlassEdge}"
+        UseLayoutRounding="True" SnapsToDevicePixels="True"
+        TextElement.FontFamily="Segoe UI, Microsoft YaHei UI" TextElement.FontSize="13"
+        TextElement.Foreground="{DynamicResource Ink}">
+  <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+    <TextBlock Text="{Binding ShortDate}"/>
+    <TextBlock Text="·" Foreground="{DynamicResource Muted}" Margin="6,0"/>
+    <TextBlock Text="{Binding PendingCount}"/>
+  </StackPanel>
+</Border>

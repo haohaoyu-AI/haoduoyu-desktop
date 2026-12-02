@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <EnableDefaultPageItems>false</EnableDefaultPageItems>
+    <AssemblyName>Haoduoyu.NativeSticky.Mockups</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Wpf/Wpf.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Include="Xaml/*.xaml" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,28 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <!-- Dark: the same structure on a deep, slightly green glass; the accent is a lighter terracotta. -->
+  <SolidColorBrush x:Key="GlassTint" Color="#701A2124"/>
+  <SolidColorBrush x:Key="GlassEdge" Color="#24FFFFFF"/>
+  <SolidColorBrush x:Key="Ink" Color="#ECEFED"/>
+  <SolidColorBrush x:Key="Secondary" Color="#B6BDB9"/>
+  <SolidColorBrush x:Key="Muted" Color="#8F9994"/>
+  <SolidColorBrush x:Key="Placeholder" Color="#808A85"/>
+  <SolidColorBrush x:Key="IconInk" Color="#C6CDC9"/>
+  <SolidColorBrush x:Key="Accent" Color="#E8A08A"/>
+  <SolidColorBrush x:Key="AccentSoft" Color="#24E8A08A"/>
+  <SolidColorBrush x:Key="Track" Color="#14FFFFFF"/>
+  <SolidColorBrush x:Key="SegSelected" Color="#2BFFFFFF"/>
+  <SolidColorBrush x:Key="Field" Color="#10FFFFFF"/>
+  <SolidColorBrush x:Key="FieldStroke" Color="#1AFFFFFF"/>
+  <SolidColorBrush x:Key="Divider" Color="#17FFFFFF"/>
+  <SolidColorBrush x:Key="BoxStroke" Color="#94A09A"/>
+  <SolidColorBrush x:Key="CheckFill" Color="#D98B73"/>
+  <SolidColorBrush x:Key="TickInk" Color="#1B2124"/>
+  <SolidColorBrush x:Key="HoverFill" Color="#14FFFFFF"/>
+  <SolidColorBrush x:Key="Sage" Color="#8DBA9F"/>
+  <SolidColorBrush x:Key="Paper" Color="#12FFFFFF"/>
+  <SolidColorBrush x:Key="PaperEdge" Color="#14FFFFFF"/>
+  <SolidColorBrush x:Key="MenuTint" Color="#801E2427"/>
+  <SolidColorBrush x:Key="TipBg" Color="#2B3033"/>
+  <SolidColorBrush x:Key="TipEdge" Color="#24FFFFFF"/>
+</ResourceDictionary>
