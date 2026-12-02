@@ -39,6 +39,9 @@ internal sealed partial class OriginalUiWindow
         core.Settings.IsStatusBarEnabled = false;
         core.Settings.AreDefaultContextMenusEnabled = true;
         await BackupLegacyAsync(core, environment);
+#if DESKTOP_NATIVE_STICKY_CANDIDATE
+        CarryLegacyWidgetDrafts();
+#endif
         caption.AddDesktopCommand("桌面设置", ShowWebsiteSettings);
         caption.AddDesktopCommand("Windows 听写", BeginWebsiteDictation);
         core.NavigationStarting += (_, e) => {

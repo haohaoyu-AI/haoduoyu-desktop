@@ -39,6 +39,14 @@ internal static class WebsiteEvidence
                         editor = Find<TextBox>(window, box=>box.MaxLength == 500);
                     }
                     if (editor == null) throw new IOException("Bundled offline editor missing: "+window.LastFailure);
+                    var folder=Path.Combine(Path.GetDirectoryName(profile)!,"3.5-3.6 本机旧记录");
+                    void Check(string file, string expected) {
+                        if(!File.ReadAllText(Path.Combine(folder,file)).Contains(expected,StringComparison.Ordinal))throw new IOException("Missing migrated "+expected);
+                    }
+                    Check("entities.jsonl","synthetic-old-note");Check("outbox.jsonl","synthetic-uncertain");
+                    Check("conflicts.jsonl","preserve local");Check("conflicts.jsonl","preserve website");Check("本机编辑草稿.json","synthetic-editor-text");
+                    if(!File.Exists(Path.Combine(Path.GetDirectoryName(profile)!,"挂件待确认","dada0000-0000-4000-8000-000000000001.json")))
+                        throw new IOException("Historical note not retained in review");
                     editor.Text = "断网首装合成待办";
                     var draft=Path.Combine(Path.GetDirectoryName(profile)!,"断网草稿.json");
                     var bytes=File.ReadAllBytes(draft);
@@ -74,6 +82,7 @@ internal static class WebsiteEvidence
                     if(phase=="website-updated"){
                         if(version==File.ReadAllText(oldVersion))throw new IOException("Restart still shows the previous site");
                         if(!(await Evaluate("window.haoduoyuDesktop?.version===1")).GetBoolean())throw new IOException("Desktop bridge unavailable");
+                        await WebsiteParity.Compare(window.Core,evidence);
                     }
                     await using var image=File.Create(Path.Combine(evidence,phase+".png"));
                     await window.Core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,image);
@@ -81,7 +90,9 @@ internal static class WebsiteEvidence
                 File.WriteAllText(Path.Combine(evidence,phase+".txt"),"通过 "+phase);
                 code=0;
             } catch(Exception e){ File.WriteAllText(Path.Combine(evidence,phase+"-error.txt"),e.ToString());Console.Error.WriteLine(e); }
-            Environment.Exit(code);
+            typeof(OriginalUiWindow).GetField("closeAuthorized", BindingFlags.Instance|BindingFlags.NonPublic)!.SetValue(window,true);
+            window.Close();
+            app.Shutdown(code);
         };
         window.Show();
         app.Run();

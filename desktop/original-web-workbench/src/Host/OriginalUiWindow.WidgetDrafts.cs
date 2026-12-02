@@ -21,6 +21,28 @@ internal sealed partial class OriginalUiWindow
             yield return document.RootElement.Clone();
         }
     }
+    private void CarryLegacyWidgetDrafts()
+    {
+        // The old index is the positive evidence that an owner review is still outstanding.
+        const string marker = "[\"local:v1:00000000-0000-4000-8000-000000000001\",\"widget-note-review-index\"]";
+        var index = LegacyEntries("meta").FirstOrDefault(entry=>entry.Row.GetProperty("key").ToString()==marker);
+        if (index==null || !index.Row.TryGetProperty("notes",out var notes)) return;
+        var ids=notes.EnumerateArray().Select(note=>note.GetProperty("id").GetString()).ToHashSet();
+        foreach(var entry in LegacyEntries("entities")) {
+            var row=entry.Row;
+            if (!row.TryGetProperty("kind",out var kind) || kind.GetString()!="note_entry" ||
+                !row.TryGetProperty("scope",out var scope) || scope.ToString()!="local:v1:00000000-0000-4000-8000-000000000001" ||
+                !row.TryGetProperty("id",out var key) || !ids.Contains(key.ToString()) || !Guid.TryParse(key.ToString(),out var id))continue;
+            var note=entry.Value;
+            if(note.TryGetProperty("deleted_at",out var deleted) && deleted.ValueKind!=JsonValueKind.Null)continue;
+            if(!note.TryGetProperty("labels",out var labels) || labels.ValueKind!=JsonValueKind.Array)continue;
+            var path=Path.Combine(WidgetDraftsFolder,id+".json");
+            if(File.Exists(path) || File.Exists(Path.Combine(WidgetDraftsFolder,"已确认",id+".json")))continue;
+            Directory.CreateDirectory(WidgetDraftsFolder);
+            File.WriteAllText(path+".tmp",note.GetRawText());
+            File.Move(path+".tmp",path);
+        }
+    }
     private JsonElement SaveWidgetDraft(Guid id, JsonElement input)
     {
         var row = JsonSerializer.SerializeToElement(new { id, version=1, created_at=DateTimeOffset.UtcNow,

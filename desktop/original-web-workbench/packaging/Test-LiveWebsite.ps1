@@ -34,10 +34,11 @@ Expand-Archive "$temp/website-A.zip" "$temp/website-A"
 Set-Content "$temp/website-version.txt" 'A'
 Capture 'first-offline'
 $p=Start-Fixture
-try { Capture 'online' } finally { Stop-Process -Id $p.Id -Force }
-Capture 'offline-reopen'
-$p=Start-Fixture
 try {
+    Capture 'online'
+    Set-Content "$temp/website-offline" 'disconnect'
+    Capture 'offline-reopen'
+    Remove-Item "$temp/website-offline" 
     Capture 'refresh'
     Set-Content "$temp/website-version.txt" 'B'
     Capture 'update-check'

@@ -1,6 +1,6 @@
 // Only used by the ephemeral Windows runner. Both shell versions use one synthetic Worker/D1.
 import {createServer} from 'node:https';
-import {readFile, writeFile} from 'node:fs/promises';
+import {readFile, writeFile, access} from 'node:fs/promises';
 import {resolve, basename} from 'node:path';
 import {comparisonFixture} from './fixture.mjs';
 
@@ -11,6 +11,7 @@ const types = {js:'text/javascript', html:'text/html', css:'text/css', json:'app
   webmanifest:'application/manifest+json', svg:'image/svg+xml', png:'image/png'};
 const server = createServer({pfx: await readFile(resolve(temp,'website-test.pfx')), passphrase:'runner-fixture'}, async (req,res)=>{
   try {
+    if (await access(resolve(temp,'website-offline')).then(()=>true,()=>false)) { req.socket.destroy(); return; }
     const url = new URL(req.url, 'https://haoduoyu.xyz');
     if (req.headers.host !== 'haoduoyu.xyz') {res.writeHead(403).end();return;}
     if (url.pathname.startsWith('/api/v1/')) {

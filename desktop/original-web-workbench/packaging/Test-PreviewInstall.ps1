@@ -48,6 +48,11 @@ if ((Get-FileHash $previous -Algorithm SHA256).Hash -ine '27837d10ccc4eab97391ae
 }
 Invoke-Installer i $previous
 & (Join-Path $PSScriptRoot 'Capture-WindowEvidence.ps1') -Phase before -Evidence "$env:RUNNER_TEMP/window-evidence" -Link $link
+$previousCommand=(Get-Item 'HKCU:\Software\Classes\haoduoyudesktoppreview\shell\open\command').GetValue('')
+if ($previousCommand -notmatch '^"([^"]+)"') {throw 'Missing installed 3.6 executable'}
+$previousApp=Split-Path -Parent $Matches[1]
+dotnet run --project (Join-Path $PSScriptRoot '../tests/WindowEvidence/WindowEvidence.csproj') -c Release "-p:AppDir=$previousApp" -- $previousApp legacy-seed "$env:RUNNER_TEMP/window-evidence/live" "$env:RUNNER_TEMP/window-seed.js"
+if ($LASTEXITCODE) {throw 'Could not seed 3.6 data before upgrade'}
 # An owner who turned on 「登录 Windows 时只显示桌面挂件」 keeps it across updates, although every
 # build installs into its own versioned folder and the old one is removed.
 $runPath='HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
