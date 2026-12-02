@@ -144,8 +144,11 @@ public sealed partial class GlassTodoWindow
             originalStyle=GetWindowLongPtr(hwnd,GwlStyle);
             SetWindowLongPtr(hwnd,GwlStyle,(originalStyle & ~unchecked((nint)0x80000000L)) | 0x40000000);
         }
-        SetParent(hwnd,parent);
-        if(GetParent(hwnd)!=parent){
+        // SetParent(NULL) assigns the desktop window while WS_CHILD is still set.
+        // GetParent may return that HWND until the top-level style is restored.
+        Marshal.SetLastPInvokeError(0);
+        var previous=SetParent(hwnd,parent);
+        if(previous==0 && Marshal.GetLastPInvokeError()!=0 || enabled && GetParent(hwnd)!=parent){
             if(enabled)SetWindowLongPtr(hwnd,GwlStyle,originalStyle);
             return false;
         }
