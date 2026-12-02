@@ -28,6 +28,8 @@ public sealed record NativeTodo(string Id, DateOnly Date, string Text, bool Comp
 {
     private Match Tally => Regex.Match(Note ?? "", @"^\s*([0-9]{1,3})/([0-9]{1,3}|∞) ?次");
     public bool Counted => Tally.Success;
+    /// <summary>The tally alone ("2/∞"), shown in the count column; any other note text stays in the main window.</summary>
+    public string TallyLabel => Tally is { Success: true } tally ? tally.Groups[1].Value + "/" + tally.Groups[2].Value : "";
     /// <summary>Mirrors the website's todoCountChange("add"): open tallies stop at 999, targets (1–99) at their limit.</summary>
     public bool CanCount
     {
@@ -43,6 +45,14 @@ public sealed record NativeTodo(string Id, DateOnly Date, string Text, bool Comp
     }
 }
 public sealed record TodoDay(DateOnly Date, DateOnly Today, IReadOnlyList<NativeTodo> Items, int NotesForReview = 0);
+
+/// <summary>One of today's notes (碎碎念) as the main window stores it; the widget only lists and creates them.</summary>
+public sealed record NativeNote(string Id, string Category, string Text, DateTimeOffset? CreatedAt)
+{
+    public bool Work => Category == "work";
+    /// <summary>Beijing time of day, as the website shows it.</summary>
+    public string Time => CreatedAt is { } at ? at.ToOffset(TimeSpan.FromHours(8)).ToString("HH:mm", CultureInfo.InvariantCulture) : "";
+}
 
 public sealed class LocalTodoClient(ILocalTodoTransport transport)
 {
@@ -92,6 +102,36 @@ public sealed class LocalTodoClient(ILocalTodoTransport transport)
         WriteAsync("/todos/" + row.Id + "/count", "POST", JsonSerializer.SerializeToElement(new {version=row.Version}),
             saved => saved.Id == row.Id && saved.Version == row.Version+1, default);
 
+    /// <summary>Today's notes in both categories, oldest first, read through the same local API as the main window.</summary>
+    public async Task<IReadOnlyList<NativeNote>> ReadNotesAsync(DateOnly date, CancellationToken cancellation = default)
+    {
+        await serial.WaitAsync(cancellation);
+        try
+        {
+            var notes = new List<NativeNote>();
+            foreach (var category in new[] { "life", "work" })
+            {
+                RequireWorkspace();
+                var json = await transport.CallAsync("/note-entries?date=" + Day(date) + "&category=" + category, "GET", null, cancellation);
+                RequireWorkspace();
+                if (json.ValueKind != JsonValueKind.Object || !json.TryGetProperty("entries", out var entries) ||
+                    entries.ValueKind != JsonValueKind.Array || json.GetProperty("date").GetString() != Day(date) ||
+                    json.GetProperty("category").GetString() != category)
+                    throw new InvalidDataException("Unexpected local note response.");
+                foreach (var entry in entries.EnumerateArray())
+                {
+                    if (entry.TryGetProperty("deleted_at", out var deleted) && deleted.ValueKind != JsonValueKind.Null) continue;
+                    var note = ParseNote(entry, category, null);
+                    if (entry.TryGetProperty("date", out var day) && day.GetString() != Day(date))
+                        throw new InvalidDataException("A note from another day.");
+                    notes.Add(note);
+                }
+            }
+            return notes.OrderBy(note => note.CreatedAt ?? DateTimeOffset.MaxValue).ThenBy(note => note.Id, StringComparer.Ordinal).ToArray();
+        }
+        finally { serial.Release(); }
+    }
+
     public async Task<string[]> AvailableLabelsAsync()
     {
         RequireWorkspace();
@@ -101,20 +141,30 @@ public sealed class LocalTodoClient(ILocalTodoTransport transport)
         return data.GetProperty("labels").EnumerateArray().Select(row => row.GetProperty("name").GetString()!)
             .Where(name => !archived.Contains(name)).ToArray();
     }
-    public async Task CreateNoteAsync(DateOnly date, string text, string category, string[] selectedLabels)
+    public async Task<NativeNote> CreateNoteAsync(DateOnly date, string text, string category, string[] selectedLabels)
     {
         var id=Guid.NewGuid().ToString("D");
         var builtin=category=="work" ? "工作" : "生活";
         var labels=new[]{builtin}.Concat(selectedLabels).Distinct().ToArray();
         text=ValidateText(text, "碎碎念");
         var payload=JsonSerializer.SerializeToElement(new {version=0,save_id=id,date=Day(date),text,category,labels});
-        await ConfirmWrite("/note-entries/"+id,"PUT",payload,json =>
+        return await ConfirmWrite("/note-entries/"+id,"PUT",payload,json =>
         {
             if (json.GetProperty("id").GetString()!=id || json.GetProperty("version").GetInt64()!=1 ||
                 json.GetProperty("text").GetString()!=text || json.GetProperty("category").GetString()!=category)
                 throw new InvalidDataException("Unexpected note receipt.");
-            return true;
+            return ParseNote(json, category, DateTimeOffset.UtcNow);
         }, default);
+    }
+
+    private static NativeNote ParseNote(JsonElement row, string category, DateTimeOffset? fallbackTime)
+    {
+        var id = row.GetProperty("id").GetString();
+        if (string.IsNullOrEmpty(id) || row.GetProperty("category").GetString() != category)
+            throw new InvalidDataException("Unexpected local note.");
+        DateTimeOffset? created = row.TryGetProperty("created_at", out var stamp) && stamp.ValueKind == JsonValueKind.String &&
+            DateTimeOffset.TryParse(stamp.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var at) ? at : fallbackTime;
+        return new NativeNote(id.ToLowerInvariant(), category, row.GetProperty("text").GetString() ?? "", created);
     }
     private Task<NativeTodo> WriteAsync(string path, string method, JsonElement body,
         Func<NativeTodo, bool> matches, CancellationToken cancellation) =>

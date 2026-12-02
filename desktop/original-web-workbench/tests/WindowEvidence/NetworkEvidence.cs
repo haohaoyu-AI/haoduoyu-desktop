@@ -217,10 +217,16 @@ internal static class NetworkEvidence
                 await Task.Delay(300);
                 SaveCaption(window, directory, "caption-dark-widget-closed");
 
+                Toggle(widget);
+                Border? Notice() => app.Windows.OfType<Window>().Where(w => w != window && w.IsVisible)
+                    .SelectMany(w => Descendants<Border>(w)).SingleOrDefault(b => b.Name == "NoticeIcon");
+                await Until(() => Task.FromResult(Notice() is not null), "online widget ready");
                 site.Online = false;
                 Call(window, "Reconnect", false);
                 await Until(() => Task.FromResult(State() == "Offline"), "dark offline caption", 30);
                 await Task.Delay(300);
+                await Until(() => Task.FromResult(Notice() is { IsVisible: true, ToolTip: string detail } &&
+                    detail.Contains("起连不上网站")), "offline mark on the open widget");
                 SaveCaption(window, directory, "network-offline-dark");
                 site.DelayMs = 2500; site.Online = true;
                 Call(window, "Reconnect", true);
@@ -228,6 +234,7 @@ internal static class NetworkEvidence
                 if (State() == "Syncing") SaveCaption(window, directory, "network-syncing-dark");
                 site.DelayMs = 0;
                 await Until(() => Task.FromResult(State() == "Online" && !(bool)Get(window, "Offline")), "dark online again", 40);
+                await Until(() => Task.FromResult(Notice() is { IsVisible: false }), "widget offline mark cleared after reconnect");
                 SaveCaption(window, directory, "network-online-dark");
                 await Js("document.body.style.removeProperty('background-color')");
                 Mark("requests: " + string.Join(" | ", site.Requests.Take(400)));

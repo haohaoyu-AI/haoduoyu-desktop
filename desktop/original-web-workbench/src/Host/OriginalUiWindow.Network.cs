@@ -109,15 +109,9 @@ internal sealed partial class OriginalUiWindow
     private void NotifyWidgetConnection()
     {
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
-        if (stickyWindow is not { } widget) return;
-        // GlassTodoWindow.SetOffline(bool, string?) comes with the 3.5 widget layout: bind late so this
-        // shell builds on its own, and the call starts working once both parts are together.
-        var setOffline = widget.GetType().GetMethod("SetOffline", [typeof(bool), typeof(string)]);
-        try
-        {
-            setOffline?.Invoke(widget, [offline, offline ? $"{offlineSince:HH:mm} 起连不上网站，挂件里的改动已存在本机，联网后自动同步。" : null]);
-        }
-        catch (System.Reflection.TargetInvocationException) { /* A status mark never breaks the widget. */ }
+        stickyWindow?.SetOffline(offline, offline
+            ? $"{offlineSince:HH:mm} 起连不上网站，挂件里的改动已存在本机，联网后自动同步。"
+            : null);
 #endif
     }
 
