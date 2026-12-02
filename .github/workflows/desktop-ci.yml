@@ -146,6 +146,18 @@ jobs:
         run: |
           npm ci
           npm run build
+      - name: Trust the isolated runner HTTPS fixture and resolve the website only to loopback
+        run: |
+          $temp=$env:RUNNER_TEMP
+          $hostsFile="$env:SystemRoot/System32/drivers/etc/hosts"
+          Add-Content -LiteralPath $hostsFile -Encoding ascii -Value "`r`n127.0.0.1 haoduoyu.xyz`r`n::1 haoduoyu.xyz"
+          ipconfig /flushdns | Out-Null
+          if (@([Net.Dns]::GetHostAddresses('haoduoyu.xyz') | Where-Object {!([Net.IPAddress]::IsLoopback($_))}).Count) {throw 'Test domain not isolated'}
+          $cert=New-SelfSignedCertificate -DnsName 'haoduoyu.xyz' -CertStoreLocation Cert:\CurrentUser\My
+          $password=ConvertTo-SecureString 'runner-fixture' -AsPlainText -Force
+          Export-PfxCertificate -Cert $cert -FilePath "$temp/website-test.pfx" -Password $password | Out-Null
+          Export-Certificate -Cert $cert -FilePath "$temp/website-test.cer" | Out-Null
+          Import-Certificate -FilePath "$temp/website-test.cer" -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
       - name: Upgrade the released preview, verify coexistence and data retention, and try a shell toast
         env:
           GH_TOKEN: ${{ github.token }}
