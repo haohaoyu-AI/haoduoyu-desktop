@@ -17,9 +17,7 @@ namespace Haoduoyu.OriginalUi;
 internal enum CaptionConnection { Online, Syncing, Offline }
 
 /// <summary>
-/// The main window's caption row, drawn in the client area. Windows still draws and runs the minimize,
-/// maximize (with snap layouts) and close buttons on the right; dragging, double-click and the system
-/// menu use the native caption. This row adds the version, the website connection and the widget button.
+/// The workbench draws the title, widget toggle and window commands in a single caption row.
 /// </summary>
 internal sealed class WorkbenchCaption : Grid
 {
@@ -97,6 +95,13 @@ internal sealed class WorkbenchCaption : Grid
         WindowChrome.SetIsHitTestVisibleInChrome(Widget, true);
         Widget.Visibility = Visibility.Collapsed;
         actions.Children.Add(Widget);
+        AddWindowButton("最小化", "\uE921", SystemCommands.MinimizeWindow);
+        maximizeButton = AddWindowButton("最大化", "\uE922", window =>
+        {
+            if (window.WindowState == WindowState.Maximized) SystemCommands.RestoreWindow(window);
+            else SystemCommands.MaximizeWindow(window);
+        });
+        AddWindowButton("关闭", "\uE8BB", SystemCommands.CloseWindow);
         SetColumn(actions, 1);
         Children.Add(actions);
         ApplyPalette(Color.FromRgb(0xEE, 0xE7, 0xE2), false);
@@ -132,7 +137,27 @@ internal sealed class WorkbenchCaption : Grid
     internal void SetActive(bool active) => title.Opacity = active ? 1 : 0.62;
 
     /// <summary>Leave room for the system caption buttons on the right.</summary>
-    internal void ReserveRight(double width) => actions.Margin = new Thickness(0, 0, Math.Max(0, width) + 6, 0);
+    private readonly Button maximizeButton;
+
+    private Button AddWindowButton(string label, string glyph, Action<Window> command)
+    {
+        var button = new Button { Content = glyph, ToolTip = label };
+        button.SetResourceReference(StyleProperty, "WindowCommand");
+        AutomationProperties.SetName(button, label);
+        WindowChrome.SetIsHitTestVisibleInChrome(button, true);
+        button.Click += (_, _) => { if (Window.GetWindow(this) is { } window) command(window); };
+        actions.Children.Add(button);
+        return button;
+    }
+
+    internal void SetMaximized(bool maximized)
+    {
+        maximizeButton.Content = maximized ? "\uE923" : "\uE922";
+        var label = maximized ? "还原" : "最大化";
+        maximizeButton.ToolTip = label;
+        AutomationProperties.SetName(maximizeButton, label);
+    }
+
 
     internal void ShowWidgetButton(bool available) => Widget.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
 

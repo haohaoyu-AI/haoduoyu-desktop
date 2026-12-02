@@ -18,6 +18,30 @@
     <SolidColorBrush x:Key="CaptionTipFill" Color="#FFFFFAF7" />
     <SolidColorBrush x:Key="CaptionTipEdge" Color="#40A44E38" />
 
+    <Style x:Key="WindowCommand" TargetType="Button">
+        <Setter Property="Width" Value="46" />
+        <Setter Property="FontFamily" Value="Segoe Fluent Icons, Segoe MDL2 Assets" />
+        <Setter Property="FontSize" Value="10" />
+        <Setter Property="Foreground" Value="{DynamicResource CaptionInk}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Surface" Background="Transparent">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Surface" Property="Background" Value="{DynamicResource CaptionPillHover}" />
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="Surface" Property="Background" Value="{DynamicResource CaptionPillEdge}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <Style x:Key="CaptionPill" TargetType="ToggleButton">
         <Setter Property="Foreground" Value="{DynamicResource CaptionPillInk}" />
         <Setter Property="Background" Value="{DynamicResource CaptionPillFill}" />

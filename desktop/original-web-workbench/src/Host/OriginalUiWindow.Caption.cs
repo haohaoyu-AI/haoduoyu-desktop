@@ -20,14 +20,13 @@ internal sealed partial class OriginalUiWindow
     [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
     [DllImport("user32.dll")] private static extern IntPtr MonitorFromWindow(IntPtr hwnd, int flags);
     [DllImport("user32.dll")] private static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
-    [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out Rect value, int size);
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] private static extern uint ExtractIconEx(string file, int index, IntPtr[]? large, IntPtr[]? small, uint icons);
     [DllImport("user32.dll")] private static extern bool DestroyIcon(IntPtr icon);
 
     private void InstallCaption()
     {
         // The caption row is the window's own title bar: drag, double-click, snap and the system
-        // menu stay native (HTCAPTION), and DWM draws the caption buttons over the extended frame.
+        // menu stay native (HTCAPTION). The visible window buttons invoke Windows system commands.
         var resize = SystemParameters.WindowResizeBorderThickness;
         WindowChrome.SetWindowChrome(this, new WindowChrome
         {
@@ -35,7 +34,7 @@ internal sealed partial class OriginalUiWindow
             ResizeBorderThickness = resize,
             GlassFrameThickness = new Thickness(0, WorkbenchCaption.RowHeight, 0, 0),
             CornerRadius = new CornerRadius(0),
-            UseAeroCaptionButtons = true,
+            UseAeroCaptionButtons = false,
             NonClientFrameEdges = NonClientFrameEdges.None,
         });
         caption.SetTitle(Title, WorkbenchCaption.ProductVersion);
@@ -77,12 +76,7 @@ internal sealed partial class OriginalUiWindow
             }
         }
         if (windowSurface.Margin != inset) windowSurface.Margin = inset;
-        var reserve = 3 * 46d; // Windows 11 caption buttons at 100 %.
-        const int captionButtonBounds = 5;
-        if (DwmGetWindowAttribute(hwnd, captionButtonBounds, out var buttons, Marshal.SizeOf<Rect>()) == 0 &&
-            buttons.Right > buttons.Left && buttons.Left > 0)
-            reserve = (window.Right - window.Left - buttons.Left) / dpi.DpiScaleX - inset.Right;
-        caption.ReserveRight(reserve);
+        caption.SetMaximized(WindowState == WindowState.Maximized);
     }
 
     private static ImageSource? ProgramIcon()
