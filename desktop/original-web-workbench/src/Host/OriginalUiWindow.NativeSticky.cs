@@ -168,6 +168,13 @@ internal sealed partial class OriginalUiWindow
             Show(); if (WindowState==WindowState.Minimized) WindowState=WindowState.Normal; Activate();
 #endif
             if (row is null || !IsCurrent()) return;
+#if DESKTOP_PRODUCTION
+            if (LiveWebsite) {
+                try { await WebsiteCallAsync("openTodo", new { id=row.Id }); }
+                catch (Exception ex) { MessageBox.Show(this,ex.Message); }
+                return;
+            }
+#endif
             var detail=JsonSerializer.Serialize(new { id=row.Id, date=row.Date.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture) });
             try { await Core.ExecuteScriptAsync($"window.dispatchEvent(new CustomEvent('haoduoyu:open-widget-row',{{detail:{detail}}}))"); }
             catch (InvalidOperationException) { /* Main window may be closing. */ }
@@ -178,6 +185,9 @@ internal sealed partial class OriginalUiWindow
             ShowWorkspace();
 #else
             Show(); if(WindowState==WindowState.Minimized) WindowState=WindowState.Normal; Activate();
+#endif
+#if DESKTOP_PRODUCTION
+            if (LiveWebsite) { ReviewWidgetDrafts(); return; }
 #endif
             if (IsCurrent()) await Core.ExecuteScriptAsync("window.dispatchEvent(new Event('haoduoyu:review-widget-notes'))");
         };

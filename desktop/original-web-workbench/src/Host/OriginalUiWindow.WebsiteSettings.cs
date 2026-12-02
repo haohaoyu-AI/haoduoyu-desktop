@@ -26,8 +26,16 @@ internal sealed partial class OriginalUiWindow
         panel.Children.Add(new TextBlock { Margin = new Thickness(0,12,0,4), TextWrapping = TextWrapping.Wrap,
             Text = "旧记录按原日期保存在本机。往日碎碎念无法提交给网站；结果未确认的写入保留原文与队列。" });
         var backup = new Button {Content = "查看 3.5 / 3.6 本机旧记录"};
-        backup.Click += (_, _) => Process.Start(new ProcessStartInfo(LegacyFolder) { UseShellExecute = true });
+        backup.Click += (_, _) => ShowLegacyReview();
         panel.Children.Add(backup);
+#if DESKTOP_NATIVE_STICKY_CANDIDATE
+        var review = new Button {Content="查看待确认的挂件碎碎念"};
+        review.Click += (_, _) => ReviewWidgetDrafts();
+        panel.Children.Add(review);
+#endif
+        var folder = new Button {Content="打开迁移前的本机备份"};
+        folder.Click += (_, _) => Process.Start(new ProcessStartInfo(LegacyFolder) { UseShellExecute = true });
+        panel.Children.Add(folder);
         var dialog = new Window { Owner = this, Content = panel, Title = "桌面设置", SizeToContent = SizeToContent.WidthAndHeight,
             WindowStartupLocation = WindowStartupLocation.CenterOwner };
         dialog.ShowDialog();

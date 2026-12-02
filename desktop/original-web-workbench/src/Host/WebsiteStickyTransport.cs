@@ -14,20 +14,19 @@ internal sealed partial class OriginalUiWindow
             cancellation.ThrowIfCancellationRequested();
             if (!window.WidgetDocument()) throw new LocalTodoApiException("NOT_SENT", true);
             if (method == "GET" && path.StartsWith("/todos?date=", StringComparison.Ordinal))
-                return window.WebsiteCallAsync("readTodos", path[12..]);
+                return window.ReadWidgetRows(path[12..]);
             if (method == "GET" && path == "/note-entries/labels") return window.WebsiteCallAsync("labels", null);
             if (method == "GET" && path.StartsWith("/note-entries?date=", StringComparison.Ordinal))
             {
                 var values = path[19..].Split("&category=");
-                return window.WebsiteCallAsync("readNotes", new { date = values[0], category = values[1] });
+                return window.ReadWidgetRows(values[0], values[1]);
             }
             if (body is not {} value) throw new LocalTodoApiException("NOT_SENT", true);
             if (method == "POST" && path == "/todos") return window.WebsiteCallAsync("createTodo", value);
             var parts = path.Trim('/').Split('/');
             if (parts.Length < 2 || !Guid.TryParseExact(parts[1], "D", out var id)) throw new LocalTodoApiException("NOT_SENT", true);
             if (method == "PUT" && parts[0] == "note-entries")
-                return window.WebsiteCallAsync("createNote", new { id, date = value.GetProperty("date"), category = value.GetProperty("category"),
-                    text = value.GetProperty("text"), labels = value.GetProperty("labels") });
+                return Task.FromResult(window.SaveWidgetDraft(id,value));
             if (parts[0] == "todos" && method == "PATCH")
                 return window.WebsiteCallAsync("setCompleted", new { id, completed = value.GetProperty("completed"), version = value.GetProperty("version") });
             if (parts[0] == "todos" && parts.Length == 3 && parts[2] == "count" && method == "POST")

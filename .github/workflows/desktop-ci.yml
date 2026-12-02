@@ -137,7 +137,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: haohaoyu-AI/haoduoyu-web
-          ref: 6cadbd6668e7af8c24474cce2a53a4ba54e984b5
+          ref: d8cf5692442ebf7a6a7752d8d36a2037e8f138c7
           path: live-website
           fetch-depth: 0
           persist-credentials: false

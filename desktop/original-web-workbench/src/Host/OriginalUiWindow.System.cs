@@ -116,7 +116,12 @@ internal sealed partial class OriginalUiWindow
                     trayMenu.Items.Insert(0,new Forms.ToolStripMenuItem(WidgetOpen ? "关闭桌面挂件" : "打开桌面挂件", null, async (_,_)=>await ToggleWidgetAsync()));
 #endif
                     trayMenu.Show(Forms.Cursor.Position);
-                }catch{ShowWorkspace();}
+                }catch{
+                    trayMenu?.Dispose(); trayMenu=new Forms.ContextMenuStrip();
+                    trayMenu.Items.Add("打开工作台", null, (_,_)=>ShowWorkspace());
+                    trayMenu.Items.Add("退出", null, (_,_)=>{exiting=true;Close();});
+                    trayMenu.Show(Forms.Cursor.Position);
+                }
             };
             systemTimer.Tick+=async (_,_)=>await ProcessSystemAsync();
             systemTimer.Start();
@@ -124,6 +129,22 @@ internal sealed partial class OriginalUiWindow
         }catch(Exception e){ SetWebsiteSyncStatus("系统托盘不可用："+e.Message); }
     }
     private async Task<JsonElement> EvaluateSystem(string action,TrayRow? row) {
+        if (LiveWebsite)
+        {
+            if (action is "snapshot" or "alerts") {
+                var date = DateTime.UtcNow.AddHours(8).ToString("yyyy-MM-dd");
+                var day = await WebsiteCallAsync("readTodos", date);
+                var rows = day.GetProperty("items").EnumerateArray().Select(item => new TrayRow(item.GetProperty("id").ToString(),
+                    item.GetProperty("text").ToString(),item.GetProperty("version").GetInt32(),item.GetProperty("completed").GetBoolean(),"todo",date)).ToArray();
+                return JsonSerializer.SerializeToElement(new TraySnapshot(date, rows.Length, rows,rows.Where(item=>!item.Completed).ToArray()),SystemJson);
+            }
+            if (row is not null && action is ("toggle" or "complete")) {
+                await WebsiteCallAsync("setCompleted",new {id=row.Id,version=row.Version,completed=action=="complete" || !row.Completed});
+                return JsonSerializer.SerializeToElement(true);
+            }
+            if (row is not null && action=="open") await WebsiteCallAsync("openTodo", new {id=row.Id});
+            return JsonSerializer.SerializeToElement(false);
+        }
         if(failed || flushingClose || !ready.Task.IsCompletedSuccessfully || !RequestPolicy.IsDocumentNavigation(Core.Source))
             throw new InvalidOperationException("工作台尚未就绪");
         var expression="globalThis.haoduoyuSystem("+JsonSerializer.Serialize(action)+","+JsonSerializer.Serialize(row,SystemJson)+")";
@@ -143,7 +164,7 @@ internal sealed partial class OriginalUiWindow
         systemBusy=true;
         try {
             var dir=App.ActivationDirectory;
-            if(Directory.Exists(dir) && await Core.ExecuteScriptAsync("typeof globalThis.haoduoyuSystem==='function'")!="true")return;
+            if(!LiveWebsite && Directory.Exists(dir) && await Core.ExecuteScriptAsync("typeof globalThis.haoduoyuSystem==='function'")!="true")return;
             if(Directory.Exists(dir))foreach(var path in Directory.EnumerateFiles(dir,"*.action").Take(64)){
                 if(!Guid.TryParseExact(Path.GetFileNameWithoutExtension(path),"N",out var token)||token==Guid.Empty)continue;
                 var entry=notices.FirstOrDefault(p=>p.Value.Open==token||p.Value.Complete==token||p.Value.Later==token);
