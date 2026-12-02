@@ -48,7 +48,7 @@ internal static class Program
         Keep("7-离线图标悬停.png", "离线：小图标，悬停才出说明", Render(View(dark: false, setup: (model, _) => model.SetOffline(true)), dark: false, OfflineTip));
         Keep("8-深色-碎碎念.png", "深色 · 碎碎念（工作）", Render(View(dark: true, setup: (model, view) => { view.ShowNotes(true); model.NoteWork = true; }), dark: true));
         Keep("9-高对比度.png", "高对比度（系统颜色）", Render(View(dark: false, contrast: true), dark: false));
-        Save(output, "0-总览.png", Sheet("桌面挂件 3.5 · A 分段标签", "设计预览：真实挂件界面 + 合成数据；毛玻璃为模拟效果，真机透色以 Windows 11 为准。", shots, columns: 3));
+        Save(output, "0-总览.png", Sheet("桌面挂件 3.6 · 参考 macOS", "设计预览：真实挂件界面 + 合成数据；毛玻璃为模拟效果，真机透色以 Windows 11 为准。", shots, columns: 3));
         foreach(bool dark in new[]{false,true}){
             var model=new StickyViewModel(new LocalTodoClient(new PreviewTransport { ReviewCount=1 }),Day);
             model.RefreshAsync().GetAwaiter().GetResult();
@@ -64,22 +64,20 @@ internal static class Program
     {
         var shots = new List<(string Caption, BitmapSource Image)>();
         foreach (bool dark in new[] { false, true })
-        foreach (var sample in new[] { ("3.5", 150), ("清透", 38), ("参考 macOS", 65), ("柔雾", 94) })
+        foreach (var sample in new[] { ("3.5", 150), ("参考 macOS", 65) })
         {
             var view = View(dark);
             view.SyncPin(true);
-            var pin = (Button)view.FindName("Pin");
-            pin.Foreground = new SolidColorBrush(C(sample.Item2 == 38 ? "#07C160" : "#CE6742"));
             var surface = (Border)view.FindName("Surface");
             if (sample.Item1 == "3.5") {
                 surface.CornerRadius = new CornerRadius(8);
                 surface.Background = new SolidColorBrush(C(dark ? "#701A2124" : "#52FFFBF8"));
             }
-            var scene = Scene(448,560,false,out var wall, sample.Item1=="3.5"?56:sample.Item2==38?15:sample.Item2==65?34:48);
+            var scene = Scene(448,560,false,out var wall, sample.Item1=="3.5"?56:34);
             AddGlass(scene,wall,new Rect(Margin,Margin,336,448),surface.CornerRadius.TopLeft,dark,view,(byte)(dark && sample.Item1!="3.5" ? sample.Item2+98 : sample.Item2));
             shots.Add(((dark ? "深色 · " : "浅色 · ") + sample.Item1, Snapshot(scene)));
         }
-        Save(output,"模拟-材质与图钉对比.png",Sheet("模拟 · 同壁纸材质对比", "建筑照片 © danielbuechele（CC BY 2.0），叠加文字窗。清透：微信绿；其余：品牌橙。", shots,4));
+        Save(output,"模拟-材质与图钉对比.png",Sheet("模拟 · 同壁纸材质对比", "建筑照片 © danielbuechele（CC BY 2.0），叠加文字窗。定稿：参考 macOS，置顶为品牌橙。", shots,2));
         NativeScenes(output);
         PlacementScenes(output);
     }
@@ -166,12 +164,11 @@ internal static class Program
         using(var file=File.Create(wallpaper))bmp.Save(file);
         SystemParametersInfo(20,0,wallpaper,3);
         foreach (bool dark in new[]{false,true})
-        foreach (byte tint in baseline ? new byte[]{150} : new byte[]{38,65,94})
+        foreach (byte tint in baseline ? new byte[]{150} : new byte[]{65})
         {
             var model = new StickyViewModel(new LocalTodoClient(new PreviewTransport()),Day,syntheticPreview:true);
             model.RefreshAsync().GetAwaiter().GetResult();
             var widget = new GlassTodoWindow(model) { Left=75, Top=65 };
-            widget.GetType().GetProperty("MaterialTint")?.SetValue(widget,(byte)(dark?tint+98:tint));
             widget.SetAppearance(dark ? WidgetAppearance.Dark : WidgetAppearance.Light);
             widget.Show(); Flush(); System.Threading.Thread.Sleep(350);
             var origin=scene.PointToScreen(new Point(0,0)); var end=scene.PointToScreen(new Point(500,560));
@@ -301,7 +298,7 @@ internal static class Program
             Console.WriteLine(JsonSerializer.Serialize(new { supported = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621),
                 highContrast = SystemParameters.HighContrast, windowVisible = visible, foregroundIsTestWindow = GetForegroundWindow() == handle,
                 foregroundUnchanged = GetForegroundWindow() == foreground, window.AcrylicRequestAccepted, backdropReadResult = result, backdrop }));
-            if (visible || GetForegroundWindow() == handle || window.AcrylicRequestAccepted && (result != 0 || backdrop != 3))
+            if (visible || GetForegroundWindow() == handle || window.AcrylicRequestAccepted && (result != 0 || backdrop is not (1 or 3)))
                 return 1;
             return 0;
         }

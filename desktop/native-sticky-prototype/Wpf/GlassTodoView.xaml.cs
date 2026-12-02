@@ -62,7 +62,7 @@ public partial class GlassTodoView : UserControl
         Pin.Content = pinned ? "" : "";
         Pin.ToolTip = pinned ? "取消置顶" : "置顶";
         AutomationProperties.SetName(Pin, pinned ? "取消置顶" : "置顶");
-        if (pinned) Pin.SetResourceReference(ForegroundProperty, "AccentBrush");
+        if (pinned) Pin.SetResourceReference(ForegroundProperty, "PinBrush");
         else Pin.ClearValue(ForegroundProperty);
     }
 
@@ -224,6 +224,7 @@ public partial class GlassTodoView : UserControl
     public void SetSurface(bool acrylic, bool highContrast, bool dark = false)
     {
         void Set(string key, Brush brush) => Resources[key] = brush;
+        Set("PinBrush", highContrast ? SystemColors.HighlightBrush : Brush("#CE6742"));
         if (highContrast)
         {
             Set("SurfaceBrush", SystemColors.WindowBrush); Set("EdgeBrush", SystemColors.WindowTextBrush);

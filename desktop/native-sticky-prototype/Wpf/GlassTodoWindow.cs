@@ -38,7 +38,6 @@ public sealed partial class GlassTodoWindow : Window
     public StickyViewModel Model => model;
     /// <summary>The host reports the website connection; the widget shows a small cloud with the detail on hover.</summary>
     public void SetOffline(bool offline, string? detail = null) => model.SetOffline(offline, detail);
-    public byte? MaterialTint { get; init; }
     public bool AllowAcrylic { get; init; } = true;
 
     public GlassTodoWindow(StickyViewModel model)
@@ -257,14 +256,15 @@ public sealed partial class GlassTodoWindow : Window
                 var composition = DwmIsCompositionEnabled(out var available) >= 0 && available;
                 var request = BackdropPolicy.CanRequestAcrylic(true, highContrast, composition, AllowAcrylic && !DesktopLayer && !SystemParameters.IsRemoteSession);
                 request &= Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "EnableTransparency", 1) is not 0;
-                var material = request ? 3 : 1; // DWMSBT_TRANSIENTWINDOW (Desktop Acrylic) or NONE.
-                enabled = DwmSetWindowAttribute(source.Handle, 38, ref material, sizeof(int)) >= 0 && request;
+                // Accent acrylic keeps sampling behind an inactive top-level window.
+                // Ask for the documented desktop backdrop when accent acrylic is unavailable.
+                bool accent = TryAccent(source.Handle, dark, request ? (dark ? (byte)163 : (byte)65) : (byte)0) && request;
+                var material = request && !accent ? 3 : 1;
+                var backdrop = DwmSetWindowAttribute(source.Handle, 38, ref material, sizeof(int));
+                enabled = request && (accent || backdrop>=0);
                 var margins = new Margins { Left = enabled ? -1 : 0, Right = enabled ? -1 : 0,
                     Top = enabled ? -1 : 0, Bottom = enabled ? -1 : 0 };
                 if (DwmExtendFrameIntoClientArea(source.Handle, ref margins) < 0) enabled = false;
-                // Accent acrylic samples the scene behind the HWND, including while inactive.
-                if (request && TryAccent(source.Handle, dark, MaterialTint ?? (dark ? (byte)163 : (byte)65))) enabled = true;
-                else if (!request) TryAccent(source.Handle, dark, 0);
                 var corners = 2; // DWMWCP_ROUND; this affects only this explicitly opened window.
                 _ = DwmSetWindowAttribute(source.Handle, 33, ref corners, sizeof(int));
             }
@@ -292,7 +292,7 @@ public sealed partial class GlassTodoWindow : Window
             Marshal.StructureToPtr(accent, buffer, false);
             var data = new CompositionData { Attribute = 19, Data = buffer, Size = (nuint)size };
             return SetWindowCompositionAttribute(handle, ref data);
-        } finally { Marshal.FreeHGlobal(buffer); }
+        } catch(EntryPointNotFoundException) {return false;} finally { Marshal.FreeHGlobal(buffer); }
     }
 
     private const int GwlStyle = -16;

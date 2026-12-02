@@ -6,4 +6,4 @@ Windows 体验版在 Ctrl+K 和托盘菜单中提供「打开或关闭桌面挂�
 
 挂件通过安装版主窗口的 stickyTodo 隔离桥调用 createLocalApi，和网页共用 IndexedDB。勾选只提交完成状态与版本；计次复用网站 todoCountChange 和 /todos/:id/note。同步器处理同一事务产生的收据、离线重试和版本冲突。碎碎念用 /note-entries/:id 创建，沿用主窗口的人工核对写回。网站只允许新建北京时间当天的碎碎念。隔天仍待核对的本机记录会在挂件提示，可从 Ctrl+K 的「确认挂件碎碎念」查看原文并确认留在本机。
 
-Windows CI 用 Renderer 将原生控件置于合成渐变壁纸上，输出浅、深、模拟悬停、碎碎念和计次五种预览。这些图展示布局与色彩。安装版交互在 WindowEvidence 中使用隔离工作区和离线传输验证，录屏随 windows-app-feel 提供。
+Windows CI 用 Renderer 将原生控件置于建筑照片壁纸上，输出深浅预览、系统合成实窗和 Win+D 命中记录。这些图展示布局与色彩。安装版交互在 WindowEvidence 中使用隔离工作区和离线传输验证，录屏随 windows-app-feel 提供。
