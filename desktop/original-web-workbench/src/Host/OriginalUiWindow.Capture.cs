@@ -65,9 +65,9 @@ internal sealed partial class OriginalUiWindow
         if (LiveWebsite)
         {
             if (failed || flushingClose || !websiteReady) return false;
-            var saved = kind == "todo" ? await WebsiteCallAsync("createTodo",new {id,date,text}) :
+            var receipt = kind == "todo" ? await WebsiteCallAsync("createTodo",new {id,date,text}) :
                 await WebsiteCallAsync("createNote",new {id,date,text,category="life",labels=new[]{"生活"}});
-            return saved.GetProperty("id").GetGuid()==id && saved.GetProperty("date").ToString()==date && saved.GetProperty("text").ToString()==text;
+            return receipt.GetProperty("id").GetGuid()==id && receipt.GetProperty("date").ToString()==date && receipt.GetProperty("text").ToString()==text;
         }
         if (failed || flushingClose || !RequestPolicy.IsDocumentNavigation(Core.Source)) return false;
         var input = JsonSerializer.Serialize(new {kind,text,id,date});
