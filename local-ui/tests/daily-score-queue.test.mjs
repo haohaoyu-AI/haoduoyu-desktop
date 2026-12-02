@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import os from 'node:os';
+import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {createMemoryDB} from '../frontend/web/offline/db.mjs';
 import {createDailyScores, unreachable} from '../frontend/web/local/daily-scores.mjs';
@@ -174,8 +176,12 @@ test('online answers that refuse a score still reach the page; timeouts and gate
 const loose = text => new RegExp([...text].map(c => c.charCodeAt(0) < 128 ? c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   : '(?:' + c + '|\\\\u' + c.charCodeAt(0).toString(16).padStart(4, '0') + ')').join(''), 'i');
 
-test('the built page keeps the score panel open and re-reads it after a reconnect', async () => {
-  const bundle = await fs.readFile(path.join(root, 'build/site/app.js'), 'utf8');
+test('the built page keeps the score panel open and re-reads it after a reconnect', async t => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'desktop-score-'));
+  t.after(() => fs.rm(temp, {recursive:true, force:true}));
+  const target = path.join(temp, 'preview');
+  execFileSync(process.execPath, [path.join(root, 'scripts/build.mjs'), '--desktop-sticky-refresh', target]);
+  const bundle = await fs.readFile(path.join(target, 'site/app.js'), 'utf8');
   assert.match(bundle, /haoduoyu:daily-score-refresh[\s\S]{0,400}readDailyScore\d*\(/);
   assert.match(bundle, loose('已记在本机，联网后自动上传'));
   assert.match(bundle, /haoduoyu:connection-restored/);

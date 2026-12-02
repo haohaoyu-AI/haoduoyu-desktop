@@ -161,10 +161,10 @@ internal static class NetworkEvidence
                 await SaveWindow(window, directory, "score-offline-queued");
 
                 // The workspace binding normally comes from the first todo sync, which needs a real website window.
-                await Js($$"""
+                await Js($$$"""
                     (async()=>{const db=await new Promise((ok,no)=>{const r=indexedDB.open('haoduoyu-standalone-local-v1');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error);});
                       const key=JSON.stringify(['local:v1:00000000-0000-4000-8000-000000000001','desktop-auto-todos-v1','binding']);
-                      await new Promise((ok,no)=>{const tx=db.transaction('meta','readwrite');tx.objectStore('meta').put({key,value:{scope:'{{Scope}}'}});tx.oncomplete=ok;tx.onerror=()=>no(tx.error);});
+                      await new Promise((ok,no)=>{const tx=db.transaction('meta','readwrite');tx.objectStore('meta').put({key,value:{scope:'{{{Scope}}}'}});tx.oncomplete=ok;tx.onerror=()=>no(tx.error);});
                       db.close();return true;})()
                     """);
 
