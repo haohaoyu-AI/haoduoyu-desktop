@@ -93,7 +93,8 @@ const transforms = [
 ];
 if (stickyRefresh) transforms.push(
   ['pages/ideas.mjs','api("/ideas", { context })','api("/ideas", { context, websiteListing: true })'],
-  ['pages/ideas.mjs','return todo + `<button','if(readOnly && !item.category)return "";\n  return todo + `<button'],
+  ['pages/ideas.mjs','const work = item.category === "work";',
+    'if(view.readOnly && !item.category)return `<a role="menuitem" href="/?page=notes&date=${e(item.date)}" data-nav="notes" data-notes-date="${e(item.date)}">查看当日碎碎念</a>`;\n  const work = item.category === "work";'],
   ['pages/ideas.mjs','const marks = linked ?', 'const marks = view.readOnly || linked ?'],
   ['pages/ideas.mjs','if (!item || marking.has(id)', 'if (view.readOnly || !item || marking.has(id)'],
   ['pages/ideas.mjs','>重新读取</button>','>重试</button>'],
