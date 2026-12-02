@@ -96,7 +96,6 @@ internal static class Program
             var scene = Scene(448, 140, dark, out var wall);
             // Collapsing keeps the widget's top-right corner, where the "—" button was clicked.
             AddGlass(scene, wall, new Rect(448 - Margin - size.Width, 54, size.Width, size.Height), 8, dark, capsule);
-            AddCursor(scene, new Point(448 - Margin - 12, 54 + size.Height / 2 + 3));
             stack.Children.Add(scene);
         }
         Measure(stack);
