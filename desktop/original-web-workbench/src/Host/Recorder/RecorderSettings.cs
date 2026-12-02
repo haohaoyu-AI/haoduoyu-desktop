@@ -1,6 +1,7 @@
 #if DESKTOP_PRODUCTION && DESKTOP_NATIVE_STICKY_CANDIDATE
 using System.Diagnostics;
 using System.IO;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using Microsoft.Win32;
@@ -46,6 +47,19 @@ internal sealed class RecorderSettings : Window
             if(string.IsNullOrWhiteSpace(key.Password))return Task.CompletedTask;
             RecorderSecrets.Write("Gemini",key.Password.Trim());key.Clear();Changed=true;notice.Text="已保存到 Windows 凭据管理器";return Task.CompletedTask;
         });
+        var latest=Directory.EnumerateDirectories(store).Select(dir=>Path.Combine(dir,"job.json"))
+            .Where(File.Exists).Select(path=>{
+                try {return JsonSerializer.Deserialize<RecordingJob>(File.ReadAllText(path));}
+                catch(Exception){return null;}
+            }).Where(item=>item!=null).OrderByDescending(item=>item!.Started).ToList();
+        if(latest.FirstOrDefault(item=>!string.IsNullOrEmpty(item!.RootId)) is {} saved &&
+            System.Text.RegularExpressions.Regex.IsMatch(saved.RootId,@"^[A-Za-z0-9_-]+$"))
+            Add("打开好多鱼录音云盘",()=>{
+                Process.Start(new ProcessStartInfo("https://drive.google.com/drive/folders/"+saved.RootId){UseShellExecute=true});
+                return Task.CompletedTask;
+            });
+        if(latest.FirstOrDefault(item=>item!.Phase!="done") is {} pending)
+            Label($"待处理 {latest.Count(item=>item!.Phase!="done")} 条 · {pending.Status}");
         Add("打开本机录音",()=>{Process.Start(new ProcessStartInfo(store){UseShellExecute=true});return Task.CompletedTask;});
         Add("重试待处理录音（可能再次计费）",()=>{Retry=true;Close();return Task.CompletedTask;});
         panel.Children.Add(notice);

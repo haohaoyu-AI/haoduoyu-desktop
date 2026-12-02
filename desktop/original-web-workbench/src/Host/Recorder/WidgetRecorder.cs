@@ -34,7 +34,12 @@ internal sealed class WidgetRecorder
             try
             {
                 string path=Path.Combine(dir,"job.json");
-                if(!File.Exists(path)) continue;
+                if(!File.Exists(path))
+                {
+                    var original=Path.Combine(dir,"capture.json");
+                    if(!File.Exists(original))continue;
+                    File.Copy(original,path);
+                }
                 var saved=JsonSerializer.Deserialize<RecordingJob>(File.ReadAllText(path));
                 if(saved?.Phase!="capturing") continue;
                 var audio=new FileInfo(Path.Combine(dir,RecordingFiles.Audio));
@@ -64,7 +69,8 @@ internal sealed class WidgetRecorder
     internal async Task Shutdown()
     {
         closing=true;timer.Stop();lifetime.Cancel();
-        if(!changing && capture!=null)await Stop();
+        while(changing) await Task.Delay(25);
+        if(capture!=null)await Stop();
     }
     private string Dir=>Path.Combine(store,job!.Id);
     private void Paint() => view?.RecorderState(capture!=null && elapsed.IsRunning,changing,
@@ -84,6 +90,7 @@ internal sealed class WidgetRecorder
             profile.Audio.ChannelCount=1;profile.Audio.SampleRate=44100;profile.Audio.Bitrate=64000;
             capture.Failed+=CaptureFailed;
             job.Started=DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8));job.Save(Dir);
+            Disk.Write(Path.Combine(Dir,"capture.json"),JsonSerializer.Serialize(job));
             await capture.StartRecordToStorageFileAsync(profile,file);
             elapsed.Restart();message="录音中";
         }

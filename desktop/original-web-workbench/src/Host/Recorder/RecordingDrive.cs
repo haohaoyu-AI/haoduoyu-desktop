@@ -15,12 +15,15 @@ internal sealed class RecordingDrive(HttpClient http,string token,string root)
     private const string Upload="https://www.googleapis.com/upload/drive/v3/";
     private const string FolderType="application/vnd.google-apps.folder";
     private const string Fields="id,parents,appProperties,md5Checksum,trashed,mimeType";
-    internal async Task Archive(RecordingJob job,string dir,bool complete,CancellationToken cancel)
+    internal async Task<bool> Archive(RecordingJob job,string dir,bool complete,CancellationToken cancel)
     {
         var about=await Send(HttpMethod.Get,Api+"about?fields=user(permissionId)",null,cancel);
         string account=about.GetProperty("user").GetProperty("permissionId").GetString()!;
         if(job.Account!="" && job.Account!=account) throw new RecordingIssue("请连接此录音原先的 Drive 账号");
         job.Account=account; job.Save(dir);
+        // Production and preview can be open together on one PC. Serialize shared
+        // folder discovery for this account even across app processes.
+        using var accountLock=await AccountLock(account,cancel);
         string folder="root";
         string mapPath=Path.Combine(root,"folders-"+account+".json");
         var map=File.Exists(mapPath)? JsonSerializer.Deserialize<Dictionary<string,string>>(File.ReadAllText(mapPath))! : new();
@@ -31,13 +34,43 @@ internal sealed class RecordingDrive(HttpClient http,string token,string root)
             if(role=="root") job.RootId=folder;
         }
         folder=await Ensure(folder,job.Id,job.FolderName,FolderType,null,job.DriveIds,()=>job.Save(dir),job,cancel);
+        bool recoveredComplete=false;
         foreach(var name in complete ? new[]{RecordingFiles.Transcript,RecordingFiles.Analysis,RecordingFiles.Info} : new[]{RecordingFiles.Audio,RecordingFiles.Info})
         {
             byte[] data=name==RecordingFiles.Info ? System.Text.Encoding.UTF8.GetBytes(RecordingFiles.Description(job,dir,complete)) : await File.ReadAllBytesAsync(Path.Combine(dir,name),cancel);
-            await Ensure(folder,job.Id+"-"+name,name,name==RecordingFiles.Audio?"audio/mpeg":"text/markdown",data,job.DriveIds,()=>job.Save(dir),job,cancel);
+            string id=await Ensure(folder,job.Id+"-"+name,name,name==RecordingFiles.Audio?"audio/mpeg":"text/markdown",data,job.DriveIds,()=>job.Save(dir),job,cancel,complete);
+            if(!complete && name==RecordingFiles.Info)
+            {
+                var info=await Send(HttpMethod.Get,Api+"files/"+id+"?fields=appProperties",null,cancel);
+                recoveredComplete=info.GetProperty("appProperties").TryGetProperty("complete",out var flag) && flag.GetString()=="true";
+            }
         }
+        if(recoveredComplete)
+        {
+            foreach(string role in new[]{RecordingFiles.Transcript,RecordingFiles.Analysis})
+            {
+                var q=$"'{folder}' in parents and trashed=false and appProperties has {{ key='widgetKey' and value='{job.Id}-{role}' }}";
+                var found=await Send(HttpMethod.Get,Api+"files?fields=files(id)&q="+Uri.EscapeDataString(q),null,cancel);
+                if(found.GetProperty("files").GetArrayLength()!=1)
+                    throw new RecordingIssue("云端归档有缺件或重名，请核对");
+            }
+        }
+        return complete || recoveredComplete;
     }
-    private async Task<string> Ensure(string parent,string key,string name,string type,byte[]? data,Dictionary<string,string> ids,Action save,RecordingJob? job,CancellationToken cancel)
+    private static async Task<FileStream> AccountLock(string account,CancellationToken cancel)
+    {
+        var dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"HaoduoyuRecorderLocks");
+        Directory.CreateDirectory(dir);
+        string key=Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(account)));
+        string path=Path.Combine(dir,key+".lock");
+        for(int i=0;i<30;i++)
+        {
+            try{return new FileStream(path,FileMode.OpenOrCreate,FileAccess.Write,FileShare.None);}
+            catch(IOException){await Task.Delay(1000,cancel);}
+        }
+        throw new RecordingIssue("其他窗口正在归档录音",true);
+    }
+    private async Task<string> Ensure(string parent,string key,string name,string type,byte[]? data,Dictionary<string,string> ids,Action save,RecordingJob? job,CancellationToken cancel,bool complete=false)
     {
         string hash=data==null ? "" : Convert.ToHexString(MD5.HashData(data)).ToLowerInvariant();
         JsonElement existing=default;
@@ -63,6 +96,8 @@ internal sealed class RecordingDrive(HttpClient http,string token,string root)
                 existing.GetProperty("appProperties").GetProperty("widgetKey").GetString()!=key ||
                 (parent!="root" && !existing.GetProperty("parents").EnumerateArray().Any(p=>p.GetString()==parent)))
                 throw new RecordingIssue("Drive 目录或文件已变动，请核对");
+            if(name==RecordingFiles.Info && !complete &&
+                existing.GetProperty("appProperties").TryGetProperty("complete",out var marker) && marker.GetString()=="true")return id;
             if(data==null || existing.GetProperty("md5Checksum").GetString()==hash) return id;
             if(name!=RecordingFiles.Info) throw new RecordingIssue("云端内容和本地不同，已保留双方");
             // Only replace our pending description, never someone's subsequent manual edit.
@@ -70,6 +105,7 @@ internal sealed class RecordingDrive(HttpClient http,string token,string root)
                 throw new RecordingIssue("云端说明已有修改，请核对");
         }
         var props=new Dictionary<string,string>{{"widgetKey",key},{"writtenMd5",hash}};
+        if(name==RecordingFiles.Info) props["complete"]=!complete?"false":"true";
         var metadata=new Dictionary<string,object>{{"appProperties",props}};
         if(job!=null) metadata["properties"]=new {recording_id=job.Id,recorded_at=job.Started.ToString("O"),source="haoduoyu_widget"};
         if(!update) {metadata["id"]=id;metadata["name"]=name;metadata["mimeType"]=type;metadata["parents"]=new[]{parent};}

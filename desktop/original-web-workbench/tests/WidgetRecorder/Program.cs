@@ -43,7 +43,7 @@ try
     await drive.Archive(job,dir,true,default);
     int count=fake.Count;
     job.DriveIds.Clear(); // Simulate loss of the queue's cloud receipt cache.
-    await drive.Archive(job,dir,true,default);
+    if(!await drive.Archive(job,dir,false,default))throw new Exception("Recovered complete job would be re-billed");
     var info=fake.Description();
     if(fake.Count!=8 || fake.Count!=count || info["files"]!.AsArray().Count!=3 ||
         info["created_at"]!.GetValue<string>()!="2026-12-03T23:59:59+08:00" ||

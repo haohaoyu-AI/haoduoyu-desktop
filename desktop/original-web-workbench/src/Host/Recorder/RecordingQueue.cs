@@ -31,7 +31,11 @@ internal sealed class RecordingQueue(string store)
                     var drive=new RecordingDrive(RecorderOAuth.Http,await RecorderOAuth.Access(grant,cancel),store);
                     if(job.Phase=="queued")
                     {
-                        await drive.Archive(job,dir,false,cancel);
+                        if(await drive.Archive(job,dir,false,cancel))
+                        {
+                            job.Phase="done";job.Status="已核对 Drive 归档";job.Paused=false;job.Save(dir);Notice=job.Status;
+                            continue;
+                        }
                         job.Phase="audio";job.Status="原音已存 Drive";job.Save(dir);
                     }
                     if(job.Phase=="audio")
