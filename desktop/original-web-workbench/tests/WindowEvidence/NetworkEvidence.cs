@@ -84,7 +84,7 @@ internal static class NetworkEvidence
             if (path == "/api/v1/auth/me") data = new { id = "public-business", username = "synthetic", publicBusiness = true };
             else if (request.Method==HttpMethod.Get && path=="/api/v1/ideas") {
                 if(IdeasMode==1)status=HttpStatusCode.ServiceUnavailable;
-                object[] ideas=IdeasMode==2 ? [] : [new { id="dad00000-0000-4000-8000-000000000001", text="合成想法：采访城市园丁", status="idea",category="life", date="2026-12-02",created_at="2026-12-02T00:00:00Z",todos=Array.Empty<object>() }];
+                object[] ideas=IdeasMode==2 ? [] : [new { id="dad00000-0000-4000-8000-000000000001", text="合成想法：采访城市园丁", status="idea", date="2026-12-02",created_at="2026-12-02T00:00:00Z",todos=Array.Empty<object>() }];
                 data=new {items=ideas,total=ideas.Length,truncated=false,readOnly=true};
             }
             else if (path == "/api/v1/workbench-snapshot/scope")

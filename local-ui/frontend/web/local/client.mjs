@@ -16,7 +16,16 @@ async function localRequest(path,options = {}) {
   const local = await getLocalRuntime(); active();
   const reviewRead=(options.method??'GET')==='GET' && ['/review/ai?account=V%E5%AD%97','/review/ai/tags?account=V%E5%AD%97'].includes(path);
   if(requestDesktopPage && options.websiteListing && path==='/ideas' && (options.method??'GET')==='GET'){
-    const listing=await requestDesktopPage(path,options);
+    let listing;
+    try { listing=await requestDesktopPage(path,options); }
+    catch(error){
+      active();
+      if(error.status===401 || error.status===403)throw Error('当前网站身份没有读取想法池的权限。');
+      if(error.status===412)throw Error('网站工作区已变化，请等待同步重新核对工作区。');
+      if(error.message==='NETWORK_UNAVAILABLE')throw Error('暂时连不上网站，请检查网络后重试。');
+      if(error.status)throw Error('网站未能返回想法池（HTTP '+error.status+'）。');
+      throw error;
+    }
     active();
     if(!Array.isArray(listing?.items))throw Error('网站返回的想法池列表格式异常。');
     return {...listing,readOnly:true};

@@ -173,6 +173,7 @@ internal static class WidgetEvidence
             Snap(directory,"pinned");
             Press(Find<Button>("More"));
             await Wait(()=>Find<Popup>("MoreMenu").IsOpen,"appearance choices");
+            Snap(directory,"about-light");
             Press(Find<Button>("AppearanceDark"));
             await Wait(()=>Equals(window.GetType().GetProperty("Appearance")?.GetValue(window)?.ToString(),"Dark"),"dark theme");
             await Task.Delay(300);
@@ -258,6 +259,7 @@ internal static class WidgetEvidence
             Press((Button)restoredView.FindName("More"));
             var menu=(Popup)restoredView.FindName("MoreMenu");
             await Wait(()=>menu.IsOpen,"placement menu");
+            Snap(directory,"about-dark");
             var corner=(ComboBox)restoredView.FindName("CornerChoice");
             corner.SelectedIndex=4;
             Click((CheckBox)restoredView.FindName("DesktopChoice"));

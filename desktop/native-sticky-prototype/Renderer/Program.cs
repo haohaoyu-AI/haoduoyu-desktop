@@ -173,7 +173,11 @@ internal static class Program
             var origin=scene.PointToScreen(new Point(0,0)); var end=scene.PointToScreen(new Point(500,560));
             int width=(int)(end.X-origin.X), height=(int)(end.Y-origin.Y);
             CaptureArea(output,$"系统桌面-{(dark?"深":"浅")}-{tint}.png",(int)origin.X,(int)origin.Y,width,height);
-            widget.Close();
+            var focus=new Window{Left=550,Top=30,Width=140,Height=80,Content="焦点在此窗口"};
+            focus.Show(); focus.Activate(); Flush(); System.Threading.Thread.Sleep(200);
+            if(widget.IsActive)throw new IOException("Could not transfer focus away from the widget");
+            CaptureArea(output,$"失焦-{(dark?"深":"浅")}-{tint}.png",(int)origin.X,(int)origin.Y,width,height);
+            focus.Close(); widget.Close();
         }
         wall.Close();
     }
