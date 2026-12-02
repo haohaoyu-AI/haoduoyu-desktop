@@ -77,7 +77,9 @@ try {
 } finally {Invoke-Installer x}
 $remaining=Get-Item -LiteralPath $handler -ErrorAction SilentlyContinue
 if ((Test-Path -LiteralPath $link) -or ($remaining -and $remaining.GetValue(''))) {throw 'Preview shell registration remains'}
-if ((Get-Item -LiteralPath $runPath).GetValue('HaoduoyuDesktopPreview.Widget')) {throw 'The widget sign-in entry remains after uninstall'}
+# Uninstall may remove the whole Run key once it is empty.
+$runAfter=Get-Item -LiteralPath $runPath -ErrorAction SilentlyContinue
+if ($runAfter -and $runAfter.GetValue('HaoduoyuDesktopPreview.Widget')) {throw 'The widget sign-in entry remains after uninstall'}
 if ((Get-Item -LiteralPath 'HKCU:\Software\HaoduoyuCiFixture').GetValue('Stable305') -ne 1) {throw 'The old MSI family was removed'}
 Invoke-Installer x $fixture
 foreach ($file in $markers) {
