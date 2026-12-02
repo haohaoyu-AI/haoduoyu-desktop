@@ -136,6 +136,28 @@ internal static class WidgetEvidence
         SetCursorPos((int)center.X,(int)center.Y);
     }
 
+    internal static async Task LiveWebsite(Haoduoyu.OriginalUi.OriginalUiWindow main, Func<string,Task<JsonElement>> evaluate,string directory)
+    {
+        main.Caption.Widget.IsChecked=true;
+        await Wait(()=>Widget!=null,"live website widget");
+        var widget=Widget!;
+        try {
+            var view=(FrameworkElement)widget.Content;
+            var rows=(ItemsControl)view.FindName("TodoRows");
+            await Wait(()=>rows.Items.Count>0 && rows.IsEnabled,"public website tasks in the native widget");
+            var input=(TextBox)view.FindName("DraftBox");
+            input.Text="安装态挂件合成待办";
+            Press((Button)view.FindName("SaveDraft"));
+            await Wait(()=>input.Text=="" && Item(rows,"安装态挂件合成待办")!=null,"native widget durable save");
+            var read=await evaluate("haoduoyuDesktop.readTodos(new Date(Date.now()+28800000).toISOString().slice(0,10))");
+            if(read.GetProperty("items").EnumerateArray().Count(row=>row.GetProperty("text").GetString()=="安装态挂件合成待办")!=1)
+                throw new IOException("Website did not observe exactly one native task");
+            await evaluate("haoduoyuDesktop.createTodo({id:crypto.randomUUID(),date:new Date(Date.now()+28800000).toISOString().slice(0,10),text:'网页到挂件'})");
+            await Wait(()=>Item(rows,"网页到挂件")!=null,"website commit in native window");
+            area=System.Windows.Forms.Screen.PrimaryScreen!.Bounds;Snap(directory,"live-website-data");
+        } finally {widget.Close();}
+    }
+
     internal static async Task Run(Window main,Func<string,Task<JsonElement>> js,string directory)
     {
         const string toggle="chrome.webview.postMessage('haoduoyu-open-native-sticky')";

@@ -64,6 +64,9 @@ internal sealed partial class OriginalUiWindow
         core.WebMessageReceived += (_, e) => {
             if (!IsWebsite(e.Source) || core.Source != e.Source) return;
             var raw = e.WebMessageAsJson;
+#if DESKTOP_NATIVE_STICKY_CANDIDATE
+            if (raw == "\"widget-changed\"") { refreshWidget?.Invoke(); return; }
+#endif
             if (raw.Length > 1024 * 1024 || !raw.StartsWith("[\"app-edit-state\",", StringComparison.Ordinal)) return;
             try {
                 using var doc = JsonDocument.Parse(raw);
@@ -78,7 +81,7 @@ internal sealed partial class OriginalUiWindow
                 try {
                     if (await core.ExecuteScriptAsync("!!document.querySelector('.shell[data-user] #main') && !!document.querySelector('meta[name=haoduoyu-shell-version]')") == "true")
                     {
-                        if (generation != websiteGeneration || surfaceClosed) return;
+                        if (generation != websiteGeneration || surfaceClosed || offlineDraftUnsaved) return;
                         websiteReady = true;
                         try { await RememberWebsiteVersion(); } catch (IOException) { /* The live page remains usable. */ }
                         if (websiteError != null) windowSurface.Children.Remove(websiteError);
@@ -145,6 +148,7 @@ internal sealed partial class OriginalUiWindow
         return File.Exists(WebsiteDraft) ? JsonSerializer.Deserialize<OfflineDraft>(File.ReadAllText(WebsiteDraft)) : null;
     }
     private bool offeringDraft;
+    private bool offlineDraftUnsaved;
     private async Task OfferWebsiteDraftAsync()
     {
         if (offeringDraft || !IsVisible || loadingOffscreen) return;
@@ -155,7 +159,8 @@ internal sealed partial class OriginalUiWindow
             if (MessageBox.Show(this, draft.Text, "将断网草稿交给网站，添加为待办？",
                 MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
             var result = await WebsiteCallAsync("createTodo", new {id = draft.Id, date = draft.Date, text = draft.Text});
-            if (result.GetProperty("id").GetGuid() == draft.Id && result.GetProperty("text").GetString() == draft.Text)
+            if (result.GetProperty("id").GetGuid() == draft.Id && result.GetProperty("text").GetString() == draft.Text &&
+                result.GetProperty("date").GetString() == draft.Date && ReadOfflineDraft() == draft)
                 File.Delete(WebsiteDraft);
         } catch (Exception ex) { MessageBox.Show(this, "断网草稿仍在本机。\n" + ex.Message); }
         finally { offeringDraft = false; }
@@ -168,8 +173,14 @@ internal sealed partial class OriginalUiWindow
         var panel = new StackPanel { Margin = new Thickness(32), MaxWidth = 600 };
         panel.Children.Add(new TextBlock { Text = "网站暂时打不开", FontSize = 24 });
         panel.Children.Add(new TextBlock { Text = "可以先记一条待办，联网后确认提交。", Margin = new Thickness(0,12,0,8) });
-        var draft = ReadOfflineDraft() ?? new(Guid.NewGuid(), DateTime.UtcNow.AddHours(8).ToString("yyyy-MM-dd"), "");
-        var editor = new TextBox { Text = draft.Text, MaxLength = 500, MinHeight = 96, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap };
+        var draft = new OfflineDraft(Guid.NewGuid(), DateTime.UtcNow.AddHours(8).ToString("yyyy-MM-dd"), "");
+        var draftReadable=true;
+        try { draft=ReadOfflineDraft() ?? draft; }
+        catch (Exception ex) {
+            draftReadable=false;
+            panel.Children.Add(new TextBlock { Text="旧草稿未能读取，原文件已保留。"+ex.Message,TextWrapping=TextWrapping.Wrap });
+        }
+        var editor = new TextBox { IsReadOnly=!draftReadable, Text = draft.Text, MaxLength = 500, MinHeight = 96, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap };
         var status = new TextBlock();
         editor.TextChanged += (_, _) => {
             try {
@@ -177,15 +188,17 @@ internal sealed partial class OriginalUiWindow
                 FileSystemTrust.RejectLinksInExistingPath(tmp);
                 File.WriteAllText(tmp, JsonSerializer.Serialize(draft with { Text = editor.Text }));
                 File.Move(tmp, WebsiteDraft, true);
+                offlineDraftUnsaved=false;
                 status.Text = "已保存到本机";
-            } catch (Exception e) { status.Text = "草稿保存失败：" + e.Message; }
+            } catch (Exception e) { offlineDraftUnsaved=true; status.Text = "草稿保存失败，请先复制原文："+e.Message; }
         };
         panel.Children.Add(editor);
         panel.Children.Add(status);
         var retry = new Button { Content = "重试", Margin = new Thickness(0,12,0,4) };
-        retry.Click += (_, _) => Core.Navigate(WebsiteHome);
+        retry.Click += (_, _) => { if(!offlineDraftUnsaved)Core.Navigate(WebsiteHome); };
         var cache = new Button { Content = "用上次缓存" };
         cache.Click += async (_, _) => {
+            if(offlineDraftUnsaved)return;
             try {
                 status.Text = await NavigateLastCacheAsync() ? "正在打开上次可用的网站缓存。" : "此设备还没有可用的网站缓存，可继续写草稿。";
             } catch (Exception) { status.Text = "上次缓存暂不可用，可重试联网或继续写草稿。"; }

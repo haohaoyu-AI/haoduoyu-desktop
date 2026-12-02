@@ -126,6 +126,7 @@ internal static class WebsiteEvidence
                         if(!(await Evaluate("window.haoduoyuDesktop?.version===1")).GetBoolean())throw new IOException("Desktop bridge unavailable");
                         File.WriteAllText(Path.Combine(evidence,"website-B.txt"),version);
                         await WebsiteParity.Compare(window.Core,evidence);
+                        await WidgetEvidence.LiveWebsite(window,Evaluate,evidence);
                     }
                     await using var image=File.Create(Path.Combine(evidence,phase+".png"));
                     await window.Core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,image);

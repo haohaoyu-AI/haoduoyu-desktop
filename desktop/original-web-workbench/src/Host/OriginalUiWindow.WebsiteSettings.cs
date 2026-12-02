@@ -10,8 +10,11 @@ internal sealed partial class OriginalUiWindow
 {
     private async void ShowWebsiteSettings()
     {
-        var version = websiteReady && IsWebsite(Core.Source) ?
-            await Core.ExecuteScriptAsync("document.querySelector('meta[name=haoduoyu-shell-version]')?.content") : "未读取";
+        string version="未读取";
+        if(websiteReady && IsWebsite(Core.Source)) {
+            try { version=await Core.ExecuteScriptAsync("document.querySelector('meta[name=haoduoyu-shell-version]')?.content"); }
+            catch(Exception) { version="页面暂不可用"; }
+        }
         var panel = new StackPanel { Margin = new Thickness(22), MaxWidth = 480 };
         panel.Children.Add(new TextBlock { Text = "安装包 " + WorkbenchCaption.VersionLabel });
         panel.Children.Add(new TextBlock { Text = "当前网站版本 " + version.Trim('"'), TextWrapping = TextWrapping.Wrap });
