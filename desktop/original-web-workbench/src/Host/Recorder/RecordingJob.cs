@@ -13,6 +13,8 @@ internal sealed class RecordingJob
     public string Phase { get; set; } = "capturing";
     public string Status { get; set; } = "等待联网";
     public bool Paused { get; set; }
+    public string Credential { get; set; } = "";
+    public string CredentialVersion { get; set; } = "";
     public bool Blocked { get; set; }
     public int Attempts { get; set; }
     public int ModelCalls { get; set; }
@@ -22,6 +24,13 @@ internal sealed class RecordingJob
     public Dictionary<string,string> DriveIds { get; set; } = new();
     public string NoteId => new System.Numerics.BigInteger(Convert.FromHexString(Id),isUnsigned:true,isBigEndian:true).ToString(CultureInfo.InvariantCulture);
     public string FolderName => $"{Started:yyyy-MM-dd}_录音{Started:HHmmss}_{NoteId.PadLeft(6,'0')[^6..]}";
+    public void Progress()
+    {
+        Attempts=0;
+        Paused=false;
+        RetryAfter=default;
+        Credential=CredentialVersion="";
+    }
     public void Save(string dir) => Disk.Write(Path.Combine(dir,"job.json"), JsonSerializer.Serialize(this));
 }
 
@@ -93,8 +102,9 @@ internal static class RecordingFiles
     }
 }
 
-internal sealed class RecordingIssue(string message, bool transient=false, bool blocked=false) : Exception(message)
+internal sealed class RecordingIssue(string message, bool transient=false, bool blocked=false,string credential="") : Exception(message)
 {
+    internal string Credential { get; }=credential;
     internal bool Transient { get; }=transient;
     internal bool Blocked { get; }=blocked;
 }

@@ -5,10 +5,18 @@ using System.Text.Json;
 namespace Haoduoyu.OriginalUi.Recorder;
 
 internal sealed class RecordingQueue(string store,HttpClient http,Func<CancellationToken,Task<string?>> accessToken,
-    Func<string> geminiKey,Func<bool> online)
+    Func<string> geminiKey,Func<bool> online,HttpClient? uploadHttp=null)
 {
     private readonly SemaphoreSlim gate=new(1);
     internal string Notice { get; private set; }="可以录音";
+    internal static void CredentialsChanged(string store,string provider) =>
+        Disk.Write(Path.Combine(store,provider+".version"),Guid.NewGuid().ToString("N"));
+
+    private string Version(string provider)
+    {
+        string path=Path.Combine(store,provider+".version");
+        return File.Exists(path)?File.ReadAllText(path):"";
+    }
     internal async Task Run(bool retry,CancellationToken cancel)
     {
         if(!await gate.WaitAsync(0,cancel)) return;
@@ -24,31 +32,43 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
                 catch(JsonException){Notice="本机任务需核对";continue;}
                 if(job.Phase is "done" or "capturing") continue;
                 Notice=job.Status;
+                var driveVersion=Version("Drive");
+                var geminiVersion=Version("Gemini");
+                // Jobs created by the first preview only carried a generic status.
+                string credential=job.Credential.Length!=0?job.Credential:job.Status switch {
+                    "Drive 授权失效或暂不可用" or "请检查 Drive 授权和容量"=>"Drive",
+                    "请检查 Gemini 密钥和 API 限制"=>"Gemini",
+                    _=>""};
+                string version=credential=="Drive"?driveVersion:geminiVersion;
+                if(job.Paused && !job.Blocked && credential!="" && version!=job.CredentialVersion)
+                {
+                    job.CredentialVersion=version;job.Paused=false;job.RetryAfter=default;job.Save(dir);
+                }
                 if(job.Blocked || job.Paused && !retry || !retry && job.RetryAfter>DateTimeOffset.UtcNow) continue;
                 if(!online()){Notice="已存本机 · 等待联网";return;}
                 try
                 {
                     var token=await accessToken(cancel);
                     if(token==null){Notice="已存本机 · 请在录音设置连接 Drive";return;}
-                    var drive=new RecordingDrive(http,token,store);
+                    var drive=new RecordingDrive(http,token,store,uploadHttp);
                     if(job.Phase=="queued")
                     {
                         if(await drive.Archive(job,dir,false,cancel))
                         {
-                            job.Phase="done";job.Status="已核对 Drive 归档";job.Paused=false;job.Save(dir);Notice=job.Status;
+                            job.Progress();job.Phase="done";job.Status="已核对 Drive 归档";job.Save(dir);Notice=job.Status;
                             continue;
                         }
-                        job.Phase="audio";job.Status="原音已存 Drive";job.Save(dir);
+                        job.Progress();job.Phase="audio";job.Status="原音已存 Drive";job.Save(dir);
                     }
                     if(job.Phase=="audio")
                     {
                         string key=geminiKey();
                         if(key.Length==0){Notice="原音已存 Drive · 请设置 Gemini";continue;}
                         await new RecordingGemini(http,key,store).Generate(job,dir,cancel);
-                        job.Phase="text";job.Save(dir);
+                        job.Progress();job.Phase="text";job.Save(dir);
                     }
                     await drive.Archive(job,dir,true,cancel);
-                    job.Phase="done";job.Paused=false;job.Status="四份文件已存 Drive";job.Save(dir);
+                    job.Progress();job.Phase="done";job.Status="四份文件已存 Drive";job.Save(dir);
                     foreach(var file in Directory.EnumerateFiles(dir,"segment-*.json")) File.Delete(file);
                     File.Delete(Path.Combine(dir,RecordingFiles.Transcript));File.Delete(Path.Combine(dir,RecordingFiles.Analysis));
                     Notice=job.Status;
@@ -65,6 +85,8 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
                     job.Attempts++;
                     var issue=ex as RecordingIssue;
                     bool temporary=issue?.Transient ?? (!job.Paused && ex is HttpRequestException or TaskCanceledException);
+                    job.Credential=issue?.Credential??"";
+                    job.CredentialVersion=job.Credential=="Drive"?driveVersion:job.Credential=="Gemini"?geminiVersion:"";
                     job.Blocked=issue?.Blocked??false;
                     if(issue!=null) job.Status=issue.Message;
                     else if(!job.Paused) job.Status=temporary?"已存本机 · 等待网络恢复":"原音已保留 · 请在设置核对";

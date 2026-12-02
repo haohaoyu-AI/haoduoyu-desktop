@@ -67,6 +67,7 @@ internal sealed class RecordingGemini(HttpClient http,string key,string store)
         usage=new(usage.Requests+1,usage.Minutes+minutes,usage.Dollars+estimate);
         Disk.Write(ledger,JsonSerializer.Serialize(usage));
         job.ModelCalls++;
+        job.Credential=job.CredentialVersion="";
         job.Paused=true;
         job.Status="上次 AI 请求结果未知；可在设置重试，可能再次计费";
         job.Save(dir);
@@ -88,6 +89,24 @@ internal sealed class RecordingGemini(HttpClient http,string key,string store)
             {
                 if(response.Headers.RetryAfter?.Delta is {} delay) job.RetryAfter=DateTimeOffset.UtcNow+delay;
                 throw new RecordingIssue("Gemini 限流或暂不可用",true);
+            }
+            bool credentials=status is 401 or 403;
+            if(status==400)
+            {
+                // Invalid keys can be returned as 400. Only inspect the structured reason.
+                try
+                {
+                    var error=JsonSerializer.Deserialize<JsonElement>(await response.Content.ReadAsStringAsync(cancel));
+                    credentials=error.TryGetProperty("error",out var e) && e.TryGetProperty("details",out var details) &&
+                        details.ValueKind==JsonValueKind.Array && details.EnumerateArray().Any(d=>d.TryGetProperty("reason",out var reason) && reason.GetString()=="API_KEY_INVALID");
+                }
+                catch(JsonException){}
+            }
+            if(credentials)
+            {
+                job.ModelCalls--;
+                Disk.Write(ledger,JsonSerializer.Serialize(usage with {Minutes=usage.Minutes-minutes,Dollars=usage.Dollars-estimate}));
+                throw new RecordingIssue("请检查 Gemini 密钥和 API 限制",credential:"Gemini");
             }
             throw new RecordingIssue(status switch {400=>"请核对 Gemini 地区、项目结算或请求配置",401 or 403=>"请检查 Gemini 密钥和 API 限制",_=>"Gemini 请求未获处理"});
         }
@@ -114,7 +133,7 @@ internal sealed class RecordingGemini(HttpClient http,string key,string store)
         if(result==null || string.IsNullOrWhiteSpace(result.transcript) || string.IsNullOrWhiteSpace(result.analysis))
             throw new RecordingIssue("原音已存 · 转写或整理为空");
         Disk.Write(path,JsonSerializer.Serialize(result));
-        job.Paused=false;job.Save(dir);
+        job.Progress();job.Save(dir);
         return result;
     }
 }

@@ -79,6 +79,46 @@ try
     var held=JsonSerializer.Deserialize<RecordingJob>(File.ReadAllText(Path.Combine(limited,"job.json")))!;
     if(fake.ModelCalls!=4 || held.Paused || held.Attempts!=0 || held.ModelCalls!=0 || held.RetryAfter<=DateTimeOffset.UtcNow)
         throw new Exception("Daily quota rejection caused a retry or discarded the pending job");
+    string longStore=Directory.CreateDirectory(Path.Combine(dir,"long-fixture")).FullName;
+    var longJob=new RecordingJob{Phase="queued",Seconds=3600,Attempts=4};
+    string longDir=Directory.CreateDirectory(Path.Combine(longStore,longJob.Id)).FullName;
+    string longMp3=Path.Combine(longDir,RecordingFiles.Audio);
+    var tone=RecordingFiles.Chunks(File.ReadAllBytes(Path.Combine(dir,RecordingFiles.Audio))).Single();
+    using(var output=File.Create(longMp3))
+        while(output.Length+tone.Count<=28800000)output.Write(tone.AsSpan());
+    long length=new FileInfo(longMp3).Length;
+    if(length<28700000 || RecordingDrive.UploadDeadline((int)length)<TimeSpan.FromMinutes(30))
+        throw new Exception("Maximum length audio would time out on slow upload");
+    longJob.Save(longDir);
+    var longFake=new GoogleFixture{BadGeminiKey=true};
+    using var longHttp=new HttpClient(longFake);
+    bool driveReady=false;
+    var longQueue=new RecordingQueue(longStore,longHttp,_=>driveReady?Task.FromResult<string?>("test"):
+        throw new RecordingIssue("Drive 授权失效或暂不可用",credential:"Drive"),()=>"test",()=>true,longHttp);
+    RecordingJob LongState()=>JsonSerializer.Deserialize<RecordingJob>(File.ReadAllText(Path.Combine(longDir,"job.json")))!;
+    await longQueue.Run(false,default);
+    if(LongState().Credential!="Drive" || LongState().Attempts!=5)throw new Exception("Drive credential pause missing");
+    driveReady=true;
+    RecordingQueue.CredentialsChanged(longStore,"Gemini");
+    await longQueue.Run(false,default);
+    if(longFake.Count!=0)throw new Exception("Unrelated credential change resumed Drive");
+    RecordingQueue.CredentialsChanged(longStore,"Drive");
+    await longQueue.Run(false,default);
+    if(LongState().Credential!="Gemini" || LongState().Attempts!=1 || longFake.LargestAudio!=length)
+        throw new Exception("Reconnect did not upload full hour, reset attempts, and pause on invalid AI key");
+    longFake.BadGeminiKey=false;
+    var unknown=new RecordingJob{Phase="audio",Paused=true,Status="上次 AI 请求结果未知"};
+    var unknownDir=Directory.CreateDirectory(Path.Combine(longStore,unknown.Id)).FullName;
+    unknown.Save(unknownDir);
+    RecordingQueue.CredentialsChanged(longStore,"Gemini");
+    await longQueue.Run(false,default);
+    string audioHash=Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(longMp3))).ToLowerInvariant();
+    var archived=longFake.Description()["files"]!.AsArray().Single(f=>f!["role"]!.GetValue<string>()=="audio")!;
+    if(LongState().Phase!="done" || LongState().Attempts!=0 || longFake.ModelCalls!=9 ||
+        archived["size"]!.GetValue<long>()!=length || archived["sha256"]!.GetValue<string>()!=audioHash ||
+        !JsonSerializer.Deserialize<RecordingJob>(File.ReadAllText(Path.Combine(unknownDir,"job.json")))!.Paused)
+        throw new Exception("Long recording credential recovery, segment count or archive checksum failed");
+    Console.WriteLine($"Verified {length} bytes of synthetic MP3, eight segments and credential-specific automatic recovery.");
     Console.WriteLine("Windows synthetic MP3, early diary metadata, four archive files, restart deduplication, usage, and safety refusal verified.");
 }
 finally {Directory.Delete(dir,true);}
@@ -89,7 +129,8 @@ sealed class GoogleFixture : HttpMessageHandler
     private int nextId;
     public int Count=>objects.Count;
     public int ModelCalls;
-    public bool Block,Limited;
+    public bool Block,Limited,BadGeminiKey;
+    public long LargestAudio;
     private string description="";
     public JsonObject Description()=>JsonNode.Parse(description.Split("```json\n")[1].Split("\n```")[0])!.AsObject();
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken cancel)
@@ -100,6 +141,7 @@ sealed class GoogleFixture : HttpMessageHandler
         {
             ModelCalls++;
             if(!request.Headers.Contains("x-goog-api-key"))throw new Exception("Missing API credential header");
+            if(BadGeminiKey)return new(HttpStatusCode.Forbidden);
             if(Limited)return new(HttpStatusCode.TooManyRequests);
             if(Block)return Ok(new {promptFeedback=new {blockReason="SAFETY"}});
             return Ok(new {candidates=new[]{new {finishReason="STOP",content=new {parts=new[]{new {text="{\"transcript\":\"0:00 合成转写\",\"analysis\":\"合成整理\"}"}}}}},
@@ -135,6 +177,7 @@ sealed class GoogleFixture : HttpMessageHandler
         var saved=objects[id];
         if(data!=null)
         {
+            if(saved["name"]!.GetValue<string>()==RecordingFiles.Audio)LargestAudio=Math.Max(LargestAudio,data.LongLength);
             saved["md5Checksum"]=Convert.ToHexString(MD5.HashData(data)).ToLowerInvariant();
             if(saved["name"]!.GetValue<string>()==RecordingFiles.Info)description=System.Text.Encoding.UTF8.GetString(data);
         }

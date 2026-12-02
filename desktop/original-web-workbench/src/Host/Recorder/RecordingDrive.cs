@@ -9,7 +9,7 @@ namespace Haoduoyu.OriginalUi.Recorder;
 
 // The application processes one queue at a time. Shared folder IDs and object IDs are
 // committed before create. On a lost receipt the same ID can be retried safely.
-internal sealed class RecordingDrive(HttpClient http,string token,string root)
+internal sealed class RecordingDrive(HttpClient http,string token,string root,HttpClient? uploadHttp=null)
 {
     private const string Api="https://www.googleapis.com/drive/v3/";
     private const string Upload="https://www.googleapis.com/upload/drive/v3/";
@@ -111,11 +111,15 @@ internal sealed class RecordingDrive(HttpClient http,string token,string root)
         if(!update) {metadata["id"]=id;metadata["name"]=name;metadata["mimeType"]=type;metadata["parents"]=new[]{parent};}
         using HttpContent content=data==null ? JsonContent.Create(metadata) : Parts(metadata,data,type);
         var uri=(data==null? Api:Upload)+"files"+(update?"/"+id:"")+"?fields="+Fields+(data==null?"":"&uploadType=multipart");
-        var result=await Send(update?HttpMethod.Patch:HttpMethod.Post,uri,content,cancel);
+        var result=await Send(update?HttpMethod.Patch:HttpMethod.Post,uri,content,cancel,uploadBytes:data?.Length??0);
         if(result.GetProperty("id").GetString()!=id || data!=null && result.GetProperty("md5Checksum").GetString()!=hash)
             throw new RecordingIssue("Drive 校验失败");
         return id;
     }
+    // Allow for a slow upstream of 16 KiB/s, plus the normal three-minute setup allowance.
+    // A maximum-length 64 kbps recording gets about 32 minutes.
+    internal static TimeSpan UploadDeadline(int bytes) => TimeSpan.FromMinutes(3)+TimeSpan.FromSeconds(bytes/16384.0);
+
     private static MultipartContent Parts(Dictionary<string,object> metadata,byte[] bytes,string type)
     {
         var multi=new MultipartContent("related");
@@ -123,15 +127,17 @@ internal sealed class RecordingDrive(HttpClient http,string token,string root)
         var body=new ByteArrayContent(bytes);
         body.Headers.ContentType=new(type); multi.Add(body);return multi;
     }
-    private async Task<JsonElement> Send(HttpMethod method,string uri,HttpContent? body,CancellationToken cancel,bool allowMissing=false)
+    private async Task<JsonElement> Send(HttpMethod method,string uri,HttpContent? body,CancellationToken cancel,bool allowMissing=false,int uploadBytes=0)
     {
         using var request=new HttpRequestMessage(method,uri){Content=body};
         request.Headers.Authorization=new AuthenticationHeaderValue("Bearer",token);
-        using var response=await http.SendAsync(request,cancel);
+        using var deadline=CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        deadline.CancelAfter(UploadDeadline(uploadBytes));
+        using var response=await (uploadBytes>0?uploadHttp??http:http).SendAsync(request,deadline.Token);
         int status=(int)response.StatusCode;
         if(allowMissing && status==404) return default;
         if(!response.IsSuccessStatusCode)
-            throw new RecordingIssue(status switch {401 or 403=>"请检查 Drive 授权和容量",409=>"等待核对上传结果",_=>"Drive 暂不可用"},status==409 || status==429 || status>=500);
+            throw new RecordingIssue(status switch {401 or 403=>"请检查 Drive 授权和容量",409=>"等待核对上传结果",_=>"Drive 暂不可用"},status==409 || status==429 || status>=500,credential:status is 401 or 403?"Drive":"");
         return JsonSerializer.Deserialize<JsonElement>(await response.Content.ReadAsStringAsync(cancel));
     }
 }

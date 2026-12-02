@@ -38,7 +38,7 @@ internal sealed class RecorderSettings : Window
         Add(RecorderOAuth.Grant()==null?"选择桌面 OAuth JSON 并连接 Drive":"重新连接 Drive",async ()=>{
             var file=new OpenFileDialog{Filter="Google 桌面客户端 (*.json)|*.json"};
             if(file.ShowDialog(this)!=true)return;
-            await RecorderOAuth.Connect(file.FileName,token.Token);Changed=true;notice.Text="已连接 Drive";
+            await RecorderOAuth.Connect(file.FileName,token.Token);RecordingQueue.CredentialsChanged(store,"Drive");Changed=true;notice.Text="已连接 Drive";
         });
         Add("断开 Drive",async ()=>{await RecorderOAuth.Disconnect(token.Token);notice.Text="Drive 授权已移除";});
         Label("在 Google AI Studio 选择 Haoduoyu Automation，创建仅限 Generative Language API 的密钥。");
@@ -46,7 +46,7 @@ internal sealed class RecorderSettings : Window
         var key=new PasswordBox();panel.Children.Add(key);
         Add("保存 Gemini 密钥",()=>{
             if(string.IsNullOrWhiteSpace(key.Password))return Task.CompletedTask;
-            RecorderSecrets.Write("Gemini",key.Password.Trim());key.Clear();Changed=true;notice.Text="已保存到 Windows 凭据管理器";return Task.CompletedTask;
+            RecorderSecrets.Write("Gemini",key.Password.Trim());key.Clear();RecordingQueue.CredentialsChanged(store,"Gemini");Changed=true;notice.Text="已保存到 Windows 凭据管理器";return Task.CompletedTask;
         });
         var latest=Directory.EnumerateDirectories(store).Select(dir=>Path.Combine(dir,"job.json"))
             .Where(File.Exists).Select(path=>{
@@ -62,7 +62,9 @@ internal sealed class RecorderSettings : Window
         if(latest.FirstOrDefault(item=>item!.Phase!="done") is {} pending)
             Label($"待处理 {latest.Count(item=>item!.Phase!="done")} 条 · {pending.Status}");
         Add("打开本机录音",()=>{Process.Start(new ProcessStartInfo(store){UseShellExecute=true});return Task.CompletedTask;});
-        Add("重试待处理录音（可能再次计费）",()=>{Retry=true;Close();return Task.CompletedTask;});
+        if(latest.Any(item=>item is {Paused:true,Blocked:false,Phase:"audio"} && item.Status.Contains("结果未知")))
+            Label("有 AI 请求未收到回执。手动重试这些录音可能再次产生费用。");
+        Add("手动重试待处理录音",()=>{Retry=true;Close();return Task.CompletedTask;});
         panel.Children.Add(notice);
     }
 }

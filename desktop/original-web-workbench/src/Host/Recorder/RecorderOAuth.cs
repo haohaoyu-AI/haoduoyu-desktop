@@ -13,7 +13,10 @@ namespace Haoduoyu.OriginalUi.Recorder;
 internal sealed record DriveGrant(string Client, string Secret, string Refresh);
 internal static class RecorderOAuth
 {
-    internal static readonly HttpClient Http=new(new HttpClientHandler { AllowAutoRedirect=false }) { Timeout=TimeSpan.FromMinutes(3) };
+    private static readonly HttpClientHandler Handler=new(){AllowAutoRedirect=false};
+    internal static readonly HttpClient Http=new(Handler,false){Timeout=TimeSpan.FromMinutes(3)};
+    // The Drive uploader applies a deadline based on the byte length of each request.
+    internal static readonly HttpClient UploadHttp=new(Handler,false){Timeout=Timeout.InfiniteTimeSpan};
     private const string Scope="https://www.googleapis.com/auth/drive.file";
     private static string Base64Url(byte[] bytes)=>Convert.ToBase64String(bytes).TrimEnd('=').Replace('+','-').Replace('/','_');
     internal static DriveGrant? Grant()
@@ -83,7 +86,7 @@ internal static class RecorderOAuth
         using var form=new FormUrlEncodedContent(parameters);
         using var response=await Http.PostAsync("https://oauth2.googleapis.com/token",form,cancel);
         if(!response.IsSuccessStatusCode)
-            throw new RecordingIssue("Drive 授权失效或暂不可用",(int)response.StatusCode>=500 || (int)response.StatusCode==429);
+            throw new RecordingIssue("Drive 授权失效或暂不可用",(int)response.StatusCode>=500 || (int)response.StatusCode==429,credential:(int)response.StatusCode is 400 or 401 or 403?"Drive":"");
         return JsonSerializer.Deserialize<JsonElement>(await response.Content.ReadAsStringAsync(cancel));
     }
 }
