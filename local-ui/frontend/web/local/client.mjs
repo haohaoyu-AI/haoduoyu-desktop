@@ -23,6 +23,8 @@ async function localRequest(path,options = {}) {
       if(error.status===401 || error.status===403)throw Error('当前网站身份没有读取想法池的权限。');
       if(error.status===412)throw Error('网站工作区已变化，请等待同步重新核对工作区。');
       if(error.message==='NETWORK_UNAVAILABLE')throw Error('暂时连不上网站，请检查网络后重试。');
+      if(error.code==='DESKTOP_REQUEST_TIMEOUT' || error.message==='DESKTOP_REQUEST_TIMEOUT')throw Error('读取网站想法池超时，请稍后重试。');
+      if(error.message==='WORKSPACE_UNAVAILABLE')throw Error('暂时读不到网站想法池，请稍后重试。');
       if(error.status)throw Error('网站未能返回想法池（HTTP '+error.status+'）。');
       throw error;
     }

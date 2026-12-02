@@ -1,4 +1,6 @@
 using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Windows.Interop;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
@@ -21,6 +23,18 @@ internal static class Program
         if (!condition) throw new InvalidOperationException("FAIL " + label);
         passed++;
         Console.WriteLine("PASS " + label);
+    }
+
+    [StructLayout(LayoutKind.Sequential)] private struct NativeRect { public int Left,Top,Right,Bottom; }
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(nint hwnd,out NativeRect rect);
+    [DllImport("user32.dll",EntryPoint="SendMessageW")] private static extern nint Moving(nint hwnd,int message,nint param,ref NativeRect rect);
+    [DllImport("user32.dll",EntryPoint="SendMessageW")] private static extern nint SendMessage(nint hwnd,int message,nint param,nint data);
+    private static void FinishMove(Window window)
+    {
+        var handle=new WindowInteropHelper(window).Handle;
+        if(!GetWindowRect(handle,out var rect))throw new InvalidOperationException("No window rect");
+        Moving(handle,0x0216,0,ref rect);
+        SendMessage(handle,0x0232,0,0);
     }
 
     [STAThread]
@@ -235,10 +249,22 @@ internal static class Program
         Check(Ink(view) == SystemColors.WindowTextColor, "high contrast uses system colours");
         view.SetSurface(window.AcrylicRequestAccepted, highContrast: false, dark: false);
 
+        var work=SystemParameters.WorkArea;
+        window.Left=work.Left+6; window.Top=work.Top+6; FinishMove(window);
+        Check(window.Corner==WidgetCorner.TopLeft && window.AutoSnapped && !window.CornerLocked,"drag snaps without locking");
+        window.Left+=70; window.Top+=70; FinishMove(window);
+        Check(window.Corner==WidgetCorner.Free && !window.AutoSnapped,"drag away from the snapped corner");
+        window.ChooseCorner(WidgetCorner.TopRight);
+        Check(window.CornerLocked && !window.AutoSnapped,"explicit corner choice locks");
+        window.ChooseCorner(WidgetCorner.Free);
+
         // ⋯: appearance choices and 隐藏挂件.
         var menu = Find<Popup>("MoreMenu");
         Click(Find<Button>("More"));
         await Until(() => menu.IsOpen, "⋯ menu");
+        var desktopChoice=Find<CheckBox>("DesktopChoice");
+        await Until(()=>Descendants<ContentPresenter>(desktopChoice).Any(label=>label.IsVisible && label.ActualWidth>20 &&
+            Equals(label.Content,"待在桌面层")),"visible desktop-layer menu label");
         Check(Find<TextBlock>("CheckLight").Visibility == Visibility.Visible && Find<TextBlock>("CheckDark").Visibility != Visibility.Visible,
             "the menu marks the current appearance");
         Click(Find<Button>("AppearanceDark"));

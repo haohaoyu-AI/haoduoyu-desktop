@@ -98,15 +98,18 @@ public partial class GlassTodoView : UserControl
         CheckLight.Visibility = current == WidgetAppearance.Light ? Visibility.Visible : Visibility.Hidden;
         CheckDark.Visibility = current == WidgetAppearance.Dark ? Visibility.Visible : Visibility.Hidden;
         if (Window.GetWindow(this) is GlassTodoWindow placed) {
-            CornerChoice.SelectedIndex=(int)placed.Corner;
+            syncingCorner=true;
+            try { CornerChoice.SelectedIndex=placed.CornerLocked ? (int)placed.Corner : 0; }
+            finally { syncingCorner=false; }
             DesktopChoice.IsChecked=placed.DesktopLayer;
         }
         MoreMenu.IsOpen = true;
         _ = Dispatcher.InvokeAsync(() => AppearanceSystem.Focus(), System.Windows.Threading.DispatcherPriority.Input);
     }
+    private bool syncingCorner;
     private void CornerChanged(object sender, SelectionChangedEventArgs e)
     {
-        if(CornerChoice.SelectedIndex>=0 && Window.GetWindow(this) is GlassTodoWindow window && (int)window.Corner!=CornerChoice.SelectedIndex)window.ChooseCorner((WidgetCorner)CornerChoice.SelectedIndex);
+        if(!syncingCorner && CornerChoice.SelectedIndex>=0 && Window.GetWindow(this) is GlassTodoWindow window)window.ChooseCorner((WidgetCorner)CornerChoice.SelectedIndex);
     }
     private void DesktopClicked(object sender, RoutedEventArgs e)
     {

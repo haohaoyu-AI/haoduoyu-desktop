@@ -120,6 +120,14 @@ internal static class Program
                 }
                 var layer=widget.GetType().GetMethod("SetDesktopLayer")!;
                 if(!Equals(layer.Invoke(widget,[true]),true))throw new IOException("Desktop shell refused the widget.");
+                for(int attempt=0;widget.Background is not ImageBrush && attempt<100;attempt++){
+                    System.Threading.Thread.Sleep(50); Flush();
+                }
+                if(widget.Background is not ImageBrush {ImageSource:BitmapSource blurred})
+                    throw new IOException("Desk layer has no sampled wallpaper.");
+                var palette=new int[blurred.PixelWidth*blurred.PixelHeight];
+                blurred.CopyPixels(palette,blurred.PixelWidth*4,0);
+                if(palette.Distinct().Take(32).Count()<32)throw new IOException("Wallpaper sample is a solid color.");
                 var cover=new Window {WindowState=WindowState.Maximized,Content=new TextBlock{Text="普通窗口 · 覆盖桌面挂件",FontSize=28}};
                 cover.Show(); cover.Activate(); Flush();
                 var centre=widget.PointToScreen(new Point(widget.ActualWidth/2,widget.ActualHeight/2));

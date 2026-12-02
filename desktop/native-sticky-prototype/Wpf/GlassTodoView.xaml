@@ -44,11 +44,16 @@
   </Style>
 
   <!-- Header icons: the same 28px square, 12px glyph and spacing for all four. -->
+  <Style x:Key="HeaderKeyboardFocus">
+   <Setter Property="Control.Template"><Setter.Value><ControlTemplate>
+    <Border Height="2" Width="12" Margin="0,0,0,2" VerticalAlignment="Bottom" Background="{DynamicResource IconBrush}"/>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
   <Style x:Key="IconButton" TargetType="Button">
    <Setter Property="Width" Value="28"/><Setter Property="Height" Value="28"/>
    <Setter Property="FontFamily" Value="{StaticResource IconFont}"/><Setter Property="FontSize" Value="12"/>
    <Setter Property="Foreground" Value="{DynamicResource IconBrush}"/>
-   <Setter Property="Cursor" Value="Hand"/><Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+   <Setter Property="Cursor" Value="Hand"/><Setter Property="FocusVisualStyle" Value="{StaticResource HeaderKeyboardFocus}"/>
    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
     <Border x:Name="Face" CornerRadius="4" Background="Transparent" BorderThickness="1" BorderBrush="Transparent">
      <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
@@ -56,7 +61,6 @@
     <ControlTemplate.Triggers>
      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Face" Property="Background" Value="{DynamicResource TrackBrush}"/></Trigger>
      <Trigger Property="IsPressed" Value="True"><Setter TargetName="Face" Property="Background" Value="{DynamicResource DividerBrush}"/></Trigger>
-     <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Face" Property="BorderBrush" Value="{DynamicResource FocusStrokeBrush}"/></Trigger>
      <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".45"/></Trigger>
     </ControlTemplate.Triggers>
    </ControlTemplate></Setter.Value></Setter>
@@ -65,9 +69,7 @@
   <Style x:Key="PinButton" TargetType="Button" BasedOn="{StaticResource IconButton}">
    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
     <Grid Background="Transparent"><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-     <Border x:Name="FocusLine" Visibility="Hidden" Height="1" Width="10" Margin="0,0,0,2" VerticalAlignment="Bottom" Background="{DynamicResource IconBrush}"/>
     </Grid>
-    <ControlTemplate.Triggers><Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="FocusLine" Property="Visibility" Value="Visible"/></Trigger></ControlTemplate.Triggers>
    </ControlTemplate></Setter.Value></Setter>
   </Style>
 
@@ -91,7 +93,7 @@
   </Style>
 
   <!-- A 14px box, centred on a 24px target. -->
-  <Style TargetType="CheckBox">
+  <Style x:Key="TodoCompletion" TargetType="CheckBox">
    <Setter Property="Cursor" Value="Hand"/><Setter Property="FocusVisualStyle" Value="{x:Null}"/>
    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="CheckBox">
     <Grid Width="24" Height="24" Margin="-5" Background="Transparent">
@@ -194,7 +196,7 @@
      <ColumnDefinition Width="14"/><ColumnDefinition Width="10"/><ColumnDefinition Width="*"/><ColumnDefinition Width="40"/><ColumnDefinition Width="32"/>
     </Grid.ColumnDefinitions>
     <Border x:Name="Highlight" Grid.ColumnSpan="5" Margin="-8,0" CornerRadius="4" Background="Transparent" IsHitTestVisible="False"/>
-    <CheckBox IsChecked="{Binding Completed, Mode=OneWay}" VerticalAlignment="Top" Margin="0,9,0,0" Click="CompletionClicked"
+    <CheckBox Style="{StaticResource TodoCompletion}" IsChecked="{Binding Completed, Mode=OneWay}" VerticalAlignment="Top" Margin="0,9,0,0" Click="CompletionClicked"
      Tag="{Binding AnimationTag, RelativeSource={RelativeSource AncestorType=UserControl}}" AutomationProperties.Name="{Binding Text}"/>
     <Button x:Name="Label" Grid.Column="2" Style="{StaticResource RowText}" Click="OpenClicked"
      AutomationProperties.Name="{Binding Text, StringFormat='在主窗口打开：{0}'}">
@@ -239,7 +241,7 @@
  </UserControl.Resources>
 
  <Grid>
-  <Border x:Name="Surface" Background="{DynamicResource SurfaceBrush}" CornerRadius="14" BorderThickness="1" BorderBrush="{DynamicResource EdgeBrush}">
+  <Border x:Name="Surface" Background="{DynamicResource SurfaceBrush}" CornerRadius="8" BorderThickness="1" BorderBrush="{DynamicResource EdgeBrush}">
    <Grid Margin="15,11,15,11">
     <Grid.RowDefinitions>
      <RowDefinition Height="32"/><RowDefinition Height="8"/><RowDefinition Height="32"/><RowDefinition Height="8"/>
