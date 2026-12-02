@@ -21,6 +21,10 @@ internal static class WebsiteLegacySeed
                 if(new Uri(window.Core.Source).Host!="haoduoyu.original-ui.invalid")throw new IOException("Wrong legacy origin");
                 var expression="""
                     (async()=>{
+                      for(let n=0;n<100;n++){
+                        if((await indexedDB.databases()).some(row=>row.name==='haoduoyu-standalone-local-v1'))break;
+                        await new Promise(resolve=>setTimeout(resolve,100));
+                      }
                       const db=await new Promise((resolve,reject)=>{
                         const req=indexedDB.open('haoduoyu-standalone-local-v1');
                         req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);

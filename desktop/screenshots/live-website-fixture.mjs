@@ -1,12 +1,21 @@
 // Only used by the ephemeral Windows runner. Both shell versions use one synthetic Worker/D1.
 import {createServer} from 'node:https';
-import {readFile, writeFile, access} from 'node:fs/promises';
+import {readFile, writeFile, access, readdir} from 'node:fs/promises';
+import {pathToFileURL} from 'node:url';
 import {resolve, basename} from 'node:path';
 import {comparisonFixture} from './fixture.mjs';
 
 const [site, oldPublic, temp] = process.argv.slice(2);
 if (process.env.GITHUB_ACTIONS !== 'true') throw Error('Windows CI fixture only');
 const app = await comparisonFixture(site);
+const {buildServiceWorkerAssets,shellAssetPaths}=await import(pathToFileURL(resolve(site,'scripts/service-worker-build.mjs')));
+const fixtureAssets={};
+const names=await readdir(resolve(site,'public'));
+for(const name of names.filter(name=>name.endsWith('.css')||shellAssetPaths.includes('/'+name)))
+  fixtureAssets['/'+name]=await readFile(resolve(site,'public',name));
+fixtureAssets['/app.js']=Buffer.from("document.body.textContent='合成故障：网站启动未完成'");
+const broken=buildServiceWorkerAssets({indexHtml:await readFile(resolve(site,'public/index.html'),'utf8'),
+  swSource:await readFile(resolve(site,'public/sw.js'),'utf8'),assets:fixtureAssets});
 const types = {js:'text/javascript', html:'text/html', css:'text/css', json:'application/json',
   webmanifest:'application/manifest+json', svg:'image/svg+xml', png:'image/png'};
 const server = createServer({pfx: await readFile(resolve(temp,'website-test.pfx')), passphrase:'runner-fixture'}, async (req,res)=>{
@@ -24,8 +33,9 @@ const server = createServer({pfx: await readFile(resolve(temp,'website-test.pfx'
     }
     const name=url.pathname==='/'?'index.html':basename(url.pathname);
     if(url.pathname!=='/' && url.pathname!=='/'+name) {res.writeHead(404).end();return;}
-    const next=(await readFile(resolve(temp,'website-version.txt'),'utf8')).trim()==='B';
-    const bytes=await readFile(resolve(next?resolve(site,'public'):oldPublic,name));
+    const version=(await readFile(resolve(temp,'website-version.txt'),'utf8')).trim();
+    const bad=version==='C'?({'index.html':broken.indexHtml,'app.js':fixtureAssets['/app.js'],'sw.js':broken.swSource})[name]:null;
+    const bytes=bad??await readFile(resolve(version==='A'?oldPublic:resolve(site,'public'),name));
     res.writeHead(200,{'content-type':types[name.split('.').pop()]||'text/plain','cache-control':'no-store'}).end(bytes);
   } catch {res.writeHead(503).end();}
 });

@@ -3,6 +3,8 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Windows.Threading;
 using System.Text.Json;
 using System.Threading.Tasks;
 using System.Windows;
@@ -14,6 +16,9 @@ using Haoduoyu.OriginalUi.Policy;
 
 internal static class WebsiteEvidence
 {
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern IntPtr FindWindow(string className,string title);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd,out uint process);
+    [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr hwnd,uint message,IntPtr wParam,IntPtr lParam);
     static T? Find<T>(DependencyObject parent, Func<T,bool> match) where T : DependencyObject
     {
         if (parent is T value && match(value)) return value;
@@ -29,6 +34,19 @@ internal static class WebsiteEvidence
         var window = new OriginalUiWindow(assets, profile, Path.Combine(profile,"Recovery"),false);
         // WindowEvidence also builds against the previous installed MSI.
         typeof(OriginalUiWindow).GetProperty("LiveWebsite", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(window,true);
+        var draftFile=Path.Combine(Path.GetDirectoryName(profile)!,"断网草稿.json");
+        var syntheticFile=Path.Combine(evidence,"synthetic-draft.json");
+        var submitDraft=phase is "website-updated" or "website-replay";
+        if(submitDraft) File.Copy(syntheticFile,draftFile,true);
+        var confirm=new DispatcherTimer {Interval=TimeSpan.FromMilliseconds(150)};
+        if(submitDraft) {
+            confirm.Tick+=(_,_)=>{
+                var hwnd=FindWindow("#32770","将断网草稿交给网站，添加为待办？");
+                if(hwnd!=IntPtr.Zero && GetWindowThreadProcessId(hwnd,out var process)!=0 && process==(uint)Environment.ProcessId)
+                    PostMessage(hwnd,0x0111,(IntPtr)6,IntPtr.Zero);
+            };
+            confirm.Start();
+        }
         int code = 1;
         window.Loaded += async (_, _) => {
             try {
@@ -55,6 +73,15 @@ internal static class WebsiteEvidence
                     // Keep the fixture draft aside while independently measuring a clean site and its SW.
                     File.Move(draft,Path.Combine(evidence,"synthetic-draft.json"),true);
                 } else {
+                    if(phase=="website-cached-recovery"){
+                        Button? cache=null;
+                        for(int n=0;n<150 && cache==null;n++){
+                            await Task.Delay(200);
+                            cache=Find<Button>(window,b=>b.Content as string=="用上次缓存");
+                        }
+                        if(cache==null || window.Ready.IsCompleted)throw new IOException("Bad shell did not offer manual cache recovery");
+                        cache.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    }
                     await window.Ready.WaitAsync(TimeSpan.FromSeconds(45));
                     if (new Uri(window.Core.Source).Host!="haoduoyu.xyz") throw new IOException("Wrong top-level origin");
                     async Task<JsonElement> Evaluate(string expression) {
@@ -77,11 +104,27 @@ internal static class WebsiteEvidence
                         await Task.Delay(1500);
                         if(!(await Evaluate("!!document.querySelector('.shell[data-user] #main')")).GetBoolean())throw new IOException("Refresh failed");
                     }
-                    if(phase=="website-update-check")
+                    if(phase is "website-update-check" or "website-bad-update-check"){
+                        File.WriteAllText(Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"website-version.txt"),phase=="website-update-check"?"B":"C");
                         await Evaluate("(async()=>{const r=await navigator.serviceWorker.ready;await r.update();for(let n=0;n<100&&r.installing;n++)await new Promise(f=>setTimeout(f,100));return true})()");
+                    }
+                    if(phase=="website-cached-recovery" && version!=File.ReadAllText(Path.Combine(evidence,"website-B.txt")))
+                        throw new IOException("Manual cache recovery did not open the last ready shell");
+                    if(submitDraft){
+                        for(int i=0;i<100&&File.Exists(draftFile);i++)await Task.Delay(200);
+                        if(File.Exists(draftFile))throw new IOException("The website did not acknowledge the offline draft");
+                        using var draft=JsonDocument.Parse(File.ReadAllBytes(syntheticFile));
+                        var date=draft.RootElement.GetProperty("Date").GetString();
+                        var id=draft.RootElement.GetProperty("Id").GetGuid();
+                        var day=await Evaluate("haoduoyuDesktop.readTodos("+JsonSerializer.Serialize(date)+")");
+                        var matches=day.GetProperty("items").EnumerateArray().Where(row=>row.GetProperty("id").GetGuid()==id).ToArray();
+                        if(matches.Length!=1 || matches[0].GetProperty("text").GetString()!="断网首装合成待办")
+                            throw new IOException("Expected exactly one matching draft and its original text");
+                    }
                     if(phase=="website-updated"){
                         if(version==File.ReadAllText(oldVersion))throw new IOException("Restart still shows the previous site");
                         if(!(await Evaluate("window.haoduoyuDesktop?.version===1")).GetBoolean())throw new IOException("Desktop bridge unavailable");
+                        File.WriteAllText(Path.Combine(evidence,"website-B.txt"),version);
                         await WebsiteParity.Compare(window.Core,evidence);
                     }
                     await using var image=File.Create(Path.Combine(evidence,phase+".png"));
@@ -90,6 +133,7 @@ internal static class WebsiteEvidence
                 File.WriteAllText(Path.Combine(evidence,phase+".txt"),"通过 "+phase);
                 code=0;
             } catch(Exception e){ File.WriteAllText(Path.Combine(evidence,phase+"-error.txt"),e.ToString());Console.Error.WriteLine(e); }
+            confirm.Stop();
             typeof(OriginalUiWindow).GetField("closeAuthorized", BindingFlags.Instance|BindingFlags.NonPublic)!.SetValue(window,true);
             window.Close();
             app.Shutdown(code);

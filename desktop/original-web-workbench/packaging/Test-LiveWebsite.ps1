@@ -40,7 +40,9 @@ try {
     Capture 'offline-reopen'
     Remove-Item "$temp/website-offline"
     Capture 'refresh'
-    Set-Content "$temp/website-version.txt" 'B'
     Capture 'update-check'
     Capture 'updated'
+    Capture 'replay'
+    Capture 'bad-update-check'
+    Capture 'cached-recovery'
 } finally { Stop-Process -Id $p.Id -Force }

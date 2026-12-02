@@ -13,7 +13,6 @@ internal sealed partial class OriginalUiWindow
 {
     private const string WebsiteHome = "https://haoduoyu.xyz/";
     private bool websiteReady;
-    private bool cachedOnly;
     private int websiteGeneration;
     private Border? websiteError;
     private string WebsiteDraft => Path.Combine(Path.GetDirectoryName(profileDirectory)!, "断网草稿.json");
@@ -39,6 +38,7 @@ internal sealed partial class OriginalUiWindow
         core.Settings.IsStatusBarEnabled = false;
         core.Settings.AreDefaultContextMenusEnabled = true;
         await BackupLegacyAsync(core, environment);
+        InstallCachedNavigation(core, environment);
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
         CarryLegacyWidgetDrafts();
 #endif
@@ -80,7 +80,7 @@ internal sealed partial class OriginalUiWindow
                     {
                         if (generation != websiteGeneration || surfaceClosed) return;
                         websiteReady = true;
-                        if (cachedOnly) await SetCacheOnlyAsync(false);
+                        try { await RememberWebsiteVersion(); } catch (IOException) { /* The live page remains usable. */ }
                         if (websiteError != null) windowSurface.Children.Remove(websiteError);
                         websiteError = null;
                         RevealContent();
@@ -126,13 +126,6 @@ internal sealed partial class OriginalUiWindow
             throw new InvalidOperationException("网站未确认操作，请核对原记录。");
         return doc.RootElement.GetProperty("result").TryGetProperty("value", out var value) ? value.Clone() : default;
     }
-    private async Task SetCacheOnlyAsync(bool value)
-    {
-        await Core.CallDevToolsProtocolMethodAsync("Network.emulateNetworkConditions",
-            JsonSerializer.Serialize(new { offline = value, latency = 0, downloadThroughput = -1, uploadThroughput = -1 }));
-        cachedOnly = value;
-    }
-
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
     private void BeginWebsiteDictation()
@@ -190,15 +183,12 @@ internal sealed partial class OriginalUiWindow
         panel.Children.Add(editor);
         panel.Children.Add(status);
         var retry = new Button { Content = "重试", Margin = new Thickness(0,12,0,4) };
-        retry.Click += async (_, _) => {
-            await SetCacheOnlyAsync(false);
-            Core.Navigate(WebsiteHome);
-        };
+        retry.Click += (_, _) => Core.Navigate(WebsiteHome);
         var cache = new Button { Content = "用上次缓存" };
         cache.Click += async (_, _) => {
-            await SetCacheOnlyAsync(true);
-            Core.Navigate(WebsiteHome);
-            status.Text = "正在打开网站保留的缓存；没有缓存时可继续写草稿。";
+            try {
+                status.Text = await NavigateLastCacheAsync() ? "正在打开上次可用的网站缓存。" : "此设备还没有可用的网站缓存，可继续写草稿。";
+            } catch (Exception) { status.Text = "上次缓存暂不可用，可重试联网或继续写草稿。"; }
         };
         panel.Children.Add(retry);
         panel.Children.Add(cache);
