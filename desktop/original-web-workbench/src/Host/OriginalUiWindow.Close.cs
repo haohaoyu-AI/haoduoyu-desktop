@@ -82,10 +82,15 @@ internal sealed partial class OriginalUiWindow
 #endif
     }
 
-    private void AuthorizeWindowClose()
+    private async Task AuthorizeWindowClose()
     {
+#if DESKTOP_PRODUCTION && DESKTOP_NATIVE_STICKY_CANDIDATE
+        if(widgetRecorder!=null) await widgetRecorder.Shutdown();
+#else
+        await Task.CompletedTask;
+#endif
         closeAuthorized = true;
-        Dispatcher.InvokeAsync(Close);
+        _ = Dispatcher.InvokeAsync(Close);
     }
 
     private async Task CloseWorkbenchAsync()
@@ -112,7 +117,7 @@ internal sealed partial class OriginalUiWindow
                         MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
                 }
 #endif
-                AuthorizeWindowClose(); return;
+                await AuthorizeWindowClose(); return;
             }
 
             // Closing the widget of a widget-only session can land here with the workbench hidden.
@@ -140,7 +145,7 @@ internal sealed partial class OriginalUiWindow
                     File.Move(path + ".tmp", path);
                 }
             }
-            AuthorizeWindowClose();
+            await AuthorizeWindowClose();
         } catch (Exception ex) {
             CloseFailure = ex.Message;
             RevealForCloseQuestion();

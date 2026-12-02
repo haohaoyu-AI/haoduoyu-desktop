@@ -56,6 +56,12 @@ internal static class Scenario
         if(phase=="close")return CloseEvidence.Run(app,assets,profile,directory);
         if(phase=="network")return NetworkEvidence.Run(app,assets,profile,data,directory,installed,seed);
         var window=new OriginalUiWindow(assets,profile,Path.Combine(data,"Recovery"),false){Title="好多鱼工作台 体验版"};
+        if(phase=="after")
+        {
+            var recorder=typeof(OriginalUiWindow).GetMethod("StartRecorderQueue",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)
+                ?? throw new Exception("Installed recorder is missing");
+            recorder.Invoke(window,new object[]{data});
+        }
         using var appIcon=System.Drawing.Icon.ExtractAssociatedIcon(Path.Combine(installed,"Haoduoyu.OriginalUi.exe"));
         if(appIcon is not null)window.Icon=System.Windows.Interop.Imaging.CreateBitmapSourceFromHIcon(appIcon.Handle,Int32Rect.Empty,System.Windows.Media.Imaging.BitmapSizeOptions.FromEmptyOptions());
         window.EnableWebsiteSync(new ReadOnlySyncTransport(new NoNetwork()));

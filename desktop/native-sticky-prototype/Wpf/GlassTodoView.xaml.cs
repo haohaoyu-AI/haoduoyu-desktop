@@ -66,6 +66,28 @@ public partial class GlassTodoView : UserControl
         else Pin.ClearValue(ForegroundProperty);
     }
 
+    public void EnableRecorder(Func<Task> toggle,Action settings)
+    {
+        RecordButton.Visibility=RecordingSettings.Visibility=Visibility.Visible;
+        RecordButton.Click+=async (_,_)=>await toggle();
+        RecordingSettings.Click+=(_,_)=>{MoreMenu.IsOpen=false;settings();};
+    }
+
+    public void RecorderState(bool recording,bool changing,TimeSpan elapsed,string status)
+    {
+        RecordButton.IsEnabled=!changing;
+        RecordButton.Content=recording?"\uE71A":"\uE720";
+        string action=recording?"停止并保存录音":"开始录音";
+        AutomationProperties.SetName(RecordButton,action);
+        RecordButton.ToolTip=action+" · "+status;
+        RecordingClock.Text=$"● {elapsed:mm\\:ss}";
+        RecordingClock.Visibility=recording?Visibility.Visible:Visibility.Collapsed;
+        DateText.Visibility=recording?Visibility.Collapsed:Visibility.Visible;
+        CollapseButton.IsEnabled=!recording && !changing;
+        if(recording)RecordButton.SetResourceReference(ForegroundProperty,"AccentBrush");
+        else RecordButton.ClearValue(ForegroundProperty);
+    }
+
     public void SetVersion(string label) => VersionInfo.Text = label;
 
     // ⋯ menu

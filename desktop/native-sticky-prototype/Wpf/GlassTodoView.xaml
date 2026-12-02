@@ -252,6 +252,7 @@
     <Grid>
      <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
       <TextBlock x:Name="DateText" Text="{Binding DateLabel}" FontSize="17" FontWeight="Light" VerticalAlignment="Center"/>
+      <TextBlock x:Name="RecordingClock" Visibility="Collapsed" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" FontSize="14"/>
       <Button x:Name="NoticeIcon" Click="NoticeClicked" Width="20" Height="20" Margin="6,1,0,0" Background="Transparent" shell:WindowChrome.IsHitTestVisibleInChrome="True"
        ToolTip="{Binding NoticeText}" AutomationProperties.Name="{Binding NoticeText}" ToolTipService.InitialShowDelay="200">
        <Button.Style><Style TargetType="Button" BasedOn="{StaticResource IconButton}"><Style.Triggers>
@@ -279,6 +280,7 @@
       </Button>
      </StackPanel>
      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,-8,0" shell:WindowChrome.IsHitTestVisibleInChrome="True">
+      <Button x:Name="RecordButton" Visibility="Collapsed" Style="{StaticResource IconButton}" Content="&#xE720;" ToolTip="开始录音" AutomationProperties.Name="开始录音"/>
       <Button x:Name="Pin" ToolTipService.InitialShowDelay="0" Style="{StaticResource PinButton}" Content="&#xE718;" ToolTip="置顶" AutomationProperties.Name="置顶" Click="PinClicked"/>
       <Button x:Name="OpenMain" Style="{StaticResource IconButton}" Content="&#xE8A7;" ToolTip="打开主窗口" AutomationProperties.Name="打开主窗口" Click="OpenClicked"/>
       <Button x:Name="CollapseButton" Style="{StaticResource IconButton}" Content="&#xE921;" ToolTip="收起" AutomationProperties.Name="收起" Click="CollapseClicked"/>
@@ -420,6 +422,7 @@
      <CheckBox x:Name="DesktopChoice" Margin="8,4" Content="待在桌面层" Foreground="{DynamicResource InkBrush}" Click="DesktopClicked"/>
      <TextBlock Text="桌面层和置顶只能选一个" Margin="8,0" Foreground="{DynamicResource MutedBrush}" FontSize="11"/>
      <TextBlock x:Name="VersionInfo" Margin="8,4" Foreground="{DynamicResource MutedBrush}" FontSize="11" TextWrapping="Wrap"/>
+     <Button x:Name="RecordingSettings" Visibility="Collapsed" Style="{StaticResource MenuItemButton}" Content="录音设置与本月用量"/>
      <Button x:Name="HideWidget" Style="{StaticResource MenuItemButton}" Click="HideClicked" AutomationProperties.Name="隐藏挂件">
       <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="24"/><ColumnDefinition/></Grid.ColumnDefinitions>
        <TextBlock Grid.Column="1" Text="隐藏挂件" VerticalAlignment="Center"/></Grid>

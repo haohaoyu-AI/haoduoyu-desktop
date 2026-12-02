@@ -190,6 +190,9 @@ internal static class WidgetEvidence
         var window=Widget!;
         var view=(FrameworkElement)window.Content;
         T Find<T>(string name) where T:FrameworkElement => (T)view.FindName(name);
+        var record=Find<Button>("RecordButton");
+        if(!record.IsVisible || !record.IsEnabled || System.Windows.Automation.AutomationProperties.GetName(record)!="开始录音")
+            throw new Exception("Installed widget has no accessible recording button");
         var rows=Find<ItemsControl>("TodoRows");
         try { await Wait(()=>rows.Items.Count>0 && rows.IsEnabled,"loaded tasks"); }
         catch (InvalidDataException) {

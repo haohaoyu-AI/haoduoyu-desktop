@@ -1,0 +1,151 @@
+#if DESKTOP_PRODUCTION && DESKTOP_NATIVE_STICKY_CANDIDATE
+using System.Diagnostics;
+using System.IO;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Threading;
+using Haoduoyu.NativeSticky;
+using Windows.Media.Capture;
+using Windows.Media.MediaProperties;
+using Windows.Storage;
+
+namespace Haoduoyu.OriginalUi.Recorder;
+
+internal sealed class WidgetRecorder
+{
+    private readonly string store;
+    private readonly RecordingQueue queue;
+    private readonly DispatcherTimer timer=new(){Interval=TimeSpan.FromSeconds(1)};
+    private readonly CancellationTokenSource lifetime=new();
+    private readonly Stopwatch elapsed=new();
+    private MediaCapture? capture;
+    private RecordingJob? job;
+    private GlassTodoView? view;
+    private bool changing,closing,settingsOpen;
+    private DateTimeOffset nextWork;
+    private string message="";
+    internal WidgetRecorder(string root)
+    {
+        store=Path.Combine(root,"WidgetRecordings");
+        Directory.CreateDirectory(store);
+        queue=new(store,RecorderOAuth.Http,async cancel=>RecorderOAuth.Grant() is {} grant ?
+            await RecorderOAuth.Access(grant,cancel) : null,()=>RecorderSecrets.Read("Gemini"),
+            System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable,RecorderOAuth.UploadHttp);
+        // The app is single-instance per profile. Recover an interrupted capture before starting the worker.
+        foreach(var dir in Directory.EnumerateDirectories(store))
+        {
+            try
+            {
+                string path=Path.Combine(dir,"job.json");
+                if(!File.Exists(path))
+                {
+                    var original=Path.Combine(dir,"capture.json");
+                    if(!File.Exists(original))continue;
+                    File.Copy(original,path);
+                }
+                var saved=JsonSerializer.Deserialize<RecordingJob>(File.ReadAllText(path));
+                if(saved?.Phase!="capturing") continue;
+                var audio=new FileInfo(Path.Combine(dir,RecordingFiles.Audio));
+                if(!audio.Exists || audio.Length==0)continue;
+                saved.Seconds=Math.Min(3600,audio.Length/8000.0);saved.Phase="queued";saved.Status="已恢复中断的录音";saved.Save(dir);
+            }
+            catch(Exception){message="部分本机录音需核对";}
+        }
+        timer.Tick+=async (_,_)=>{
+            if(elapsed.Elapsed>=TimeSpan.FromMinutes(60) && !changing) await Stop();
+            Paint();
+            if(!settingsOpen && nextWork<=DateTimeOffset.UtcNow){nextWork=DateTimeOffset.UtcNow.AddMinutes(1);await Sync(false);}
+        };
+        timer.Start();
+    }
+    internal void Attach(GlassTodoWindow window)
+    {
+        view=(GlassTodoView)window.Content;
+        view.EnableRecorder(async ()=>{
+            if(changing || closing)return;
+            if(capture==null)await Start();else await Stop();
+        },()=>Settings(window));
+        window.IsVisibleChanged+=async (_,_)=>{if(!window.IsVisible && capture!=null) await Stop();};
+        window.Closed+=(_,_)=>view=null;
+        Paint();
+    }
+    internal async Task Shutdown()
+    {
+        closing=true;timer.Stop();lifetime.Cancel();
+        while(changing) await Task.Delay(25);
+        if(capture!=null)await Stop();
+    }
+    private string Dir=>Path.Combine(store,job!.Id);
+    private void Paint() => view?.RecorderState(capture!=null && elapsed.IsRunning,changing,
+        elapsed.Elapsed,message.Length==0?queue.Notice:message);
+    private async Task Start()
+    {
+        changing=true;message="正在打开麦克风";Paint();
+        try
+        {
+            capture=new MediaCapture();
+            await capture.InitializeAsync(new MediaCaptureInitializationSettings{StreamingCaptureMode=StreamingCaptureMode.Audio});
+            if(closing || view?.IsVisible!=true)throw new OperationCanceledException();
+            job=new RecordingJob();Directory.CreateDirectory(Dir);
+            var folder=await StorageFolder.GetFolderFromPathAsync(Dir);
+            var file=await folder.CreateFileAsync(RecordingFiles.Audio,CreationCollisionOption.FailIfExists);
+            var profile=MediaEncodingProfile.CreateMp3(AudioEncodingQuality.Medium);
+            profile.Audio.ChannelCount=1;profile.Audio.SampleRate=44100;profile.Audio.Bitrate=64000;
+            capture.Failed+=CaptureFailed;
+            job.Started=DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8));job.Save(Dir);
+            Disk.Write(Path.Combine(Dir,"capture.json"),JsonSerializer.Serialize(job));
+            await capture.StartRecordToStorageFileAsync(profile,file);
+            elapsed.Restart();message="录音中";
+        }
+        catch(Exception)
+        {
+            capture?.Dispose();capture=null;job=null;elapsed.Reset();
+            message="无法录音，请检查默认麦克风、隐私权限及媒体功能包";
+        }
+        finally {changing=false;Paint();}
+        if((closing || view?.IsVisible!=true) && capture!=null)await Stop();
+    }
+    private void CaptureFailed(MediaCapture sender,MediaCaptureFailedEventArgs args) =>
+        Application.Current.Dispatcher.InvokeAsync(async ()=>{if(sender==capture)await Stop();});
+    private async Task Stop()
+    {
+        if(changing || job==null || capture==null)return;
+        changing=true;elapsed.Stop();Paint();
+        try
+        {
+            try {await capture.StopRecordAsync();} finally {capture.Failed-=CaptureFailed;capture.Dispose();capture=null;}
+        }
+        catch(Exception){message="录音已中断";}
+        try
+        {
+            job.Seconds=elapsed.Elapsed.TotalSeconds;
+            var audio=new FileInfo(Path.Combine(Dir,RecordingFiles.Audio));
+            if(!audio.Exists || audio.Length==0)throw new IOException();
+            job.Phase="queued";job.Status="已存本机 · 等待同步";job.Save(Dir);message=job.Status;
+        }
+        catch(Exception){message="录音未完整写入，请检查本机存储";}
+        finally {job=null;changing=false;elapsed.Reset();Paint();}
+        if(!closing)await Sync(false);
+    }
+    private async Task Sync(bool retry)
+    {
+        try {await Task.Run(()=>queue.Run(retry,lifetime.Token));if(!changing && capture==null)message=queue.Notice;}
+        catch(OperationCanceledException) when(lifetime.IsCancellationRequested){}
+        catch(Exception){message="本机队列需核对";}
+        Paint();
+    }
+    private void Settings(Window owner)
+    {
+        if(settingsOpen)return;
+        settingsOpen=true;
+        try
+        {
+            var dialog=new RecorderSettings(store,queue.Notice){Owner=owner};
+            dialog.ShowDialog();
+            if(dialog.Retry || dialog.Changed)_=Sync(dialog.Retry);
+        }
+        catch(Exception){message="暂时无法打开录音设置";Paint();}
+        finally {settingsOpen=false;}
+    }
+}
+#endif
