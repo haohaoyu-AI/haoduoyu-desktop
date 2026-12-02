@@ -232,6 +232,11 @@ internal static class NetworkEvidence
                 await SaveWindow(window, directory, "website-notes-first-start");
                 await Js("document.querySelector('#site-nav .nav-item[data-nav=todos]').click()");
                 await UntilJs("document.querySelector('[data-action=todo-panel][data-panel=future]')", "todos page", 20);
+                // Today's website to-do was imported by the sync round above; it is on the page without a refresh.
+                await UntilJs("[...document.querySelectorAll('#todo-items .daily-todo-row')].some(r=>r.textContent.includes('合成待办：核对桌面导入'))",
+                    "website today to-do on the todos page", 30);
+                await Task.Delay(300);
+                await SaveWindow(window, directory, "website-today-first-start");
                 await Js("document.querySelector('[data-action=todo-panel][data-panel=future]').click()");
                 string FutureShown(string text) => $"[...document.querySelectorAll('#todo-future-items .daily-todo-row')].some(r=>r.textContent.includes('{text}') && r.querySelector('.todo-future-web') && r.querySelector('input[type=checkbox]').disabled && !r.querySelector('.todo-future-more'))";
                 await UntilJs(FutureShown(WebsiteFuture), "website future to-do shown read-only", 30);
@@ -283,6 +288,10 @@ internal static class NetworkEvidence
                 Window Widget() => app.Windows.OfType<Window>().Single(w => w != window && w.IsVisible && w.GetType().Name == "GlassTodoWindow");
                 object WidgetModel() => Get(Widget(), "Model");
                 bool WidgetNote(string text) => ((System.Collections.IEnumerable)Get(WidgetModel(), "Notes")).Cast<object>().Any(n => (string)Get(n, "Text") == text);
+                bool WidgetTodo(string text) => ((System.Collections.IEnumerable)Get(WidgetModel(), "PendingItems")).Cast<object>().Any(t => (string)Get(t, "Text") == text);
+                await Until(() => Task.FromResult(WidgetTodo("合成待办：核对桌面导入")), "website today to-do in the widget's 待办 tab", 30);
+                await Task.Delay(400);
+                SaveWidget(Widget(), directory, "widget-website-today");
                 WidgetModel().GetType().GetProperty("NotesTab")!.SetValue(WidgetModel(), true);
                 await Until(() => Task.FromResult(WidgetNote(WebsiteNote) && WidgetNote(WebsiteWorkNote)), "website notes in the widget's 碎碎念 tab", 30);
                 await Task.Delay(400);
