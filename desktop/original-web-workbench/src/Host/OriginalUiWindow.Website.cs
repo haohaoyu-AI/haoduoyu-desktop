@@ -89,6 +89,7 @@ internal sealed partial class OriginalUiWindow
 #else
                         ready.TrySetResult();
 #endif
+                        _ = CarryPendingTodosAsync();
                         await OfferWebsiteDraftAsync();
                         return;
                     }

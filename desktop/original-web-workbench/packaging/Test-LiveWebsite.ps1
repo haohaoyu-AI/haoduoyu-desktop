@@ -38,7 +38,7 @@ try {
     Capture 'online'
     Set-Content "$temp/website-offline" 'disconnect'
     Capture 'offline-reopen'
-    Remove-Item "$temp/website-offline" 
+    Remove-Item "$temp/website-offline"
     Capture 'refresh'
     Set-Content "$temp/website-version.txt" 'B'
     Capture 'update-check'

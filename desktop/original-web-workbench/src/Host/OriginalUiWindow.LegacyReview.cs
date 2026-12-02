@@ -31,7 +31,47 @@ internal sealed partial class OriginalUiWindow
         }
     }
 
-    private async Task<string> TransferLegacyTodo(JsonElement row)
+    private readonly SemaphoreSlim legacyWriter = new(1,1);
+    private async Task<string?> CurrentWebsiteScope()
+    {
+        if (!websiteReady || !IsWebsite(Core.Source)) return null;
+        var response=await Core.CallDevToolsProtocolMethodAsync("Runtime.evaluate",JsonSerializer.Serialize(new {
+            expression="""
+                (async()=>{
+                  if (location.origin!=='https://haoduoyu.xyz'||!window.haoduoyuDesktop||!navigator.onLine) return null;
+                  const r=await fetch('/api/v1/workbench-snapshot/scope',{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(8000)});
+                  if(!r.ok)return null;
+                  const data=(await r.json()).data;
+                  return data?.scope_only===true&&data?.complete===true&&/^[0-9a-f]{64}$/.test(data.scope_id)?data.scope_id:null;
+                })()
+                """,awaitPromise=true,returnByValue=true}));
+        using var doc=JsonDocument.Parse(response);
+        return doc.RootElement.GetProperty("result").TryGetProperty("value",out var value) && value.ValueKind==JsonValueKind.String ?
+            value.GetString():null;
+    }
+
+    private async Task CarryPendingTodosAsync()
+    {
+        if (!File.Exists(Path.Combine(LegacyFolder,"outbox.jsonl"))) return;
+        try {
+            var scope=await CurrentWebsiteScope();
+            if (scope==null)return;
+            foreach (var entry in LegacyEntries("outbox")) {
+                if (surfaceClosed || flushingClose || !websiteReady)return;
+                if (entry.Row.TryGetProperty("protocol",out var protocol) && protocol.GetString()=="desktop-auto-todos-v1")
+                    await TransferLegacyTodo(entry.Row,scope);
+            }
+        } catch(Exception) { /* Uncertain outcomes remain in the durable ledger and the native review. */ }
+    }
+
+    private async Task<string> TransferLegacyTodo(JsonElement row,string? scopeHint=null)
+    {
+        await legacyWriter.WaitAsync();
+        try { return await TransferLegacyTodoOnce(row,scopeHint); }
+        finally {legacyWriter.Release();}
+    }
+
+    private async Task<string> TransferLegacyTodoOnce(JsonElement row,string? scopeHint)
     {
         if (!websiteReady) return "请先联网打开网站。";
         if (!row.TryGetProperty("protocol", out var protocol) || protocol.GetString() != "desktop-auto-todos-v1" ||
@@ -39,6 +79,7 @@ internal sealed partial class OriginalUiWindow
             !row.TryGetProperty("scope", out var owner) || owner.GetString() is not {Length:64} scope ||
             row.GetProperty("status").GetString() != "pending" || row.GetProperty("attempted").GetBoolean())
             return "原状态需要人工核对，已保留本机原文与回执。";
+        if ((scopeHint ?? await CurrentWebsiteScope()) != scope) return "尚未核实同一网站工作区，原操作保留在本机。";
         var id = op.GetProperty("id").GetGuid();
         if (LegacyEntries("conflicts").Any(entry => entry.Row.TryGetProperty("id", out var conflict) && conflict.ToString()==id.ToString()))
             return "这条记录有冲突，请在本机旧记录中核对双方原文。";
@@ -48,7 +89,7 @@ internal sealed partial class OriginalUiWindow
         if (!create && !complete) return "此类旧操作保留在本机，可查看原文。";
         var version = complete ? body.GetProperty("version").GetInt64() : 0;
         var key = id + "-" + version;
-        var folder = Path.Combine(LegacyFolder,"交接回执");
+        var folder = Path.Combine(Path.GetDirectoryName(profileDirectory)!,"旧资料交接回执");
         Directory.CreateDirectory(folder);
         var sent = Path.Combine(folder,key+".pending");
         var done = Path.Combine(folder,key+".json");
