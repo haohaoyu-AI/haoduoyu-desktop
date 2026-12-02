@@ -65,10 +65,16 @@ internal sealed partial class OriginalUiWindow
         {
             var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
             if (GetMonitorInfo(MonitorFromWindow(hwnd, 2), ref info))
-                inset = new Thickness(Math.Max(0, info.Work.Left - window.Left) / dpi.DpiScaleX,
-                    Math.Max(0, info.Work.Top - window.Top) / dpi.DpiScaleY,
-                    Math.Max(0, window.Right - info.Work.Right) / dpi.DpiScaleX,
-                    Math.Max(0, window.Bottom - info.Work.Bottom) / dpi.DpiScaleY);
+            {
+                var left = Math.Max(0, info.Work.Left - window.Left);
+                var top = Math.Max(0, info.Work.Top - window.Top);
+                // Windows keeps its invisible resize frame even when the maximized HWND is
+                // constrained to a smaller work area. Its opposite edges still need that inset.
+                var right = window.Right < info.Work.Right ? left : window.Right - info.Work.Right;
+                var bottom = window.Bottom < info.Work.Bottom ? top : window.Bottom - info.Work.Bottom;
+                inset = new Thickness(left / dpi.DpiScaleX, top / dpi.DpiScaleY,
+                    right / dpi.DpiScaleX, bottom / dpi.DpiScaleY);
+            }
         }
         if (windowSurface.Margin != inset) windowSurface.Margin = inset;
         var reserve = 3 * 46d; // Windows 11 caption buttons at 100 %.
