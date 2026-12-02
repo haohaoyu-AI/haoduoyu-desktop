@@ -43,7 +43,7 @@ internal static class Program
         Keep("4-收起胶囊.png", "收起后的胶囊（上浅下深）", Capsules());
         Keep("5-更多菜单.png", "“⋯”菜单", Render(View(dark: false), dark: false, Menu));
         Keep("6-碎碎念-输入标签.png", "碎碎念里输入 #，只列已有标签", Render(View(dark: false, setup: (_, view) => {
-            view.ShowNotes(true); ((TextBox)view.FindName("DraftBox")).Text = "选题会上想到的 #想"; }), dark: false, Tags));
+            view.ShowNotes(true); view.Model.Draft = "选题会上想到的 #想"; }), dark: false, Tags));
         Keep("7-离线图标悬停.png", "离线：小图标，悬停才出说明", Render(View(dark: false, setup: (model, _) => model.SetOffline(true)), dark: false, OfflineTip));
         Keep("8-深色-碎碎念.png", "深色 · 碎碎念（工作）", Render(View(dark: true, setup: (model, view) => { view.ShowNotes(true); model.NoteWork = true; }), dark: true));
         Keep("9-高对比度.png", "高对比度（系统颜色）", Render(View(dark: false, contrast: true), dark: false));

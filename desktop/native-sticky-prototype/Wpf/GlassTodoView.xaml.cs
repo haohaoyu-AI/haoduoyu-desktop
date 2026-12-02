@@ -172,7 +172,7 @@ public partial class GlassTodoView : UserControl
     private void ModelChanged(object? sender, PropertyChangedEventArgs e)
     {
         UpdateHints();
-        if (e.PropertyName == nameof(StickyViewModel.Labels) && TagPopup.IsOpen) UpdateTagSuggestions();
+        if (e.PropertyName == nameof(StickyViewModel.Labels) && DraftBox.IsKeyboardFocusWithin) UpdateTagSuggestions();
     }
     private void UpdateHints()
     {

@@ -298,7 +298,7 @@
      <ScrollViewer x:Name="TodoScroll" Style="{StaticResource OverlayScroll}">
       <StackPanel Margin="8,0">
        <ItemsControl x:Name="TodoRows" ItemsSource="{Binding PendingItems}" ItemTemplate="{StaticResource TodoRow}" Focusable="False"/>
-       <Button x:Name="CompletedToggle" Style="{StaticResource PlainButton}" Height="28" Margin="0,4,0,0" Click="CompletedToggleClicked"
+       <Button x:Name="CompletedToggle" Background="Transparent" Style="{StaticResource PlainButton}" Height="28" Margin="0,4,0,0" Click="CompletedToggleClicked"
         Visibility="{Binding HasCompleted, Converter={StaticResource Shown}}" AutomationProperties.Name="已完成">
         <Grid>
          <Grid.ColumnDefinitions><ColumnDefinition Width="14"/><ColumnDefinition Width="10"/><ColumnDefinition/></Grid.ColumnDefinitions>
