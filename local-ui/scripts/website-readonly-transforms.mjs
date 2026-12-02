@@ -33,6 +33,13 @@ export const websiteReadOnlyTransforms = [
   ['pages/unscheduled-todos.mjs', 'export function refreshFutureTodos() {',
     `if(typeof window!=='undefined')window.addEventListener('haoduoyu:website-future-refreshed',()=>{if(onTodos())refreshFutureTodos();});
 export function refreshFutureTodos() {`],
+  // A website 碎碎念 already hides 编辑 and ⋯ (can_edit:false); its status says where to change it.
+  ['core/note-entries-state.mjs',
+    "item.canEdit = value.can_edit;\n    item.serverText = value.deleted ? '' : value.text;",
+    "item.canEdit = value.can_edit; item.websiteOnly = value.website_only === true;\n    item.serverText = value.deleted ? '' : value.text;"],
+  ['pages/daily-notes.mjs',
+    "status.textContent = statuses[item.phase] || (item.deleted ? '已删除' : item.version ? '已保存' : '未发送');",
+    "status.textContent = item.websiteOnly ? '网站 · 只读' : statuses[item.phase] || (item.deleted ? '已删除' : item.version ? '已保存' : '未发送');\n  status.title = item.websiteOnly ? '网站上的碎碎念，桌面端只读，请在网站修改' : '';"],
   ['pages/todo-command.mjs',
     'future = (data.items || []).filter(row => !row.deleted_at && !row.deleted && !row.completed)',
     'future = (data.items || []).filter(row => !row.deleted_at && !row.deleted && !row.completed && !row.website_only)'],

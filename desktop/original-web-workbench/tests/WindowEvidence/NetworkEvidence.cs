@@ -226,7 +226,7 @@ internal static class NetworkEvidence
                 static bool Has(JsonElement list, string text) => list.EnumerateArray().Any(item => item.GetString() == text);
                 await Until(async () => { var m = await Mirror(); return Has(m.GetProperty("notes"), WebsiteNote) && Has(m.GetProperty("notes"), WebsiteWorkNote) &&
                     Has(m.GetProperty("future"), WebsiteFuture); }, "website notes and future to-dos cached on first start", 40);
-                await UntilJs($"[...document.querySelectorAll('.note-entry-reader')].some(r=>r.textContent.includes('{WebsiteNote}') && r.closest('[data-category]')?.querySelector('[data-note-entry-action=edit]')?.hidden)",
+                await UntilJs($"[...document.querySelectorAll('.note-entry-reader')].some(r=>r.textContent.includes('{WebsiteNote}') && r.closest('[data-category]')?.querySelector('[data-note-entry-action=edit]')?.hidden && r.closest('[data-category]')?.querySelector('.note-entry-status')?.textContent==='网站 · 只读')",
                     "website note shown read-only on the notes page", 30);
                 await Task.Delay(300);
                 await SaveWindow(window, directory, "website-notes-first-start");
