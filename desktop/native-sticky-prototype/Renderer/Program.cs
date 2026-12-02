@@ -131,12 +131,15 @@ internal static class Program
                 try {
                     Flush(); System.Threading.Thread.Sleep(600); Flush();
                     var hit=WindowFromPoint(probe);
+                    for(int attempt=0;hit!=hwnd && attempt<60;attempt++){
+                        System.Threading.Thread.Sleep(50); Flush(); hit=WindowFromPoint(probe);
+                    }
                     var root=GetAncestor(hwnd,2);
                     bool enumerated=false;
                     EnumWindows((top,_)=>{enumerated |= top==root;return !enumerated;},0);
                     File.AppendAllText(Path.Combine(output,"桌面层验证.txt"),$"Win+D: visible={IsWindowVisible(hwnd)} hit={hit==hwnd} parent={GetParent(hwnd)} rootEnumerated={enumerated}\n");
                     CaptureArea(output,$"显示桌面-{theme}.png",0,0,DeskWidth(),DeskHeight());
-                    if(!IsWindowVisible(hwnd)||hit!=hwnd||!enumerated)throw new IOException("Win+D desktop hit test failed.");
+                    if(!IsWindowVisible(hwnd)||hit!=hwnd||!enumerated)throw new IOException($"Win+D hit={hit} widget={hwnd} cover={new WindowInteropHelper(cover).Handle} visible={IsWindowVisible(hwnd)} root={root} enumerated={enumerated}");
                 } finally {shell.ToggleDesktop(); Flush(); cover.Close(); layer.Invoke(widget,[false]);}
             }
         } finally {widget.Close(); Marshal.FinalReleaseComObject(shell);}

@@ -130,7 +130,7 @@ export function installDesktopWorkspace() {
     }
   }
   if(bridge){
-    window.addEventListener('haoduoyu:review-widget-notes',reviewWidgetNotes);
+    window.addEventListener('haoduoyu:review-widget-notes',()=>reviewWidgetNotes().catch(()=>toast('往日记录读取失败，请重新打开。',true)));
     const check=()=>{void checkOldWidgetNotes().catch(()=>{});};
     window.addEventListener('online',check);window.addEventListener('focus',check);
     setTimeout(check,1500);

@@ -9,8 +9,35 @@ public sealed partial class GlassTodoWindow
 {
     public WidgetCorner Corner { get; private set; }
     public string? MonitorName { get; private set; }
+    public bool DesktopLayerWanted {get;private set;}
+    private System.Windows.Threading.DispatcherTimer? shellRetry;
+    public void RestoreDesktopLayer()
+    {
+        if(SetDesktopLayer(true)) return;
+        DesktopLayerWanted=true;
+        shellRetry ??= new System.Windows.Threading.DispatcherTimer(TimeSpan.FromSeconds(2),
+            System.Windows.Threading.DispatcherPriority.Background, (_,_)=>{
+                if(!DesktopLayerWanted || SetDesktopLayer(true))shellRetry?.Stop();
+            },Dispatcher);
+        shellRetry.Start();
+    }
+
     public bool DesktopLayer => desktopParent != 0;
-    private nint desktopParent, originalStyle;
+    private nint desktopParent, originalStyle, foregroundHook;
+    private WinEventCallback? foregroundChanged;
+    private delegate void WinEventCallback(nint hook,uint ev,nint hwnd,int obj,int child,uint thread,uint time);
+    [DllImport("user32.dll")] private static extern nint SetWinEventHook(uint first,uint last,nint module,WinEventCallback callback,uint process,uint thread,uint flags);
+    [DllImport("user32.dll")] private static extern bool UnhookWinEvent(nint hook);
+    private void WatchDesktopForeground()
+    {
+        if(foregroundHook!=0){UnhookWinEvent(foregroundHook);foregroundHook=0;}
+        if(!DesktopLayer)return;
+        foregroundChanged=(_,_,_,_,_,_,_)=>Dispatcher.InvokeAsync(()=>{
+            if(DesktopLayer && source!=null)
+                SetWindowPos(source.Handle,0,0,0,0,0,SwpNoSize|0x0002|SwpNoActivate);
+        });
+        foregroundHook=SetWinEventHook(3,3,0,foregroundChanged,0,0,0);
+    }
     private bool movedByUser;
     [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)]
     private struct MonitorDetails
@@ -41,6 +68,7 @@ public sealed partial class GlassTodoWindow
     [DllImport("user32.dll",EntryPoint="GetMonitorInfoW")] private static extern bool Details(nint monitor,ref MonitorDetails info);
     [DllImport("user32.dll")] private static extern bool EnumWindows(WindowCallback callback,nint data);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern nint FindWindowEx(nint parent,nint after,string name,string? title);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern int GetClassName(nint window,System.Text.StringBuilder name,int length);
     [DllImport("user32.dll",SetLastError=true)] private static extern nint SetParent(nint child,nint parent);
     [DllImport("user32.dll")] private static extern nint GetParent(nint hwnd);
     [StructLayout(LayoutKind.Sequential)] private struct NativePoint { public int X,Y; }
@@ -58,6 +86,10 @@ public sealed partial class GlassTodoWindow
         MonitorName=corner==WidgetCorner.Free ? null : monitor ?? MonitorIdentity(ReadMonitor(MonitorFromRect(ref rect,2)).Device);
         AlignCorner();
         PlacementChanged?.Invoke(this,EventArgs.Empty);
+    }
+    public void DisplayLayoutChanged()
+    {
+        if(Corner==WidgetCorner.Free)EnsureOnScreen(); else AlignCorner();
     }
     private void AlignCorner()
     {
@@ -95,12 +127,16 @@ public sealed partial class GlassTodoWindow
     }
     public bool SetDesktopLayer(bool enabled)
     {
+        if(!enabled){DesktopLayerWanted=false;shellRetry?.Stop();}
         if(enabled==DesktopLayer)return true;
         var hwnd=new WindowInteropHelper(this).Handle;
         if(hwnd==0 || !GetWindowRect(hwnd,out var rect))return false;
         nint parent=0;
         if(enabled){
             EnumWindows((candidate,_)=>{
+                var name=new System.Text.StringBuilder(64);
+                GetClassName(candidate,name,name.Capacity);
+                if(name.ToString() is not ("WorkerW" or "Progman"))return true;
                 parent=FindWindowEx(candidate,0,"SHELLDLL_DefView",null);
                 return parent==0;
             },0);
@@ -114,9 +150,12 @@ public sealed partial class GlassTodoWindow
             return false;
         }
         desktopParent=parent;
+        DesktopLayerWanted=enabled;
+        WatchDesktopForeground();
         if(enabled)Topmost=false;
         else SetWindowLongPtr(hwnd,GwlStyle,originalStyle);
         MoveScreen(hwnd,rect.Left,rect.Top,0,0,SwpNoSize|SwpNoActivate|0x20);
+        ApplyBackdrop();
         AlignCorner();
         PlacementChanged?.Invoke(this,EventArgs.Empty);
         return true;

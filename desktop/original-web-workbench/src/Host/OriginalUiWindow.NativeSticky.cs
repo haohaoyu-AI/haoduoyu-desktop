@@ -31,7 +31,6 @@ internal sealed partial class OriginalUiWindow
             if (saved.Right<=saved.Left || saved.Bottom<=saved.Top) return;
             if(saved.ScreenPixels){
                 SetWindowPos(handle.Handle,0,saved.Left,saved.Top,saved.Right-saved.Left,saved.Bottom-saved.Top,0x14);
-                window.EnsureOnScreen();
                 return;
             }
             placement.Normal=new Rect { Left=saved.Left, Top=saved.Top, Right=saved.Right, Bottom=saved.Bottom };
@@ -40,11 +39,17 @@ internal sealed partial class OriginalUiWindow
         }
         WidgetPlacement? ReadPlacement()
         {
-            if (!GetWindowRect(handle.Handle,out var r)) return null;
-            if (!window.Collapsed) return new(r.Left,r.Top,r.Right,r.Bottom,window.Topmost,window.Appearance,false,window.Corner,window.MonitorName,window.DesktopLayer,true);
+            Rect r;
+            if(window.DesktopLayer){
+                if(!GetWindowRect(handle.Handle,out r))return null;
+            } else {
+                if(!GetWindowPlacement(handle.Handle,ref placement))return null;
+                r=placement.Normal;
+            }
+            if (!window.Collapsed) return new(r.Left,r.Top,r.Right,r.Bottom,window.Topmost,window.Appearance,false,window.Corner,window.MonitorName,window.DesktopLayerWanted,window.DesktopLayer);
             // Folded: save the size to open again, anchored at the capsule's top-right corner.
             var (width,height)=window.ExpandedPixels;
-            return new(r.Right-width,r.Top,r.Right,r.Top+height,window.Topmost,window.Appearance,true,window.Corner,window.MonitorName,window.DesktopLayer,true);
+            return new(r.Right-width,r.Top,r.Right,r.Top+height,window.Topmost,window.Appearance,true,window.Corner,window.MonitorName,window.DesktopLayerWanted,window.DesktopLayer);
         }
         window.SourceInitialized+=(_,_)=>{
             try {
@@ -54,19 +59,18 @@ internal sealed partial class OriginalUiWindow
                     Restore(saved);
                     if (saved.Collapsed) window.SetCollapsed(true);
                     window.ChooseCorner(saved.Corner,saved.Monitor);
-                    if(saved.DesktopLayer)window.SetDesktopLayer(true);
+                    if(saved.DesktopLayer)window.RestoreDesktopLayer();
+                    window.EnsureOnScreen();
                 }
             } catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException) {}
-            var source=HwndSource.FromHwnd(handle.Handle);
-            if (source!=null) source.AddHook(DisplayChanged);
+            // The workbench stays a top-level HWND when the widget belongs to Explorer.
+            var source=PresentationSource.FromVisual(this) as HwndSource;
+            source?.AddHook(DisplayChanged);
+            window.Closed+=(_,_)=>source?.RemoveHook(DisplayChanged);
         };
         IntPtr DisplayChanged(IntPtr hwnd,int message,IntPtr wParam,IntPtr lParam,ref bool handled)
         {
-            if(message==0x007E) window.Dispatcher.InvokeAsync(()=>{
-                if(!window.IsVisible || window.Corner!=WidgetCorner.Free || window.DesktopLayer) return;
-                if(window.Collapsed) window.EnsureOnScreen();
-                else if(ReadPlacement() is {} current) Restore(current);
-            });
+            if(message is 0x007E or 0x02E0 or 0x001A)window.Dispatcher.InvokeAsync(window.DisplayLayoutChanged);
             return IntPtr.Zero;
         }
         void Save()
@@ -128,7 +132,7 @@ internal sealed partial class OriginalUiWindow
     private void UpdateWidgetButton() => caption.SetWidgetOpen(stickyWindow is { IsVisible: true });
     internal bool WidgetOpen => stickyWindow is { IsVisible: true };
 
-    private async Task OpenNativeStickyAsync()
+    private async Task OpenNativeStickyAsync(StickyViewModel? recovered=null)
     {
         if (!SupportsNativeData || recoveryStaging || failed || flushingClose || !ready.Task.IsCompletedSuccessfully ||
                 !RequestPolicy.IsDocumentNavigation(Core.Source)) return;
@@ -145,7 +149,7 @@ internal sealed partial class OriginalUiWindow
                 .WaitAsync(TimeSpan.FromSeconds(2));
         });
         var today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(8));
-        var model = new StickyViewModel(new LocalTodoClient(transport), today);
+        var model = recovered ?? new StickyViewModel(new LocalTodoClient(transport), today);
         var window = new GlassTodoWindow(model) { Title = "好多鱼 · 桌面挂件" };
         window.OpenRequested += async (_, row) => {
 #if DESKTOP_PRODUCTION
@@ -211,6 +215,11 @@ internal sealed partial class OriginalUiWindow
         window.Closed += (_, _) => {
             timer.Stop(); stickyWindow = null; refreshWidget=null;
             UpdateWidgetButton();
+            if(window.DesktopLayerWanted && !window.CloseWasRequested && !Dispatcher.HasShutdownStarted && IsCurrent()){
+                // Explorer destroyed the child HWND. Retain the model, draft and pending receipt.
+                _ = Dispatcher.InvokeAsync(async ()=>await OpenNativeStickyAsync(model));
+                return;
+            }
 #if DESKTOP_PRODUCTION
             if (closeWhenWidgetCloses && !IsVisible) {
                 closeWhenWidgetCloses=false; exiting=true;

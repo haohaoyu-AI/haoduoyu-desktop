@@ -58,10 +58,11 @@ public sealed partial class GlassTodoWindow : Window
         view.CollapseRequested += (_, _) => SetCollapsed(true);
         view.ExpandRequested += (_, _) => SetCollapsed(false);
         view.CapsulePressed += (_, _) => CapsulePressed();
-        model.PropertyChanged += (_, e) => {
+        void ModelChanged(object? sender,PropertyChangedEventArgs e) {
             if (Collapsed && e.PropertyName is nameof(StickyViewModel.CapsuleLabel) or null)
                 Dispatcher.InvokeAsync(FitCapsule, DispatcherPriority.Loaded);
-        };
+        }
+        model.PropertyChanged += ModelChanged;
         Content = view;
         SourceInitialized += (_, _) =>
         {
@@ -97,11 +98,21 @@ public sealed partial class GlassTodoWindow : Window
         StateChanged += (_, _) => { if (WindowState == WindowState.Maximized) WindowState = WindowState.Normal; };
         Closed += (_, _) =>
         {
+            if(foregroundHook!=0)UnhookWinEvent(foregroundHook);
+            shellRetry?.Stop();
+            model.PropertyChanged -= ModelChanged;
             SystemParameters.StaticPropertyChanged -= SystemSettingsChanged;
             if(source is not null)WTSUnRegisterSessionNotification(source.Handle);
             source?.RemoveHook(WindowMessage);
             source = null;
         };
+    }
+
+    public bool CloseWasRequested {get;private set;}
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        base.OnClosing(e);
+        CloseWasRequested=!e.Cancel;
     }
 
     private static WindowChrome Chrome(bool collapsed) => new() {
@@ -244,7 +255,7 @@ public sealed partial class GlassTodoWindow : Window
                 var darkValue=dark && !highContrast ? 1 : 0;
                 _=DwmSetWindowAttribute(source.Handle,20,ref darkValue,sizeof(int));
                 var composition = DwmIsCompositionEnabled(out var available) >= 0 && available;
-                var request = BackdropPolicy.CanRequestAcrylic(true, highContrast, composition, AllowAcrylic && !SystemParameters.IsRemoteSession);
+                var request = BackdropPolicy.CanRequestAcrylic(true, highContrast, composition, AllowAcrylic && !DesktopLayer && !SystemParameters.IsRemoteSession);
                 request &= Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "EnableTransparency", 1) is not 0;
                 var material = request ? 3 : 1; // DWMSBT_TRANSIENTWINDOW (Desktop Acrylic) or NONE.
                 enabled = DwmSetWindowAttribute(source.Handle, 38, ref material, sizeof(int)) >= 0 && request;

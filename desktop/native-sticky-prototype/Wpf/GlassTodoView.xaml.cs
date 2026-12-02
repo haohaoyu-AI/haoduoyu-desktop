@@ -84,7 +84,7 @@ public partial class GlassTodoView : UserControl
     }
     private void CornerChanged(object sender, SelectionChangedEventArgs e)
     {
-        if(MoreMenu.IsOpen && Window.GetWindow(this) is GlassTodoWindow window)window.ChooseCorner((WidgetCorner)CornerChoice.SelectedIndex);
+        if(CornerChoice.SelectedIndex>=0 && Window.GetWindow(this) is GlassTodoWindow window && (int)window.Corner!=CornerChoice.SelectedIndex)window.ChooseCorner((WidgetCorner)CornerChoice.SelectedIndex);
     }
     private void DesktopClicked(object sender, RoutedEventArgs e)
     {
