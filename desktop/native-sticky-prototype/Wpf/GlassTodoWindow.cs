@@ -10,7 +10,7 @@ using System.Windows.Threading;
 namespace Haoduoyu.NativeSticky;
 
 public enum WidgetAppearance { System, Light, Dark }
-public sealed class GlassTodoWindow : Window
+public sealed partial class GlassTodoWindow : Window
 {
     private readonly StickyViewModel model;
     private readonly GlassTodoView view;
@@ -151,7 +151,7 @@ public sealed class GlassTodoWindow : Window
     {
         var handle = new WindowInteropHelper(this).Handle;
         if (handle == 0 || !GetWindowRect(handle, out var before)) return;
-        try { if (Mouse.LeftButton == MouseButtonState.Pressed) DragMove(); }
+        try { if (Corner==WidgetCorner.Free && Mouse.LeftButton == MouseButtonState.Pressed) DragMove(); }
         catch (InvalidOperationException) { /* The button was already released: a click. */ }
         if (!GetWindowRect(handle, out var after)) return;
         if (Math.Abs(after.Left - before.Left) + Math.Abs(after.Top - before.Top) <= 3) SetCollapsed(false);
@@ -178,7 +178,7 @@ public sealed class GlassTodoWindow : Window
         if (handle == 0 || !GetWindowRect(handle, out var rect)) return;
         var visible = Clamp(rect);
         if (visible.Left != rect.Left || visible.Top != rect.Top)
-            SetWindowPos(handle, 0, visible.Left, visible.Top, 0, 0, SwpNoSize | SwpNoZOrder | SwpNoActivate);
+            MoveScreen(handle, visible.Left, visible.Top, 0, 0, SwpNoSize | SwpNoZOrder | SwpNoActivate);
     }
 
     private void MoveKeepingTopRight(nint handle, Rect32 anchor, Size size, double scale)
@@ -186,7 +186,8 @@ public sealed class GlassTodoWindow : Window
         var width = (int)Math.Round(size.Width * scale);
         var height = (int)Math.Round(size.Height * scale);
         var rect = Clamp(new Rect32 { Left = anchor.Right - width, Top = anchor.Top, Right = anchor.Right, Bottom = anchor.Top + height });
-        SetWindowPos(handle, 0, rect.Left, rect.Top, width, height, SwpNoZOrder | SwpNoActivate);
+        MoveScreen(handle, rect.Left, rect.Top, width, height, SwpNoZOrder | SwpNoActivate);
+        AlignCorner();
     }
 
     /// <summary>Moves a rectangle fully into the work area of the monitor it mostly lies on.</summary>
@@ -215,7 +216,15 @@ public sealed class GlassTodoWindow : Window
     {
         // WM_SETTINGCHANGE, WM_THEMECHANGED, WM_DWMCOMPOSITIONCHANGED. No settings are changed.
         if (message is 0x001A or 0x031A or 0x031E or 0x02B1) Dispatcher.InvokeAsync(ApplyBackdrop);
-        if (message == 0x0232) PlacementChanged?.Invoke(this, EventArgs.Empty); // WM_EXITSIZEMOVE
+        if(message==0x0216)movedByUser=true; // WM_MOVING
+        if(message==0x0112 && ((long)wParam & 0xFFF0)==0xF010 && Corner!=WidgetCorner.Free)handled=true;
+        if(message is 0x007E or 0x02E0 or 0x001A)Dispatcher.InvokeAsync(AlignCorner);
+        if(message==0x0232) {
+            if(movedByUser)SnapAfterDrag();
+            movedByUser=false;
+            AlignCorner();
+            PlacementChanged?.Invoke(this,EventArgs.Empty);
+        } // WM_EXITSIZEMOVE
         // WM_SYSCOMMAND SC_MAXIMIZE, and WM_NCLBUTTONDBLCLK on the caption (HTCAPTION): stay a widget.
         // Also a double-click on the top or bottom border (HTTOP, HTBOTTOM), which would stretch it to full height.
         if (message == 0x0112 && ((long)wParam & 0xFFF0) == 0xF030 || message == 0x00A3 && (long)wParam is 2 or 12 or 15)

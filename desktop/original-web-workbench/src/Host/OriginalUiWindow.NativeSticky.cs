@@ -19,7 +19,7 @@ internal sealed partial class OriginalUiWindow
     private Action? refreshWidget;
     /// <summary>The expanded rectangle, pin, appearance and whether the widget was folded into its capsule.
     /// A folded widget keeps its capsule at the expanded rectangle's top-right corner.</summary>
-    private sealed record WidgetPlacement(int Left,int Top,int Right,int Bottom,bool Pinned, WidgetAppearance Appearance=WidgetAppearance.System, bool Collapsed=false);
+    private sealed record WidgetPlacement(int Left,int Top,int Right,int Bottom,bool Pinned, WidgetAppearance Appearance=WidgetAppearance.System, bool Collapsed=false, WidgetCorner Corner=WidgetCorner.Free,string? Monitor=null,bool DesktopLayer=false);
     private void RememberWidget(GlassTodoWindow window)
     {
         var file=Path.Combine(Path.GetDirectoryName(profileDirectory)!,"widget-placement.json");
@@ -36,10 +36,10 @@ internal sealed partial class OriginalUiWindow
         {
             if (!GetWindowPlacement(handle.Handle,ref placement)) return null;
             var r=placement.Normal;
-            if (!window.Collapsed) return new(r.Left,r.Top,r.Right,r.Bottom,window.Topmost,window.Appearance);
+            if (!window.Collapsed) return new(r.Left,r.Top,r.Right,r.Bottom,window.Topmost,window.Appearance,false,window.Corner,window.MonitorName,window.DesktopLayer);
             // Folded: save the size to open again, anchored at the capsule's top-right corner.
             var (width,height)=window.ExpandedPixels;
-            return new(r.Right-width,r.Top,r.Right,r.Top+height,window.Topmost,window.Appearance,true);
+            return new(r.Right-width,r.Top,r.Right,r.Top+height,window.Topmost,window.Appearance,true,window.Corner,window.MonitorName,window.DesktopLayer);
         }
         window.SourceInitialized+=(_,_)=>{
             try {
@@ -48,6 +48,8 @@ internal sealed partial class OriginalUiWindow
                     window.SetAppearance(saved.Appearance);
                     Restore(saved);
                     if (saved.Collapsed) window.SetCollapsed(true);
+                    window.ChooseCorner(saved.Corner,saved.Monitor);
+                    if(saved.DesktopLayer)window.SetDesktopLayer(true);
                 }
             } catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException) {}
             var source=HwndSource.FromHwnd(handle.Handle);
@@ -56,7 +58,7 @@ internal sealed partial class OriginalUiWindow
         IntPtr DisplayChanged(IntPtr hwnd,int message,IntPtr wParam,IntPtr lParam,ref bool handled)
         {
             if(message==0x007E) window.Dispatcher.InvokeAsync(()=>{
-                if(!window.IsVisible) return;
+                if(!window.IsVisible || window.Corner!=WidgetCorner.Free || window.DesktopLayer) return;
                 if(window.Collapsed) window.EnsureOnScreen();
                 else if(ReadPlacement() is {} current) Restore(current);
             });

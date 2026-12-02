@@ -87,7 +87,7 @@ ${item.todos.length ? `<ul class="idea-todos" aria-label="关联的待办">${ite
 export function renderIdeas(state = view) {
   if (!state.loaded && !state.error) return '<section class="ideas-page" aria-busy="true"><p class="muted">正在读取想法池…</p></section>';
   if (state.error) return `<section class="ideas-page"><p class="form-message" role="alert">${e(state.error)}</p>
-<button class="btn" type="button" data-action="ideas-reload">重试</button></section>`;
+<button class="btn" type="button" data-action="ideas-reload">重新读取</button></section>`;
   const counts = Object.fromEntries(FILTERS.map(([id]) => [id, state.items.filter(item => inFilter(item, id)).length]));
   const filter = FILTERS.some(([id]) => id === state.filter) ? state.filter : "open";
   // Newest first; landed ideas by the day they landed.
@@ -106,7 +106,7 @@ function paint() { replacePageContent(renderIdeas()); }
 export async function loadIdeas(context) {
   view.error = "";
   try {
-    const data = await api("/ideas", { context, websiteListing: true });
+    const data = await api("/ideas", { context });
     Object.assign(view, {items: data.items || [], total: data.total || 0, truncated: Boolean(data.truncated),
       readOnly: data.readOnly === true, loaded: true});
   } catch (error) {

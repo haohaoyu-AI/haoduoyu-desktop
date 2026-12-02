@@ -391,7 +391,7 @@
   <!-- "⋯": appearance and 隐藏挂件. -->
   <Popup x:Name="MoreMenu" PlacementTarget="{Binding ElementName=More}" Placement="Bottom" HorizontalOffset="-124" VerticalOffset="-4"
    AllowsTransparency="True" StaysOpen="False" PopupAnimation="Fade">
-   <Border x:Name="MoreMenuPanel" Width="144" Margin="8" CornerRadius="8" BorderThickness="1" Padding="4"
+   <Border x:Name="MoreMenuPanel" Width="184" Margin="8" CornerRadius="8" BorderThickness="1" Padding="4"
     Background="{DynamicResource MenuBrush}" BorderBrush="{DynamicResource TipEdgeBrush}" TextElement.Foreground="{DynamicResource InkBrush}">
     <Border.Effect><DropShadowEffect BlurRadius="14" ShadowDepth="3" Direction="270" Opacity=".18"/></Border.Effect>
     <StackPanel>
@@ -411,6 +411,12 @@
        <TextBlock Grid.Column="1" Text="深色" VerticalAlignment="Center"/></Grid>
      </Button>
      <Border Height="1" Margin="8,4" Background="{DynamicResource DividerBrush}"/>
+     <ComboBox x:Name="CornerChoice" Margin="6,4" SelectionChanged="CornerChanged" AutomationProperties.Name="钉在角落">
+      <ComboBoxItem>自由移动</ComboBoxItem><ComboBoxItem>钉在左上角</ComboBoxItem><ComboBoxItem>钉在右上角</ComboBoxItem>
+      <ComboBoxItem>钉在左下角</ComboBoxItem><ComboBoxItem>钉在右下角</ComboBoxItem>
+     </ComboBox>
+     <CheckBox x:Name="DesktopChoice" Margin="8,4" Content="待在桌面层" Foreground="{DynamicResource InkBrush}" Click="DesktopClicked"/>
+     <TextBlock Text="桌面层和置顶只能选一个" Margin="8,0" Foreground="{DynamicResource MutedBrush}" FontSize="11"/>
      <TextBlock x:Name="VersionInfo" Margin="8,4" Foreground="{DynamicResource MutedBrush}" FontSize="11" TextWrapping="Wrap"/>
      <Button x:Name="HideWidget" Style="{StaticResource MenuItemButton}" Click="HideClicked" AutomationProperties.Name="隐藏挂件">
       <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="24"/><ColumnDefinition/></Grid.ColumnDefinitions>

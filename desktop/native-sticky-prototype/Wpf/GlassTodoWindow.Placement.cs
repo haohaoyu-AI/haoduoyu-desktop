@@ -1,0 +1,107 @@
+using System.Runtime.InteropServices;
+using System.Windows.Interop;
+
+namespace Haoduoyu.NativeSticky;
+
+public enum WidgetCorner { Free, TopLeft, TopRight, BottomLeft, BottomRight }
+
+public sealed partial class GlassTodoWindow
+{
+    public WidgetCorner Corner { get; private set; }
+    public string? MonitorName { get; private set; }
+    public bool DesktopLayer => desktopParent != 0;
+    private nint desktopParent, originalStyle;
+    private bool movedByUser;
+    [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)]
+    private struct MonitorDetails
+    {
+        public int Size; public Rect32 Bounds, Work; public uint Flags;
+        [MarshalAs(UnmanagedType.ByValTStr,SizeConst=32)] public string Device;
+    }
+    private delegate bool MonitorCallback(nint monitor,nint dc,nint rect,nint data);
+    private delegate bool WindowCallback(nint hwnd,nint data);
+    [DllImport("user32.dll")] private static extern bool EnumDisplayMonitors(nint dc,nint clip,MonitorCallback callback,nint data);
+    [DllImport("user32.dll",EntryPoint="GetMonitorInfoW")] private static extern bool Details(nint monitor,ref MonitorDetails info);
+    [DllImport("user32.dll")] private static extern bool EnumWindows(WindowCallback callback,nint data);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern nint FindWindowEx(nint parent,nint after,string name,string? title);
+    [DllImport("user32.dll",SetLastError=true)] private static extern nint SetParent(nint child,nint parent);
+    [DllImport("user32.dll")] private static extern nint GetParent(nint hwnd);
+    [StructLayout(LayoutKind.Sequential)] private struct NativePoint { public int X,Y; }
+    [DllImport("user32.dll")] private static extern bool ScreenToClient(nint hwnd,ref NativePoint point);
+    private static MonitorDetails ReadMonitor(nint monitor)
+    {
+        var info=new MonitorDetails { Size=Marshal.SizeOf<MonitorDetails>(), Device="" };
+        Details(monitor,ref info);
+        return info;
+    }
+    public void ChooseCorner(WidgetCorner corner,string? monitor=null)
+    {
+        if(!Enum.IsDefined(corner) || source==null || !GetWindowRect(source.Handle,out var rect))return;
+        Corner=corner;
+        MonitorName=corner==WidgetCorner.Free ? null : monitor ?? ReadMonitor(MonitorFromRect(ref rect,2)).Device;
+        AlignCorner();
+        PlacementChanged?.Invoke(this,EventArgs.Empty);
+    }
+    private void AlignCorner()
+    {
+        if(Corner==WidgetCorner.Free || source==null || !GetWindowRect(source.Handle,out var rect))return;
+        MonitorDetails primary=default, selected=default;
+        EnumDisplayMonitors(0,0,(monitor,_,_,_)=>{
+            var info=ReadMonitor(monitor);
+            if(info.Device==MonitorName)selected=info;
+            if((info.Flags&1)!=0)primary=info;
+            return true;
+        },0);
+        var work=selected.Size!=0 ? selected.Work : primary.Work;
+        if(work.Right<=work.Left)return;
+        var gap=(int)Math.Round(12*Scale());
+        var left=Corner is WidgetCorner.TopLeft or WidgetCorner.BottomLeft;
+        var top=Corner is WidgetCorner.TopLeft or WidgetCorner.TopRight;
+        MoveScreen(source.Handle,left?work.Left+gap:work.Right-gap-(rect.Right-rect.Left),
+            top?work.Top+gap:work.Bottom-gap-(rect.Bottom-rect.Top),0,0,SwpNoSize|SwpNoActivate|SwpNoZOrder);
+    }
+    private void SnapAfterDrag()
+    {
+        if(Corner!=WidgetCorner.Free || source==null || !GetWindowRect(source.Handle,out var rect))return;
+        var work=ReadMonitor(MonitorFromRect(ref rect,2)).Work;
+        var range=32*Scale();
+        bool left=Math.Abs(rect.Left-work.Left)<=range,right=Math.Abs(rect.Right-work.Right)<=range;
+        bool top=Math.Abs(rect.Top-work.Top)<=range,bottom=Math.Abs(rect.Bottom-work.Bottom)<=range;
+        if((left||right)&&(top||bottom))
+            ChooseCorner(top?(left?WidgetCorner.TopLeft:WidgetCorner.TopRight):(left?WidgetCorner.BottomLeft:WidgetCorner.BottomRight));
+    }
+    private void MoveScreen(nint hwnd,int x,int y,int width,int height,uint flags)
+    {
+        var point=new NativePoint{X=x,Y=y};
+        if(DesktopLayer)ScreenToClient(desktopParent,ref point);
+        SetWindowPos(hwnd,0,point.X,point.Y,width,height,flags);
+    }
+    public bool SetDesktopLayer(bool enabled)
+    {
+        if(enabled==DesktopLayer)return true;
+        var hwnd=new WindowInteropHelper(this).Handle;
+        if(hwnd==0 || !GetWindowRect(hwnd,out var rect))return false;
+        nint parent=0;
+        if(enabled){
+            EnumWindows((candidate,_)=>{
+                parent=FindWindowEx(candidate,0,"SHELLDLL_DefView",null);
+                return parent==0;
+            },0);
+            if(parent==0)return false;
+            originalStyle=GetWindowLongPtr(hwnd,GwlStyle);
+            SetWindowLongPtr(hwnd,GwlStyle,(originalStyle & ~unchecked((nint)0x80000000L)) | 0x40000000);
+        }
+        SetParent(hwnd,parent);
+        if(GetParent(hwnd)!=parent){
+            if(enabled)SetWindowLongPtr(hwnd,GwlStyle,originalStyle);
+            return false;
+        }
+        desktopParent=parent;
+        if(enabled)Topmost=false;
+        else SetWindowLongPtr(hwnd,GwlStyle,originalStyle);
+        MoveScreen(hwnd,rect.Left,rect.Top,0,0,SwpNoSize|SwpNoActivate|0x20);
+        AlignCorner();
+        PlacementChanged?.Invoke(this,EventArgs.Empty);
+        return true;
+    }
+}

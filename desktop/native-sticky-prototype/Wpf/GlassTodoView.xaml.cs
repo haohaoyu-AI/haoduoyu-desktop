@@ -54,7 +54,7 @@ public partial class GlassTodoView : UserControl
     private void CollapseClicked(object sender, RoutedEventArgs e) => CollapseRequested?.Invoke(this, EventArgs.Empty);
     private void PinClicked(object sender, RoutedEventArgs e)
     {
-        if (Window.GetWindow(this) is { } window) window.Topmost = !window.Topmost;
+        if (Window.GetWindow(this) is GlassTodoWindow window && window.SetDesktopLayer(false)) window.Topmost = !window.Topmost;
     }
     /// <summary>A pinned widget shows a filled pin in the brand accent, so the state is visible at a glance.</summary>
     public void SyncPin(bool pinned)
@@ -75,9 +75,24 @@ public partial class GlassTodoView : UserControl
         CheckSystem.Visibility = current == WidgetAppearance.System ? Visibility.Visible : Visibility.Hidden;
         CheckLight.Visibility = current == WidgetAppearance.Light ? Visibility.Visible : Visibility.Hidden;
         CheckDark.Visibility = current == WidgetAppearance.Dark ? Visibility.Visible : Visibility.Hidden;
+        if (Window.GetWindow(this) is GlassTodoWindow placed) {
+            CornerChoice.SelectedIndex=(int)placed.Corner;
+            DesktopChoice.IsChecked=placed.DesktopLayer;
+        }
         MoreMenu.IsOpen = true;
         _ = Dispatcher.InvokeAsync(() => AppearanceSystem.Focus(), System.Windows.Threading.DispatcherPriority.Input);
     }
+    private void CornerChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if(MoreMenu.IsOpen && Window.GetWindow(this) is GlassTodoWindow window)window.ChooseCorner((WidgetCorner)CornerChoice.SelectedIndex);
+    }
+    private void DesktopClicked(object sender, RoutedEventArgs e)
+    {
+        MoreMenu.IsOpen=false;
+        if(Window.GetWindow(this) is GlassTodoWindow window && !window.SetDesktopLayer(DesktopChoice.IsChecked==true))
+            MessageBox.Show(window,"Windows 桌面层暂时不可用。","桌面挂件");
+    }
+
     private void ChooseAppearance(WidgetAppearance appearance)
     {
         MoreMenu.IsOpen = false;
