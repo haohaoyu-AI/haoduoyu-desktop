@@ -83,7 +83,7 @@ internal static class NetworkEvidence
             var noteList = Regex.Match(path, @"^/api/v1/note-entries\?category=(life|work)&date=(\d{4}-\d{2}-\d{2})$");
             if (path == "/api/v1/auth/me") data = new { id = "public-business", username = "synthetic", publicBusiness = true };
             else if (request.Method==HttpMethod.Get && path=="/api/v1/ideas") {
-                if(IdeasMode==1)status=HttpStatusCode.ServiceUnavailable;
+                if(IdeasMode==1)return new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent("<html>proxy unavailable</html>",Encoding.UTF8,"text/html")};
                 object[] ideas=IdeasMode==2 ? [] : [new { id="dad00000-0000-4000-8000-000000000001", text="合成想法：采访城市园丁", status="idea", date="2026-12-02",created_at="2026-12-02T00:00:00Z",todos=Array.Empty<object>() }];
                 data=new {items=ideas,total=ideas.Length,truncated=false,readOnly=true};
             }
@@ -331,7 +331,7 @@ internal static class NetworkEvidence
                 async Task Ideas(string theme) {
                     site.IdeasMode=1;
                     await Js("document.querySelector('#site-nav [data-nav=ideas]').click()");
-                    await UntilJs("document.querySelector('[data-action=ideas-reload]')","idea failure reason and retry");
+                    await UntilJs("document.querySelector('[data-action=ideas-reload]') && document.querySelector('.ideas-page')?.textContent.includes('暂时读不到网站想法池')","Chinese error and retry after a non-JSON website response");
                     await SaveWindow(window,directory,"ideas-error-"+theme);
                     site.IdeasMode=2;
                     await Js("document.querySelector('[data-action=ideas-reload]').click()");

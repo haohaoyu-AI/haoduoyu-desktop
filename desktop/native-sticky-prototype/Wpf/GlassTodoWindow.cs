@@ -16,6 +16,10 @@ public sealed partial class GlassTodoWindow : Window
     private readonly GlassTodoView view;
     private HwndSource? source;
     private bool closeAfterWrite;
+    private readonly DispatcherTimer wallpaperTimer=new(){Interval=TimeSpan.FromSeconds(15)};
+    private DesktopWallpaper? wallpaper;
+    private bool readingWallpaper, refreshWallpaperAgain, wallpaperEnabled;
+
     /// <summary>The expanded size while the widget is folded into its capsule, in device-independent pixels.</summary>
     private Size expandedSize;
     private const double ExpandedMinWidth = 300, ExpandedMinHeight = 300, ExpandedMaxWidth = 560, ExpandedMaxHeight = 720, HeaderHeight = 44;
@@ -63,6 +67,9 @@ public sealed partial class GlassTodoWindow : Window
         }
         model.PropertyChanged += ModelChanged;
         Content = view;
+        wallpaperTimer.Tick+=(_,_)=>RefreshWallpaper();
+        LocationChanged+=(_,_)=>CropWallpaper();
+        SizeChanged+=(_,_)=>CropWallpaper();
         SourceInitialized += (_, _) =>
         {
             source = HwndSource.FromHwnd(new WindowInteropHelper(this).Handle);
@@ -99,6 +106,9 @@ public sealed partial class GlassTodoWindow : Window
         {
             if(foregroundHook!=0)UnhookWinEvent(foregroundHook);
             shellRetry?.Stop();
+            wallpaperEnabled=false;
+            wallpaperTimer.Stop();
+            wallpaper=null;
             model.PropertyChanged -= ModelChanged;
             SystemParameters.StaticPropertyChanged -= SystemSettingsChanged;
             if(source is not null)WTSUnRegisterSessionNotification(source.Handle);
@@ -162,7 +172,7 @@ public sealed partial class GlassTodoWindow : Window
     {
         var handle = new WindowInteropHelper(this).Handle;
         if (handle == 0 || !GetWindowRect(handle, out var before)) return;
-        try { if (Corner==WidgetCorner.Free && Mouse.LeftButton == MouseButtonState.Pressed) DragMove(); }
+        try { if (!CornerLocked && Mouse.LeftButton == MouseButtonState.Pressed) DragMove(); }
         catch (InvalidOperationException) { /* The button was already released: a click. */ }
         if (!GetWindowRect(handle, out var after)) return;
         if (Math.Abs(after.Left - before.Left) + Math.Abs(after.Top - before.Top) <= 3) SetCollapsed(false);
@@ -228,7 +238,7 @@ public sealed partial class GlassTodoWindow : Window
         // WM_SETTINGCHANGE, WM_THEMECHANGED, WM_DWMCOMPOSITIONCHANGED. No settings are changed.
         if (message is 0x001A or 0x031A or 0x031E or 0x02B1) Dispatcher.InvokeAsync(ApplyBackdrop);
         if(message==0x0216)movedByUser=true; // WM_MOVING
-        if(message==0x0112 && ((long)wParam & 0xFFF0)==0xF010 && Corner!=WidgetCorner.Free)handled=true;
+        if(message==0x0112 && ((long)wParam & 0xFFF0)==0xF010 && CornerLocked)handled=true;
         if(message is 0x007E or 0x02E0 or 0x001A)Dispatcher.InvokeAsync(AlignCorner);
         if(message==0x0232) {
             if(movedByUser)SnapAfterDrag();
@@ -246,6 +256,7 @@ public sealed partial class GlassTodoWindow : Window
     {
         var highContrast = SystemParameters.HighContrast;
         var dark = Appearance==WidgetAppearance.Dark || Appearance==WidgetAppearance.System && Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1) is 0;
+        var transparency=Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "EnableTransparency", 1) is not 0;
         var enabled = false;
         if (source is not null && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621))
         {
@@ -255,7 +266,7 @@ public sealed partial class GlassTodoWindow : Window
                 _=DwmSetWindowAttribute(source.Handle,20,ref darkValue,sizeof(int));
                 var composition = DwmIsCompositionEnabled(out var available) >= 0 && available;
                 var request = BackdropPolicy.CanRequestAcrylic(true, highContrast, composition, AllowAcrylic && !DesktopLayer && !SystemParameters.IsRemoteSession);
-                request &= Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "EnableTransparency", 1) is not 0;
+                request &= transparency;
                 // Accent acrylic keeps sampling behind an inactive top-level window.
                 // Ask for the documented desktop backdrop when accent acrylic is unavailable.
                 bool accent = TryAccent(source.Handle, dark, request ? (dark ? (byte)163 : (byte)65) : (byte)0) && request;
@@ -278,7 +289,47 @@ public sealed partial class GlassTodoWindow : Window
         if (source?.CompositionTarget is { } target) target.BackgroundColor = enabled ? Colors.Transparent : fallback;
         Background = enabled ? Brushes.Transparent : new SolidColorBrush(fallback);
         view.SetSurface(enabled, highContrast, dark);
+        wallpaperEnabled=DesktopLayer && AllowAcrylic && transparency && !highContrast;
+        if(wallpaperEnabled){
+            // Match the chosen material's tint over a locally blurred desktop image.
+            view.Resources["SurfaceBrush"]=new SolidColorBrush(dark?Color.FromArgb(176,26,33,36):Color.FromArgb(84,255,251,248));
+            CropWallpaper();
+            wallpaperTimer.Start();
+            RefreshWallpaper();
+        } else {
+            wallpaperTimer.Stop();
+            wallpaper=null;
+        }
     }
+    private async void RefreshWallpaper()
+    {
+        if(!wallpaperEnabled)return;
+        if(readingWallpaper){refreshWallpaperAgain=true;return;}
+        readingWallpaper=true;
+        refreshWallpaperAgain=false;
+        var prior=wallpaper;
+        var scale=Scale();
+        DesktopWallpaper? next=null;
+        try { next=await Task.Run(()=>DesktopWallpaper.Read(prior,scale)).ConfigureAwait(false); }
+        catch(Exception e) when(e is System.IO.IOException or COMException or ArgumentException or InvalidOperationException or UnauthorizedAccessException or NotSupportedException){
+            // Explorer may be changing displays. Retain the last image and retry on the next tick.
+        }
+        if(Dispatcher.HasShutdownStarted)return;
+        await Dispatcher.InvokeAsync(()=>{
+            readingWallpaper=false;
+            if(!wallpaperEnabled)return;
+            if(next!=null){wallpaper=next;CropWallpaper();}
+            if(refreshWallpaperAgain)RefreshWallpaper();
+        });
+    }
+
+    private void CropWallpaper()
+    {
+        if(!wallpaperEnabled || wallpaper==null || source==null || !GetWindowRect(source.Handle,out var rect))return;
+        if(rect.Right>rect.Left && rect.Bottom>rect.Top)
+            Background=wallpaper.Crop(new Rect(rect.Left,rect.Top,rect.Right-rect.Left,rect.Bottom-rect.Top));
+    }
+
     [StructLayout(LayoutKind.Sequential)] private struct Accent { public int State, Flags; public uint Abgr; public int Animation; }
     [StructLayout(LayoutKind.Sequential)] private struct CompositionData { public int Attribute; public nint Data; public nuint Size; }
     [DllImport("user32.dll")] private static extern bool SetWindowCompositionAttribute(nint window, ref CompositionData data);

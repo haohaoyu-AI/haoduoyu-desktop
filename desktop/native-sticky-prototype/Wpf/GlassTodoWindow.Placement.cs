@@ -79,10 +79,14 @@ public sealed partial class GlassTodoWindow
         Details(monitor,ref info);
         return info;
     }
-    public void ChooseCorner(WidgetCorner corner,string? monitor=null)
+    public bool AutoSnapped {get;private set;}
+    public bool CornerLocked => Corner!=WidgetCorner.Free && !AutoSnapped;
+    public void ChooseCorner(WidgetCorner corner,string? monitor=null) => PlaceCorner(corner,monitor,false);
+    public void PlaceCorner(WidgetCorner corner,string? monitor,bool autoSnapped)
     {
         if(!Enum.IsDefined(corner) || source==null || !GetWindowRect(source.Handle,out var rect))return;
         Corner=corner;
+        AutoSnapped=corner!=WidgetCorner.Free && autoSnapped;
         MonitorName=corner==WidgetCorner.Free ? null : monitor ?? MonitorIdentity(ReadMonitor(MonitorFromRect(ref rect,2)).Device);
         AlignCorner();
         PlacementChanged?.Invoke(this,EventArgs.Empty);
@@ -90,6 +94,7 @@ public sealed partial class GlassTodoWindow
     public void DisplayLayoutChanged()
     {
         if(Corner==WidgetCorner.Free)EnsureOnScreen(); else AlignCorner();
+        if(DesktopLayer)ApplyBackdrop();
     }
     private void AlignCorner()
     {
@@ -111,13 +116,14 @@ public sealed partial class GlassTodoWindow
     }
     private void SnapAfterDrag()
     {
-        if(Corner!=WidgetCorner.Free || source==null || !GetWindowRect(source.Handle,out var rect))return;
+        if(CornerLocked || source==null || !GetWindowRect(source.Handle,out var rect))return;
         var work=ReadMonitor(MonitorFromRect(ref rect,2)).Work;
         var range=32*Scale();
         bool left=Math.Abs(rect.Left-work.Left)<=range,right=Math.Abs(rect.Right-work.Right)<=range;
         bool top=Math.Abs(rect.Top-work.Top)<=range,bottom=Math.Abs(rect.Bottom-work.Bottom)<=range;
         if((left||right)&&(top||bottom))
-            ChooseCorner(top?(left?WidgetCorner.TopLeft:WidgetCorner.TopRight):(left?WidgetCorner.BottomLeft:WidgetCorner.BottomRight));
+            PlaceCorner(top?(left?WidgetCorner.TopLeft:WidgetCorner.TopRight):(left?WidgetCorner.BottomLeft:WidgetCorner.BottomRight),null,true);
+        else if(AutoSnapped)ChooseCorner(WidgetCorner.Free);
     }
     private void MoveScreen(nint hwnd,int x,int y,int width,int height,uint flags)
     {
