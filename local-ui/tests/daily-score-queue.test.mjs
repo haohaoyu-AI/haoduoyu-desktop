@@ -95,7 +95,7 @@ test('several offline scores for one day keep the first version; the last choice
   await scores.handle('/daily-scores/' + DAY, {method: 'PUT', body: {score: 9, version: 0, save_id: saveId(2)}});
   await scores.idle();
   const [entry] = await scores.queued();
-  assert.deepEqual([entry.score, entry.base_version, entry.save_id, entry.tried], [9, 0, saveId(2), [3]]);
+  assert.deepEqual([entry.score, entry.base_version, entry.save_id, entry.previous], [9, 0, saveId(2), {score:3, version:0, save_id:saveId(1)}]);
   site.online = true;
   assert.equal(await scores.flush(), true);
   assert.deepEqual(site.scores.get(DAY), {score: 9, version: 1});
@@ -122,12 +122,27 @@ test('an earlier try whose answer was lost does not count as someone else’s ch
   await scores.idle();
   // The first try reached the website; its answer never came back. Then the owner changed the score.
   site.scores.set(DAY, {score: 6, version: 1});
+  site.saves.set(saveId(1), {score:6, base:0});
   await scores.handle('/daily-scores/' + DAY, {method: 'PUT', body: {score: 7, version: 0, save_id: saveId(2)}});
   await scores.idle();
   site.online = true;
   assert.equal(await scores.flush(), true);
   assert.deepEqual(site.scores.get(DAY), {score: 7, version: 2});
   assert.equal(notices.at(-1).kind, 'synced');
+});
+
+test('another device choosing an earlier local score is still a version conflict', async () => {
+  const site = website(), {scores, notices} = desk(site);
+  site.online = false;
+  for (const score of [6, 7]) {
+    await scores.handle('/daily-scores/' + DAY, {method:'PUT', body:{score, version:0, save_id:saveId(score)}});
+    await scores.idle();
+  }
+  site.scores.set(DAY, {score:6, version:1});
+  site.online = true;
+  await scores.flush();
+  assert.deepEqual(site.scores.get(DAY), {score:6, version:1});
+  assert.equal(notices.at(-1).kind, 'conflict');
 });
 
 test('a fresh offline install scores before the website workspace is bound and sends it afterwards', async () => {

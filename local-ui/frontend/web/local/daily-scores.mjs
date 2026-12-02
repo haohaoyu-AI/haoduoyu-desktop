@@ -78,7 +78,7 @@ export function createDailyScores({db, request, boundScope, offline = () => fals
       // The first offline score keeps the version it was based on; later ones for the same day replace it.
       const next = {date, score:body.score, base_version:earlier ? earlier.base_version : body.version || 0,
         save_id:earlier?.score === body.score ? earlier.save_id : body.save_id || uuid(),
-        tried:[...new Set([...(earlier?.tried ?? []), ...(earlier ? [earlier.score] : [])])],
+        previous:earlier && earlier.score !== body.score ? {score:earlier.score, version:earlier.base_version, save_id:earlier.save_id} : earlier?.previous,
         scope:earlier?.scope || scope, queued_at:new Date(now()).toISOString()};
       await tx.put('meta', {key:QUEUE, value:{entries:{...entries, [date]:next}}});
       return next;
@@ -117,7 +117,7 @@ export function createDailyScores({db, request, boundScope, offline = () => fals
     return store.transaction(['meta'], 'readwrite', async tx => {
       const entries = (await tx.get('meta', QUEUE))?.value?.entries ?? {};
       if (entries[entry.date]?.save_id !== entry.save_id) return null;
-      const next = {...entry, base_version:version, save_id:uuid(), tried:[...new Set([...entry.tried, entry.score])]};
+      const next = {...entry, base_version:version, save_id:uuid(), previous:null};
       await tx.put('meta', {key:QUEUE, value:{entries:{...entries, [entry.date]:next}}});
       return next;
     });
@@ -148,9 +148,16 @@ export function createDailyScores({db, request, boundScope, offline = () => fals
       return true;
     }
     // One of this queue's own earlier tries reached the website before its answer was lost: last one wins.
-    if (!rebased && current.version === entry.base_version + 1 && entry.tried.includes(current.score)) {
-      const next = await rebase(entry, current.version);
-      return next ? sendOne(scope, next, true) : true;
+    if (!rebased && current.version === entry.base_version + 1 && entry.previous?.score === current.score) {
+      try {
+        // A matching score alone cannot distinguish our lost reply from another device's edit.
+        // Replaying the exact request succeeds only with its receipt at this website version.
+        const receipt = await request(scope, 'PUT', '/daily-scores/' + entry.date, entry.previous);
+        if (receipt.version === current.version && receipt.score === current.score) {
+          const next = await rebase(entry, current.version);
+          return next ? sendOne(scope, next, true) : true;
+        }
+      } catch (error) { if (error.status !== 409) throw error; }
     }
     // Changed elsewhere since the offline score was given: keep the website's score and say so.
     await settle(entry, current);
@@ -169,7 +176,7 @@ export function createDailyScores({db, request, boundScope, offline = () => fals
         const entry = (await queue())[date];
         if (!entry) continue;
         const scope = entry.scope || bound;
-        try { if (!await sendOne(scope, {...entry, tried:entry.tried ?? []})) return false; }
+        try { if (!await sendOne(scope, entry)) return false; }
         catch (error) {
           if (unreachable(error) || error.status === 429 || error.status >= 500) return false;
           if (error.status === 412) {
