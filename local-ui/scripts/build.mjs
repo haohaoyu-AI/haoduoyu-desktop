@@ -93,6 +93,8 @@ const transforms = [
 ];
 if (stickyRefresh) transforms.push(
   ['pages/ideas.mjs','api("/ideas", { context })','api("/ideas", { context, websiteListing: true })'],
+  ['pages/ideas.mjs','const marks = linked ?', 'const marks = view.readOnly || linked ?'],
+  ['pages/ideas.mjs','if (!item || marking.has(id)', 'if (view.readOnly || !item || marking.has(id)'],
   ['pages/ideas.mjs','>重新读取</button>','>重试</button>'],
   ['pages/ideas.mjs','form.dataset.localTodoId = crypto.randomUUID();','form.dataset.localTodoId = form.dataset.mode === "note" ? crypto.randomUUID() : await ideaTodoId(id,text,date);'],
   ['pages/ideas.mjs','export async function submitIdeaTodo','import {ideaTodoId} from "../local/idea-transfer.mjs";\nexport async function submitIdeaTodo'],

@@ -19,7 +19,8 @@ internal sealed partial class OriginalUiWindow
     private Action? refreshWidget;
     /// <summary>The expanded rectangle, pin, appearance and whether the widget was folded into its capsule.
     /// A folded widget keeps its capsule at the expanded rectangle's top-right corner.</summary>
-    private sealed record WidgetPlacement(int Left,int Top,int Right,int Bottom,bool Pinned, WidgetAppearance Appearance=WidgetAppearance.System, bool Collapsed=false, WidgetCorner Corner=WidgetCorner.Free,string? Monitor=null,bool DesktopLayer=false);
+    private sealed record WidgetPlacement(int Left,int Top,int Right,int Bottom,bool Pinned, WidgetAppearance Appearance=WidgetAppearance.System, bool Collapsed=false, WidgetCorner Corner=WidgetCorner.Free,string? Monitor=null,bool DesktopLayer=false,bool ScreenPixels=false);
+    [DllImport("user32.dll")] private static extern bool SetWindowPos(nint hwnd,nint after,int x,int y,int width,int height,uint flags);
     private void RememberWidget(GlassTodoWindow window)
     {
         var file=Path.Combine(Path.GetDirectoryName(profileDirectory)!,"widget-placement.json");
@@ -28,18 +29,22 @@ internal sealed partial class OriginalUiWindow
         void Restore(WidgetPlacement saved)
         {
             if (saved.Right<=saved.Left || saved.Bottom<=saved.Top) return;
+            if(saved.ScreenPixels){
+                SetWindowPos(handle.Handle,0,saved.Left,saved.Top,saved.Right-saved.Left,saved.Bottom-saved.Top,0x14);
+                window.EnsureOnScreen();
+                return;
+            }
             placement.Normal=new Rect { Left=saved.Left, Top=saved.Top, Right=saved.Right, Bottom=saved.Bottom };
             placement.Show=1;
             SetWindowPlacement(handle.Handle,ref placement);
         }
         WidgetPlacement? ReadPlacement()
         {
-            if (!GetWindowPlacement(handle.Handle,ref placement)) return null;
-            var r=placement.Normal;
-            if (!window.Collapsed) return new(r.Left,r.Top,r.Right,r.Bottom,window.Topmost,window.Appearance,false,window.Corner,window.MonitorName,window.DesktopLayer);
+            if (!GetWindowRect(handle.Handle,out var r)) return null;
+            if (!window.Collapsed) return new(r.Left,r.Top,r.Right,r.Bottom,window.Topmost,window.Appearance,false,window.Corner,window.MonitorName,window.DesktopLayer,true);
             // Folded: save the size to open again, anchored at the capsule's top-right corner.
             var (width,height)=window.ExpandedPixels;
-            return new(r.Right-width,r.Top,r.Right,r.Top+height,window.Topmost,window.Appearance,true,window.Corner,window.MonitorName,window.DesktopLayer);
+            return new(r.Right-width,r.Top,r.Right,r.Top+height,window.Topmost,window.Appearance,true,window.Corner,window.MonitorName,window.DesktopLayer,true);
         }
         window.SourceInitialized+=(_,_)=>{
             try {

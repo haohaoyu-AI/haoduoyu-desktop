@@ -46,7 +46,7 @@ internal static class NetworkEvidence
     internal sealed class Site : HttpMessageHandler
     {
         internal volatile bool Online;
-        internal volatile int DelayMs;
+        internal volatile int DelayMs, IdeasMode;
         internal JsonElement Snapshot;
         internal readonly ConcurrentQueue<string> Requests = new();
         internal readonly ConcurrentDictionary<string, (int Score, int Version)> Scores = new();
@@ -82,6 +82,11 @@ internal static class NetworkEvidence
             var put = Regex.Match(path, @"^/api/v1/daily-scores/(\d{4}-\d{2}-\d{2})$");
             var noteList = Regex.Match(path, @"^/api/v1/note-entries\?category=(life|work)&date=(\d{4}-\d{2}-\d{2})$");
             if (path == "/api/v1/auth/me") data = new { id = "public-business", username = "synthetic", publicBusiness = true };
+            else if (request.Method==HttpMethod.Get && path=="/api/v1/ideas") {
+                if(IdeasMode==1)status=HttpStatusCode.ServiceUnavailable;
+                object[] ideas=IdeasMode==2 ? [] : [new { id="dad00000-0000-4000-8000-000000000001", text="合成想法：采访城市园丁", status="idea",category="life", date="2026-12-02",created_at="2026-12-02T00:00:00Z",todos=Array.Empty<object>() }];
+                data=new {items=ideas,total=ideas.Length,truncated=false,readOnly=true};
+            }
             else if (path == "/api/v1/workbench-snapshot/scope")
                 data = new { scope_id = Scope, scope_only = true, complete = true, projection = "current",
                     generated_at = "2026-12-02T00:00:00Z", workbench_revision = 1, write_scope_guard = "desktop-todo-expected-scope-v1" };
@@ -173,7 +178,7 @@ internal static class NetworkEvidence
                 var widget = (ToggleButton)Get(caption, "Widget");
                 string State() => Get(caption, "Connection").ToString()!;
                 var title = (string)Get(caption, "TitleText");
-                if (!Regex.IsMatch(title, @"^好多鱼工作台 体验版 · \d+\.\d+\.\d+-preview$")) throw new Exception("Caption title without version: " + title);
+                if (!Regex.IsMatch(title, @"^好多鱼工作台 体验版 · \d+\.\d+\.\d+-preview · \d{2}-\d{2} \d{2}:\d{2}$")) throw new Exception("Caption title without version: " + title);
                 if (AutomationProperties.GetName(widget) != "挂件" || ((ToolTip)widget.ToolTip).Content as string != "打开或关闭桌面挂件")
                     throw new Exception("The widget button lost its name or hint.");
                 Mark("caption title: " + title);
@@ -282,8 +287,8 @@ internal static class NetworkEvidence
                 SaveCaption(window, directory, "caption-dark-widget-closed");
 
                 Toggle(widget);
-                Border? Notice() => app.Windows.OfType<Window>().Where(w => w != window && w.IsVisible)
-                    .SelectMany(w => Descendants<Border>(w)).SingleOrDefault(b => b.Name == "NoticeIcon");
+                Button? Notice() => app.Windows.OfType<Window>().Where(w => w != window && w.IsVisible)
+                    .SelectMany(w => Descendants<Button>(w)).SingleOrDefault(b => b.Name == "NoticeIcon");
                 await Until(() => Task.FromResult(Notice() is not null), "online widget ready");
                 Window Widget() => app.Windows.OfType<Window>().Single(w => w != window && w.IsVisible && w.GetType().Name == "GlassTodoWindow");
                 object WidgetModel() => Get(Widget(), "Model");
@@ -323,6 +328,28 @@ internal static class NetworkEvidence
                 await SaveWindow(window, directory, "website-future-after-reconnect");
                 SaveCaption(window, directory, "network-online-dark");
                 await Js("document.body.style.removeProperty('background-color')");
+                async Task Ideas(string theme) {
+                    site.IdeasMode=1;
+                    await Js("document.querySelector('#site-nav [data-nav=ideas]').click()");
+                    await UntilJs("document.querySelector('[data-action=ideas-reload]')","idea failure reason and retry");
+                    await SaveWindow(window,directory,"ideas-error-"+theme);
+                    site.IdeasMode=2;
+                    await Js("document.querySelector('[data-action=ideas-reload]').click()");
+                    await UntilJs("document.querySelector('.ideas-empty')","empty website idea list");
+                    await SaveWindow(window,directory,"ideas-empty-"+theme);
+                    site.IdeasMode=0;
+                    await Js("document.querySelector('#site-nav [data-nav=todos]').click()");
+                    await UntilJs("document.querySelector('#todo-items')","back to todos");
+                    await Js("document.querySelector('#site-nav [data-nav=ideas]').click()");
+                    await UntilJs("document.querySelector('.idea-card')?.textContent.includes('采访城市园丁')","website idea in installed app");
+                    await SaveWindow(window,directory,"ideas-loaded-"+theme);
+                    await Js("document.querySelector('#site-nav [data-nav=todos]').click()");
+                    await UntilJs("document.querySelector('#todo-items')","left ideas page");
+                }
+                foreach(var theme in new[]{"light","dark"}) {
+                    await core.CallDevToolsProtocolMethodAsync("Emulation.setEmulatedMedia",JsonSerializer.Serialize(new {features=new[]{new {name="prefers-color-scheme",value=theme}}}));
+                    await Ideas(theme);
+                }
                 Mark("requests: " + string.Join(" | ", site.Requests.Take(400)));
                 code = 0;
             }

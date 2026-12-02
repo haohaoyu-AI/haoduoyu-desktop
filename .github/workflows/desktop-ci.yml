@@ -22,6 +22,16 @@ jobs:
           New-ItemProperty $key -Name EnableTransparency -Value 1 -PropertyType DWord -Force | Out-Null
       - working-directory: desktop/native-sticky-prototype
         run: dotnet run --project Renderer -c Release -- "$env:RUNNER_TEMP/widget-design"
+      - uses: actions/checkout@v4
+        with:
+          ref: a7d218e531caf377a34c37d6ff5e7dc889028d65
+          path: widget-baseline
+          persist-credentials: false
+      - name: Capture the 3.5 widget with the identical screen recorder and backdrop
+        run: |
+          Copy-Item desktop/native-sticky-prototype/Renderer/Program.cs widget-baseline/desktop/native-sticky-prototype/Renderer/Program.cs -Force
+          Push-Location widget-baseline/desktop/native-sticky-prototype
+          dotnet run --project Renderer -c Release -- --baseline "$env:RUNNER_TEMP/widget-design/baseline"
       - uses: actions/upload-artifact@v4
         with:
           name: windows-widget-design

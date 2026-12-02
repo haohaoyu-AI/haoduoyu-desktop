@@ -229,7 +229,7 @@ internal static class Program
         Check(Ink(view) == (Color)ColorConverter.ConvertFromString("#ECEFED"), "dark appearance uses the dark palette");
         window.SetAppearance(WidgetAppearance.Light);
         Check(Ink(view) == (Color)ColorConverter.ConvertFromString("#24323F") &&
-            ((SolidColorBrush)view.Resources["SurfaceBrush"]).Color.A == (window.AcrylicRequestAccepted ? 0x52 : 0xFF),
+            ((SolidColorBrush)view.Resources["SurfaceBrush"]).Color.A == (window.AcrylicRequestAccepted ? 0x16 : 0xFF),
             "light appearance uses the light palette; the surface is translucent only on real acrylic");
         view.SetSurface(acrylic: false, highContrast: true);
         Check(Ink(view) == SystemColors.WindowTextColor, "high contrast uses system colours");

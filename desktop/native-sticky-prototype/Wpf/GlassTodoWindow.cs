@@ -134,6 +134,7 @@ public sealed partial class GlassTodoWindow : Window
             MaxWidth = ExpandedMaxWidth; MaxHeight = ExpandedMaxHeight;
             target = expandedSize.Width > 0 ? expandedSize : new Size(336, 448);
         }
+        ApplyBackdrop();
         MoveKeepingTopRight(handle, before, target, scale);
         if (collapse) { MaxWidth = target.Width; MaxHeight = target.Height; }
         else { MinWidth = ExpandedMinWidth; MinHeight = ExpandedMinHeight; }
@@ -258,6 +259,9 @@ public sealed partial class GlassTodoWindow : Window
             }
             catch (Exception error) when (error is DllNotFoundException or EntryPointNotFoundException) { enabled = false; }
         }
+        var frame = new Thickness(enabled ? -1 : 0);
+        var chrome = WindowChrome.GetWindowChrome(this);
+        if(chrome is not null && chrome.GlassFrameThickness != frame) chrome.GlassFrameThickness=frame;
         AcrylicRequestAccepted = enabled;
         var fallback = highContrast ? SystemColors.WindowColor : dark ? Color.FromRgb(31,37,40) : Solid().Color;
         if (source?.CompositionTarget is { } target) target.BackgroundColor = enabled ? Colors.Transparent : fallback;

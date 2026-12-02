@@ -29,6 +29,7 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        if(args is ["--baseline",var directory]) { Directory.CreateDirectory(directory); NativeScenes(directory,true); return 0; }
         if (args is ["--check-dwm"]) return CheckDwm();
         if (args.Length != 1 || !Path.IsPathFullyQualified(args[0])) throw new ArgumentException("Provide a fresh absolute output directory.");
         if (Directory.Exists(args[0])) throw new IOException("Output directory already exists; nothing overwritten.");
@@ -73,6 +74,7 @@ internal static class Program
         }
         Save(output,"模拟-材质与图钉对比.png",Sheet("模拟 · 同壁纸材质对比", "清透档为微信绿，其余为品牌橙。真实背景模糊以系统合成截图为准。", shots,4));
         NativeScenes(output);
+        PlacementScenes(output);
     }
 
     [DllImport("user32.dll")] private static extern nint GetDC(nint window);
@@ -83,30 +85,92 @@ internal static class Program
     [DllImport("gdi32.dll")] private static extern bool DeleteObject(nint obj);
     [DllImport("gdi32.dll")] private static extern bool DeleteDC(nint dc);
     [DllImport("gdi32.dll")] private static extern bool BitBlt(nint dest,int x,int y,int width,int height,nint src,int sx,int sy,uint mode);
-    private static void NativeScenes(string output)
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern bool SystemParametersInfo(uint action,uint param,string file,uint flags);
+    [StructLayout(LayoutKind.Sequential)] private struct ScreenPoint { public int X,Y; }
+    [DllImport("user32.dll")] private static extern nint WindowFromPoint(ScreenPoint point);
+    [DllImport("user32.dll")] private static extern nint GetAncestor(nint hwnd,uint flags);
+    [DllImport("user32.dll")] private static extern nint GetParent(nint hwnd);
+    private delegate bool EnumProc(nint hwnd,nint param);
+    [DllImport("user32.dll")] private static extern bool EnumWindows(EnumProc callback,nint param);
+    private static void PlacementScenes(string output)
+    {
+        var model=new StickyViewModel(new LocalTodoClient(new PreviewTransport()),Day,syntheticPreview:true);
+        model.RefreshAsync().GetAwaiter().GetResult();
+        var widget=new GlassTodoWindow(model);
+        widget.Show(); Flush();
+        var hwnd=new WindowInteropHelper(widget).Handle;
+        dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application",true)!)!;
+        try {
+            foreach(bool dark in new[]{false,true}){
+                widget.SetAppearance(dark?WidgetAppearance.Dark:WidgetAppearance.Light);
+                var theme=dark?"深":"浅";
+                // Reflection keeps this recorder buildable against the original 3.5 binaries.
+                var choose=widget.GetType().GetMethod("ChooseCorner")!;
+                var corner=choose.GetParameters()[0].ParameterType;
+                foreach(var name in new[]{"TopLeft","TopRight","BottomLeft","BottomRight"}){
+                    choose.Invoke(widget,[Enum.Parse(corner,name),null]); Flush();
+                    var at=widget.PointToScreen(new Point(0,0));
+                    File.AppendAllText(Path.Combine(output,"桌面层验证.txt"),$"{theme} {name} {at}\n");
+                    CaptureArea(output,$"角落-{theme}-{name}.png",0,0,DeskWidth(),DeskHeight());
+                }
+                var layer=widget.GetType().GetMethod("SetDesktopLayer")!;
+                if(!Equals(layer.Invoke(widget,[true]),true))throw new IOException("Desktop shell refused the widget.");
+                shell.ToggleDesktop();
+                try {
+                    Flush(); System.Threading.Thread.Sleep(600); Flush();
+                    var centre=widget.PointToScreen(new Point(widget.ActualWidth/2,widget.ActualHeight/2));
+                    var hit=WindowFromPoint(new ScreenPoint { X=(int)centre.X,Y=(int)centre.Y });
+                    var root=GetAncestor(hwnd,2);
+                    bool enumerated=false;
+                    EnumWindows((top,_)=>{enumerated |= top==root;return !enumerated;},0);
+                    File.AppendAllText(Path.Combine(output,"桌面层验证.txt"),$"Win+D: visible={IsWindowVisible(hwnd)} hit={hit==hwnd} parent={GetParent(hwnd)} rootEnumerated={enumerated}\n");
+                    CaptureArea(output,$"显示桌面-{theme}.png",0,0,DeskWidth(),DeskHeight());
+                    if(!IsWindowVisible(hwnd)||hit!=hwnd||!enumerated)throw new IOException("Win+D desktop hit test failed.");
+                } finally {shell.ToggleDesktop(); Flush(); layer.Invoke(widget,[false]);}
+            }
+        } finally {widget.Close(); Marshal.FinalReleaseComObject(shell);}
+    }
+
+    [DllImport("user32.dll")] private static extern int GetSystemMetrics(int metric);
+    private static int DeskWidth()=>GetSystemMetrics(0);
+    private static int DeskHeight()=>GetSystemMetrics(1);
+
+    private static void NativeScenes(string output,bool baseline=false)
     {
         var scene = Scene(500,560,false,out _);
         for (int i=0;i<12;i++)
             Place(scene,new TextBlock { Text = $"背景细节 {i+1}   ────   窗口文字", FontSize = 18 },80,40+i*38);
         var wall = new Window { WindowStyle=WindowStyle.None, ResizeMode=ResizeMode.NoResize, Width=500, Height=560, Left=15, Top=15, Content=scene };
         wall.Show();
+        var bmp=new BmpBitmapEncoder();
+        bmp.Frames.Add(BitmapFrame.Create(MakeWall(700,500,false).Sharp));
+        var wallpaper=Path.Combine(output,"wallpaper.bmp");
+        using(var file=File.Create(wallpaper))bmp.Save(file);
+        SystemParametersInfo(20,0,wallpaper,3);
         foreach (bool dark in new[]{false,true})
-        foreach (byte tint in new byte[]{75,115,165})
+        foreach (byte tint in baseline ? new byte[]{150} : new byte[]{75,115,165})
         {
             var model = new StickyViewModel(new LocalTodoClient(new PreviewTransport()),Day,syntheticPreview:true);
             model.RefreshAsync().GetAwaiter().GetResult();
-            var widget = new GlassTodoWindow(model) { Left=75, Top=65, MaterialTint=tint };
+            var widget = new GlassTodoWindow(model) { Left=75, Top=65 };
+            widget.GetType().GetProperty("MaterialTint")?.SetValue(widget,tint);
             widget.SetAppearance(dark ? WidgetAppearance.Dark : WidgetAppearance.Light);
             widget.Show(); Flush(); System.Threading.Thread.Sleep(350);
             var origin=scene.PointToScreen(new Point(0,0)); var end=scene.PointToScreen(new Point(500,560));
             int width=(int)(end.X-origin.X), height=(int)(end.Y-origin.Y);
-            var dc=GetDC(0); var dest=CreateCompatibleDC(dc); var bitmap=CreateCompatibleBitmap(dc,width,height); var old=SelectObject(dest,bitmap);
-            try {
-                if(!BitBlt(dest,0,0,width,height,dc,(int)origin.X,(int)origin.Y,0x40CC0020)) throw new IOException("Desktop capture failed");
-                Save(output,$"系统桌面-{(dark?"深":"浅")}-{tint}.png",Imaging.CreateBitmapSourceFromHBitmap(bitmap,0,Int32Rect.Empty,BitmapSizeOptions.FromEmptyOptions()));
-            } finally { SelectObject(dest,old); DeleteObject(bitmap); DeleteDC(dest); ReleaseDC(0,dc); widget.Close(); }
+            CaptureArea(output,$"系统桌面-{(dark?"深":"浅")}-{tint}.png",(int)origin.X,(int)origin.Y,width,height);
+            widget.Close();
         }
         wall.Close();
+    }
+
+    private static void CaptureArea(string output,string name,int x,int y,int width,int height)
+    {
+        var dc=GetDC(0); var dest=CreateCompatibleDC(dc); var bitmap=CreateCompatibleBitmap(dc,width,height); var old=SelectObject(dest,bitmap);
+        try {
+            if(!BitBlt(dest,0,0,width,height,dc,x,y,0x40CC0020))throw new IOException("Desktop capture failed");
+            Save(output,name,Imaging.CreateBitmapSourceFromHBitmap(bitmap,0,Int32Rect.Empty,BitmapSizeOptions.FromEmptyOptions()));
+        } finally {SelectObject(dest,old);DeleteObject(bitmap);DeleteDC(dest);ReleaseDC(0,dc);}
     }
 
     private static GlassTodoView View(bool dark, bool contrast = false, Action<StickyViewModel, GlassTodoView>? setup = null)
