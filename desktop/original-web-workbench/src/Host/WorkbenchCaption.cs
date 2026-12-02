@@ -107,6 +107,15 @@ internal sealed class WorkbenchCaption : Grid
         ApplyPalette(Color.FromRgb(0xEE, 0xE7, 0xE2), false);
     }
 
+    internal void AddDesktopSettings(Action show)
+    {
+        var button = new Button { Content = "桌面设置", FontSize = 12, Margin = new Thickness(4, 0, 6, 0) };
+        button.SetResourceReference(StyleProperty, "CaptionLink");
+        WindowChrome.SetIsHitTestVisibleInChrome(button, true);
+        button.Click += (_, _) => show();
+        actions.Children.Insert(0, button);
+    }
+
     internal static string ProductVersion
     {
         get

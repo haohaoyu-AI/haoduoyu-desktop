@@ -37,6 +37,8 @@ internal sealed partial class OriginalUiWindow
         core.Settings.AreBrowserAcceleratorKeysEnabled = false;
         core.Settings.IsStatusBarEnabled = false;
         core.Settings.AreDefaultContextMenusEnabled = true;
+        await BackupLegacyAsync(core, environment);
+        caption.AddDesktopSettings(ShowWebsiteSettings);
         core.NavigationStarting += (_, e) => {
             if (!IsWebsite(e.Uri)) { e.Cancel = true; return; }
             websiteReady = false;
@@ -69,7 +71,7 @@ internal sealed partial class OriginalUiWindow
             var generation = websiteGeneration;
             for (var n = 0; n < 50 && generation == websiteGeneration && !surfaceClosed; n++) {
                 try {
-                    if (await core.ExecuteScriptAsync("!!document.querySelector('main, #app main') && !!document.querySelector('meta[name=haoduoyu-shell-version]')") == "true")
+                    if (await core.ExecuteScriptAsync("!!document.querySelector('.shell[data-user] #main') && !!document.querySelector('meta[name=haoduoyu-shell-version]')") == "true")
                     {
                         if (generation != websiteGeneration || surfaceClosed) return;
                         websiteReady = true;

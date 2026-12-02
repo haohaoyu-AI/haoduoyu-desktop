@@ -1,0 +1,36 @@
+#if DESKTOP_PRODUCTION
+using System.Diagnostics;
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+
+namespace Haoduoyu.OriginalUi;
+
+internal sealed partial class OriginalUiWindow
+{
+    private async void ShowWebsiteSettings()
+    {
+        var version = websiteReady && IsWebsite(Core.Source) ?
+            await Core.ExecuteScriptAsync("document.querySelector('meta[name=haoduoyu-shell-version]')?.content") : "未读取";
+        var panel = new StackPanel { Margin = new Thickness(22), MaxWidth = 480 };
+        panel.Children.Add(new TextBlock { Text = "安装包 " + WorkbenchCaption.VersionLabel });
+        panel.Children.Add(new TextBlock { Text = "当前网站版本 " + version.Trim('"'), TextWrapping = TextWrapping.Wrap });
+        void Choice(string label, string setting, bool enabled) {
+            var option = new CheckBox { Content = label, IsChecked = enabled, Margin = new Thickness(0,8,0,2) };
+            option.Click += (_, _) => SystemSetting("haoduoyu:system:" + setting + ":" + (option.IsChecked == true));
+            panel.Children.Add(option);
+        }
+        Choice("关闭主窗口时保留托盘", "resident", preferences.Resident);
+        Choice("登录 Windows 时只显示挂件", "widgetStartup", preferences.WidgetStartup);
+        Choice("关闭主窗口时保留挂件", "keepWidget", preferences.KeepWidget);
+        panel.Children.Add(new TextBlock { Margin = new Thickness(0,12,0,4), TextWrapping = TextWrapping.Wrap,
+            Text = "旧记录按原日期保存在本机。往日碎碎念无法提交给网站；结果未确认的写入保留原文与队列。" });
+        var backup = new Button {Content = "查看 3.5 / 3.6 本机旧记录"};
+        backup.Click += (_, _) => Process.Start(new ProcessStartInfo(LegacyFolder) { UseShellExecute = true });
+        panel.Children.Add(backup);
+        var dialog = new Window { Owner = this, Content = panel, Title = "桌面设置", SizeToContent = SizeToContent.WidthAndHeight,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner };
+        dialog.ShowDialog();
+    }
+}
+#endif
