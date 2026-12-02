@@ -1,28 +1,152 @@
+using System.Collections;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Documents;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using Haoduoyu.NativeSticky;
 
+/// <summary>
+/// Design previews of the shipped widget view (layout A, chosen 2026-12-02) with synthetic data, on a synthetic
+/// wallpaper. The glass is simulated (blurred wallpaper + acrylic-like luminosity + noise); real translucency comes
+/// from Windows 11 DWM. Popups (⋯ menu, "#" list, tooltip) are drawn where Windows would place them.
+/// </summary>
 internal static class Program
 {
+    private const double Scale = 2;   // 192 DPI, like a 200% display
+    private const double Pad = 96;    // wallpaper overscan so the blur never fades inside the scene
+    private const double Margin = 56; // wallpaper around a 336 x 448 widget: 448 x 560 scenes
+    private static readonly DateOnly Day = new(2026, 12, 2);
+    private static readonly FontFamily Ui = new("Segoe UI, Microsoft YaHei UI");
+
     [STAThread]
     private static int Main(string[] args)
     {
         if (args is ["--check-dwm"]) return CheckDwm();
         if (args.Length != 1 || !Path.IsPathFullyQualified(args[0])) throw new ArgumentException("Provide a fresh absolute output directory.");
         if (Directory.Exists(args[0])) throw new IOException("Output directory already exists; nothing overwritten.");
-        Directory.CreateDirectory(args[0]);
-        foreach (var name in new[] { "light", "dark", "hover", "note", "count", "contrast" })
-            Render(args[0], name, 356, name=="count" ? 365 : 456, completed: false, contrast: name == "contrast");
+        var output = args[0];
+        Directory.CreateDirectory(output);
+        var shots = new List<(string Caption, BitmapSource Image)>();
+        void Keep(string file, string caption, BitmapSource image) { Save(output, file, image); shots.Add((caption, image)); }
+        Keep("1-浅色-待办.png", "浅色 · 待办", Render(View(dark: false), dark: false));
+        Keep("2-浅色-碎碎念.png", "浅色 · 碎碎念", Render(View(dark: false, setup: (_, view) => view.ShowNotes(true)), dark: false));
+        Keep("3-深色-待办.png", "深色 · 待办（置顶，已完成展开）", Render(View(dark: true, setup: (model, view) => {
+            model.CompletedExpanded = true; view.SyncPin(true); }), dark: true));
+        Keep("4-收起胶囊.png", "收起后的胶囊（上浅下深）", Capsules());
+        Keep("5-更多菜单.png", "“⋯”菜单", Render(View(dark: false), dark: false, Menu));
+        Keep("6-碎碎念-输入标签.png", "碎碎念里输入 #，只列已有标签", Render(View(dark: false, setup: (_, view) => {
+            view.ShowNotes(true); ((TextBox)view.FindName("DraftBox")).Text = "选题会上想到的 #想"; }), dark: false, Tags));
+        Keep("7-离线图标悬停.png", "离线：小图标，悬停才出说明", Render(View(dark: false, setup: (model, _) => model.SetOffline(true)), dark: false, OfflineTip));
+        Keep("8-深色-碎碎念.png", "深色 · 碎碎念（工作）", Render(View(dark: true, setup: (model, view) => { view.ShowNotes(true); model.NoteWork = true; }), dark: true));
+        Keep("9-高对比度.png", "高对比度（系统颜色）", Render(View(dark: false, contrast: true), dark: false));
+        Save(output, "0-总览.png", Sheet("桌面挂件 3.5 · A 分段标签", "设计预览：真实挂件界面 + 合成数据；毛玻璃为模拟效果，真机透色以 Windows 11 为准。", shots, columns: 3));
         return 0;
     }
+
+    private static GlassTodoView View(bool dark, bool contrast = false, Action<StickyViewModel, GlassTodoView>? setup = null)
+    {
+        var model = new StickyViewModel(new LocalTodoClient(new PreviewTransport()), Day, syntheticPreview: true);
+        model.RefreshAsync().GetAwaiter().GetResult();
+        var view = new GlassTodoView(model) { Width = 336, Height = 448 };
+        view.SetSurface(acrylic: !contrast, highContrast: contrast, dark: dark);
+        setup?.Invoke(model, view);
+        return view;
+    }
+
+    private static BitmapSource Render(GlassTodoView view, bool dark, Action<Canvas, GlassTodoView>? overlay = null)
+    {
+        Flush();
+        var scene = Scene(336 + Margin * 2, 448 + Margin * 2, dark, out var wall);
+        AddGlass(scene, wall, new Rect(Margin, Margin, 336, 448), 8, dark, view);
+        Layout(scene);
+        overlay?.Invoke(scene, view);
+        return Snapshot(scene);
+    }
+
+    private static BitmapSource Capsules()
+    {
+        var stack = new StackPanel();
+        foreach (var dark in new[] { false, true })
+        {
+            var view = View(dark);
+            view.SetCollapsed(true);
+            Flush();
+            var size = view.CapsuleSize();
+            view.Width = size.Width; view.Height = size.Height;
+            var scene = Scene(448, 140, dark, out var wall);
+            // Folding keeps the widget's top-right corner, where "—" was clicked.
+            AddGlass(scene, wall, new Rect(448 - Margin - size.Width, 54, size.Width, size.Height), 8, dark, view);
+            stack.Children.Add(scene);
+        }
+        Measure(stack);
+        return Snapshot(stack);
+    }
+
+    /// <summary>A popup's content, lifted out of its popup and drawn in the scene with the view's resources.</summary>
+    private static Border Lift(GlassTodoView view, string popupName, string panelName)
+    {
+        var popup = (Popup)view.FindName(popupName);
+        var panel = (Border)view.FindName(panelName);
+        popup.Child = null;
+        foreach (DictionaryEntry entry in view.Resources) panel.Resources[entry.Key] = entry.Value;
+        return panel;
+    }
+    private static Point Corner(FrameworkElement element, Visual scene, double x, double y) =>
+        element.TransformToAncestor(scene).Transform(new Point(x * element.ActualWidth, y * element.ActualHeight));
+
+    private static void Menu(Canvas scene, GlassTodoView view)
+    {
+        var more = (FrameworkElement)view.FindName("More");
+        var origin = Corner(more, scene, 0, 1);
+        ((FrameworkElement)view.FindName("CheckSystem")).Visibility = Visibility.Visible;
+        ((FrameworkElement)view.FindName("CheckLight")).Visibility = Visibility.Hidden;
+        ((FrameworkElement)view.FindName("CheckDark")).Visibility = Visibility.Hidden;
+        var hide = (Button)view.FindName("HideWidget");
+        hide.Background = (Brush)view.Resources["TrackBrush"];
+        var panel = Lift(view, "MoreMenu", "MoreMenuPanel");
+        Place(scene, panel, origin.X - 124, origin.Y - 4);
+        Layout(scene);
+        AddCursor(scene, Corner(hide, scene, .35, .55));
+    }
+
+    private static void Tags(Canvas scene, GlassTodoView view)
+    {
+        var composer = (FrameworkElement)view.FindName("Composer");
+        var list = (ListBox)view.FindName("TagList");
+        list.ItemsSource = NoteTags.Suggest("想", PreviewTransport.Labels);
+        list.SelectedIndex = 0;
+        var panel = Lift(view, "TagPopup", "TagPanel");
+        var size = Measure(panel);
+        var origin = Corner(composer, scene, 0, 0);
+        Place(scene, panel, origin.X - 8, origin.Y + 4 - size.Height);
+    }
+
+    private static void OfflineTip(Canvas scene, GlassTodoView view)
+    {
+        var icon = (FrameworkElement)view.FindName("NoticeIcon");
+        var origin = Corner(icon, scene, 0, 1);
+        var tip = new Border
+        {
+            CornerRadius = new CornerRadius(4), Padding = new Thickness(8, 5, 8, 5), BorderThickness = new Thickness(1), UseLayoutRounding = true,
+            Background = (Brush)view.Resources["TipBrush"], BorderBrush = (Brush)view.Resources["TipEdgeBrush"],
+            Effect = new DropShadowEffect { BlurRadius = 12, ShadowDepth = 3, Direction = 270, Opacity = .16 },
+            Child = new TextBlock { Text = StickyViewModel.OfflineHint, FontFamily = Ui, FontSize = 12, Foreground = (Brush)view.Resources["InkBrush"] },
+        };
+        Place(scene, tip, origin.X - 4, origin.Y + 10);
+        AddCursor(scene, Corner(icon, scene, .7, .7));
+    }
+
     private static int CheckDwm()
     {
-        var model = new StickyViewModel(new LocalTodoClient(new PreviewTransport()), new DateOnly(2026, 12, 2), syntheticPreview: true);
+        var model = new StickyViewModel(new LocalTodoClient(new PreviewTransport()), Day, syntheticPreview: true);
         var foreground = GetForegroundWindow();
         var window = new GlassTodoWindow(model) { ShowInTaskbar = false, ShowActivated = false };
         try
@@ -43,71 +167,237 @@ internal static class Program
     [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
     [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool IsWindowVisible(nint hwnd);
     [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(nint hwnd, int attribute, out int value, int size);
-    private static void Render(string directory, string name, int width, int height, bool completed, bool contrast)
+
+    private sealed record Wall(BitmapSource Sharp, BitmapSource Blurred);
+
+    private static Canvas Scene(double width, double height, bool dark, out Wall wall)
     {
-        var model = new StickyViewModel(new LocalTodoClient(new PreviewTransport()), new DateOnly(2026, 12, 2), syntheticPreview: true);
-        model.RefreshAsync().GetAwaiter().GetResult();
-        model.ShowCompleted = completed;
-        var view = new GlassTodoView(model) { Width = width, Height = height };
-        if (completed) view.FindName("CompletedTab").As<System.Windows.Controls.RadioButton>().IsChecked = true;
-        view.SetSurface(acrylic: true, highContrast: contrast, dark: name == "dark");
-        view.SetNoteMode(name == "note");
-        view.SyncPin(name == "count");
-        if (name=="note") {
-            var labels=(System.Windows.Controls.ListBox)view.FindName("Labels");
-            labels.ItemsSource=new[]{"散步","灵感"}; labels.SelectedIndex=0;
-        }
-        var scene = new System.Windows.Controls.Grid { Width = width+100, Height = height+80 };
-        var sky = new LinearGradientBrush { StartPoint=new Point(0,0), EndPoint=new Point(.65,1) };
-        sky.GradientStops.Add(new GradientStop(Color.FromRgb(66,113,132),0));
-        sky.GradientStops.Add(new GradientStop(Color.FromRgb(171,201,181),.47));
-        sky.GradientStops.Add(new GradientStop(Color.FromRgb(236,194,157),.73));
-        sky.GradientStops.Add(new GradientStop(Color.FromRgb(88,128,126),1));
-        scene.Background = sky;
-        view.Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius=22, ShadowDepth=4, Opacity=.25 };
-        scene.Children.Add(view);
-        width+=100; height+=80;
-        scene.Measure(new Size(width, height)); scene.Arrange(new Rect(0, 0, width, height)); scene.UpdateLayout();
-        RenderTargetBitmap Paint()
+        wall = MakeWall(width, height, dark);
+        return new Canvas
         {
-            var frame=new RenderTargetBitmap(width,height,96,96,PixelFormats.Pbgra32);
-            frame.Render(scene);
-            return frame;
+            Width = width, Height = height, ClipToBounds = true, UseLayoutRounding = true,
+            Background = new ImageBrush(wall.Sharp)
+            {
+                Viewbox = new Rect(Pad, Pad, width, height), ViewboxUnits = BrushMappingMode.Absolute, Stretch = Stretch.Fill,
+            },
+        };
+    }
+
+    private static Wall MakeWall(double width, double height, bool dark)
+    {
+        var w = width + Pad * 2;
+        var h = height + Pad * 2;
+        var visual = new DrawingVisual();
+        using (var dc = visual.RenderOpen())
+        {
+            var sky = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
+            var stops = dark
+                ? new[] { (0.0, "#0E1826"), (0.55, "#1D2133"), (1.0, "#2A1E29") }
+                : new[] { (0.0, "#86A9C6"), (0.55, "#E9C9B5"), (1.0, "#F0B79C") };
+            foreach (var (offset, color) in stops) sky.GradientStops.Add(new GradientStop(C(color), offset));
+            dc.DrawRectangle(sky, null, new Rect(0, 0, w, h));
+            var blobs = dark
+                ? new[] { (.10, .12, .45, "#2C5B70"), (.88, .30, .40, "#5A3550"), (.30, .88, .42, "#1C4A44"), (.92, .92, .26, "#7A4632") }
+                : new[] { (.05, .05, .45, "#5C86B0"), (.88, .25, .40, "#E79A80"), (.45, .50, .33, "#F4D7B5"), (.10, .82, .42, "#9CC2AC") };
+            foreach (var (x, y, r, hex) in blobs)
+            {
+                var color = C(hex);
+                var radius = r * Math.Max(w, h);
+                dc.DrawEllipse(new RadialGradientBrush(color, Color.FromArgb(0, color.R, color.G, color.B)), null, new Point(x * w, y * h), radius, radius);
+            }
+            // A sun and three crisp ribbons give the glass something to blur.
+            dc.DrawEllipse(new SolidColorBrush(C(dark ? "#E6D6B2" : "#FFF4E2")) { Opacity = dark ? .5 : .9 }, null, new Point(.80 * w, .18 * h), 30, 30);
+            dc.DrawGeometry(new SolidColorBrush(C(dark ? "#5E3B4E" : "#F2B59A")) { Opacity = .75 }, null, Ribbon(w, h, .50, .40, .62));
+            dc.DrawGeometry(new SolidColorBrush(C(dark ? "#1E4A4A" : "#7FAF98")) { Opacity = .8 }, null, Ribbon(w, h, .68, .60, .80));
+            dc.DrawGeometry(new SolidColorBrush(C(dark ? "#122C3C" : "#4F7F95")) { Opacity = .85 }, null, Ribbon(w, h, .84, .80, .92));
         }
-        var bitmap=Paint();
-        if (name == "hover") {
-            var rows=(System.Windows.Controls.ItemsControl)view.FindName("TodoRows");
-            var item=(System.Windows.Controls.ContentPresenter)rows.ItemContainerGenerator.ContainerFromIndex(0);
-            var row=(System.Windows.Controls.Border)item.ContentTemplate.FindName("RowHighlight",item);
-            row.Background=(Brush)view.Resources["InputBrush"];
-            var hint=(FrameworkElement)item.ContentTemplate.FindName("OpenHint",item);
-            hint.Visibility=Visibility.Visible;
-            scene.UpdateLayout(); bitmap=Paint();
+        var sharp = new RenderTargetBitmap(Px(w, Scale), Px(h, Scale), 96 * Scale, 96 * Scale, PixelFormats.Pbgra32);
+        sharp.Render(visual);
+        sharp.Freeze();
+        var image = new Image
+        {
+            Source = sharp, Width = w, Height = h, Stretch = Stretch.Fill,
+            Effect = new BlurEffect { Radius = 56, KernelType = KernelType.Gaussian, RenderingBias = RenderingBias.Quality },
+        };
+        var host = new Grid { Width = w, Height = h };
+        host.Children.Add(image);
+        host.Measure(new Size(w, h));
+        host.Arrange(new Rect(0, 0, w, h));
+        host.UpdateLayout();
+        var blurred = new RenderTargetBitmap(Px(w, 1), Px(h, 1), 96, 96, PixelFormats.Pbgra32);
+        blurred.Render(host);
+        blurred.Freeze();
+        return new Wall(sharp, blurred);
+    }
+
+    private static Geometry Ribbon(double w, double h, double left, double middle, double right)
+    {
+        var figure = new PathFigure { StartPoint = new Point(0, left * h), IsClosed = true };
+        figure.Segments.Add(new BezierSegment(new Point(w * .32, (middle - .12) * h), new Point(w * .62, (middle + .10) * h), new Point(w, right * h), true));
+        figure.Segments.Add(new LineSegment(new Point(w, h), false));
+        figure.Segments.Add(new LineSegment(new Point(0, h), false));
+        var geometry = new PathGeometry();
+        geometry.Figures.Add(figure);
+        geometry.Freeze();
+        return geometry;
+    }
+
+    /// <summary>A window on the wallpaper: system-like shadow, blurred backdrop, acrylic luminosity and noise, then the content.</summary>
+    private static void AddGlass(Canvas scene, Wall wall, Rect rect, double radius, bool dark, FrameworkElement content)
+    {
+        foreach (var (blur, depth, opacity) in new[] { (44.0, 14.0, dark ? .5 : .22), (10.0, 2.0, dark ? .4 : .14) })
+        {
+            var shadow = new Border
+            {
+                Width = rect.Width, Height = rect.Height, CornerRadius = new CornerRadius(radius),
+                Background = new SolidColorBrush(C(dark ? "#20262A" : "#E7E1DA")),
+                Effect = new DropShadowEffect { BlurRadius = blur, ShadowDepth = depth, Direction = 270, Opacity = opacity, Color = Colors.Black, RenderingBias = RenderingBias.Quality },
+            };
+            Place(scene, shadow, rect.X, rect.Y);
         }
-        var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
-        using var file = new FileStream(Path.Combine(directory, name+".png"), FileMode.CreateNew, FileAccess.Write);
+        var glass = new Grid
+        {
+            Width = rect.Width, Height = rect.Height,
+            Clip = new RectangleGeometry(new Rect(0, 0, rect.Width, rect.Height), radius, radius),
+        };
+        glass.Children.Add(new Border
+        {
+            Background = new ImageBrush(wall.Blurred)
+            {
+                Viewbox = new Rect(rect.X + Pad, rect.Y + Pad, rect.Width, rect.Height), ViewboxUnits = BrushMappingMode.Absolute, Stretch = Stretch.Fill,
+            },
+        });
+        glass.Children.Add(new Border { Background = new SolidColorBrush(dark ? Color.FromArgb(150, 30, 32, 34) : Color.FromArgb(150, 250, 249, 248)) });
+        glass.Children.Add(new Border { Background = Noise(dark) });
+        glass.Children.Add(content);
+        Place(scene, glass, rect.X, rect.Y);
+    }
+
+    private static ImageBrush Noise(bool dark)
+    {
+        const int size = 128;
+        var random = new Random(7);
+        var pixels = new byte[size * size * 4];
+        for (var i = 0; i < pixels.Length; i += 4)
+        {
+            var alpha = dark ? 10 : 7;
+            var value = (byte)(random.Next(256) * alpha / 255);
+            pixels[i] = value; pixels[i + 1] = value; pixels[i + 2] = value; pixels[i + 3] = (byte)alpha;
+        }
+        var bitmap = BitmapSource.Create(size, size, 96 * Scale, 96 * Scale, PixelFormats.Pbgra32, null, pixels, size * 4);
+        bitmap.Freeze();
+        return new ImageBrush(bitmap) { TileMode = TileMode.Tile, Viewport = new Rect(0, 0, size / Scale, size / Scale), ViewportUnits = BrushMappingMode.Absolute, Stretch = Stretch.Fill };
+    }
+
+    private static void AddCursor(Canvas scene, Point at)
+    {
+        var arrow = new System.Windows.Shapes.Path
+        {
+            Data = Geometry.Parse("M0,0 L0,15.5 L3.8,11.9 L6.6,18.2 L9.1,17.1 L6.4,10.9 L11.6,10.9 Z"),
+            Fill = Brushes.White, Stroke = Brushes.Black, StrokeThickness = 1, StrokeLineJoin = PenLineJoin.Round,
+            Effect = new DropShadowEffect { BlurRadius = 4, ShadowDepth = 1, Opacity = .3, Direction = 270 },
+        };
+        Place(scene, arrow, at.X, at.Y);
+    }
+
+    private static BitmapSource Sheet(string title, string blurb, IReadOnlyList<(string Caption, BitmapSource Image)> tiles, int columns)
+    {
+        var root = new StackPanel { Background = new SolidColorBrush(C("#F2EFEB")), UseLayoutRounding = true };
+        TextElement.SetFontFamily(root, Ui);
+        root.Children.Add(new TextBlock { Text = title, FontSize = 24, FontWeight = FontWeights.Light, Foreground = new SolidColorBrush(C("#24323F")), Margin = new Thickness(40, 32, 40, 6) });
+        root.Children.Add(new TextBlock { Text = blurb, FontSize = 14, Foreground = new SolidColorBrush(C("#5C6068")), Margin = new Thickness(40, 0, 40, 20) });
+        var grid = new WrapPanel { Margin = new Thickness(32, 0, 32, 28), Width = columns * (448 + 16) + 1 };
+        foreach (var (caption, image) in tiles)
+        {
+            var cell = new StackPanel { Margin = new Thickness(8, 0, 8, 20), Width = 448 };
+            cell.Children.Add(new Image { Source = image, Width = image.Width, Height = image.Height, HorizontalAlignment = HorizontalAlignment.Left });
+            cell.Children.Add(new TextBlock { Text = caption, FontSize = 14, Foreground = new SolidColorBrush(C("#5C6068")), Margin = new Thickness(2, 10, 0, 0) });
+            grid.Children.Add(cell);
+        }
+        root.Children.Add(grid);
+        Measure(root);
+        return Snapshot(root, 1.5);
+    }
+
+    /// <summary>Lets deferred data binding run before text is measured (no window or message loop here).</summary>
+    private static void Flush() => Dispatcher.CurrentDispatcher.Invoke(DispatcherPriority.ApplicationIdle, new Action(() => { }));
+
+    private static Size Measure(FrameworkElement element)
+    {
+        Flush();
+        element.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        var width = double.IsNaN(element.Width) ? Math.Ceiling(element.DesiredSize.Width) : element.Width;
+        var height = double.IsNaN(element.Height) ? Math.Ceiling(element.DesiredSize.Height) : element.Height;
+        element.Width = width;
+        element.Height = height;
+        return new Size(width, height);
+    }
+
+    private static void Layout(FrameworkElement element)
+    {
+        element.Measure(new Size(element.Width, element.Height));
+        element.Arrange(new Rect(0, 0, element.Width, element.Height));
+        element.UpdateLayout();
+    }
+
+    private static BitmapSource Snapshot(FrameworkElement element, double scale = Scale)
+    {
+        Flush();
+        Layout(element);
+        var bitmap = new RenderTargetBitmap(Px(element.Width, scale), Px(element.Height, scale), 96 * scale, 96 * scale, PixelFormats.Pbgra32);
+        bitmap.Render(element);
+        bitmap.Freeze();
+        return bitmap;
+    }
+
+    private static void Place(Canvas canvas, UIElement element, double x, double y)
+    {
+        Canvas.SetLeft(element, x);
+        Canvas.SetTop(element, y);
+        canvas.Children.Add(element);
+    }
+
+    private static int Px(double dips, double scale) => (int)Math.Ceiling(dips * scale);
+    private static Color C(string hex) => (Color)ColorConverter.ConvertFromString(hex);
+
+    private static void Save(string directory, string name, BitmapSource bitmap)
+    {
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        using var file = new FileStream(Path.Combine(directory, name), FileMode.CreateNew, FileAccess.Write);
         encoder.Save(file);
     }
-    private static T As<T>(this object value) => (T)value;
+
+
+    /// <summary>Synthetic local API answers for 2026-12-02, read-only.</summary>
     private sealed class PreviewTransport : ILocalTodoTransport
     {
+        public static readonly string[] Labels = ["想法池", "想法", "散步", "读书"];
         public string WorkspaceToken => "synthetic-render-only";
         public Task<JsonElement> CallAsync(string path, string method, JsonElement? body, CancellationToken cancellation)
         {
-            if (method != "GET" || path != "/todos?date=2026-12-02") throw new InvalidOperationException("This preview transport is read-only.");
-            return Task.FromResult(JsonSerializer.SerializeToElement(new {
-                date = "2026-12-02", today = "2026-12-02",
-                items = new[] {
-                    Row("1", "整理今天的阅读笔记", false, "把值得留下的想法记下来"),
-                    Row("2", "给桌上的绿植浇水", false, "2/∞ 次"),
-                    Row("3", "傍晚留半小时散步，顺便看看街角的新书店", false, ""),
-                    Row("4", "完成晨间拉伸", true, "")
-                }
-            }));
+            if (method != "GET") throw new InvalidOperationException("This preview transport is read-only.");
+            object reply = path switch
+            {
+                "/todos?date=2026-12-02" => new { date = "2026-12-02", today = "2026-12-02", items = new[] {
+                    Row(1, "整理今天的阅读笔记", false, ""), Row(2, "给绿植浇水", false, "2/∞ 次"), Row(3, "回复出版社的邮件", false, ""),
+                    Row(4, "拉伸十分钟", false, "1/3 次"), Row(5, "傍晚散步半小时，顺便看看街角新开的那家书店", false, ""),
+                    Row(6, "核对本周的选题清单", false, ""), Row(7, "喝水", false, "8/8 次"),
+                    Row(8, "预约周五的理发", true, ""), Row(9, "取快递", true, "") } },
+                "/note-entries?date=2026-12-02&category=life" => Notes("life",
+                    Note(1, "life", "地铁上读完那篇长文，结构比想象中清楚", "00:42"), Note(3, "life", "新开的面馆味道一般，窗边的光很好", "04:30"),
+                    Note(5, "life", "下班前把桌面清空了", "09:48")),
+                "/note-entries?date=2026-12-02&category=work" => Notes("work",
+                    Note(2, "work", "选题会：下周先做城市骑行那篇", "02:15"), Note(4, "work", "采访提纲第三部分要重写，问题太散，先列关键人物再排顺序", "07:06")),
+                "/note-entries/labels" => new { labels = Labels.Select(name => new { name }).ToArray(), archived_labels = Array.Empty<object>() },
+                _ => throw new InvalidOperationException("Unexpected preview read " + path),
+            };
+            return Task.FromResult(JsonSerializer.SerializeToElement(reply));
         }
-        private static object Row(string id, string text, bool completed, string note) => new {
-            id = "81000000-0000-4000-8000-00000000000" + id,
-            date = "2026-12-02", text, completed, version = 1, deleted_at = (string?)null, note
-        };
+        private static object Row(int id, string text, bool completed, string note) => new {
+            id = $"81000000-0000-4000-8000-{id:D12}", date = "2026-12-02", text, completed, version = 1, deleted_at = (string?)null, note };
+        private static object Notes(string category, params object[] entries) => new { date = "2026-12-02", category, labels_version = 3, entries, can_edit = true };
+        private static object Note(int id, string category, string text, string utc) => new {
+            id = $"83000000-0000-4000-8000-{id:D12}", category, date = "2026-12-02", text, version = 1, created_at = "2026-12-02T" + utc + ":00.000Z", deleted_at = (string?)null };
     }
 }

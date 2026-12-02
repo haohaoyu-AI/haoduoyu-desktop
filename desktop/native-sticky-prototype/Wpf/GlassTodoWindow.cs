@@ -2,8 +2,10 @@ using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shell;
+using System.Windows.Threading;
 
 namespace Haoduoyu.NativeSticky;
 
@@ -14,6 +16,9 @@ public sealed class GlassTodoWindow : Window
     private readonly GlassTodoView view;
     private HwndSource? source;
     private bool closeAfterWrite;
+    /// <summary>The expanded size while the widget is folded into its capsule, in device-independent pixels.</summary>
+    private Size expandedSize;
+    private const double ExpandedMinWidth = 300, ExpandedMinHeight = 300, ExpandedMaxWidth = 560, ExpandedMaxHeight = 720, HeaderHeight = 44;
     public event EventHandler<NativeTodo?>? OpenRequested;
     public event EventHandler? AppearanceChanged;
     /// <summary>A move, resize or pin change finished; the host saves placement right away.</summary>
@@ -28,6 +33,11 @@ public sealed class GlassTodoWindow : Window
         AppearanceChanged?.Invoke(this,EventArgs.Empty);
     }
     public bool AcrylicRequestAccepted { get; private set; }
+    /// <summary>Folded into the small capsule ("12/2 · 3"); the same window, so it stays open for the host.</summary>
+    public bool Collapsed { get; private set; }
+    public StickyViewModel Model => model;
+    /// <summary>The host reports the website connection; the widget shows a small cloud with the detail on hover.</summary>
+    public void SetOffline(bool offline, string? detail = null) => model.SetOffline(offline, detail);
     public bool AllowAcrylic { get; init; } = true;
 
     public GlassTodoWindow(StickyViewModel model)
@@ -35,18 +45,22 @@ public sealed class GlassTodoWindow : Window
         this.model = model;
         Title = "好多鱼 · 桌面挂件";
         // A widget is never a full-screen window: no maximize, and a width cap that also bounds snapping.
-        Width = 356; Height = 456; MinWidth = 320; MinHeight = 330; MaxWidth = 560; MaxHeight = 720;
+        Width = 336; Height = 448; MinWidth = ExpandedMinWidth; MinHeight = ExpandedMinHeight; MaxWidth = ExpandedMaxWidth; MaxHeight = ExpandedMaxHeight;
         WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.CanResize;
         WindowState = WindowState.Normal; ShowInTaskbar = true; Topmost = false;
         AllowsTransparency = false;
         Background = Solid();
-        WindowChrome.SetWindowChrome(this, new WindowChrome {
-            CaptionHeight = 46, ResizeBorderThickness = new Thickness(6),
-            GlassFrameThickness = new Thickness(0), UseAeroCaptionButtons = false
-        });
+        WindowChrome.SetWindowChrome(this, Chrome(collapsed: false));
         view = new GlassTodoView(model);
         view.OpenRequested += (_, row) => OpenRequested?.Invoke(this, row);
         view.CloseRequested += (_, _) => Close();
+        view.CollapseRequested += (_, _) => SetCollapsed(true);
+        view.ExpandRequested += (_, _) => SetCollapsed(false);
+        view.CapsulePressed += (_, _) => CapsulePressed();
+        model.PropertyChanged += (_, e) => {
+            if (Collapsed && e.PropertyName is nameof(StickyViewModel.CapsuleLabel) or null)
+                Dispatcher.InvokeAsync(FitCapsule, DispatcherPriority.Loaded);
+        };
         Content = view;
         SourceInitialized += (_, _) =>
         {
@@ -88,6 +102,105 @@ public sealed class GlassTodoWindow : Window
             source = null;
         };
     }
+
+    private static WindowChrome Chrome(bool collapsed) => new() {
+        // The capsule moves by DragMove so that a plain click can expand it; it has no resize border.
+        CaptionHeight = collapsed ? 0 : HeaderHeight, ResizeBorderThickness = new Thickness(collapsed ? 0 : 6),
+        GlassFrameThickness = new Thickness(0), UseAeroCaptionButtons = false
+    };
+
+    /// <summary>Folds the widget into its capsule or opens it again, keeping the top-right corner where it is
+    /// (that is where "—" was clicked) and the whole window on the screen.</summary>
+    public void SetCollapsed(bool collapse)
+    {
+        if (collapse == Collapsed) return;
+        var handle = new WindowInteropHelper(this).EnsureHandle();
+        if (!GetWindowRect(handle, out var before)) return;
+        var scale = Scale();
+        Size target;
+        if (collapse)
+        {
+            expandedSize = new Size((before.Right - before.Left) / scale, (before.Bottom - before.Top) / scale);
+            Collapsed = true; view.SetCollapsed(true);
+            WindowChrome.SetWindowChrome(this, Chrome(collapsed: true));
+            MinWidth = 0; MinHeight = 0;
+            target = view.CapsuleSize();
+        }
+        else
+        {
+            Collapsed = false; view.SetCollapsed(false);
+            WindowChrome.SetWindowChrome(this, Chrome(collapsed: false));
+            MaxWidth = ExpandedMaxWidth; MaxHeight = ExpandedMaxHeight;
+            target = expandedSize.Width > 0 ? expandedSize : new Size(336, 448);
+        }
+        MoveKeepingTopRight(handle, before, target, scale);
+        if (collapse) { MaxWidth = target.Width; MaxHeight = target.Height; }
+        else { MinWidth = ExpandedMinWidth; MinHeight = ExpandedMinHeight; }
+        PlacementChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>The size to restore, in device pixels at the current scale, while folded (for the saved placement).</summary>
+    public (int Width, int Height) ExpandedPixels
+    {
+        get { var scale = Scale(); return ((int)Math.Round(expandedSize.Width * scale), (int)Math.Round(expandedSize.Height * scale)); }
+    }
+
+    /// <summary>A press on the capsule: dragging moves it, a click without movement opens the widget.</summary>
+    private void CapsulePressed()
+    {
+        var handle = new WindowInteropHelper(this).Handle;
+        if (handle == 0 || !GetWindowRect(handle, out var before)) return;
+        try { if (Mouse.LeftButton == MouseButtonState.Pressed) DragMove(); }
+        catch (InvalidOperationException) { /* The button was already released: a click. */ }
+        if (!GetWindowRect(handle, out var after)) return;
+        if (Math.Abs(after.Left - before.Left) + Math.Abs(after.Top - before.Top) <= 3) SetCollapsed(false);
+        else PlacementChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>The capsule grows or shrinks with its text ("12/2 · 9" to "12/2 · 10"); the right edge stays put.</summary>
+    private void FitCapsule()
+    {
+        var handle = new WindowInteropHelper(this).Handle;
+        if (!Collapsed || handle == 0 || !GetWindowRect(handle, out var before)) return;
+        var scale = Scale();
+        var target = view.CapsuleSize();
+        if (Math.Abs((before.Right - before.Left) / scale - target.Width) < .5) return;
+        MinWidth = 0; MaxWidth = double.PositiveInfinity;
+        MoveKeepingTopRight(handle, before, target, scale);
+        MinWidth = 0; MaxWidth = target.Width;
+    }
+
+    /// <summary>Keeps the window on a monitor after a display change or a restored placement.</summary>
+    public void EnsureOnScreen()
+    {
+        var handle = new WindowInteropHelper(this).Handle;
+        if (handle == 0 || !GetWindowRect(handle, out var rect)) return;
+        var visible = Clamp(rect);
+        if (visible.Left != rect.Left || visible.Top != rect.Top)
+            SetWindowPos(handle, 0, visible.Left, visible.Top, 0, 0, SwpNoSize | SwpNoZOrder | SwpNoActivate);
+    }
+
+    private void MoveKeepingTopRight(nint handle, Rect32 anchor, Size size, double scale)
+    {
+        var width = (int)Math.Round(size.Width * scale);
+        var height = (int)Math.Round(size.Height * scale);
+        var rect = Clamp(new Rect32 { Left = anchor.Right - width, Top = anchor.Top, Right = anchor.Right, Bottom = anchor.Top + height });
+        SetWindowPos(handle, 0, rect.Left, rect.Top, width, height, SwpNoZOrder | SwpNoActivate);
+    }
+
+    /// <summary>Moves a rectangle fully into the work area of the monitor it mostly lies on.</summary>
+    internal static Rect32 Clamp(Rect32 rect)
+    {
+        var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+        var monitor = MonitorFromRect(ref rect, 2); // MONITOR_DEFAULTTONEAREST
+        if (monitor == 0 || !GetMonitorInfo(monitor, ref info)) return rect;
+        var width = rect.Right - rect.Left; var height = rect.Bottom - rect.Top;
+        var left = Math.Max(info.Work.Left, Math.Min(rect.Left, info.Work.Right - width));
+        var top = Math.Max(info.Work.Top, Math.Min(rect.Top, info.Work.Bottom - height));
+        return new Rect32 { Left = left, Top = top, Right = left + width, Bottom = top + height };
+    }
+
+    private double Scale() => source?.CompositionTarget?.TransformToDevice.M11 ?? VisualTreeHelper.GetDpi(this).DpiScaleX;
 
     protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e)
     {
@@ -132,7 +245,7 @@ public sealed class GlassTodoWindow : Window
             catch (Exception error) when (error is DllNotFoundException or EntryPointNotFoundException) { enabled = false; }
         }
         AcrylicRequestAccepted = enabled;
-        var fallback = highContrast ? SystemColors.WindowColor : dark ? Color.FromRgb(32,48,47) : Solid().Color;
+        var fallback = highContrast ? SystemColors.WindowColor : dark ? Color.FromRgb(31,37,40) : Solid().Color;
         if (source?.CompositionTarget is { } target) target.BackgroundColor = enabled ? Colors.Transparent : fallback;
         Background = enabled ? Brushes.Transparent : new SolidColorBrush(fallback);
         view.SetSurface(enabled, highContrast, dark);
@@ -143,8 +256,15 @@ public sealed class GlassTodoWindow : Window
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] private static extern nint SetWindowLongPtr(nint hwnd, int index, nint value);
     [DllImport("wtsapi32.dll")] private static extern bool WTSRegisterSessionNotification(IntPtr window,uint flags);
     [DllImport("wtsapi32.dll")] private static extern bool WTSUnRegisterSessionNotification(IntPtr window);
-    private static SolidColorBrush Solid() => new(Color.FromRgb(244, 242, 237));
+    private static SolidColorBrush Solid() => new(Color.FromRgb(244, 241, 236));
     [StructLayout(LayoutKind.Sequential)] private struct Margins { public int Left, Right, Top, Bottom; }
+    [StructLayout(LayoutKind.Sequential)] internal struct Rect32 { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)] private struct MonitorInfo { public int Size; public Rect32 Monitor, Work; public uint Flags; }
+    private const uint SwpNoSize = 0x0001, SwpNoZOrder = 0x0004, SwpNoActivate = 0x0010;
+    [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool GetWindowRect(nint hwnd, out Rect32 rect);
+    [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int width, int height, uint flags);
+    [DllImport("user32.dll")] private static extern nint MonitorFromRect(ref Rect32 rect, uint flags);
+    [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool GetMonitorInfo(nint monitor, ref MonitorInfo info);
     [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(nint hwnd, int attribute, ref int value, int size);
     [DllImport("dwmapi.dll")] private static extern int DwmExtendFrameIntoClientArea(nint hwnd, ref Margins margins);
     [DllImport("dwmapi.dll")] private static extern int DwmIsCompositionEnabled([MarshalAs(UnmanagedType.Bool)] out bool enabled);

@@ -22,6 +22,8 @@ jobs:
           path: ${{ runner.temp }}/widget-design/
       - working-directory: desktop/native-sticky-prototype
         run: dotnet run --project Tests -c Release
+      - working-directory: desktop/native-sticky-prototype
+        run: dotnet run --project UiTests -c Release
   shared-tests:
     runs-on: windows-latest
     timeout-minutes: 12

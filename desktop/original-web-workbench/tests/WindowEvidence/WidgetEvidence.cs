@@ -171,10 +171,9 @@ internal static class WidgetEvidence
             Press(Find<Button>("Pin"));await Wait(()=>window.Topmost,"pinned");
             await Task.Delay(450);
             Snap(directory,"pinned");
-            var appearance=Find<Button>("AppearanceMenu");
-            Press(appearance);await Wait(()=>appearance.ContextMenu?.IsOpen==true,"appearance choices");
-            var dark=appearance.ContextMenu.Items.OfType<MenuItem>().Single(item=>Equals(item.Header,"深色"));
-            ((IInvokeProvider)new MenuItemAutomationPeer(dark).GetPattern(PatternInterface.Invoke)).Invoke();
+            Press(Find<Button>("More"));
+            await Wait(()=>Find<Popup>("MoreMenu").IsOpen,"appearance choices");
+            Press(Find<Button>("AppearanceDark"));
             await Wait(()=>Equals(window.GetType().GetProperty("Appearance")?.GetValue(window)?.ToString(),"Dark"),"dark theme");
             await Task.Delay(300);
             Snap(directory,"dark");
@@ -184,13 +183,14 @@ internal static class WidgetEvidence
             main.Hide(); // the same visibility state as closing the workbench to its tray
             draft.Text="挂件录屏合成待办";Press(save);
             await Wait(()=>draft.Text=="" && rows.Items.Count==initial+1,"saved while workbench hidden");
-            Press(Find<Button>("Kind"));await Wait(()=>Find<ListBox>("Labels").Items.Count>0,"labels from the main store");
-            Find<RadioButton>("WorkCategory").IsChecked=true;
-            Find<ListBox>("Labels").SelectedIndex=0;
+            Click(Find<RadioButton>("NoteTab"));
+            await Wait(()=>Find<ItemsControl>("NoteRows").Items.Count>0,"notes from the main store");
+            Press(Find<Button>("CategoryChip"));
+            await Wait(()=>Equals(Prop(view.DataContext,"NoteWork"),true),"work note selected");
             draft.Text="挂件录屏工作碎碎念";await Task.Delay(250);Snap(directory,"note");
             Press(save);await Wait(()=>draft.Text=="","note saved");
-            Press(Find<Button>("Kind"));
-            await Wait(()=>Find<FrameworkElement>("NoteOptions").Visibility!=Visibility.Visible,"back to todo capture");
+            Click(Find<RadioButton>("TodoTab"));
+            await Wait(()=>Find<ScrollViewer>("TodoScroll").IsVisible,"back to todo capture");
             await Task.Delay(500);
             main.Show();
             var seen=await js("window.widgetEvidenceRead()");

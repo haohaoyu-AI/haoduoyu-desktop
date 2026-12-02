@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 
 namespace Haoduoyu.NativeSticky;
@@ -9,24 +10,41 @@ namespace Haoduoyu.NativeSticky;
 public partial class GlassTodoView : UserControl
 {
     public StickyViewModel Model { get; }
+    /// <summary>「隐藏挂件」 in the ⋯ menu.</summary>
     public event EventHandler? CloseRequested;
+    /// <summary>The "—" button: fold into the capsule in place.</summary>
+    public event EventHandler? CollapseRequested;
+    /// <summary>A mouse press on the capsule: the window decides between a drag and a click.</summary>
+    public event EventHandler<MouseButtonEventArgs>? CapsulePressed;
+    /// <summary>Enter or Space on the capsule.</summary>
+    public event EventHandler? ExpandRequested;
     public event EventHandler<NativeTodo?>? OpenRequested;
     public string AnimationTag => SystemParameters.ClientAreaAnimation ? "animate" : "";
-    public bool NoteMode { get; private set; }
-    private void OpenClicked(object sender, RoutedEventArgs e) => OpenRequested?.Invoke(this, (sender as FrameworkElement)?.DataContext as NativeTodo);
-    private void AppearanceClicked(object sender, RoutedEventArgs e)
+    public bool Collapsed { get; private set; }
+
+    public GlassTodoView(StickyViewModel model)
     {
-        if (Window.GetWindow(this) is not GlassTodoWindow window) return;
-        var menu=new ContextMenu { PlacementTarget=AppearanceMenu, Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom };
-        foreach (var (mode,label) in new[] {(WidgetAppearance.System,"跟随系统"),(WidgetAppearance.Light,"浅色"),(WidgetAppearance.Dark,"深色")})
-        {
-            var item=new MenuItem {Header=label,IsCheckable=true,IsChecked=window.Appearance==mode};
-            item.Click+=(_,_)=>window.SetAppearance(mode);
-            menu.Items.Add(item);
-        }
-        AppearanceMenu.ContextMenu=menu;
-        menu.IsOpen=true;
+        Model = model;
+        InitializeComponent();
+        DataContext = model;
+        Loaded += (_, _) => { model.PropertyChanged += ModelChanged; UpdateHints(); };
+        Unloaded += (_, _) => model.PropertyChanged -= ModelChanged;
+        DraftBox.TextChanged += (_, _) => { UpdateHints(); UpdateTagSuggestions(); };
+        DraftBox.SelectionChanged += (_, _) => { if (TagPopup.IsOpen) UpdateTagSuggestions(); };
+        DraftBox.PreviewKeyDown += DraftKeyDown;
+        DraftBox.LostKeyboardFocus += (_, e) => { if (e.NewFocus is not DependencyObject next || !TagPanel.IsAncestorOf(next)) TagPopup.IsOpen = false; };
+        Capsule.MouseLeftButtonDown += (_, e) => { e.Handled = true; CapsulePressed?.Invoke(this, e); };
+        Capsule.KeyDown += (_, e) => {
+            if (e.Key is not (Key.Return or Key.Space)) return;
+            e.Handled = true; ExpandRequested?.Invoke(this, EventArgs.Empty);
+        };
+        MoreMenuPanel.KeyDown += (_, e) => { if (e.Key == Key.Escape) { MoreMenu.IsOpen = false; More.Focus(); e.Handled = true; } };
+        UpdateMode();
+        UpdateHints();
     }
+
+    private void OpenClicked(object sender, RoutedEventArgs e) => OpenRequested?.Invoke(this, (sender as FrameworkElement)?.DataContext as NativeTodo);
+    private void CollapseClicked(object sender, RoutedEventArgs e) => CollapseRequested?.Invoke(this, EventArgs.Empty);
     private void PinClicked(object sender, RoutedEventArgs e)
     {
         if (Window.GetWindow(this) is { } window) window.Topmost = !window.Topmost;
@@ -34,84 +52,194 @@ public partial class GlassTodoView : UserControl
     /// <summary>A pinned widget shows a filled pin in the brand accent, so the state is visible at a glance.</summary>
     public void SyncPin(bool pinned)
     {
-        Pin.Content = pinned ? "\uE840" : "\uE718";
+        Pin.Content = pinned ? "" : "";
         Pin.ToolTip = pinned ? "取消置顶" : "置顶";
         AutomationProperties.SetName(Pin, pinned ? "取消置顶" : "置顶");
         if (pinned) Pin.SetResourceReference(ForegroundProperty, "AccentBrush");
         else Pin.ClearValue(ForegroundProperty);
     }
-    private async void KindClicked(object sender, RoutedEventArgs e)
+
+    // ⋯ menu
+    private void MoreClicked(object sender, RoutedEventArgs e)
     {
-        SetNoteMode(!NoteMode);
-        if (!NoteMode) return;
-        Labels.ItemsSource = Array.Empty<string>();
-        try { Labels.ItemsSource = await Model.AvailableLabelsAsync(); }
-        catch { /* A note can be saved without an optional label. */ }
+        var current = Window.GetWindow(this) is GlassTodoWindow window ? window.Appearance : WidgetAppearance.System;
+        CheckSystem.Visibility = current == WidgetAppearance.System ? Visibility.Visible : Visibility.Hidden;
+        CheckLight.Visibility = current == WidgetAppearance.Light ? Visibility.Visible : Visibility.Hidden;
+        CheckDark.Visibility = current == WidgetAppearance.Dark ? Visibility.Visible : Visibility.Hidden;
+        MoreMenu.IsOpen = true;
+        _ = Dispatcher.InvokeAsync(() => AppearanceSystem.Focus(), System.Windows.Threading.DispatcherPriority.Input);
     }
-    public void SetNoteMode(bool enabled)
+    private void ChooseAppearance(WidgetAppearance appearance)
     {
-        NoteMode = enabled;
-        NoteOptions.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
-        Kind.Content = enabled ? "碎碎念 ⌄" : "待办 ⌄";
-        InputHint.Text = enabled ? "随手记一句" : "添加今天的待办";
+        MoreMenu.IsOpen = false;
+        if (Window.GetWindow(this) is GlassTodoWindow window) window.SetAppearance(appearance);
     }
-    public GlassTodoView(StickyViewModel model)
+    private void AppearanceSystemClicked(object sender, RoutedEventArgs e) => ChooseAppearance(WidgetAppearance.System);
+    private void AppearanceLightClicked(object sender, RoutedEventArgs e) => ChooseAppearance(WidgetAppearance.Light);
+    private void AppearanceDarkClicked(object sender, RoutedEventArgs e) => ChooseAppearance(WidgetAppearance.Dark);
+    private void HideClicked(object sender, RoutedEventArgs e)
     {
-        Model = model;
-        InitializeComponent();
-        DataContext = model;
-        Loaded += (_, _) => model.PropertyChanged += ModelChanged;
-        Unloaded += (_, _) => model.PropertyChanged -= ModelChanged;
-        DraftBox.TextChanged += (_, _) => UpdateHints();
-        DraftBox.KeyDown += async (_, e) => {
-            if (e.Key != System.Windows.Input.Key.Return) return;
-            e.Handled = true;
-            await SaveDraftAsync();
-        };
-        UpdateHints();
+        MoreMenu.IsOpen = false;
+        CloseRequested?.Invoke(this, EventArgs.Empty);
     }
+
+    // Tabs, fold and category
+    private void TodoTabChecked(object sender, RoutedEventArgs e) { if (Model is not null) { Model.NotesTab = false; UpdateMode(); } }
+    private void NoteTabChecked(object sender, RoutedEventArgs e)
+    {
+        if (Model is null) return;
+        Model.NotesTab = true; UpdateMode();
+        _ = Model.LoadLabelsAsync(); // fresh labels for "#"
+    }
+    /// <summary>Switches tabs the way a click does (also used by keyboard shortcuts and tests).</summary>
+    public void ShowNotes(bool notes) { if (notes) NoteTab.IsChecked = true; else TodoTab.IsChecked = true; }
+    private void UpdateMode()
+    {
+        if (NoteScroll is null) return;
+        var notes = Model.NotesTab;
+        TodoScroll.Visibility = notes ? Visibility.Collapsed : Visibility.Visible;
+        NoteScroll.Visibility = notes ? Visibility.Visible : Visibility.Collapsed;
+        CategoryChip.Visibility = notes ? Visibility.Visible : Visibility.Collapsed;
+        if (!notes) TagPopup.IsOpen = false;
+    }
+    private void CompletedToggleClicked(object sender, RoutedEventArgs e) => Model.CompletedExpanded = !Model.CompletedExpanded;
+    private void CategoryClicked(object sender, RoutedEventArgs e) => Model.NoteWork = !Model.NoteWork;
+
+    // The box
+    private async void AddClicked(object sender, RoutedEventArgs e) => await SaveDraftAsync();
     private async Task SaveDraftAsync()
     {
         if (!Model.CanInteract || string.IsNullOrWhiteSpace(Model.Draft)) return; // an empty Enter does nothing
-        var today=DateOnly.FromDateTime(DateTime.UtcNow.AddHours(8));
-        if (Model.Date!=today && !await Model.ChangeDateAsync(today)) return;
-        if (NoteMode) await Model.AddNoteAsync(WorkCategory.IsChecked==true ? "work" : "life",Labels.SelectedItems.Cast<string>().ToArray());
+        TagPopup.IsOpen = false;
+        var today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(8));
+        if (Model.Date != today && !await Model.ChangeDateAsync(today)) return;
+        if (Model.NotesTab) await Model.AddNoteAsync();
         else await Model.AddAsync();
     }
+    private async void DraftKeyDown(object sender, KeyEventArgs e)
+    {
+        if (TagPopup.IsOpen && TagList.Items.Count > 0)
+        {
+            switch (e.Key)
+            {
+                case Key.Down: TagList.SelectedIndex = (TagList.SelectedIndex + 1) % TagList.Items.Count; TagList.ScrollIntoView(TagList.SelectedItem); e.Handled = true; return;
+                case Key.Up: TagList.SelectedIndex = (TagList.SelectedIndex + TagList.Items.Count - 1) % TagList.Items.Count; TagList.ScrollIntoView(TagList.SelectedItem); e.Handled = true; return;
+                case Key.Return or Key.Tab: AcceptTag(TagList.SelectedItem as string ?? (string)TagList.Items[0]); e.Handled = true; return;
+                case Key.Escape: TagPopup.IsOpen = false; e.Handled = true; return;
+            }
+        }
+        if (e.Key != Key.Return) return;
+        e.Handled = true;
+        await SaveDraftAsync();
+    }
+    /// <summary>Offers existing labels while "#…" is being typed in a note.</summary>
+    public void UpdateTagSuggestions()
+    {
+        if (!Model.NotesTab || NoteTags.ActiveQuery(DraftBox.Text, DraftBox.CaretIndex) is not { } active)
+        {
+            TagPopup.IsOpen = false; return;
+        }
+        var matches = NoteTags.Suggest(active.Query, Model.Labels);
+        if (matches.Count == 0) { TagPopup.IsOpen = false; return; }
+        var keep = TagList.SelectedItem as string;
+        TagList.ItemsSource = matches;
+        TagList.SelectedIndex = keep is not null && matches.Contains(keep) ? matches.ToList().IndexOf(keep) : 0;
+        TagPopup.IsOpen = true;
+    }
+    public void AcceptTag(string label)
+    {
+        if (NoteTags.ActiveQuery(DraftBox.Text, DraftBox.CaretIndex) is not { } active) { TagPopup.IsOpen = false; return; }
+        var (text, caret) = NoteTags.Accept(DraftBox.Text, active.Start, DraftBox.CaretIndex, label);
+        TagPopup.IsOpen = false;
+        DraftBox.Text = text;
+        DraftBox.CaretIndex = caret;
+        DraftBox.Focus();
+    }
+    private void TagListClicked(object sender, MouseButtonEventArgs e)
+    {
+        if ((e.OriginalSource as FrameworkElement)?.DataContext is string label) { AcceptTag(label); e.Handled = true; }
+    }
+
     private async void IncrementClicked(object sender, RoutedEventArgs e)
     {
         if (sender is Button { DataContext: NativeTodo row }) await Model.IncrementAsync(row);
     }
-    private void ModelChanged(object? sender, PropertyChangedEventArgs e) => UpdateHints();
-    private void UpdateHints()
-    {
-        if (InputHint is null) return;
-        InputHint.Visibility = string.IsNullOrEmpty(Model.Draft) ? Visibility.Visible : Visibility.Collapsed;
-        EmptyHint.Visibility = Model.VisibleItems.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        TodoRows.IsEnabled = Model.CanInteract;
-    }
-    private void PendingChecked(object sender, RoutedEventArgs e) { if (Model is not null) Model.ShowCompleted = false; }
-    private void CompletedChecked(object sender, RoutedEventArgs e) { if (Model is not null) Model.ShowCompleted = true; }
-    private async void AddClicked(object sender, RoutedEventArgs e) => await SaveDraftAsync();
     private async void CompletionClicked(object sender, RoutedEventArgs e)
     {
         if (sender is CheckBox { DataContext: NativeTodo row } check)
             await Model.CompleteAsync(row, check.IsChecked == true);
     }
-    private void CloseClicked(object sender, RoutedEventArgs e) => CloseRequested?.Invoke(this, EventArgs.Empty);
+    private void ModelChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        UpdateHints();
+        if (e.PropertyName == nameof(StickyViewModel.Labels) && TagPopup.IsOpen) UpdateTagSuggestions();
+    }
+    private void UpdateHints()
+    {
+        if (InputHint is null) return;
+        InputHint.Visibility = string.IsNullOrEmpty(DraftBox.Text) ? Visibility.Visible : Visibility.Collapsed;
+        if (TodoTab.IsChecked == Model.NotesTab) ShowNotes(Model.NotesTab);
+    }
+
+    // Capsule
+    public void SetCollapsed(bool collapsed)
+    {
+        Collapsed = collapsed;
+        MoreMenu.IsOpen = false; TagPopup.IsOpen = false;
+        Surface.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
+        Capsule.Visibility = collapsed ? Visibility.Visible : Visibility.Collapsed;
+        if (collapsed && IsKeyboardFocusWithin) Capsule.Focus();
+    }
+    /// <summary>The capsule's natural size in device-independent pixels.</summary>
+    public Size CapsuleSize()
+    {
+        Capsule.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        return new Size(Math.Ceiling(Math.Max(Capsule.DesiredSize.Width, Capsule.MinWidth)), Capsule.Height);
+    }
+
     public void SetSurface(bool acrylic, bool highContrast, bool dark = false)
     {
-        Resources["AccentBrush"] = highContrast ? SystemColors.HighlightBrush : Brush(dark ? "#F1AA93" : "#A44E38");
-        Resources["CheckBrush"] = highContrast ? SystemColors.HighlightBrush : Brush("#A44E38");
-        Resources["CheckMarkBrush"] = highContrast ? SystemColors.HighlightTextBrush : Brushes.White;
-        Resources["SurfaceBrush"] = highContrast ? SystemColors.WindowBrush : Brush(dark ? (acrylic ? "#CC1C302F" : "#20302F") : (acrylic ? "#BBFCFAF4" : "#F6F6F4"));
-        Resources["InkBrush"] = highContrast ? SystemColors.WindowTextBrush : Brush(dark ? "#F1F5F2" : "#1D201E");
-        Resources["MutedBrush"] = highContrast ? SystemColors.WindowTextBrush : Brush(dark ? "#C2D1CB" : "#505851");
-        Resources["StrokeBrush"] = highContrast ? SystemColors.WindowTextBrush : Brush(dark ? "#556E68" : "#C5D3CD");
-        Resources["InputBrush"] = highContrast ? SystemColors.WindowBrush : Brush(dark ? "#2658867D" : "#66FFFFFF");
-        Resources["SelectionBrush"] = highContrast ? SystemColors.HighlightBrush : Brush(dark ? "#50889F99" : "#F8FFFEF9");
-        Resources["SelectedInkBrush"] = highContrast ? SystemColors.HighlightTextBrush : Brush(dark ? "#F1F5F2" : "#1D201E");
-        Surface.BorderBrush = highContrast ? SystemColors.WindowTextBrush : Brush(dark ? "#6485A49D" : "#CAFFFFFF");
+        void Set(string key, Brush brush) => Resources[key] = brush;
+        if (highContrast)
+        {
+            Set("SurfaceBrush", SystemColors.WindowBrush); Set("EdgeBrush", SystemColors.WindowTextBrush);
+            Set("InkBrush", SystemColors.WindowTextBrush); Set("MutedBrush", SystemColors.WindowTextBrush);
+            Set("PlaceholderBrush", SystemColors.GrayTextBrush); Set("IconBrush", SystemColors.WindowTextBrush);
+            Set("AccentBrush", SystemColors.HighlightBrush); Set("AccentSoftBrush", SystemColors.WindowBrush);
+            Set("TrackBrush", SystemColors.WindowBrush); Set("SegmentBrush", SystemColors.HighlightBrush);
+            Set("FieldBrush", SystemColors.WindowBrush); Set("FieldStrokeBrush", SystemColors.WindowTextBrush);
+            Set("FocusStrokeBrush", SystemColors.HighlightBrush); Set("DividerBrush", SystemColors.WindowTextBrush);
+            Set("BoxStrokeBrush", SystemColors.WindowTextBrush); Set("CheckBrush", SystemColors.HighlightBrush);
+            Set("CheckMarkBrush", SystemColors.HighlightTextBrush); Set("HoverBrush", SystemColors.WindowBrush);
+            Set("LifeBrush", SystemColors.WindowTextBrush); Set("MenuBrush", SystemColors.WindowBrush);
+            Set("TipBrush", SystemColors.InfoBrush); Set("TipEdgeBrush", SystemColors.WindowTextBrush);
+            return;
+        }
+        var palette = dark ? Dark : Light;
+        foreach (var (key, value) in palette) Set(key, Brush(value));
+        // Desktop Acrylic shows the wallpaper through a light tint; without it the surface is solid.
+        Set("SurfaceBrush", Brush(dark ? (acrylic ? "#701A2124" : "#1F2528") : (acrylic ? "#52FFFBF8" : "#F4F1EC")));
     }
-    private static SolidColorBrush Brush(string value) => new((Color)ColorConverter.ConvertFromString(value));
+    private static readonly (string Key, string Value)[] Light =
+    [
+        ("EdgeBrush", "#8CFFFFFF"), ("InkBrush", "#24323F"), ("MutedBrush", "#6F6D75"), ("PlaceholderBrush", "#8E8B93"),
+        ("IconBrush", "#4E5860"), ("AccentBrush", "#A44E38"), ("AccentSoftBrush", "#17A44E38"), ("TrackBrush", "#12514944"),
+        ("SegmentBrush", "#E6FFFFFF"), ("FieldBrush", "#80FFFFFF"), ("FieldStrokeBrush", "#17514944"), ("FocusStrokeBrush", "#8CA44E38"),
+        ("DividerBrush", "#1C514944"), ("BoxStrokeBrush", "#8A8C92"), ("CheckBrush", "#A44E38"), ("CheckMarkBrush", "#FFFFFF"),
+        ("HoverBrush", "#99FFFFFF"), ("LifeBrush", "#6E9A80"), ("MenuBrush", "#F7FBF9F7"), ("TipBrush", "#FBFAF9"), ("TipEdgeBrush", "#1F514944"),
+    ];
+    private static readonly (string Key, string Value)[] Dark =
+    [
+        ("EdgeBrush", "#24FFFFFF"), ("InkBrush", "#ECEFED"), ("MutedBrush", "#9AA39F"), ("PlaceholderBrush", "#808A85"),
+        ("IconBrush", "#C6CDC9"), ("AccentBrush", "#E8A08A"), ("AccentSoftBrush", "#24E8A08A"), ("TrackBrush", "#14FFFFFF"),
+        ("SegmentBrush", "#2BFFFFFF"), ("FieldBrush", "#10FFFFFF"), ("FieldStrokeBrush", "#1AFFFFFF"), ("FocusStrokeBrush", "#8CE8A08A"),
+        ("DividerBrush", "#17FFFFFF"), ("BoxStrokeBrush", "#94A09A"), ("CheckBrush", "#D98B73"), ("CheckMarkBrush", "#1B2124"),
+        ("HoverBrush", "#14FFFFFF"), ("LifeBrush", "#8DBA9F"), ("MenuBrush", "#F724292C"), ("TipBrush", "#2B3033"), ("TipEdgeBrush", "#24FFFFFF"),
+    ];
+    private static SolidColorBrush Brush(string value)
+    {
+        var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(value));
+        brush.Freeze();
+        return brush;
+    }
 }

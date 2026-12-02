@@ -280,3 +280,32 @@ test('widget counts preserve note text and stale versions, notes share local sto
   assert.equal((await olderWidgetNotes(db,'9999-12-31')).length,0);
   assert.equal((await main('/note-entries/'+B)).text,note.text);
 });
+
+test('the widget lists today\'s notes by category through the shared local API, and note writes wake the widget', async () => {
+  const db=createMemoryDB(),main=createLocalApi({db});
+  const {operation}=fixture(db,async()=>db,true);
+  const call=(path,method='GET',body=null)=>operation('stickyTodo',{method,path,body});
+  const {today}=await main('/todos?date='+DATE);
+  const C='20000000-0000-4000-8000-000000000003';
+  const posted=[],previous={chrome:globalThis.chrome,sync:globalThis.__haoduoyuDesktopTodoSync};
+  globalThis.chrome={webview:{postMessage:message=>posted.push(message)}};
+  globalThis.__haoduoyuDesktopTodoSync=true;
+  try {
+    await main('/note-entries/'+A,{method:'PUT',body:{version:0,save_id:A,date:today,text:'主窗口记的生活碎碎念',category:'life',labels:['生活']}});
+    await main('/note-entries/'+B,{method:'PUT',body:{version:0,save_id:B,date:today,text:'主窗口记的工作碎碎念',category:'work',labels:['工作']}});
+  } finally {
+    globalThis.chrome=previous.chrome;globalThis.__haoduoyuDesktopTodoSync=previous.sync;
+  }
+  // A note written in the main window refreshes the widget the same way a todo does.
+  assert.deepEqual(posted,['haoduoyu:todo-local-change','haoduoyu:todo-local-change']);
+  const life=ok(await call('/note-entries?date='+today+'&category=life'));
+  const work=ok(await call('/note-entries?date='+today+'&category=work'));
+  assert.deepEqual(life.entries.map(row=>[row.id,row.text,row.category]),[[A,'主窗口记的生活碎碎念','life']]);
+  assert.deepEqual(work.entries.map(row=>[row.id,row.text,row.category]),[[B,'主窗口记的工作碎碎念','work']]);
+  assert.ok(life.entries[0].created_at,'the widget shows each note\'s time');
+  // Only this read shape is open to the widget: no other query, method or body.
+  for (const path of ['/note-entries?date='+today,'/note-entries?date='+today+'&category=life&x=1','/note-entries/'+A,'/note-entries/month?month='+today.slice(0,7)])
+    assert.deepEqual(await call(path),error('IMPORT_BAD_REQUEST'),path);
+  assert.deepEqual(await call('/note-entries?date='+today+'&category=life','GET',{}),error('IMPORT_BAD_REQUEST'));
+  assert.deepEqual(await call('/note-entries/'+C,'DELETE',{version:1,save_id:C}),error('IMPORT_BAD_REQUEST'));
+});

@@ -123,7 +123,8 @@ export function createLocalApi({db, now = Date.now, uuid = () => globalThis.cryp
     }
     // Abort after a committed transaction must not be represented as an uncommitted write.
     if (writing && globalThis.__haoduoyuDesktopTodoSync === true &&
-        (/^\/todos(?:\/|$)/.test(url.pathname) || /^\/ideas\/[^/]+\/convert$/.test(url.pathname) ||
+        (/^\/todos(?:\/|$)/.test(url.pathname) || /^\/note-entries\/[^/]+(?:\/restore)?$/.test(url.pathname) ||
+          /^\/ideas\/[^/]+\/convert$/.test(url.pathname) ||
           /^\/unscheduled-todos\/[^/]+\/extra$/.test(url.pathname))) {
       try {
         globalThis.chrome?.webview?.postMessage('haoduoyu:todo-local-change');

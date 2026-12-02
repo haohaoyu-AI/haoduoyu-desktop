@@ -63,6 +63,8 @@ internal static class Scenario
             void Call(string name)=>(typeof(OriginalUiWindow).GetMethod(name,members)??throw new Exception("The installed app has no "+name+".")).Invoke(window,null);
             var placementFile=(string)typeof(OriginalUiWindow).GetProperty("WindowFile",members)!.GetValue(window)!;
             // widget-signal starts normally: the other sign-in entry's signal arrives before the page is ready.
+            if(phase=="widget-close")
+                File.WriteAllText(placementFile,JsonSerializer.Serialize(new { Left=73,Top=51,Right=1097,Bottom=707,Maximized=false,Zoom=90 }));
             if(phase!="widget-signal")Call("LaunchForWidget");
             window.Loaded+=async(_,_)=>{
                 try{
