@@ -169,6 +169,7 @@ export function createDailyScores({db, request, boundScope, offline = () => fals
   function flush() {
     if (flushing) return flushing;
     flushing = (async () => {
+      if (offline()) return false;
       const bound = await boundScope();
       if (!bound) return false;
       for (const date of Object.keys(await queue()).sort()) {
@@ -187,7 +188,8 @@ export function createDailyScores({db, request, boundScope, offline = () => fals
           return false;
         }
       }
-      return true;
+      // Another save may have replaced an in-flight entry or added a date.
+      return Object.keys(await queue()).length === 0;
     })().finally(() => { flushing = null; });
     return flushing;
   }
