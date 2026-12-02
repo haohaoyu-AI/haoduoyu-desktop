@@ -134,7 +134,7 @@ internal static class NetworkEvidence
                 Task UntilJs(string expression, string what, int seconds = 30) =>
                     Until(async () => (await Js("Boolean(" + expression + ")")).GetBoolean(), what, seconds);
 
-                var caption = Get(window, "Caption");
+                var caption = (FrameworkElement)Get(window, "Caption");
                 var widget = (ToggleButton)Get(caption, "Widget");
                 string State() => Get(caption, "Connection").ToString()!;
                 var title = (string)Get(caption, "TitleText");
