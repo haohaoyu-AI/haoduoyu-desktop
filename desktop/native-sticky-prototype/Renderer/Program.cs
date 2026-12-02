@@ -126,7 +126,11 @@ internal static class Program
                 cover.Show(); cover.Activate(); Flush();
                 var centre=widget.PointToScreen(new Point(widget.ActualWidth/2,widget.ActualHeight/2));
                 var probe=new ScreenPoint{X=(int)centre.X,Y=(int)centre.Y};
-                if(WindowFromPoint(probe)!=new WindowInteropHelper(cover).Handle)throw new IOException("Ordinary foreground window did not cover the widget.");
+                var coverHandle=new WindowInteropHelper(cover).Handle;
+                for(int i=0;i<50 && GetAncestor(WindowFromPoint(probe),2)!=coverHandle;i++){System.Threading.Thread.Sleep(50);Flush();}
+                CaptureArea(output,$"普通窗口覆盖-{theme}.png",0,0,DeskWidth(),DeskHeight());
+                if(GetAncestor(WindowFromPoint(probe),2)!=coverHandle)
+                    throw new IOException($"Ordinary cover failed {theme}: probe={probe.X},{probe.Y} cover={coverHandle} hit={WindowFromPoint(probe)} root={GetAncestor(WindowFromPoint(probe),2)} widget={hwnd} desktop={GetAncestor(hwnd,2)} foreground={GetForegroundWindow()}");
                 shell.ToggleDesktop();
                 try {
                     Flush(); System.Threading.Thread.Sleep(600); Flush();
@@ -139,7 +143,7 @@ internal static class Program
                     EnumWindows((top,_)=>{enumerated |= top==root;return !enumerated;},0);
                     File.AppendAllText(Path.Combine(output,"桌面层验证.txt"),$"Win+D: visible={IsWindowVisible(hwnd)} hit={hit==hwnd} parent={GetParent(hwnd)} rootEnumerated={enumerated}\n");
                     CaptureArea(output,$"显示桌面-{theme}.png",0,0,DeskWidth(),DeskHeight());
-                    if(!IsWindowVisible(hwnd)||hit!=hwnd||!enumerated)throw new IOException($"Win+D hit={hit} widget={hwnd} cover={new WindowInteropHelper(cover).Handle} visible={IsWindowVisible(hwnd)} root={root} enumerated={enumerated}");
+                    if(!IsWindowVisible(hwnd)||hit!=hwnd||!enumerated)throw new IOException($"Win+D {theme} probe={probe.X},{probe.Y} centreNow={widget.PointToScreen(new Point(widget.ActualWidth/2,widget.ActualHeight/2))} foreground={GetForegroundWindow()} hit={hit} widget={hwnd} cover={new WindowInteropHelper(cover).Handle} visible={IsWindowVisible(hwnd)} root={root} enumerated={enumerated}");
                 } finally {shell.ToggleDesktop(); Flush(); cover.Close(); layer.Invoke(widget,[false]);}
             }
         } finally {widget.Close(); Marshal.FinalReleaseComObject(shell);}

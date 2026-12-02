@@ -34,6 +34,7 @@ jobs:
           Push-Location widget-baseline/desktop/native-sticky-prototype
           dotnet run --project Renderer -c Release -- --baseline "$env:RUNNER_TEMP/widget-design/baseline"
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: windows-widget-design
           path: ${{ runner.temp }}/widget-design/
