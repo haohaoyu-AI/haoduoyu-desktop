@@ -62,8 +62,10 @@ internal static class FirstStartEvidence
             File.WriteAllText(Path.Combine(directory, name + "-checks.txt"), checks.ToString());
         }
 
-        var site = new NetworkEvidence.Site { Online = true };
-        var day = DateTime.UtcNow.AddHours(8).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        // Lists opened early must be seen empty first: that variant answers every request after 0.8 s, like a
+        // slow line. The website still answers from the first request; nothing is ever refused.
+        var site = new NetworkEvidence.Site { Online = true, DelayMs = openFirst ? 800 : 0 };
+        var day =DateTime.UtcNow.AddHours(8).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         try
         {
             var snapshotFile = Environment.GetEnvironmentVariable("FIRST_START_SNAPSHOT");
@@ -77,7 +79,7 @@ internal static class FirstStartEvidence
             site.AddFuture(Future);
             Mark("profile " + data + " was created for this run (it did not exist before)");
             Mark("synthetic website online before the window exists, for " + day + ": to-do 「" + TodayTodo + "」, notes 「" +
-                LifeNote + "」「" + WorkNote + "」, future to-do 「" + Future + "」");
+                LifeNote + "」「" + WorkNote + "」, future to-do 「" + Future + "」" + (openFirst ? "; every answer takes 0.8 s" : ""));
         }
         catch (Exception e)
         {
@@ -96,6 +98,15 @@ internal static class FirstStartEvidence
         var code = 1;
         window.Loaded += async (_, _) =>
         {
+            // On the side (item 2, recorded only): does the one-time widget tip open by itself on a real first start?
+            TimeSpan? tipOpenedAt = null;
+            var tipWatch = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
+            tipWatch.Tick += (_, _) =>
+            {
+                if (tipOpenedAt is null && ((Popup?)Get(window, "Caption").GetType().GetProperty("FirstRunTip", Members)?.GetValue(Get(window, "Caption")))?.IsOpen == true)
+                    tipOpenedAt = clock.Elapsed;
+            };
+            tipWatch.Start();
             try
             {
                 await window.Ready.WaitAsync(TimeSpan.FromSeconds(90));
@@ -214,25 +225,38 @@ internal static class FirstStartEvidence
                         "5 the widget's 碎碎念 tab lists both website notes", 10);
                     await Task.Delay(400);
                     NetworkEvidence.SaveWidget(Widget(), directory, name + "-5-widget-notes");
+
+                    // On the side (item 2): the one-time tip on this genuine first start. Recorded, not required here.
+                    var onboarding = Path.Combine(Path.GetDirectoryName(profile)!, "System", "onboarding.json");
+                    var note = "NOTE item 2 (recorded only): one-time widget tip " + (tipOpenedAt is { } at
+                        ? "opened by itself " + at.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture) + " s after the window was created"
+                        : "did not open by itself within " + clock.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture) + " s") +
+                        "; onboarding.json " + (File.Exists(onboarding) ? "written: " + File.ReadAllText(onboarding) : "not written");
+                    Mark(note);
+                    checks.AppendLine(note);
                 }
                 else
                 {
                     // Open the 未来待办 list and the widget's 碎碎念 tab straight away, before the website data has arrived.
-                    var atOpen = await Stored();
                     await Js(openTodos);
                     await UntilJs("document.querySelector('[data-action=todo-panel][data-panel=future]')", "the 未来待办 tab is present", 20);
                     await Js(openFuture);
-                    var futureMissing = !Has(atOpen, "future", Future) && !await Now(futureShown);
                     await OpenWidget();
                     WidgetModel().GetType().GetProperty("NotesTab")!.SetValue(WidgetModel(), true);
-                    var notesMissing = !WidgetHas("Notes", LifeNote) && !WidgetHas("Notes", WorkNote);
-                    Mark("opened before the data arrived: 未来待办 " + (futureMissing ? "yes (website item not there yet)" : "NO (already there)") +
-                        "; widget 碎碎念 " + (notesMissing ? "yes (website notes not there yet)" : "NO (already there)"));
+                    // Neither stored, nor on the page, nor in the widget: checked before and after the two screenshots,
+                    // so the "opened early" images show the lists without the website items.
+                    async Task<bool> NothingYet()
+                    {
+                        var s = await Stored();
+                        return !Has(s, "future", Future) && !Has(s, "notes", LifeNote) && !Has(s, "notes", WorkNote) &&
+                            !await Now(futureShown) && !WidgetHas("Notes", LifeNote) && !WidgetHas("Notes", WorkNote);
+                    }
+                    Require(await NothingYet(), "The website data had already arrived when the lists were opened, so this run cannot show them filling in by themselves.");
                     await Task.Delay(300);
                     await NetworkEvidence.SaveWindow(window, directory, name + "-0-future-opened-early");
                     NetworkEvidence.SaveWidget(Widget(), directory, name + "-0-widget-notes-opened-early");
-                    Require(futureMissing && notesMissing,
-                        "The website data had already arrived when the lists were opened, so this run cannot show them filling in by themselves.");
+                    Require(await NothingYet(), "The website data arrived while the open lists were being captured; the early screenshots may already show it.");
+                    Pass("6 未来待办 and the widget's 碎碎念 tab were open, and captured, before the website items arrived (not stored, not shown)");
 
                     // Nothing else is touched: both open lists fill in by themselves.
                     await UntilJs(futureShown, "6 the already open 未来待办 list fills in with the website future to-do by itself, marked 「网站」, read-only", 90);
