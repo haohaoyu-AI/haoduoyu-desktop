@@ -50,13 +50,20 @@ internal sealed partial class OriginalUiWindow
 
     private async Task InspectEdits(CancellationToken token)
     {
-        var json = await Core.ExecuteScriptAsync("window.haoduoyuDesktopClose?.snapshot()").WaitAsync(token);
+        var json = await Core.ExecuteScriptAsync(LiveWebsite ? "window.haoduoyuDesktop?.snapshot()" : "window.haoduoyuDesktopClose?.snapshot()").WaitAsync(token);
         using var doc = JsonDocument.Parse(json);
         ReadEditedFields(doc.RootElement);
     }
 
     private async Task<bool> FlushLocalEdits(string id, CancellationToken token)
     {
+#if DESKTOP_PRODUCTION
+        if (LiveWebsite)
+        {
+            await WebsiteCallAsync("flushDrafts", null).WaitAsync(token);
+            return true;
+        }
+#endif
         var result = await Core.ExecuteScriptAsync($"window.haoduoyuLocalLifecycle?.requestFlush('{id}')").WaitAsync(token);
         while (result == "\"pending\"") {
             await Task.Delay(40, token);

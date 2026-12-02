@@ -26,6 +26,7 @@ internal sealed partial class OriginalUiWindow : Window
     internal int BlockedPopups { get; private set; }
     internal int BlockedPermissions { get; private set; }
     internal int BlockedDownloads { get; private set; }
+    internal bool LiveWebsite { get; init; }
     private bool failed;
     private bool closeAuthorized;
     private bool flushingClose;
@@ -174,6 +175,13 @@ internal sealed partial class OriginalUiWindow : Window
         {
             RejectEnvironmentOverrides();
             FileSystemTrust.RejectLinksInExistingPath(profileDirectory);
+#if DESKTOP_PRODUCTION
+            if (LiveWebsite)
+            {
+                await InitializeWebsiteAsync();
+                return;
+            }
+#endif
             // These flags reduce runtime background activity, but are not a process-level firewall.
             var options = new CoreWebView2EnvironmentOptions(
                 "--disable-background-networking --disable-component-update --disable-sync --no-pings --host-resolver-rules=\"MAP * ~NOTFOUND\"")
