@@ -84,6 +84,7 @@ internal static class Program
         await NoteSuggestionTransportTests.RunAsync();
         await LocalSpeechCoordinatorTests.RunAsync();
         await WorkspaceContract.RunAsync();
+        await NetworkRecoveryTests.RunAsync();
         using var worker = new Worker();
         using var transport = new ReadOnlySyncTransport(worker);
         var token = CancellationToken.None;

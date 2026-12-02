@@ -1,4 +1,5 @@
 #if DESKTOP_PRODUCTION
+using System.IO;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
@@ -54,12 +55,21 @@ internal sealed partial class ReadOnlySyncTransport
             request.Headers.Add("X-Public-Business","1");
             request.Content = new StringContent(body.GetRawText(),Encoding.UTF8,"application/json");
         }
-        using var response = await client.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,token);
-        await response.Content.LoadIntoBufferAsync(MaxBytes);
-        using var json = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(token));
-        if (!response.IsSuccessStatusCode)
-            throw new WebsiteReadException("WORKSPACE_HTTP", (int)response.StatusCode);
-        return json.RootElement.GetProperty("data").Clone();
+        try
+        {
+            using var response = await SendAsync(request,token);
+            await response.Content.LoadIntoBufferAsync(MaxBytes);
+            if ((int)response.StatusCode is 502 or 504)
+                throw new WebsiteReadException("NETWORK_UNAVAILABLE", (int)response.StatusCode);
+            using var json = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(token));
+            if (!response.IsSuccessStatusCode)
+                throw new WebsiteReadException("WORKSPACE_HTTP", (int)response.StatusCode);
+            return json.RootElement.GetProperty("data").Clone();
+        }
+        // The page keeps the edit and retries; it can tell a lost connection from a refusal.
+        catch (OperationCanceledException) when (!token.IsCancellationRequested) { throw new WebsiteReadException("NETWORK_UNAVAILABLE"); }
+        catch (HttpRequestException) { throw new WebsiteReadException("NETWORK_UNAVAILABLE"); }
+        catch (IOException) { throw new WebsiteReadException("NETWORK_UNAVAILABLE"); }
     }
 }
 #endif

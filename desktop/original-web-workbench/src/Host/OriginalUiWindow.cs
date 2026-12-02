@@ -100,9 +100,6 @@ internal sealed partial class OriginalUiWindow : Window
         dataMenu.Items.Add(inspect);
         if (SupportsNativeData)
         {
-#if DESKTOP_NATIVE_STICKY_CANDIDATE
-            if (!recoveryStaging) AddNativeSticky(dataMenu);
-#endif
             var backup = new MenuItem { Header = "备份本机数据" };
             backup.Click += (_, _) =>
             {
@@ -419,6 +416,8 @@ internal sealed partial class OriginalUiWindow : Window
             // Resume is narrowly scoped to this request token. Queue it even after a renderer timeout.
             try { await Core.ExecuteScriptAsync("window.haoduoyuLocalLifecycle?.resume('" + id + "')").WaitAsync(TimeSpan.FromSeconds(2)); }
             catch { /* A failed renderer may be unreachable. Never clear its profile to recover. */ }
+            // The window stays open: make sure it is on screen, not hidden behind a closed widget.
+            RevealForCloseQuestion();
             MessageBox.Show(this, "尚未确认全部编辑已保存，窗口已保留。请检查页面保存提示后重试关闭。不会清除或重置任何本机数据。\n\n" + ex.Message,
                 "暂未关闭", MessageBoxButton.OK, MessageBoxImage.Warning);
         }

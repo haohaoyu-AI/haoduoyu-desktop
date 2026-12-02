@@ -95,6 +95,42 @@ foreach (var operation in new[] {"commit", "stickyTodo"}) {
     Console.WriteLine("PASS lost write receipt " + operation);
 }
 
+// A lost receipt does not lock the bridge until restart: once the page controller says that job has
+// finished (or the document reloaded), later calls continue. While it is still running, nothing else is sent.
+{
+    var starts = new List<string>();
+    var lost = true;
+    var stillRunning = 0;
+    var bridge = Bridge(call => {
+        if (call.Method == "start") { starts.Add(call.Operation!); return Task.FromResult(call.Operation == "preview" ? Preview() : Pending()); }
+        if (lost) throw new IOException("Synthetic sleep lost the write receipt");
+        if (stillRunning-- > 0) return Task.FromResult(Pending());
+        return Task.FromResult(Ok(new TodoImportResult(1, 0, "receipt")));
+    });
+    await ExpectCode(bridge.CommitAsync("synthetic-review", "synthetic-digest"), "IMPORT_STATE_UNKNOWN");
+    await ExpectCode(Review(bridge), "IMPORT_STATE_UNKNOWN");
+    lost = false; stillRunning = 1;
+    await ExpectCode(Review(bridge), "IMPORT_STATE_UNKNOWN");
+    Check(starts.SequenceEqual(["commit"]), "A job still running allowed another dispatch");
+    Check((await Review(bridge)).NewCount == 2, "A finished job kept the bridge locked");
+    Check(starts.SequenceEqual(["commit", "preview"]), "Recovery dispatched the wrong job");
+    Console.WriteLine("PASS lost receipt recovers once the page reports the job finished");
+}
+
+{
+    var starts = new List<string>();
+    var view = new CoreWebView2(call => {
+        if (call.Method == "start") { starts.Add(call.Operation!); return Task.FromResult(call.Operation == "preview" ? Preview() : Pending()); }
+        throw new IOException("Synthetic renderer reload lost the receipt");
+    });
+    var bridge = Bridge(_ => throw new InvalidOperationException(), view: view);
+    await ExpectCode(bridge.CommitAsync("synthetic-review", "synthetic-digest"), "IMPORT_STATE_UNKNOWN");
+    view.Reload();
+    Check((await Review(bridge)).NewCount == 2 && starts.SequenceEqual(["commit", "preview"]),
+        "A reloaded document must release a lost receipt");
+    Console.WriteLine("PASS lost receipt recovers after the document reloads");
+}
+
 {
     var entered = Gate();
     var release = Gate();

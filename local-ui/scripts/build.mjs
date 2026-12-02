@@ -127,6 +127,21 @@ if (stickyRefresh) transforms.push(
     'const cached = await websiteReviewReader(requested.account);\n    if (!current()) return;\n    const result = await readContentReviewDataWithRetry(cached ?? read,requested.account,current);'],
   ['review-controller.mjs', '  watchReviewAi(() => { if (root() && !vm.loading) paintContentReviewPage(); });',
     "  window.addEventListener('haoduoyu:website-read-refreshed', () => {\n    if (root() && !vm.loading && !vm.article && !root().contains(document.activeElement)) void loadContentReview(pageContext);\n  });\n  watchReviewAi(() => { if (root() && !vm.loading) paintContentReviewPage(); });"],
+  // 「今日打分」 stays usable offline: a score given without a connection is kept on this computer and
+  // sent when the website answers again. Say so instead of 「已保存」, and re-read once it was sent.
+  ['daily-notes-controller.mjs',
+    "scoreRecord = {date, score:saved.score, version:saved.version, status:'已保存', saveId:'', pending:null, canEdit:saved.can_edit !== false};",
+    "scoreRecord = {date, score:saved.score, version:saved.version, status:saved.queued ? '已记在本机，联网后自动上传' : '已保存', saveId:'', pending:null, canEdit:saved.can_edit !== false};"],
+  ['daily-notes-controller.mjs',
+    "scoreRecord = {date, score:data.score ?? null, version:data.version || 0, status:'', saveId:'', pending:null, canEdit:data.can_edit !== false};",
+    "scoreRecord = {date, score:data.score ?? null, version:data.version || 0, status:data.pending ? '已记在本机，联网后自动上传' : '', saveId:'', pending:null, canEdit:data.can_edit !== false};"],
+  ['daily-notes-controller.mjs', 'function registerDailyNotesEvents() {',
+    `function registerDailyNotesEvents() {
+  if (!notesEventsRegistered) window.addEventListener('haoduoyu:daily-score-refresh', () => {
+    if (!notesVisible() || notesRefreshPaused || scoreRecord.pending != null) return;
+    scoreTrendMonths = new Set();
+    void readDailyScore(dailyNotesRouteDate());
+  });`],
   ['daily-notes-controller.mjs', 'notesEventsRegistered = true; registerNotesInputEvents();',
     `notesEventsRegistered = true; registerNotesInputEvents();
     window.addEventListener('haoduoyu:native-note-committed',()=>{

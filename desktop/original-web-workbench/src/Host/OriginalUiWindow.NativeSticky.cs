@@ -68,6 +68,18 @@ internal sealed partial class OriginalUiWindow
     private void EnableNativeStickyEntry(CoreWebView2 core)
     {
         core.Settings.IsWebMessageEnabled = true;
+        // The caption's 「挂件」 button: always visible once the page can serve the widget, from any page.
+        caption.ShowWidgetButton(true);
+        caption.Widget.IsEnabled = false;
+        caption.WidgetToggleRequested += async () =>
+        {
+            try { await ToggleWidgetAsync(); }
+            finally { UpdateWidgetButton(); }
+        };
+        Ready.ContinueWith(task =>
+        {
+            if (task.IsCompletedSuccessfully) Dispatcher.InvokeAsync(() => { caption.Widget.IsEnabled = true; UpdateWidgetButton(); });
+        }, TaskScheduler.Default);
         core.WebMessageReceived += async (_, message) =>
         {
             if (RequestPolicy.IsNativeStickyOpenRequest(message.WebMessageAsJson, message.Source, core.Source))
@@ -77,23 +89,26 @@ internal sealed partial class OriginalUiWindow
         };
     }
 
-    private void AddNativeSticky(ContextMenu menu)
-    {
-        var item = new MenuItem { Header = "打开或关闭桌面挂件" };
-        menu.Items.Add(item);
-        item.Click += async (_, _) =>
-        {
-            if (ready.Task.IsCompletedSuccessfully && !failed && RequestPolicy.IsSettingsDocument(Core.Source))
-                await ToggleWidgetAsync();
-        };
-    }
-
+    /// <summary>The caption button, Ctrl+K and the tray all toggle here. A widget hidden from its own menu
+    /// counts as closed: the next toggle shows it again.</summary>
     private Task ToggleWidgetAsync()
     {
         if (stickyWindow is null) return OpenNativeStickyAsync();
+        if (!stickyWindow.IsVisible)
+        {
+            stickyWindow.Show();
+            stickyWindow.Activate();
+            UpdateWidgetButton();
+            return Task.CompletedTask;
+        }
         stickyWindow.Close();
+        UpdateWidgetButton();
         return Task.CompletedTask;
     }
+
+    /// <summary>The caption button is highlighted exactly while the widget is on screen.</summary>
+    private void UpdateWidgetButton() => caption.SetWidgetOpen(stickyWindow is { IsVisible: true });
+    internal bool WidgetOpen => stickyWindow is { IsVisible: true };
 
     private async Task OpenNativeStickyAsync()
     {
@@ -127,34 +142,45 @@ internal sealed partial class OriginalUiWindow
         };
         RememberWidget(window);
         stickyWindow = window;
+        window.IsVisibleChanged += (_, _) => UpdateWidgetButton();
+        // Changes are announced: the main page's own edits, website sync, the first website download and a
+        // returning connection all call refreshWidget. The day token reads the local store, so it is read
+        // only after such a notice, at midnight, or once a minute as a safety net (not every 2 seconds).
         var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         var polling = false;
+        var noticed = true;
+        var lastProbe = DateTime.MinValue;
         string? observed = null;
 
         async void RefreshIfChanged()
         {
             if (polling || model.Busy || !IsCurrent() || !window.IsVisible) return;
+            var day = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(8));
+            if (!noticed && model.Date == day && DateTime.UtcNow - lastProbe < TimeSpan.FromMinutes(1)) return;
             polling = true;
             try
             {
-                var day = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(8));
                 var date = day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
                 if (model.Date != day) {
                     if (!await model.ChangeDateAsync(day)) return;
                     observed=null;
                 }
+                noticed = false;
+                lastProbe = DateTime.UtcNow;
                 var token = await GetDataBridge().TryReadStickyDayTokenAsync(date);
-                if (token is null || token == observed || stickyWindow != window ||
-                    !IsCurrent()) return;
+                if (token is null) { noticed = true; return; }
+                if (token == observed || stickyWindow != window || !IsCurrent()) return;
                 if (await model.RefreshAsync()) observed = token;
+                else noticed = true;
             }
-            catch (Exception) { /* An unavailable read probe is retried on a later tick. */ }
+            catch (Exception) { noticed = true; /* An unavailable read probe is retried on a later tick. */ }
             finally { polling = false; }
         }
         timer.Tick+=(_,_)=>RefreshIfChanged();
-        refreshWidget=RefreshIfChanged;
+        refreshWidget=()=>{ noticed = true; RefreshIfChanged(); };
         window.Closed += (_, _) => {
             timer.Stop(); stickyWindow = null; refreshWidget=null;
+            UpdateWidgetButton();
 #if DESKTOP_PRODUCTION
             if (closeWhenWidgetCloses && !IsVisible) {
                 closeWhenWidgetCloses=false; exiting=true;
@@ -169,9 +195,14 @@ internal sealed partial class OriginalUiWindow
         catch (InvalidOperationException)
         {
             stickyWindow = null;
+            UpdateWidgetButton();
             MessageBox.Show(this, "暂时无法打开桌面挂件。", "桌面挂件", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
+        UpdateWidgetButton();
+#if DESKTOP_PRODUCTION
+        if (offline) NotifyWidgetConnection();
+#endif
         await model.RefreshAsync();
         if (stickyWindow == window) timer.Start();
     }

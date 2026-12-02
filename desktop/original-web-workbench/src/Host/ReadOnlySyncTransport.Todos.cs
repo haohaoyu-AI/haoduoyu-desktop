@@ -114,7 +114,7 @@ internal sealed partial class ReadOnlySyncTransport
         request.Content = new StringContent(item.Body.GetRawText(), Encoding.UTF8,"application/json");
         try
         {
-            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+            using var response = await SendAsync(request, token);
             // Confirm every acknowledged write against a later, independently verified snapshot.
             if (response.IsSuccessStatusCode)
                 return new(response.Content.Headers.ContentType?.MediaType == "application/json" ? "accepted" : "unknown");

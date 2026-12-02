@@ -166,7 +166,19 @@ jobs:
           node-version: '24'
       - name: Prepare screenshot runner
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y fonts-noto-cjk
+          sudo apt-get update -qq
+          # Some regional mirrors stall on the 61 MB font package. Use a bounded download
+          # and verify it against the signed Ubuntu package index before installing it.
+          apt-cache show fonts-noto-cjk > "$RUNNER_TEMP/font-package"
+          package=$(awk '/^Filename:/{print $2; exit}' "$RUNNER_TEMP/font-package")
+          checksum=$(awk '/^SHA256:/{print $2; exit}' "$RUNNER_TEMP/font-package")
+          font="$RUNNER_TEMP/fonts-noto-cjk.deb"
+          for mirror in https://archive.ubuntu.com/ubuntu https://mirrors.edge.kernel.org/ubuntu; do
+            if curl -fLsS --connect-timeout 10 --max-time 90 "$mirror/$package" -o "$font" &&
+              echo "$checksum  $font" | sha256sum --check --status; then break; fi
+          done
+          echo "$checksum  $font" | sha256sum --check
+          sudo apt-get install -y "$font"
           npm install --prefix desktop/screenshots --no-save playwright@1.56.1 pngjs@7.0.0
           desktop/screenshots/node_modules/.bin/playwright install --with-deps chromium
       - name: Build the original website and desktop local-ui

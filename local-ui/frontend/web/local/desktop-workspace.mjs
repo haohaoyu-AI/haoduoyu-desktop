@@ -14,6 +14,7 @@ import {systemIntegration} from './desktop-system.mjs';
 import {installWriteback,websiteRequest} from './workspace-writeback.mjs';
 import {reviewEditor} from './review-edit.mjs';
 import {element,button} from './desktop-controls.mjs';
+import {createDailyScores} from './daily-scores.mjs';
 
 const nav = page => document.querySelector('#site-nav [data-nav="'+page+'"]')?.click();
 
@@ -26,16 +27,59 @@ export function installDesktopWorkspace() {
   const boundScope=async()=>(await db()).transaction(['meta'],'readonly',async tx=>
     (await tx.get('meta',JSON.stringify([LOCAL_SCOPE,'desktop-auto-todos-v1','binding'])))?.value.scope);
   const request=websiteRequest(bridge);
+  // The host says when the website stops or starts answering; offline scores go straight to the queue.
+  let connection='online',flushTimer=0,flushFailures=0;
+  const queuedDays=new Set();
+  const dayLabel=date=>Number(date.slice(5,7))+'月'+Number(date.slice(8))+'日';
+  function scoreNotice(event){
+    if(event.kind==='queued'){queuedDays.add(event.date);return;}
+    window.dispatchEvent(new Event('haoduoyu:daily-score-refresh'));
+    const day=dayLabel(event.date),wasQueued=queuedDays.delete(event.date);
+    if(event.kind==='synced'&&wasQueued)toast(day+'的打分已上传网站');
+    else if(event.kind==='conflict')toast(day+'离线打的 '+event.score+' 分没有上传：网站上这一天已是'+
+      (event.website==null?'未打分':' '+event.website+' 分')+'（在别处改过）。需要的话请重新打分。',true);
+    else if(event.kind==='rejected')toast(day+'离线打的 '+event.score+' 分网站没有接受，请重新打分。',true);
+  }
+  const scores=createDailyScores({db,request:websiteRequest(bridge,{timeout:15000}),boundScope,
+    offline:()=>connection==='offline',notify:scoreNotice});
+  const retryDelays=[2,5,15,30,60];
+  async function flushScores(){
+    clearTimeout(flushTimer);
+    if(!bridge||connection==='offline')return; // retried when the host reports the website again
+    let sent=false;
+    try {
+      if(!(await scores.queued()).length){flushFailures=0;return;}
+      sent=await scores.flush();
+    } catch { sent=false; }
+    if(sent){flushFailures=0;return;}
+    flushTimer=setTimeout(flushScores,retryDelays[Math.min(flushFailures++,retryDelays.length-1)]*1000);
+  }
   if(bridge)setDesktopPageRequest(async(path,options)=>{
+    if(/^\/daily-scores(?:[?/]|$)/.test(path)){
+      const result=await scores.handle(path,options);
+      if(result?.queued)void flushScores();
+      return result;
+    }
     const scope=await boundScope();
     if(!scope)throw Error('请等待网站工作区完成核对。');
     return request(scope,options.method||'GET',path,options.body);
   });
+  if(bridge){
+    setTimeout(flushScores,3000);
+    window.addEventListener('online',flushScores);
+    // The connection came back without a restart: send queued scores and re-read website data in place.
+    window.addEventListener('haoduoyu:connection-restored',()=>{
+      connection='online';flushFailures=0;void flushScores();
+      for(const name of ['haoduoyu:daily-score-refresh','haoduoyu:native-todo-committed','haoduoyu:native-note-committed'])
+        window.dispatchEvent(new Event(name));
+    });
+  }
   const writeback=installWriteback(boundScope,db);
   const review=reviewEditor(request,boundScope);
   const links=ideaTransfers(api,request,boundScope,db,()=>{});
   if(bridge){
     window.addEventListener('online',()=>links.check());
+    window.addEventListener('haoduoyu:connection-restored',()=>links.check());
     window.addEventListener('haoduoyu:idea-committed',e=>links.check(true,e.detail));
     setTimeout(()=>links.check(),5000);
   }
@@ -94,6 +138,20 @@ export function installDesktopWorkspace() {
     select.value=hotkey;select.disabled=!bridge;select.id='desktop-capture-key';
     select.onchange=()=>bridge?.postMessage('haoduoyu:capture-key:'+select.value);
     field.append(select,message);host.append(field);appendZoom(host,bridge);
+    // Website requests follow the Windows proxy (including PAC) unless the owner picks one here.
+    const proxyField=element('label','field','网络代理'),proxyMode=element('select'),proxyAddress=element('input'),proxyNote=element('small','muted');
+    for(const [value,label] of [['system','跟随系统（默认）'],['manual','手动'],['none','不使用']])proxyMode.add(new Option(label,value));
+    proxyMode.id='desktop-proxy-mode';proxyAddress.id='desktop-proxy-address';proxyAddress.type='text';
+    proxyAddress.placeholder='127.0.0.1:7890';proxyAddress.hidden=true;proxyAddress.setAttribute('aria-label','代理地址');
+    proxyMode.disabled=proxyAddress.disabled=!bridge;
+    proxyMode.onchange=()=>{proxyAddress.hidden=proxyMode.value!=='manual';};
+    const proxySave=button('保存代理设置',()=>{
+      if(proxyMode.value==='manual'&&!proxyAddress.value.trim()){proxyNote.textContent='请填写代理地址，例如 127.0.0.1:7890。';return;}
+      proxyNote.textContent='正在保存…';bridge?.postMessage(['proxy-set',proxyMode.value,proxyAddress.value.trim()]);
+    });
+    proxySave.id='desktop-proxy-save';proxySave.disabled=!bridge;
+    proxyField.append(proxyMode,proxyAddress,proxySave,proxyNote);host.append(proxyField);
+    bridge?.postMessage('haoduoyu:proxy:get');
     host.append(button('打开关窗草稿文件夹',()=>bridge?.postMessage('app-open-close-drafts')));system.preferences(host);host.insertAdjacentHTML("beforeend",desktopNoteSuggestionSetting());
     bridge?.postMessage('haoduoyu:capture-key:get');
   }
@@ -168,6 +226,17 @@ export function installDesktopWorkspace() {
     if(e.data?.kind==='capture-key'){
       hotkey=e.data.key;const select=document.getElementById('desktop-capture-key');
       if(select){select.value=hotkey;select.nextElementSibling.textContent=e.data.message||'';}
+    }
+    if(e.data?.kind==='desktop-connection'){
+      connection=e.data.state==='offline'?'offline':'online';
+      if(connection==='online'){flushFailures=0;void flushScores();}
+    }
+    if(e.data?.kind==='desktop-proxy'){
+      const mode=document.getElementById('desktop-proxy-mode'),address=document.getElementById('desktop-proxy-address');
+      if(mode&&address){
+        mode.value=e.data.mode;address.value=e.data.address||'';address.hidden=e.data.mode!=='manual';
+        mode.parentElement.querySelector('small').textContent=e.data.message||'';
+      }
     }
     if(e.data?.kind==='desktop-sync-status'){
       status=e.data.text||'';

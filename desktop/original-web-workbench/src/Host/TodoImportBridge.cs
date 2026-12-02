@@ -28,6 +28,10 @@ internal sealed class TodoImportBridge(CoreWebView2 core, Func<bool> currentDocu
     private string? contextLoader;
     private readonly SemaphoreSlim serial = new(1);
     private bool stateUnknown;
+    // The job whose receipt was lost, and the document it ran in. Once the page controller says that
+    // job is no longer running, the bridge is usable again: no restart is needed after a timeout.
+    private string? unknownJob;
+    private string? unknownLoader;
 
     internal static bool IsAvailable =>
         typeof(TodoImportBridge).Assembly.GetManifestResourceInfo(ResourceName) is not null;
@@ -85,7 +89,7 @@ internal sealed class TodoImportBridge(CoreWebView2 core, Func<bool> currentDocu
 
     internal async Task<string?> TryReadStickyDayTokenAsync(string date)
     {
-        if (!allowSticky || serial.CurrentCount == 0 || stateUnknown || !currentDocument()) return null;
+        if (!allowSticky || serial.CurrentCount == 0 || !currentDocument()) return null;
         var value = await InvokeAsync<JsonElement>("stickyDayToken", new { date }, mayWrite: false);
         var token = value.GetString();
         return token is { Length: 64 } && token.All(char.IsAsciiHexDigitLower) ? token : null;
@@ -173,6 +177,37 @@ internal sealed class TodoImportBridge(CoreWebView2 core, Func<bool> currentDocu
         return world;
     }
 
+    /// <summary>After a lost receipt: ask the page controller about that job once more. It is safe to
+    /// continue once the job has finished, failed or is gone (the document reloaded); while it is still
+    /// running, nothing else may be dispatched.</summary>
+    private async Task<bool> RecoverAsync(CancellationToken cancellation)
+    {
+        if (unknownJob is not { } job) return false;
+        int world;
+        JsonElement reply;
+        try
+        {
+            world = await GetWorldAsync(cancellation);
+            if (contextLoader != unknownLoader) { ClearUnknown(); return true; }
+            reply = await EvaluateAsync($"globalThis.haoduoyuDesktopImport.poll({job})", world, cancellation);
+        }
+        catch (Exception error) when (error is not OperationCanceledException && error is not TodoImportException { Code: "IMPORT_DOCUMENT_CHANGED" })
+        {
+            return false;
+        }
+        if (reply.ValueKind != JsonValueKind.Object || !reply.TryGetProperty("state", out var state) ||
+            state.GetString() is not ("ok" or "error")) return false;
+        ClearUnknown();
+        return true;
+    }
+
+    private void ClearUnknown()
+    {
+        stateUnknown = false;
+        unknownJob = null;
+        unknownLoader = null;
+    }
+
     // reportNotSent: a failure before the page controller accepted the request (page reloading,
     // isolated world unavailable, document changed) is IMPORT_NOT_SENT, because nothing was written.
     private async Task<T> InvokeAsync<T>(string operation, object args, bool mayWrite, bool reportNotSent = false)
@@ -183,11 +218,14 @@ internal sealed class TodoImportBridge(CoreWebView2 core, Func<bool> currentDocu
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(25));
         try
         {
-            if (stateUnknown) throw new TodoImportException("IMPORT_STATE_UNKNOWN");
             RequireCurrentDocument();
+            if (stateUnknown && !await RecoverAsync(deadline.Token)) throw new TodoImportException("IMPORT_STATE_UNKNOWN");
             var world = await GetWorldAsync(deadline.Token);
             var id = JsonSerializer.Serialize(Guid.NewGuid().ToString("N"));
             var start = $"globalThis.haoduoyuDesktopImport.start({JsonSerializer.Serialize(operation)},{id},{JsonSerializer.Serialize(args, Json)})";
+            // Remember this job before it can be accepted, so a lost receipt names the job to ask about.
+            unknownJob = id;
+            unknownLoader = contextLoader;
             JsonElement reply;
             while (true)
             {

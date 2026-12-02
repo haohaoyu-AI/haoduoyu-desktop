@@ -12,16 +12,21 @@ internal sealed class WebsiteReadException(string code, int? status = null, long
     internal long RetryAfterMs { get; } = retryAfterMs;
 }
 
-internal sealed partial class ReadOnlySyncTransport(HttpMessageHandler? handler = null) : IDisposable
+internal sealed partial class ReadOnlySyncTransport : IDisposable
 {
     private const string Origin = "https://haoduoyu.xyz";
     private const string Snapshot = "/workbench-snapshot?window=";
     private const string DatePrefix = Snapshot + "date&date=";
     private const string Version = "&version=2";
     private const int MaxBytes = 2 * 1024 * 1024;
-    private readonly HttpClient client = new(handler ?? new HttpClientHandler {
-        AllowAutoRedirect = false, UseCookies = false, UseDefaultCredentials = false
-    }) { Timeout = TimeSpan.FromSeconds(25) };
+
+    internal ReadOnlySyncTransport(HttpMessageHandler? handler = null) : this(handler, null) { }
+
+    private ReadOnlySyncTransport(HttpMessageHandler? handler, Func<HttpMessageHandler>? handlers)
+    {
+        injectedHandlers = handlers ?? (handler is null ? null : () => handler);
+        client = NewClient();
+    }
 
     internal static bool Allows(string? path)
     {
@@ -46,7 +51,7 @@ internal sealed partial class ReadOnlySyncTransport(HttpMessageHandler? handler 
         request.Headers.Add("Origin", Origin);
         try
         {
-            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+            using var response = await SendAsync(request, token);
             var status = (int)response.StatusCode;
             if (!response.IsSuccessStatusCode)
             {
@@ -83,6 +88,10 @@ internal sealed partial class ReadOnlySyncTransport(HttpMessageHandler? handler 
         error = new {code, status, retryAfterMs}
     };
 
-    public void Dispose() => client.Dispose();
+    public void Dispose()
+    {
+        lock (connectionGate) client.Dispose();
+        systemProxy.Dispose();
+    }
 }
 #endif
