@@ -94,16 +94,32 @@ internal sealed partial class OriginalUiWindow
         var sent = Path.Combine(folder,key+".pending");
         var done = Path.Combine(folder,key+".json");
         if (File.Exists(done)) return "已交给网站页面。";
-        if (File.Exists(sent)) return "上次交接结果待核对，原记录保留。";
         if (create && (body.GetProperty("id").GetGuid()!=id || body.EnumerateObject().Count()!=3)) return "原始创建记录需要核对。";
-        // Persist the intent before crossing the renderer boundary. Never repeat an uncertain write.
-        using (var stream = new FileStream(sent, FileMode.CreateNew, FileAccess.Write, FileShare.None)) {
-            JsonSerializer.Serialize(stream,op);
-            stream.Flush(true);
+        // A lost acknowledgment can be resolved by an exact read; it must never trigger a blind replay.
+        var date=create ? body.GetProperty("date").GetString() : LegacyEntries("entities")
+            .FirstOrDefault(entry=>entry.Row.TryGetProperty("id",out var field) && field.ToString()==id.ToString() &&
+                entry.Row.TryGetProperty("kind",out var kind) && kind.ToString()=="todo")?.Value.GetProperty("date").GetString();
+        if(date==null)return "缺少原日期，保留本机旧记录。";
+        var day=await WebsiteCallAsync("readTodos",date);
+        var existing=day.GetProperty("items").EnumerateArray().FirstOrDefault(item=>item.GetProperty("id").GetString()==id.ToString());
+        JsonElement result;
+        if(existing.ValueKind!=JsonValueKind.Undefined && (create ||
+            existing.GetProperty("version").GetInt64()==version+1 && existing.GetProperty("completed").GetBoolean()==body.GetProperty("completed").GetBoolean())) {
+            if(await CurrentWebsiteScope()!=scope)return "工作区已变化，保留原记录。";
+            result=existing;
         }
-        var result = create
-            ? await WebsiteCallAsync("createTodo", new { id, text=body.GetProperty("text"), date=body.GetProperty("date"), expectedScope=scope })
-            : await WebsiteCallAsync("setCompleted", new { id, completed=body.GetProperty("completed"), version, expectedScope=scope });
+        else {
+            if (File.Exists(sent)) return "上次交接结果待核对，原记录保留。";
+            if (!create && (existing.ValueKind==JsonValueKind.Undefined || existing.GetProperty("version").GetInt64()!=version))
+                return "网站版本已变化，请核对原文。";
+            using (var stream = new FileStream(sent, FileMode.CreateNew, FileAccess.Write, FileShare.None)) {
+                JsonSerializer.Serialize(stream,op);
+                stream.Flush(true);
+            }
+            result = create
+                ? await WebsiteCallAsync("createTodo", new { id, text=body.GetProperty("text"), date, expectedScope=scope })
+                : await WebsiteCallAsync("setCompleted", new { id, completed=body.GetProperty("completed"), version, expectedScope=scope });
+        }
         if (result.GetProperty("id").GetGuid()!=id || (create ?
             result.GetProperty("text").ToString()!=body.GetProperty("text").ToString() || result.GetProperty("date").ToString()!=body.GetProperty("date").ToString() :
             result.GetProperty("completed").GetBoolean()!=body.GetProperty("completed").GetBoolean() || result.GetProperty("version").GetInt64()!=version+1))

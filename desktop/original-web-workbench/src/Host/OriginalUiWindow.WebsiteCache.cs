@@ -50,13 +50,13 @@ internal sealed partial class OriginalUiWindow
         }
         return false;
     }
-    private async Task RememberWebsiteVersion()
+    private async Task RememberWebsiteVersion(int generation)
     {
         var raw=await Core.ExecuteScriptAsync("document.querySelector('meta[name=haoduoyu-shell-version]')?.content");
         var version=JsonSerializer.Deserialize<string>(raw);
-        if(!IsShellVersion(version))return;
+        if(!IsShellVersion(version) || generation!=websiteGeneration || surfaceClosed)return;
         FileSystemTrust.RejectLinksInExistingPath(LastWebsiteVersion);
-        await File.WriteAllTextAsync(LastWebsiteVersion+".tmp",version);
+        File.WriteAllText(LastWebsiteVersion+".tmp",version);
         File.Move(LastWebsiteVersion+".tmp",LastWebsiteVersion,true);
     }
 }

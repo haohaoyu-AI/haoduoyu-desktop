@@ -23,6 +23,8 @@ internal sealed partial class OriginalUiWindow
             option.Click += (_, _) => SystemSetting("haoduoyu:system:" + setting + ":" + (option.IsChecked == true));
             panel.Children.Add(option);
         }
+        Choice("登录 Windows 时启动主窗口", "startup", AutoStarts());
+        Choice("北京时间 09:00 后提醒今日待办", "alerts", preferences.Alerts);
         Choice("关闭主窗口时保留托盘", "resident", preferences.Resident);
         Choice("登录 Windows 时只显示挂件", "widgetStartup", preferences.WidgetStartup);
         Choice("关闭主窗口时保留挂件", "keepWidget", preferences.KeepWidget);
@@ -39,6 +41,13 @@ internal sealed partial class OriginalUiWindow
         var folder = new Button {Content="打开迁移前的本机备份"};
         folder.Click += (_, _) => Process.Start(new ProcessStartInfo(LegacyFolder) { UseShellExecute = true });
         panel.Children.Add(folder);
+        var closeDrafts = new Button {Content="打开关窗草稿"};
+        closeDrafts.Click += (_, _) => {
+            Haoduoyu.OriginalUi.Policy.FileSystemTrust.RejectLinksInExistingPath(DraftFolder);
+            Directory.CreateDirectory(DraftFolder);
+            Process.Start(new ProcessStartInfo(DraftFolder) {UseShellExecute=true});
+        };
+        panel.Children.Add(closeDrafts);
         var dialog = new Window { Owner = this, Content = panel, Title = "桌面设置", SizeToContent = SizeToContent.WidthAndHeight,
             WindowStartupLocation = WindowStartupLocation.CenterOwner };
         dialog.ShowDialog();

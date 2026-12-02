@@ -34,6 +34,7 @@ internal static class WebsiteEvidence
         var window = new OriginalUiWindow(assets, profile, Path.Combine(profile,"Recovery"),false);
         // WindowEvidence also builds against the previous installed MSI.
         typeof(OriginalUiWindow).GetProperty("LiveWebsite", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(window,true);
+        typeof(OriginalUiWindow).GetProperty("IsolatedWebsiteFixture",BindingFlags.Instance|BindingFlags.NonPublic)!.SetValue(window,true);
         var draftFile=Path.Combine(Path.GetDirectoryName(profile)!,"断网草稿.json");
         var syntheticFile=Path.Combine(evidence,"synthetic-draft.json");
         var submitDraft=phase is "website-updated" or "website-replay";
@@ -127,6 +128,7 @@ internal static class WebsiteEvidence
                         File.WriteAllText(Path.Combine(evidence,"website-B.txt"),version);
                         await WebsiteParity.Compare(window.Core,evidence);
                         await WidgetEvidence.LiveWebsite(window,Evaluate,evidence);
+                        await WebsiteMigrationEvidence.Verify(window,Evaluate);
                     }
                     await using var image=File.Create(Path.Combine(evidence,phase+".png"));
                     await window.Core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,image);

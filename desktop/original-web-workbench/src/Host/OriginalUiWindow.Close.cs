@@ -96,14 +96,24 @@ internal sealed partial class OriginalUiWindow
         var flushStarted = false;
         try {
             using var deadline = new CancellationTokenSource(CloseDeadline);
+            var initialFlushConfirmed = false;
             try {
                 if (!failed) await InspectEdits(deadline.Token);
                 if (!failed && lastEdits.Length == 0) {
                     flushStarted = true;
-                    await FlushLocalEdits(id, deadline.Token);
+                    initialFlushConfirmed = await FlushLocalEdits(id, deadline.Token);
                 }
             } catch (Exception ex) { CloseFailure = ex.Message; }
-            if (lastEdits.Length == 0) { AuthorizeWindowClose(); return; }
+            if (lastEdits.Length == 0) {
+#if DESKTOP_PRODUCTION
+                if(LiveWebsite && websiteReady && !initialFlushConfirmed) {
+                    RevealForCloseQuestion();
+                    if(MessageBox.Show(this,"网站未确认草稿已保存。仍要退出吗？","关窗草稿",
+                        MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+                }
+#endif
+                AuthorizeWindowClose(); return;
+            }
 
             // Closing the widget of a widget-only session can land here with the workbench hidden.
             // Never ask (or stay open) out of sight: a refused close would leave an invisible process.

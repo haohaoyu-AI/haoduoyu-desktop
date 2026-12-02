@@ -11,6 +11,8 @@ namespace Haoduoyu.OriginalUi;
 
 internal sealed partial class OriginalUiWindow
 {
+    // Set only by the installed assembly's friend test harness. No launch argument or environment override.
+    internal bool IsolatedWebsiteFixture { get; init; }
     private const string WebsiteHome = "https://haoduoyu.xyz/";
     private bool websiteReady;
     private int websiteGeneration;
@@ -25,7 +27,9 @@ internal sealed partial class OriginalUiWindow
     private async Task InitializeWebsiteAsync()
     {
         var environment = await CoreWebView2Environment.CreateAsync(null, profileDirectory,
-            new CoreWebView2EnvironmentOptions { ExclusiveUserDataFolderAccess = true, AllowSingleSignOnUsingOSPrimaryAccount = false });
+            new CoreWebView2EnvironmentOptions(IsolatedWebsiteFixture
+                ? "--no-proxy-server --host-resolver-rules=\"MAP haoduoyu.xyz 127.0.0.1, MAP * ~NOTFOUND\"" : "")
+            { ExclusiveUserDataFolderAccess = true, AllowSingleSignOnUsingOSPrimaryAccount = false });
         await browser.EnsureCoreWebView2Async(environment);
         var core = Core;
         core.Settings.AreHostObjectsAllowed = false;
@@ -83,7 +87,8 @@ internal sealed partial class OriginalUiWindow
                     {
                         if (generation != websiteGeneration || surfaceClosed || offlineDraftUnsaved) return;
                         websiteReady = true;
-                        try { await RememberWebsiteVersion(); } catch (IOException) { /* The live page remains usable. */ }
+                        try { await RememberWebsiteVersion(generation); } catch (IOException) { /* The live page remains usable. */ }
+                        if (generation!=websiteGeneration || surfaceClosed)return;
                         if (websiteError != null) windowSurface.Children.Remove(websiteError);
                         websiteError = null;
                         RevealContent();
@@ -105,6 +110,7 @@ internal sealed partial class OriginalUiWindow
         };
         await core.AddScriptToExecuteOnDocumentCreatedAsync(
             "if(self===top && location.origin==='https://haoduoyu.xyz')Object.defineProperty(window,'__haoduoyuDesktopVersion',{value:1})");
+        InstallCapture();
         InstallSystemTray();
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
         EnableNativeStickyEntry(core);
