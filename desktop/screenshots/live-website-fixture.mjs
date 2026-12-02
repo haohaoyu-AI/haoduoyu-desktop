@@ -1,0 +1,47 @@
+// Only used by the ephemeral Windows runner. Both shell versions use one synthetic Worker/D1.
+import {createServer} from 'node:https';
+import {readFile, writeFile, access, readdir} from 'node:fs/promises';
+import {pathToFileURL} from 'node:url';
+import {resolve, basename} from 'node:path';
+import {comparisonFixture} from './fixture.mjs';
+
+const [site, oldPublic, temp] = process.argv.slice(2);
+if (process.env.GITHUB_ACTIONS !== 'true') throw Error('Windows CI fixture only');
+const app = await comparisonFixture(site);
+const {buildServiceWorkerAssets,shellAssetPaths}=await import(pathToFileURL(resolve(site,'scripts/service-worker-build.mjs')));
+const fixtureAssets={};
+const names=await readdir(resolve(site,'public'));
+for(const name of names.filter(name=>name.endsWith('.css')||shellAssetPaths.includes('/'+name)))
+  fixtureAssets['/'+name]=await readFile(resolve(site,'public',name));
+fixtureAssets['/app.js']=Buffer.from("document.body.textContent='合成故障：网站启动未完成'");
+const broken=buildServiceWorkerAssets({indexHtml:await readFile(resolve(site,'public/index.html'),'utf8'),
+  swSource:await readFile(resolve(site,'public/sw.js'),'utf8'),assets:fixtureAssets});
+const types = {js:'text/javascript', html:'text/html', css:'text/css', json:'application/json',
+  webmanifest:'application/manifest+json', svg:'image/svg+xml', png:'image/png'};
+const server = createServer({pfx: await readFile(resolve(temp,'website-test.pfx')), passphrase:'runner-fixture'}, async (req,res)=>{
+  try {
+    if (await access(resolve(temp,'website-offline')).then(()=>true,()=>false)) { req.socket.destroy(); return; }
+    const url = new URL(req.url, 'https://haoduoyu.xyz');
+    if (req.headers.host !== 'haoduoyu.xyz') {res.writeHead(403).end();return;}
+    if (url.pathname.startsWith('/api/v1/')) {
+      if(req.method==='PUT' && url.pathname.startsWith('/api/v1/note-entries/') &&
+        await access(resolve(temp,'reject-widget-note')).then(()=>true,()=>false)) {
+        res.writeHead(503,{'content-type':'application/json'}).end(JSON.stringify({error:{code:'FIXTURE_UNAVAILABLE'}}));
+        return;
+      }
+      const chunks=[];
+      for await (const part of req) chunks.push(part);
+      const result=await app.respond(url.pathname.slice(7)+url.search,req.method,
+        chunks.length?JSON.parse(Buffer.concat(chunks).toString()):undefined,req.headers);
+      res.writeHead(result.status,{'content-type':'application/json'}).end(Buffer.from(await result.arrayBuffer()));
+      return;
+    }
+    const name=url.pathname==='/'?'index.html':basename(url.pathname);
+    if(url.pathname!=='/' && url.pathname!=='/'+name) {res.writeHead(404).end();return;}
+    const version=(await readFile(resolve(temp,'website-version.txt'),'utf8')).trim();
+    const bad=version==='C'?({'index.html':broken.indexHtml,'app.js':fixtureAssets['/app.js'],'sw.js':broken.swSource})[name]:null;
+    const bytes=bad??await readFile(resolve(version==='A'?oldPublic:resolve(site,'public'),name));
+    res.writeHead(200,{'content-type':types[name.split('.').pop()]||'text/plain','cache-control':'no-store'}).end(bytes);
+  } catch {res.writeHead(503).end();}
+});
+server.listen(443,'127.0.0.1',()=>writeFile(resolve(temp,'website-ready.txt'),'ready'));

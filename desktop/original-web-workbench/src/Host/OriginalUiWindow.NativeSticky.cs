@@ -136,13 +136,23 @@ internal sealed partial class OriginalUiWindow
     private void UpdateWidgetButton() => caption.SetWidgetOpen(stickyWindow is { IsVisible: true });
     internal bool WidgetOpen => stickyWindow is { IsVisible: true };
 
+    private bool WidgetDocument() =>
+#if DESKTOP_PRODUCTION
+        LiveWebsite ? websiteReady && IsWebsite(Core.Source) :
+#endif
+        RequestPolicy.IsDocumentNavigation(Core.Source);
+
     private async Task OpenNativeStickyAsync(StickyViewModel? recovered=null)
     {
         if (!SupportsNativeData || recoveryStaging || failed || flushingClose || !ready.Task.IsCompletedSuccessfully ||
-                !RequestPolicy.IsDocumentNavigation(Core.Source)) return;
+                !WidgetDocument()) return;
         if (stickyWindow is not null) { stickyWindow.Activate(); return; }
-        bool IsCurrent() => !failed && !flushingClose && !recoveryStaging && RequestPolicy.IsDocumentNavigation(Core.Source);
-        var transport = new StickyTransport(GetDataBridge, IsCurrent, profileDirectory, async path =>
+        bool IsCurrent() => !failed && !flushingClose && !recoveryStaging && WidgetDocument();
+        ILocalTodoTransport transport =
+#if DESKTOP_PRODUCTION
+            LiveWebsite ? new WebsiteStickyTransport(this) :
+#endif
+            new StickyTransport(GetDataBridge, IsCurrent, profileDirectory, async path =>
         {
             if (!IsCurrent()) return;
 #if DESKTOP_PRODUCTION
@@ -162,6 +172,13 @@ internal sealed partial class OriginalUiWindow
             Show(); if (WindowState==WindowState.Minimized) WindowState=WindowState.Normal; Activate();
 #endif
             if (row is null || !IsCurrent()) return;
+#if DESKTOP_PRODUCTION
+            if (LiveWebsite) {
+                try { await WebsiteCallAsync("openTodo", new { id=row.Id }); }
+                catch (Exception ex) { MessageBox.Show(this,ex.Message); }
+                return;
+            }
+#endif
             var detail=JsonSerializer.Serialize(new { id=row.Id, date=row.Date.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture) });
             try { await Core.ExecuteScriptAsync($"window.dispatchEvent(new CustomEvent('haoduoyu:open-widget-row',{{detail:{detail}}}))"); }
             catch (InvalidOperationException) { /* Main window may be closing. */ }
@@ -172,6 +189,9 @@ internal sealed partial class OriginalUiWindow
             ShowWorkspace();
 #else
             Show(); if(WindowState==WindowState.Minimized) WindowState=WindowState.Normal; Activate();
+#endif
+#if DESKTOP_PRODUCTION
+            if (LiveWebsite) { ReviewWidgetDrafts(); return; }
 #endif
             if (IsCurrent()) await Core.ExecuteScriptAsync("window.dispatchEvent(new Event('haoduoyu:review-widget-notes'))");
         };
@@ -207,7 +227,11 @@ internal sealed partial class OriginalUiWindow
                 noticed = false;
                 lastProbe = DateTime.UtcNow;
                 var requestedRevision = revision;
-                var token = await GetDataBridge().TryReadStickyDayTokenAsync(date);
+                var token =
+#if DESKTOP_PRODUCTION
+                    LiveWebsite ? DateTime.UtcNow.Ticks.ToString(CultureInfo.InvariantCulture) :
+#endif
+                    await GetDataBridge().TryReadStickyDayTokenAsync(date);
                 if (token is null) { noticed = true; return; }
                 if ((token == observed && requestedRevision == observedRevision) || stickyWindow != window || !IsCurrent()) return;
                 if (await model.RefreshAsync()) { observed = token; observedRevision = requestedRevision; }

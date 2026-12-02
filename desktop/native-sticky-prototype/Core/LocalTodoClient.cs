@@ -49,6 +49,7 @@ public sealed record TodoDay(DateOnly Date, DateOnly Today, IReadOnlyList<Native
 /// <summary>One of today's notes (碎碎念) as the main window stores it; the widget only lists and creates them.</summary>
 public sealed record NativeNote(string Id, string Category, string Text, DateTimeOffset? CreatedAt)
 {
+    public bool PendingWebsite { get; init; }
     public bool Work => Category == "work";
     /// <summary>Beijing time of day, as the website shows it.</summary>
     public string Time => CreatedAt is { } at ? at.ToOffset(TimeSpan.FromHours(8)).ToString("HH:mm", CultureInfo.InvariantCulture) : "";
@@ -153,7 +154,7 @@ public sealed class LocalTodoClient(ILocalTodoTransport transport)
             if (json.GetProperty("id").GetString()!=id || json.GetProperty("version").GetInt64()!=1 ||
                 json.GetProperty("text").GetString()!=text || json.GetProperty("category").GetString()!=category)
                 throw new InvalidDataException("Unexpected note receipt.");
-            return ParseNote(json, category, DateTimeOffset.UtcNow);
+            return ParseNote(json, category, DateTimeOffset.UtcNow) with {PendingWebsite = json.TryGetProperty("pendingWebsite", out var pending) && pending.ValueKind == JsonValueKind.True};
         }, default);
     }
 

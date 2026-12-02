@@ -137,6 +137,30 @@ jobs:
         run: |
           python -m pip install imageio-ffmpeg==0.6.0
           ./local-ui/node_modules/.bin/esbuild.cmd desktop/screenshots/seed-window.mjs --bundle "--outfile=$env:RUNNER_TEMP/window-seed.js"
+      - uses: actions/checkout@v4
+        with:
+          repository: haohaoyu-AI/haoduoyu-web
+          ref: dc70ba0f44d3ba5cebdc1799689c261e7c58e962
+          path: live-website
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build the isolated live website for the installed WebView2
+        working-directory: live-website
+        run: |
+          npm ci
+          npm run build
+      - name: Trust the isolated runner HTTPS fixture and resolve the website only to loopback
+        run: |
+          $temp=$env:RUNNER_TEMP
+          $hostsFile="$env:SystemRoot/System32/drivers/etc/hosts"
+          Add-Content -LiteralPath $hostsFile -Encoding ascii -Value "`r`n127.0.0.1 haoduoyu.xyz`r`n::1 haoduoyu.xyz"
+          ipconfig /flushdns | Out-Null
+          if (@([Net.Dns]::GetHostAddresses('haoduoyu.xyz') | Where-Object {!([Net.IPAddress]::IsLoopback($_))}).Count) {throw 'Test domain not isolated'}
+          $cert=New-SelfSignedCertificate -DnsName 'haoduoyu.xyz' -CertStoreLocation Cert:\CurrentUser\My
+          $password=ConvertTo-SecureString 'runner-fixture' -AsPlainText -Force
+          Export-PfxCertificate -Cert $cert -FilePath "$temp/website-test.pfx" -Password $password | Out-Null
+          Export-Certificate -Cert $cert -FilePath "$temp/website-test.cer" | Out-Null
+          Import-Certificate -FilePath "$temp/website-test.cer" -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
       - name: Upgrade the released preview, verify coexistence and data retention, and try a shell toast
         env:
           GH_TOKEN: ${{ github.token }}

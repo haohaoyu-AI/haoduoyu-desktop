@@ -62,7 +62,11 @@ public partial class App : Application
             }
             FileSystemTrust.RejectLinksInExistingPath(root);
             window = new OriginalUiWindow(assets, FileSystemTrust.PrepareProfile(root), Path.Combine(root, "Recovery"))
-                { Title = ProductTitle };
+                { Title = ProductTitle
+#if DESKTOP_PREVIEW
+                    , LiveWebsite = true
+#endif
+                };
             void ShowWindow() => window.ShowWorkspace();
             showListener = ThreadPool.RegisterWaitForSingleObject(showRequested,
                 (_, _) => Dispatcher.InvokeAsync(ShowWindow), null, Timeout.Infinite, false);
@@ -76,7 +80,7 @@ public partial class App : Application
             widgetListener=ThreadPool.RegisterWaitForSingleObject(widgetRequested,(_,_)=>Dispatcher.InvokeAsync(ShowWindow),null,Timeout.Infinite,false);
 #endif
             _ = window.Ready.ContinueWith(_ => Dispatcher.InvokeAsync(window.WakeSystem),TaskScheduler.Default);
-            window.EnableWebsiteSync(new ReadOnlySyncTransport());
+            if (!window.LiveWebsite) window.EnableWebsiteSync(new ReadOnlySyncTransport());
 #else
             if (SyntheticTrial.Enabled)
             {

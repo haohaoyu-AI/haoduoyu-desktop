@@ -26,6 +26,7 @@ internal sealed partial class OriginalUiWindow : Window
     internal int BlockedPopups { get; private set; }
     internal int BlockedPermissions { get; private set; }
     internal int BlockedDownloads { get; private set; }
+    internal bool LiveWebsite { get; init; }
     private bool failed;
     private bool closeAuthorized;
     private bool flushingClose;
@@ -174,6 +175,13 @@ internal sealed partial class OriginalUiWindow : Window
         {
             RejectEnvironmentOverrides();
             FileSystemTrust.RejectLinksInExistingPath(profileDirectory);
+#if DESKTOP_PRODUCTION
+            if (LiveWebsite)
+            {
+                await InitializeWebsiteAsync();
+                return;
+            }
+#endif
             // These flags reduce runtime background activity, but are not a process-level firewall.
             var options = new CoreWebView2EnvironmentOptions(
                 "--disable-background-networking --disable-component-update --disable-sync --no-pings --host-resolver-rules=\"MAP * ~NOTFOUND\"")
@@ -360,6 +368,9 @@ internal sealed partial class OriginalUiWindow : Window
     private async void OnClosing(object? sender, CancelEventArgs args)
     {
 #if DESKTOP_PRODUCTION
+        if (LiveWebsite && offlineDraftUnsaved && !closeAuthorized && MessageBox.Show(this,
+            "断网草稿写入失败。请先复制需要保留的文字。仍要放弃这次输入并关闭吗？","断网草稿尚未保存",
+            MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes) {args.Cancel=true;return;}
         if (tray is not null && preferences.Resident && !exiting && !failed && !closeAuthorized) { args.Cancel=true; Hide(); return; }
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
         // The tray's 「退出」 sets exiting and always exits, even when the widget is kept.
