@@ -111,14 +111,14 @@ export function installDesktopWorkspace() {
   async function checkOldWidgetNotes(){
     const notes=await olderWidgetNotes(await db());
     const key=notes.map(row=>row.id).sort().join();
-    if(key && key!==lastReview)toast('昨天及以前在挂件记的碎碎念还没写回网站，按 Ctrl+K 选「确认挂件碎碎念」查看。');
+    if(key && key!==lastReview)toast('有往日挂件碎碎念待确认，按 Ctrl+K 选「确认挂件碎碎念」查看。');
     lastReview=key;
   }
   async function reviewWidgetNotes(){
     const database=await db(),notes=await olderWidgetNotes(database);
     openModal('确认挂件碎碎念','<section id="widget-note-review"></section>');
     const panel=document.querySelector('#widget-note-review');
-    panel.append(element('p','muted','这些是在桌面挂件记、还没写回网站的碎碎念。网站只接受当天的碎碎念，请核对原文后确认保留在本机。'));
+    panel.append(element('p','muted','这些是需要核对的往日挂件碎碎念。核对原文后可以确认保留在本机。'));
     if(!notes.length)panel.append(element('p','','暂无待确认的碎碎念。'));
     for(const row of notes){
       const entry=element('article','desk-system-card');

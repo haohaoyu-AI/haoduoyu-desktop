@@ -30,6 +30,7 @@ jobs:
       - name: Capture the 3.5 widget with the identical screen recorder and backdrop
         run: |
           Copy-Item desktop/native-sticky-prototype/Renderer/Program.cs widget-baseline/desktop/native-sticky-prototype/Renderer/Program.cs -Force
+          Copy-Item desktop/native-sticky-prototype/Renderer/architecture.jpg widget-baseline/desktop/native-sticky-prototype/Renderer/architecture.jpg
           Push-Location widget-baseline/desktop/native-sticky-prototype
           dotnet run --project Renderer -c Release -- --baseline "$env:RUNNER_TEMP/widget-design/baseline"
       - uses: actions/upload-artifact@v4

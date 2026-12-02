@@ -160,7 +160,11 @@ internal sealed partial class OriginalUiWindow
         };
         ((GlassTodoView)window.Content).SetVersion(WorkbenchCaption.VersionLabel);
         ((GlassTodoView)window.Content).ReviewRequested += async (_, _) => {
-            Show(); WindowState = WindowState.Normal; Activate();
+#if DESKTOP_PRODUCTION
+            ShowWorkspace();
+#else
+            Show(); if(WindowState==WindowState.Minimized) WindowState=WindowState.Normal; Activate();
+#endif
             if (IsCurrent()) await Core.ExecuteScriptAsync("window.dispatchEvent(new Event('haoduoyu:review-widget-notes'))");
         };
         RememberWidget(window);

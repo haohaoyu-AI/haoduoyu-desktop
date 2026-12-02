@@ -49,6 +49,13 @@ internal static class Program
         Keep("8-深色-碎碎念.png", "深色 · 碎碎念（工作）", Render(View(dark: true, setup: (model, view) => { view.ShowNotes(true); model.NoteWork = true; }), dark: true));
         Keep("9-高对比度.png", "高对比度（系统颜色）", Render(View(dark: false, contrast: true), dark: false));
         Save(output, "0-总览.png", Sheet("桌面挂件 3.5 · A 分段标签", "设计预览：真实挂件界面 + 合成数据；毛玻璃为模拟效果，真机透色以 Windows 11 为准。", shots, columns: 3));
+        foreach(bool dark in new[]{false,true}){
+            var model=new StickyViewModel(new LocalTodoClient(new PreviewTransport { ReviewCount=1 }),Day);
+            model.RefreshAsync().GetAwaiter().GetResult();
+            var view=new GlassTodoView(model){Width=336,Height=448};
+            view.SetSurface(true,false,dark);
+            Save(output,$"往日记录-{(dark?"深":"浅")}.png",Render(view,dark,OfflineTip));
+        }
         Comparison(output);
         return 0;
     }
@@ -57,22 +64,22 @@ internal static class Program
     {
         var shots = new List<(string Caption, BitmapSource Image)>();
         foreach (bool dark in new[] { false, true })
-        foreach (var sample in new[] { ("3.5", 150), ("清透", 75), ("参考 macOS", 115), ("柔雾", 165) })
+        foreach (var sample in new[] { ("3.5", 150), ("清透", 38), ("参考 macOS", 65), ("柔雾", 94) })
         {
             var view = View(dark);
             view.SyncPin(true);
             var pin = (Button)view.FindName("Pin");
-            pin.Foreground = new SolidColorBrush(C(sample.Item2 == 75 ? "#07C160" : "#CE6742"));
+            pin.Foreground = new SolidColorBrush(C(sample.Item2 == 38 ? "#07C160" : "#CE6742"));
             var surface = (Border)view.FindName("Surface");
             if (sample.Item1 == "3.5") {
                 surface.CornerRadius = new CornerRadius(8);
                 surface.Background = new SolidColorBrush(C(dark ? "#701A2124" : "#52FFFBF8"));
             }
-            var scene = Scene(448,560,false,out var wall);
-            AddGlass(scene,wall,new Rect(Margin,Margin,336,448),surface.CornerRadius.TopLeft,dark,view,(byte)sample.Item2);
+            var scene = Scene(448,560,false,out var wall, sample.Item1=="3.5"?56:sample.Item2==38?15:sample.Item2==65?34:48);
+            AddGlass(scene,wall,new Rect(Margin,Margin,336,448),surface.CornerRadius.TopLeft,dark,view,(byte)(dark && sample.Item1!="3.5" ? sample.Item2+98 : sample.Item2));
             shots.Add(((dark ? "深色 · " : "浅色 · ") + sample.Item1, Snapshot(scene)));
         }
-        Save(output,"模拟-材质与图钉对比.png",Sheet("模拟 · 同壁纸材质对比", "清透档为微信绿，其余为品牌橙。真实背景模糊以系统合成截图为准。", shots,4));
+        Save(output,"模拟-材质与图钉对比.png",Sheet("模拟 · 同壁纸材质对比", "建筑照片 © danielbuechele（CC BY 2.0），叠加文字窗。清透：微信绿；其余：品牌橙。", shots,4));
         NativeScenes(output);
         PlacementScenes(output);
     }
@@ -148,12 +155,12 @@ internal static class Program
         using(var file=File.Create(wallpaper))bmp.Save(file);
         SystemParametersInfo(20,0,wallpaper,3);
         foreach (bool dark in new[]{false,true})
-        foreach (byte tint in baseline ? new byte[]{150} : new byte[]{75,115,165})
+        foreach (byte tint in baseline ? new byte[]{150} : new byte[]{38,65,94})
         {
             var model = new StickyViewModel(new LocalTodoClient(new PreviewTransport()),Day,syntheticPreview:true);
             model.RefreshAsync().GetAwaiter().GetResult();
             var widget = new GlassTodoWindow(model) { Left=75, Top=65 };
-            widget.GetType().GetProperty("MaterialTint")?.SetValue(widget,tint);
+            widget.GetType().GetProperty("MaterialTint")?.SetValue(widget,(byte)(dark?tint+98:tint));
             widget.SetAppearance(dark ? WidgetAppearance.Dark : WidgetAppearance.Light);
             widget.Show(); Flush(); System.Threading.Thread.Sleep(350);
             var origin=scene.PointToScreen(new Point(0,0)); var end=scene.PointToScreen(new Point(500,560));
@@ -260,7 +267,7 @@ internal static class Program
             CornerRadius = new CornerRadius(4), Padding = new Thickness(8, 5, 8, 5), BorderThickness = new Thickness(1), UseLayoutRounding = true,
             Background = (Brush)view.Resources["TipBrush"], BorderBrush = (Brush)view.Resources["TipEdgeBrush"],
             Effect = new DropShadowEffect { BlurRadius = 12, ShadowDepth = 3, Direction = 270, Opacity = .16 },
-            Child = new TextBlock { Text = StickyViewModel.OfflineHint, FontFamily = Ui, FontSize = 12, Foreground = (Brush)view.Resources["InkBrush"] },
+            Child = new TextBlock { Text = view.Model.NoticeText, FontFamily = Ui, FontSize = 12, Foreground = (Brush)view.Resources["InkBrush"] },
         };
         Place(scene, tip, origin.X - 4, origin.Y + 10);
         AddCursor(scene, Corner(icon, scene, .7, .7));
@@ -292,9 +299,9 @@ internal static class Program
 
     private sealed record Wall(BitmapSource Sharp, BitmapSource Blurred);
 
-    private static Canvas Scene(double width, double height, bool dark, out Wall wall)
+    private static Canvas Scene(double width, double height, bool dark, out Wall wall,double blur=34)
     {
-        wall = MakeWall(width, height, dark);
+        wall = MakeWall(width, height, dark,blur);
         return new Canvas
         {
             Width = width, Height = height, ClipToBounds = true, UseLayoutRounding = true,
@@ -305,33 +312,23 @@ internal static class Program
         };
     }
 
-    private static Wall MakeWall(double width, double height, bool dark)
+    private static Wall MakeWall(double width, double height, bool dark,double blur=34)
     {
         var w = width + Pad * 2;
         var h = height + Pad * 2;
         var visual = new DrawingVisual();
         using (var dc = visual.RenderOpen())
         {
-            var sky = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
-            var stops = dark
-                ? new[] { (0.0, "#0E1826"), (0.55, "#1D2133"), (1.0, "#2A1E29") }
-                : new[] { (0.0, "#86A9C6"), (0.55, "#E9C9B5"), (1.0, "#F0B79C") };
-            foreach (var (offset, color) in stops) sky.GradientStops.Add(new GradientStop(C(color), offset));
-            dc.DrawRectangle(sky, null, new Rect(0, 0, w, h));
-            var blobs = dark
-                ? new[] { (.10, .12, .45, "#2C5B70"), (.88, .30, .40, "#5A3550"), (.30, .88, .42, "#1C4A44"), (.92, .92, .26, "#7A4632") }
-                : new[] { (.05, .05, .45, "#5C86B0"), (.88, .25, .40, "#E79A80"), (.45, .50, .33, "#F4D7B5"), (.10, .82, .42, "#9CC2AC") };
-            foreach (var (x, y, r, hex) in blobs)
-            {
-                var color = C(hex);
-                var radius = r * Math.Max(w, h);
-                dc.DrawEllipse(new RadialGradientBrush(color, Color.FromArgb(0, color.R, color.G, color.B)), null, new Point(x * w, y * h), radius, radius);
+            var photo=new BitmapImage(new Uri(Path.GetFullPath(Path.Combine("Renderer","architecture.jpg"))));
+            dc.DrawRectangle(new ImageBrush(photo){Stretch=Stretch.UniformToFill},null,new Rect(0,0,w,h));
+            var panel=new Rect(Pad+width*.54,Pad+height*.50,width*.62,height*.32);
+            dc.DrawRoundedRectangle(new SolidColorBrush(C("#F2E7DCD1")),new Pen(Brushes.White,1),panel,4,4);
+            for(int i=0;i<4;i++){
+                var line=new FormattedText(i==0?"阅读笔记":"窗边的建筑 · 第 "+i+" 行",System.Globalization.CultureInfo.InvariantCulture,
+                    FlowDirection.LeftToRight,new Typeface(Ui,FontStyles.Normal,i==0?FontWeights.Bold:FontWeights.Normal,FontStretches.Normal),
+                    i==0?17:14,Brushes.Black,1);
+                dc.DrawText(line,new Point(panel.X+12,panel.Y+10+i*25));
             }
-            // A sun and three crisp ribbons give the glass something to blur.
-            dc.DrawEllipse(new SolidColorBrush(C(dark ? "#E6D6B2" : "#FFF4E2")) { Opacity = dark ? .5 : .9 }, null, new Point(.80 * w, .18 * h), 30, 30);
-            dc.DrawGeometry(new SolidColorBrush(C(dark ? "#5E3B4E" : "#F2B59A")) { Opacity = .75 }, null, Ribbon(w, h, .50, .40, .62));
-            dc.DrawGeometry(new SolidColorBrush(C(dark ? "#1E4A4A" : "#7FAF98")) { Opacity = .8 }, null, Ribbon(w, h, .68, .60, .80));
-            dc.DrawGeometry(new SolidColorBrush(C(dark ? "#122C3C" : "#4F7F95")) { Opacity = .85 }, null, Ribbon(w, h, .84, .80, .92));
         }
         var sharp = new RenderTargetBitmap(Px(w, Scale), Px(h, Scale), 96 * Scale, 96 * Scale, PixelFormats.Pbgra32);
         sharp.Render(visual);
@@ -339,7 +336,7 @@ internal static class Program
         var image = new Image
         {
             Source = sharp, Width = w, Height = h, Stretch = Stretch.Fill,
-            Effect = new BlurEffect { Radius = 56, KernelType = KernelType.Gaussian, RenderingBias = RenderingBias.Quality },
+            Effect = new BlurEffect { Radius = blur, KernelType = KernelType.Gaussian, RenderingBias = RenderingBias.Quality },
         };
         var host = new Grid { Width = w, Height = h };
         host.Children.Add(image);
@@ -350,18 +347,6 @@ internal static class Program
         blurred.Render(host);
         blurred.Freeze();
         return new Wall(sharp, blurred);
-    }
-
-    private static Geometry Ribbon(double w, double h, double left, double middle, double right)
-    {
-        var figure = new PathFigure { StartPoint = new Point(0, left * h), IsClosed = true };
-        figure.Segments.Add(new BezierSegment(new Point(w * .32, (middle - .12) * h), new Point(w * .62, (middle + .10) * h), new Point(w, right * h), true));
-        figure.Segments.Add(new LineSegment(new Point(w, h), false));
-        figure.Segments.Add(new LineSegment(new Point(0, h), false));
-        var geometry = new PathGeometry();
-        geometry.Figures.Add(figure);
-        geometry.Freeze();
-        return geometry;
     }
 
     /// <summary>A window on the wallpaper: system-like shadow, blurred backdrop, acrylic luminosity and noise, then the content.</summary>
@@ -494,6 +479,7 @@ internal static class Program
     /// <summary>Synthetic local API answers for 2026-12-02, read-only.</summary>
     private sealed class PreviewTransport : ILocalTodoTransport
     {
+        public int ReviewCount { get; init; }
         public static readonly string[] Labels = ["想法池", "想法", "散步", "读书"];
         public string WorkspaceToken => "synthetic-render-only";
         public Task<JsonElement> CallAsync(string path, string method, JsonElement? body, CancellationToken cancellation)
@@ -501,7 +487,7 @@ internal static class Program
             if (method != "GET") throw new InvalidOperationException("This preview transport is read-only.");
             object reply = path switch
             {
-                "/todos?date=2026-12-02" => new { date = "2026-12-02", today = "2026-12-02", items = new[] {
+                "/todos?date=2026-12-02" => new { date = "2026-12-02", today = "2026-12-02", widgetNotesForReview=ReviewCount, items = new[] {
                     Row(1, "整理今天的阅读笔记", false, ""), Row(2, "给绿植浇水", false, "2/∞ 次"), Row(3, "回复出版社的邮件", false, ""),
                     Row(4, "拉伸十分钟", false, "1/3 次"), Row(5, "傍晚散步半小时，顺便看看街角新开的那家书店", false, ""),
                     Row(6, "核对本周的选题清单", false, ""), Row(7, "喝水", false, "8/8 次"),

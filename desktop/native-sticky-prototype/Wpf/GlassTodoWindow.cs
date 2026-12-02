@@ -38,7 +38,7 @@ public sealed partial class GlassTodoWindow : Window
     public StickyViewModel Model => model;
     /// <summary>The host reports the website connection; the widget shows a small cloud with the detail on hover.</summary>
     public void SetOffline(bool offline, string? detail = null) => model.SetOffline(offline, detail);
-    public byte MaterialTint { get; init; } = 115;
+    public byte? MaterialTint { get; init; }
     public bool AllowAcrylic { get; init; } = true;
 
     public GlassTodoWindow(StickyViewModel model)
@@ -212,7 +212,7 @@ public sealed partial class GlassTodoWindow : Window
         view?.SyncPin(Topmost);
         PlacementChanged?.Invoke(this, EventArgs.Empty);
     }
-    private void SystemSettingsChanged(object? sender, PropertyChangedEventArgs e) => Dispatcher.InvokeAsync(ApplyBackdrop);
+    private void SystemSettingsChanged(object? sender, PropertyChangedEventArgs e) => Dispatcher.InvokeAsync(() => {ApplyBackdrop(); AlignCorner();});
     private nint WindowMessage(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
     {
         // WM_SETTINGCHANGE, WM_THEMECHANGED, WM_DWMCOMPOSITIONCHANGED. No settings are changed.
@@ -252,7 +252,7 @@ public sealed partial class GlassTodoWindow : Window
                     Top = enabled ? -1 : 0, Bottom = enabled ? -1 : 0 };
                 if (DwmExtendFrameIntoClientArea(source.Handle, ref margins) < 0) enabled = false;
                 // Accent acrylic samples the scene behind the HWND, including while inactive.
-                if (request && TryAccent(source.Handle, dark, MaterialTint)) enabled = true;
+                if (request && TryAccent(source.Handle, dark, MaterialTint ?? (dark ? (byte)163 : (byte)65))) enabled = true;
                 else if (!request) TryAccent(source.Handle, dark, 0);
                 var corners = 2; // DWMWCP_ROUND; this affects only this explicitly opened window.
                 _ = DwmSetWindowAttribute(source.Handle, 33, ref corners, sizeof(int));

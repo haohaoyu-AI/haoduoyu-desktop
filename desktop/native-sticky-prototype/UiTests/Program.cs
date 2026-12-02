@@ -226,7 +226,7 @@ internal static class Program
 
         // Appearance: dark and light palettes; high contrast uses the system colours.
         window.SetAppearance(WidgetAppearance.Dark);
-        Check(Ink(view) == (Color)ColorConverter.ConvertFromString("#ECEFED"), "dark appearance uses the dark palette");
+        Check(Ink(view) == (Color)ColorConverter.ConvertFromString("#FAFCFB"), "dark appearance uses the dark palette");
         window.SetAppearance(WidgetAppearance.Light);
         Check(Ink(view) == (Color)ColorConverter.ConvertFromString("#24323F") &&
             ((SolidColorBrush)view.Resources["SurfaceBrush"]).Color.A == (window.AcrylicRequestAccepted ? 0x16 : 0xFF),

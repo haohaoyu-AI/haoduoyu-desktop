@@ -268,8 +268,8 @@
           </DataTrigger>
           <!-- Older widget notes wait for review in the main window: a hollow dot. -->
           <DataTrigger Binding="{Binding Notice}" Value="Review">
-           <Setter Property="Data" Value="M5,1 A4,4 0 1 1 4.99,1 Z M5,3.6 V5.4 M5,6.6 V6.8"/>
-           <Setter Property="Stroke" Value="{DynamicResource AccentBrush}"/>
+           <Setter Property="Data" Value="M2,1.5 H10 V12 H2 Z M4,5 H8 M4,8 H7"/>
+           <Setter Property="Stroke" Value="{DynamicResource MutedBrush}"/>
           </DataTrigger>
          </Style.Triggers>
         </Style></Path.Style>

@@ -18,6 +18,23 @@ public sealed partial class GlassTodoWindow
         public int Size; public Rect32 Bounds, Work; public uint Flags;
         [MarshalAs(UnmanagedType.ByValTStr,SizeConst=32)] public string Device;
     }
+    [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]
+    private struct DisplayDevice {
+        public int Size;
+        [MarshalAs(UnmanagedType.ByValTStr,SizeConst=32)] public string Name;
+        [MarshalAs(UnmanagedType.ByValTStr,SizeConst=128)] public string Description;
+        public uint State;
+        [MarshalAs(UnmanagedType.ByValTStr,SizeConst=128)] public string Id;
+        [MarshalAs(UnmanagedType.ByValTStr,SizeConst=128)] public string Key;
+    }
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)]
+    private static extern bool EnumDisplayDevices(string device,uint index,ref DisplayDevice display,uint flags);
+    private static string MonitorIdentity(string device)
+    {
+        var display=new DisplayDevice { Size=Marshal.SizeOf<DisplayDevice>() };
+        // EDD_GET_DEVICE_INTERFACE_NAME distinguishes monitors when Windows reassigns DISPLAY1/2.
+        return EnumDisplayDevices(device,0,ref display,1) && !string.IsNullOrEmpty(display.Id) ? display.Id : device;
+    }
     private delegate bool MonitorCallback(nint monitor,nint dc,nint rect,nint data);
     private delegate bool WindowCallback(nint hwnd,nint data);
     [DllImport("user32.dll")] private static extern bool EnumDisplayMonitors(nint dc,nint clip,MonitorCallback callback,nint data);
@@ -38,7 +55,7 @@ public sealed partial class GlassTodoWindow
     {
         if(!Enum.IsDefined(corner) || source==null || !GetWindowRect(source.Handle,out var rect))return;
         Corner=corner;
-        MonitorName=corner==WidgetCorner.Free ? null : monitor ?? ReadMonitor(MonitorFromRect(ref rect,2)).Device;
+        MonitorName=corner==WidgetCorner.Free ? null : monitor ?? MonitorIdentity(ReadMonitor(MonitorFromRect(ref rect,2)).Device);
         AlignCorner();
         PlacementChanged?.Invoke(this,EventArgs.Empty);
     }
@@ -48,7 +65,7 @@ public sealed partial class GlassTodoWindow
         MonitorDetails primary=default, selected=default;
         EnumDisplayMonitors(0,0,(monitor,_,_,_)=>{
             var info=ReadMonitor(monitor);
-            if(info.Device==MonitorName)selected=info;
+            if(info.Device==MonitorName || MonitorIdentity(info.Device)==MonitorName)selected=info;
             if((info.Flags&1)!=0)primary=info;
             return true;
         },0);

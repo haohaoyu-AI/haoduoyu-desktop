@@ -254,7 +254,7 @@ public partial class GlassTodoView : UserControl
     ];
     private static readonly (string Key, string Value)[] Dark =
     [
-        ("EdgeBrush", "#24FFFFFF"), ("InkBrush", "#ECEFED"), ("MutedBrush", "#9AA39F"), ("PlaceholderBrush", "#808A85"),
+        ("EdgeBrush", "#24FFFFFF"), ("InkBrush", "#FAFCFB"), ("MutedBrush", "#CCD5D0"), ("PlaceholderBrush", "#808A85"),
         ("IconBrush", "#C6CDC9"), ("AccentBrush", "#E8A08A"), ("AccentSoftBrush", "#24E8A08A"), ("TrackBrush", "#14FFFFFF"),
         ("SegmentBrush", "#2BFFFFFF"), ("FieldBrush", "#10FFFFFF"), ("FieldStrokeBrush", "#1AFFFFFF"), ("FocusStrokeBrush", "#8CE8A08A"),
         ("DividerBrush", "#17FFFFFF"), ("BoxStrokeBrush", "#94A09A"), ("CheckBrush", "#D98B73"), ("CheckMarkBrush", "#1B2124"),
