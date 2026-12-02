@@ -78,7 +78,7 @@ export function createDailyScores({db, request, boundScope, offline = () => fals
       // The first offline score keeps the version it was based on; later ones for the same day replace it.
       const next = {date, score:body.score, base_version:earlier ? earlier.base_version : body.version || 0,
         save_id:earlier?.score === body.score ? earlier.save_id : body.save_id || uuid(),
-        previous:earlier && earlier.score !== body.score ? {score:earlier.score, version:earlier.base_version, save_id:earlier.save_id} : earlier?.previous,
+        previous:earlier && earlier.score !== body.score ? {score:earlier.score, version:earlier.base_version, save_id:earlier.save_id} : earlier?.previous ?? null,
         scope:earlier?.scope || scope, queued_at:new Date(now()).toISOString()};
       await tx.put('meta', {key:QUEUE, value:{entries:{...entries, [date]:next}}});
       return next;
