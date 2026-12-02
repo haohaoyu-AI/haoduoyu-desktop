@@ -17,7 +17,9 @@ internal sealed partial class OriginalUiWindow
 {
     private GlassTodoWindow? stickyWindow;
     private Action? refreshWidget;
-    private sealed record WidgetPlacement(int Left,int Top,int Right,int Bottom,bool Pinned, WidgetAppearance Appearance=WidgetAppearance.System);
+    /// <summary>The expanded rectangle, pin, appearance and whether the widget was folded into its capsule.
+    /// A folded widget keeps its capsule at the expanded rectangle's top-right corner.</summary>
+    private sealed record WidgetPlacement(int Left,int Top,int Right,int Bottom,bool Pinned, WidgetAppearance Appearance=WidgetAppearance.System, bool Collapsed=false);
     private void RememberWidget(GlassTodoWindow window)
     {
         var file=Path.Combine(Path.GetDirectoryName(profileDirectory)!,"widget-placement.json");
@@ -34,7 +36,10 @@ internal sealed partial class OriginalUiWindow
         {
             if (!GetWindowPlacement(handle.Handle,ref placement)) return null;
             var r=placement.Normal;
-            return new(r.Left,r.Top,r.Right,r.Bottom,window.Topmost,window.Appearance);
+            if (!window.Collapsed) return new(r.Left,r.Top,r.Right,r.Bottom,window.Topmost,window.Appearance);
+            // Folded: save the size to open again, anchored at the capsule's top-right corner.
+            var (width,height)=window.ExpandedPixels;
+            return new(r.Right-width,r.Top,r.Right,r.Top+height,window.Topmost,window.Appearance,true);
         }
         window.SourceInitialized+=(_,_)=>{
             try {
@@ -42,6 +47,7 @@ internal sealed partial class OriginalUiWindow
                     window.Topmost=saved.Pinned;
                     window.SetAppearance(saved.Appearance);
                     Restore(saved);
+                    if (saved.Collapsed) window.SetCollapsed(true);
                 }
             } catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException) {}
             var source=HwndSource.FromHwnd(handle.Handle);
@@ -49,7 +55,11 @@ internal sealed partial class OriginalUiWindow
         };
         IntPtr DisplayChanged(IntPtr hwnd,int message,IntPtr wParam,IntPtr lParam,ref bool handled)
         {
-            if(message==0x007E) window.Dispatcher.InvokeAsync(()=>{if(window.IsVisible && ReadPlacement() is {} current) Restore(current);});
+            if(message==0x007E) window.Dispatcher.InvokeAsync(()=>{
+                if(!window.IsVisible) return;
+                if(window.Collapsed) window.EnsureOnScreen();
+                else if(ReadPlacement() is {} current) Restore(current);
+            });
             return IntPtr.Zero;
         }
         void Save()
@@ -130,6 +140,7 @@ internal sealed partial class OriginalUiWindow
         var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         var polling = false;
         string? observed = null;
+        long revision = 0, observedRevision = -1;
 
         async void RefreshIfChanged()
         {
@@ -143,16 +154,19 @@ internal sealed partial class OriginalUiWindow
                     if (!await model.ChangeDateAsync(day)) return;
                     observed=null;
                 }
+                var requestedRevision = revision;
                 var token = await GetDataBridge().TryReadStickyDayTokenAsync(date);
-                if (token is null || token == observed || stickyWindow != window ||
+                if (token is null || (token == observed && requestedRevision == observedRevision) || stickyWindow != window ||
                     !IsCurrent()) return;
-                if (await model.RefreshAsync()) observed = token;
+                if (await model.RefreshAsync()) { observed = token; observedRevision = requestedRevision; }
             }
             catch (Exception) { /* An unavailable read probe is retried on a later tick. */ }
             finally { polling = false; }
         }
         timer.Tick+=(_,_)=>RefreshIfChanged();
-        refreshWidget=RefreshIfChanged;
+        // The day token tracks todos. A local note change must refresh even if that token is unchanged.
+        // A change received during a read stays pending for the next timer tick.
+        refreshWidget=()=>{ revision++; RefreshIfChanged(); };
         window.Closed += (_, _) => {
             timer.Stop(); stickyWindow = null; refreshWidget=null;
 #if DESKTOP_PRODUCTION

@@ -160,6 +160,8 @@ export function createDesktopImportController({openDatabase = openDesktopDatabas
         // The ordinary dated list has no request body.
       } else if (method === 'GET' && path === '/note-entries/labels' && body === null) {
         // Read existing labels through the shared local API.
+      } else if (method === 'GET' && /^\/note-entries\?date=\d{4}-\d{2}-\d{2}&category=(life|work)$/.test(path) && body === null) {
+        // Today's notes for the widget's 碎碎念 tab, one category at a time, read through the shared local API.
       } else if (method === 'PUT' && /^\/note-entries\/[a-f0-9-]{36}$/.test(path)) {
         requireFields(body, ['category','date','text','version','save_id','labels']);
         if (body.version !== 0 || path !== '/note-entries/'+body.save_id) fail('IMPORT_BAD_REQUEST');

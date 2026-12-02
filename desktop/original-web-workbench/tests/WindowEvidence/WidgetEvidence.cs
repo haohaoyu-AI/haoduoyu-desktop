@@ -171,10 +171,9 @@ internal static class WidgetEvidence
             Press(Find<Button>("Pin"));await Wait(()=>window.Topmost,"pinned");
             await Task.Delay(450);
             Snap(directory,"pinned");
-            var appearance=Find<Button>("AppearanceMenu");
-            Press(appearance);await Wait(()=>appearance.ContextMenu?.IsOpen==true,"appearance choices");
-            var dark=appearance.ContextMenu.Items.OfType<MenuItem>().Single(item=>Equals(item.Header,"深色"));
-            ((IInvokeProvider)new MenuItemAutomationPeer(dark).GetPattern(PatternInterface.Invoke)).Invoke();
+            Press(Find<Button>("More"));
+            await Wait(()=>Find<Popup>("MoreMenu").IsOpen,"appearance choices");
+            Press(Find<Button>("AppearanceDark"));
             await Wait(()=>Equals(window.GetType().GetProperty("Appearance")?.GetValue(window)?.ToString(),"Dark"),"dark theme");
             await Task.Delay(300);
             Snap(directory,"dark");
@@ -184,13 +183,16 @@ internal static class WidgetEvidence
             main.Hide(); // the same visibility state as closing the workbench to its tray
             draft.Text="挂件录屏合成待办";Press(save);
             await Wait(()=>draft.Text=="" && rows.Items.Count==initial+1,"saved while workbench hidden");
-            Press(Find<Button>("Kind"));await Wait(()=>Find<ListBox>("Labels").Items.Count>0,"labels from the main store");
-            Find<RadioButton>("WorkCategory").IsChecked=true;
-            Find<ListBox>("Labels").SelectedIndex=0;
+            Click(Find<RadioButton>("NoteTab"));
+            await Wait(()=>Find<ItemsControl>("NoteRows").Items.Count>0,"notes from the main store");
+            Press(Find<Button>("CategoryChip"));
+            await Wait(()=>Equals(Prop(view.DataContext,"NoteWork"),true),"work note selected");
             draft.Text="挂件录屏工作碎碎念";await Task.Delay(250);Snap(directory,"note");
             Press(save);await Wait(()=>draft.Text=="","note saved");
-            Press(Find<Button>("Kind"));
-            await Wait(()=>Find<FrameworkElement>("NoteOptions").Visibility!=Visibility.Visible,"back to todo capture");
+            await js("window.haoduoyuCapture({kind:'note',id:crypto.randomUUID(),date:new Date(Date.now()+8*3600000).toISOString().slice(0,10),text:'主窗口合成碎碎念'})");
+            await Wait(()=>Item(Find<ItemsControl>("NoteRows"),"主窗口合成碎碎念")!=null,"note-only change in the main window");
+            Click(Find<RadioButton>("TodoTab"));
+            await Wait(()=>Find<ScrollViewer>("TodoScroll").IsVisible,"back to todo capture");
             await Task.Delay(500);
             main.Show();
             var seen=await js("window.widgetEvidenceRead()");
@@ -237,7 +239,23 @@ internal static class WidgetEvidence
             if(!reopened.Topmost || Math.Abs(reopened.Left-bounds.Left)>3 || Math.Abs(reopened.Top-bounds.Top)>3 ||
                 Math.Abs(reopened.ActualWidth-bounds.Width)>3 || Math.Abs(reopened.ActualHeight-bounds.Height)>3)
                 throw new Exception("Widget bounds or pin did not survive reopening.");
-            reopened.Close();
+            var reopenedView=(FrameworkElement)reopened.Content;
+            Press((Button)reopenedView.FindName("CollapseButton"));
+            await Wait(()=>reopened.ActualHeight<40,"collapsed before closing");
+            reopened.Left=140; reopened.Top=120;
+            await Task.Delay(250);
+            var capsuleBounds=new Rect(reopened.Left,reopened.Top,reopened.ActualWidth,reopened.ActualHeight);
+            reopened.Close();await Wait(()=>Widget==null,"closed capsule");
+            await js(toggle);await Wait(()=>Widget!=null && Widget.ActualHeight is > 0 and < 40,"reopened capsule");
+            var restored=Widget!;
+            if(Math.Abs(restored.Left+restored.ActualWidth-capsuleBounds.Right)>3 || Math.Abs(restored.Top-capsuleBounds.Top)>3)
+                throw new Exception("The capsule lost its saved position.");
+            var restoredView=(FrameworkElement)restored.Content;
+            var capsule=(FrameworkElement)restoredView.FindName("Capsule");
+            capsule.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,
+                PresentationSource.FromVisual(capsule)!,0,System.Windows.Input.Key.Return){RoutedEvent=UIElement.KeyDownEvent});
+            await Wait(()=>Math.Abs(restored.ActualWidth-bounds.Width)<3 && Math.Abs(restored.ActualHeight-bounds.Height)<3,"original expanded size");
+            restored.Close();
         }finally{timer.Stop();main.Show();}
     }
 }

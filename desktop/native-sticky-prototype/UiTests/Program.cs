@@ -1,0 +1,293 @@
+using System.Reflection;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
+using Haoduoyu.NativeSticky;
+
+/// <summary>
+/// Drives the real widget window with synthetic local data: tabs, the completed fold, +1, "#标签",
+/// the capsule, appearance, the status icon, the ⋯ menu and hiding. No website, no persistence.
+/// </summary>
+internal static class Program
+{
+    private static int passed;
+    private static readonly DateOnly Today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(8));
+
+    private static void Check(bool condition, string label)
+    {
+        if (!condition) throw new InvalidOperationException("FAIL " + label);
+        passed++;
+        Console.WriteLine("PASS " + label);
+    }
+
+    [STAThread]
+    private static int Main()
+    {
+        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        var code = 1;
+        app.Startup += async (_, _) =>
+        {
+            try
+            {
+                await Run();
+                code = 0;
+                Console.WriteLine($"PASS widget UI checks={passed}; synthetic data, real WPF window");
+            }
+            catch (Exception error) { Console.Error.WriteLine(error); }
+            finally { app.Shutdown(code); }
+        };
+        app.Run();
+        return code;
+    }
+
+    private static async Task Until(Func<bool> condition, string what)
+    {
+        for (var tries = 0; tries < 100; tries++)
+        {
+            if (condition()) return;
+            await Task.Delay(50);
+        }
+        throw new TimeoutException("Widget did not reach: " + what);
+    }
+
+    /// <summary>The same path a mouse click takes: a radio button toggles, then Click is raised.</summary>
+    private static void Click(ButtonBase button) =>
+        typeof(ButtonBase).GetMethod("OnClick", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(button, null);
+
+    private static void Press(UIElement target, Key key)
+    {
+        var source = PresentationSource.FromVisual(target) ?? throw new InvalidOperationException("No presentation source.");
+        target.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, key) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+    }
+
+    private static IEnumerable<T> Descendants<T>(DependencyObject root) where T : DependencyObject
+    {
+        for (var index = 0; index < VisualTreeHelper.GetChildrenCount(root); index++)
+        {
+            var child = VisualTreeHelper.GetChild(root, index);
+            if (child is T match) yield return match;
+            foreach (var nested in Descendants<T>(child)) yield return nested;
+        }
+    }
+
+    private static bool Inside(DependencyObject element, IEnumerable<DependencyObject> containers)
+    {
+        var set = containers.ToHashSet();
+        for (DependencyObject? current = element; current is not null; current = VisualTreeHelper.GetParent(current))
+            if (set.Contains(current)) return true;
+        return false;
+    }
+
+    private static Color Ink(GlassTodoView view) => ((SolidColorBrush)view.Resources["InkBrush"]).Color;
+
+    private static async Task Run()
+    {
+        StickyViewModel.CompletionPause = TimeSpan.Zero;
+        var transport = new UiTransport(Today);
+        var model = new StickyViewModel(new LocalTodoClient(transport), Today);
+        var window = new GlassTodoWindow(model) { Left = 320, Top = 160, WindowStartupLocation = WindowStartupLocation.Manual };
+        var closed = false;
+        window.Closed += (_, _) => closed = true;
+        window.Show();
+        await model.RefreshAsync();
+        var view = (GlassTodoView)window.Content;
+        T Find<T>(string name) where T : class => view.FindName(name) as T ?? throw new InvalidOperationException("No element " + name);
+        var rows = Find<ItemsControl>("TodoRows");
+        await Until(() => rows.Items.Count == 3, "three open rows");
+        view.UpdateLayout();
+
+        // 待办 | 碎碎念: the list and the box follow the tab; the 生活/工作 chip is inside the box.
+        var todoScroll = Find<ScrollViewer>("TodoScroll");
+        var noteScroll = Find<ScrollViewer>("NoteScroll");
+        var hint = Find<TextBlock>("InputHint");
+        var chip = Find<Button>("CategoryChip");
+        Check(todoScroll.IsVisible && !noteScroll.IsVisible && hint.Text == "待办…" && !chip.IsVisible, "the widget opens on 待办 with a two-character hint");
+        Click(Find<RadioButton>("NoteTab"));
+        await Until(() => noteScroll.IsVisible, "碎碎念 tab");
+        Check(model.NotesTab && !todoScroll.IsVisible && Find<ItemsControl>("NoteRows").Items.Count == 2 && hint.Text == "记一句…" && chip.IsVisible,
+            "the 碎碎念 tab lists today's notes; the box records a note");
+        Click(chip);
+        Check(model.CategoryLabel == "工作" && model.NoteWork, "one tap on the chip switches to 工作, without opening a panel");
+        Click(chip);
+        Check(model.CategoryLabel == "生活", "another tap switches back to 生活");
+        Click(Find<RadioButton>("TodoTab"));
+        await Until(() => todoScroll.IsVisible, "back to 待办");
+
+        // Completed todos fold into one quiet line at the end of the list.
+        var fold = Find<Button>("CompletedToggle");
+        var completedRows = Find<ItemsControl>("CompletedRows");
+        Check(fold.IsVisible && !completedRows.IsVisible && completedRows.Items.Count == 1, "completed todos fold into one line, closed by default");
+        Click(fold);
+        await Until(() => completedRows.IsVisible, "fold opens");
+        Click(fold);
+        await Until(() => !completedRows.IsVisible, "fold closes");
+
+        // Tallies and +1 share one right-aligned column; +1 only where the tally can grow.
+        view.UpdateLayout();
+        DependencyObject RowOf(string text) => rows.ItemContainerGenerator.ContainerFromItem(rows.Items.Cast<NativeTodo>().First(row => row.Text == text))
+            ?? throw new InvalidOperationException("No row " + text);
+        Button PlusOf(string text) => Descendants<Button>(RowOf(text)).Single(button => Equals(button.Content, "+1"));
+        TextBlock TallyOf(string text, string tally) => Descendants<TextBlock>(RowOf(text)).Single(block => block.Text == tally);
+        Check(PlusOf("给绿植浇水").IsVisible && !PlusOf("喝水").IsVisible && !PlusOf("整理阅读笔记").IsVisible, "+1 shows only where the tally can grow");
+        double RightEdge(FrameworkElement element) => element.TransformToAncestor(view).Transform(new Point(element.ActualWidth, 0)).X;
+        Check(Math.Abs(RightEdge(TallyOf("给绿植浇水", "2/∞")) - RightEdge(TallyOf("喝水", "8/8"))) < .5, "tallies line up in one column");
+        Click(PlusOf("给绿植浇水"));
+        await Until(() => rows.Items.Cast<NativeTodo>().Any(row => row.TallyLabel == "3/∞"), "+1 recorded");
+        Check(transport.Calls.Count(call => call.Method == "POST" && call.Path.EndsWith("/count", StringComparison.Ordinal)) == 1, "+1 writes once through the shared local API");
+
+        // "#" in a note offers existing labels; arrows choose, Enter completes, the tag leaves the text on save.
+        Click(Find<RadioButton>("NoteTab"));
+        await Until(() => model.Labels.Count == 3, "labels for #");
+        var box = Find<TextBox>("DraftBox");
+        var tags = Find<Popup>("TagPopup");
+        var tagList = Find<ListBox>("TagList");
+        box.Focus();
+        box.Text = "#想";
+        box.CaretIndex = box.Text.Length;
+        view.UpdateTagSuggestions();
+        await Until(() => tags.IsOpen, "tag suggestions");
+        Check(tagList.Items.Cast<string>().SequenceEqual(new[] { "想法", "想法池" }) && tagList.SelectedIndex == 0, "only matching existing labels are offered");
+        Press(box, Key.Down);
+        Check(tagList.SelectedIndex == 1, "the down arrow moves the choice");
+        Press(box, Key.Return);
+        Check(box.Text == "#想法池 " && box.CaretIndex == box.Text.Length && !tags.IsOpen, "Enter completes the tag and closes the list");
+        box.Text += "好主意";
+        box.CaretIndex = box.Text.Length;
+        Press(box, Key.Return);
+        await Until(() => transport.Calls.Any(call => call.Method == "PUT"), "note saved");
+        var put = transport.Calls.Last(call => call.Method == "PUT").Body!.Value;
+        Check(put.GetProperty("text").GetString() == "好主意" && put.GetProperty("category").GetString() == "life" &&
+            put.GetProperty("labels").EnumerateArray().Select(label => label.GetString()).SequenceEqual(new[] { "生活", "想法池" }),
+            "the tag is saved as a label and removed from the text");
+        await Until(() => box.Text.Length == 0 && Find<ItemsControl>("NoteRows").Items.Count == 3, "note joins today's list");
+        box.Text = "#不存在";
+        box.CaretIndex = box.Text.Length;
+        view.UpdateTagSuggestions();
+        Check(!tags.IsOpen, "no list for a label that does not exist");
+        box.Text = "";
+        Click(Find<RadioButton>("TodoTab"));
+        await Until(() => todoScroll.IsVisible, "back to 待办");
+
+        // No explanatory words: outside the rows only the date, tab names, counts, the fold line and the short hint.
+        view.UpdateLayout();
+        var dataLists = new DependencyObject[] { rows, completedRows, Find<ItemsControl>("NoteRows") };
+        var words = Descendants<TextBlock>(Find<Border>("Surface")).Where(block => block.IsVisible && block.Text.Length > 0 && !Inside(block, dataLists))
+            .Select(block => block.Text).ToArray();
+        var long_ = words.Where(text => text.Length > 4 && text != model.DateLabel).ToArray();
+        Check(long_.Length == 0, "no sentences in the widget: " + string.Join(" | ", words));
+        Check(!words.Any(text => new[] { "还剩", "添加今天", "已保存", "随手记", "主窗口" }.Any(old => text.Contains(old, StringComparison.Ordinal))),
+            "none of the 3.4 guidance text is left");
+
+        // The status icon: none when all is well; a cloud when offline, explained only on hover.
+        var notice = Find<Border>("NoticeIcon");
+        Check(!notice.IsVisible, "no status icon when all is well");
+        window.SetOffline(true);
+        view.UpdateLayout();
+        Check(notice.IsVisible && Equals(notice.ToolTip, StickyViewModel.OfflineHint), "offline shows a small icon with the detail as a tooltip");
+        window.SetOffline(false);
+        view.UpdateLayout();
+        Check(!notice.IsVisible, "the icon goes away when back online");
+
+        // Pin.
+        var pin = Find<Button>("Pin");
+        Click(pin);
+        Check(window.Topmost && Equals(pin.Content, ""), "pinning keeps the widget on top and fills the pin");
+        Click(pin);
+        Check(!window.Topmost && Equals(pin.Content, ""), "unpinning restores the outline pin");
+
+        // "—": fold into the capsule in place, keeping the top-right corner; a click opens it again.
+        view.UpdateLayout();
+        var right = window.Left + window.ActualWidth;
+        var top = window.Top;
+        var size = new Size(window.ActualWidth, window.ActualHeight);
+        Click(Find<Button>("CollapseButton"));
+        await Until(() => window.Collapsed && window.ActualHeight < 40, "capsule");
+        var capsule = Find<Border>("Capsule");
+        Check(capsule.IsVisible && !Find<Border>("Surface").IsVisible && window.ActualWidth is >= 64 and < 160 &&
+            Math.Abs(window.Left + window.ActualWidth - right) <= 1.5 && Math.Abs(window.Top - top) <= 1.5,
+            $"the widget folds into a small capsule at its top-right corner ({window.Left},{window.Top} {window.ActualWidth}x{window.ActualHeight})");
+        Check(model.CapsuleLabel == $"{Today.Month}/{Today.Day} · 3", "the capsule shows date · remaining");
+        var scale = PresentationSource.FromVisual(window)!.CompositionTarget!.TransformToDevice.M11;
+        Check(Math.Abs(window.ExpandedPixels.Width - size.Width * scale) <= 2 && Math.Abs(window.ExpandedPixels.Height - size.Height * scale) <= 2,
+            "the folded widget remembers the size to open to");
+        capsule.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = UIElement.MouseLeftButtonDownEvent });
+        await Until(() => !window.Collapsed && window.ActualHeight > 300, "expanded by a click");
+        Check(Math.Abs(window.ActualWidth - size.Width) <= 1.5 && Math.Abs(window.ActualHeight - size.Height) <= 1.5 &&
+            Math.Abs(window.Left + window.ActualWidth - right) <= 1.5 && Math.Abs(window.Top - top) <= 1.5 && Find<Border>("Surface").IsVisible,
+            "a click on the capsule opens the widget where it was, at its size");
+        Click(Find<Button>("CollapseButton"));
+        await Until(() => window.Collapsed, "capsule again");
+        capsule.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(capsule)!, 0, Key.Return) { RoutedEvent = Keyboard.KeyDownEvent });
+        await Until(() => !window.Collapsed && window.ActualHeight > 300, "expanded by Enter");
+        Check(true, "Enter on the capsule opens the widget");
+
+        // Appearance: dark and light palettes; high contrast uses the system colours.
+        window.SetAppearance(WidgetAppearance.Dark);
+        Check(Ink(view) == (Color)ColorConverter.ConvertFromString("#ECEFED"), "dark appearance uses the dark palette");
+        window.SetAppearance(WidgetAppearance.Light);
+        Check(Ink(view) == (Color)ColorConverter.ConvertFromString("#24323F") &&
+            ((SolidColorBrush)view.Resources["SurfaceBrush"]).Color.A == (window.AcrylicRequestAccepted ? 0x52 : 0xFF),
+            "light appearance uses the light palette; the surface is translucent only on real acrylic");
+        view.SetSurface(acrylic: false, highContrast: true);
+        Check(Ink(view) == SystemColors.WindowTextColor, "high contrast uses system colours");
+        view.SetSurface(window.AcrylicRequestAccepted, highContrast: false, dark: false);
+
+        // ⋯: appearance choices and 隐藏挂件.
+        var menu = Find<Popup>("MoreMenu");
+        Click(Find<Button>("More"));
+        await Until(() => menu.IsOpen, "⋯ menu");
+        Check(Find<TextBlock>("CheckLight").Visibility == Visibility.Visible && Find<TextBlock>("CheckDark").Visibility != Visibility.Visible,
+            "the menu marks the current appearance");
+        Click(Find<Button>("AppearanceDark"));
+        await Until(() => window.Appearance == WidgetAppearance.Dark && !menu.IsOpen, "dark from the menu");
+        Click(Find<Button>("More"));
+        await Until(() => menu.IsOpen, "⋯ menu again");
+        Click(Find<Button>("HideWidget"));
+        await Until(() => closed, "hidden");
+        Check(closed, "隐藏挂件 closes the widget window");
+    }
+}
+
+/// <summary>A synthetic local API: three open todos (plain, open tally, full tally), one done, two notes, three labels.</summary>
+internal sealed class UiTransport(DateOnly today) : ILocalTodoTransport
+{
+    private readonly string day = today.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+    private string tally = "2/∞ 次";
+    private long countedVersion = 3;
+    public string WorkspaceToken => "synthetic-ui-test";
+    public List<(string Path, string Method, JsonElement? Body)> Calls { get; } = [];
+
+    private object Row(string id, string text, bool completed, long version, string note) =>
+        new { id = "81000000-0000-4000-8000-00000000000" + id, date = day, text, completed, version, deleted_at = (string?)null, note };
+    private object Note(string id, string category, string text, string time) =>
+        new { id = "83000000-0000-4000-8000-00000000000" + id, category, date = day, text, version = 1, created_at = day + "T" + time + ":00.000Z", deleted_at = (string?)null };
+
+    public Task<JsonElement> CallAsync(string path, string method, JsonElement? body, CancellationToken cancellation)
+    {
+        Calls.Add((path, method, body));
+        object reply = (method, path) switch
+        {
+            ("GET", "/note-entries/labels") => new { labels = new[] { new { name = "想法池" }, new { name = "想法" }, new { name = "散步" } }, archived_labels = Array.Empty<object>() },
+            ("GET", _) when path == "/note-entries?date=" + day + "&category=life" => new { date = day, category = "life", entries = new[] { Note("1", "life", "地铁上读完那篇长文", "00:42") } },
+            ("GET", _) when path == "/note-entries?date=" + day + "&category=work" => new { date = day, category = "work", entries = new[] { Note("2", "work", "选题会：下周先做城市骑行", "02:15") } },
+            ("GET", _) when path == "/todos?date=" + day => new { date = day, today = day, items = new[] {
+                Row("1", "整理阅读笔记", false, 1, ""), Row("2", "给绿植浇水", false, countedVersion, tally),
+                Row("3", "喝水", false, 1, "8/8 次"), Row("4", "取快递", true, 2, "") } },
+            ("POST", _) when path.EndsWith("/count", StringComparison.Ordinal) => Count(),
+            ("PUT", _) => new { id = path["/note-entries/".Length..], version = 1, text = body!.Value.GetProperty("text").GetString(),
+                category = body.Value.GetProperty("category").GetString(), created_at = DateTime.UtcNow.ToString("O") },
+            _ => throw new InvalidOperationException("Unexpected widget call " + method + " " + path),
+        };
+        return Task.FromResult(JsonSerializer.SerializeToElement(reply));
+    }
+
+    private object Count()
+    {
+        tally = "3/∞ 次";
+        countedVersion++;
+        return Row("2", "给绿植浇水", false, countedVersion, tally);
+    }
+}
