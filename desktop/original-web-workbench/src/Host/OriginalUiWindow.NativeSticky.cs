@@ -140,6 +140,7 @@ internal sealed partial class OriginalUiWindow
         var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         var polling = false;
         string? observed = null;
+        long revision = 0, observedRevision = -1;
 
         async void RefreshIfChanged()
         {
@@ -153,16 +154,19 @@ internal sealed partial class OriginalUiWindow
                     if (!await model.ChangeDateAsync(day)) return;
                     observed=null;
                 }
+                var requestedRevision = revision;
                 var token = await GetDataBridge().TryReadStickyDayTokenAsync(date);
-                if (token is null || token == observed || stickyWindow != window ||
+                if (token is null || (token == observed && requestedRevision == observedRevision) || stickyWindow != window ||
                     !IsCurrent()) return;
-                if (await model.RefreshAsync()) observed = token;
+                if (await model.RefreshAsync()) { observed = token; observedRevision = requestedRevision; }
             }
             catch (Exception) { /* An unavailable read probe is retried on a later tick. */ }
             finally { polling = false; }
         }
         timer.Tick+=(_,_)=>RefreshIfChanged();
-        refreshWidget=RefreshIfChanged;
+        // The day token tracks todos. A local note change must refresh even if that token is unchanged.
+        // A change received during a read stays pending for the next timer tick.
+        refreshWidget=()=>{ revision++; RefreshIfChanged(); };
         window.Closed += (_, _) => {
             timer.Stop(); stickyWindow = null; refreshWidget=null;
 #if DESKTOP_PRODUCTION

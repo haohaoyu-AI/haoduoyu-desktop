@@ -68,6 +68,7 @@ public static class NoteTags
             }
             output.Append(text[index]);
         }
+        if (labels.Count == 0) return (text.Trim(), []);
         return (Regex.Replace(output.ToString(), "[ 　\t]{2,}", " ").Trim(), labels.ToArray());
     }
 

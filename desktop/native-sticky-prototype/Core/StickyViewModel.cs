@@ -88,6 +88,7 @@ public sealed class StickyViewModel(LocalTodoClient client, DateOnly date, bool 
 
     public Task<bool> ChangeDateAsync(DateOnly date) => RunAsync(async () => {
         var next = await client.ReadAsync(date);
+        if (Date != date) notes = [];
         day=next; Date=date; status=Settled();
         await ReadNotesQuietly(date);
     });
@@ -207,7 +208,9 @@ public sealed class StickyViewModel(LocalTodoClient client, DateOnly date, bool 
         // Show the newest local state; the message above stays so the owner knows what to do next.
         if (reload) _ = RunAsync(async () => {
             var target = moveTo ?? Date;
-            day = await client.ReadAsync(target); Date = target;
+            day = await client.ReadAsync(target);
+            if (Date != target) notes = [];
+            Date = target;
             await ReadNotesQuietly(target);
         });
         return false;
