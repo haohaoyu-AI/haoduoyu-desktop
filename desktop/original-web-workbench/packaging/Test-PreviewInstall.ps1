@@ -79,6 +79,8 @@ try {
     if ((Get-Item -LiteralPath $handler).GetValue('') -notmatch 'DesktopPreview.*Haoduoyu\.OriginalUi\.exe" "%1"') {throw 'Protocol registration differs'}
     $run=Get-Item 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
     if ($run.GetValue('HaoduoyuDesktopPreview')) {throw 'New preview must start with login launch disabled'}
+    & powershell.exe -NoProfile -File (Join-Path $PSScriptRoot 'Capture-FocusNotification.ps1') -Evidence $Evidence -WidgetEvidence "$env:RUNNER_TEMP/window-evidence/after"
+    if ($LASTEXITCODE -ne 0) {throw 'Focus notification capture failed'}
     Copy-Item $ToastXml (Join-Path $Evidence 'toast.xml')
     & powershell.exe -NoProfile -File (Join-Path $PSScriptRoot 'Capture-PreviewToast.ps1') -Evidence $Evidence
     if ($LASTEXITCODE -ne 0) {throw 'Toast check failed'}

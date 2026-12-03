@@ -92,6 +92,9 @@ internal sealed partial class OriginalUiWindow
     }
     private void EnableNativeStickyEntry(CoreWebView2 core)
     {
+#if DESKTOP_PRODUCTION
+        InitializeFocus();
+#endif
         core.Settings.IsWebMessageEnabled = true;
         // The caption's 「挂件」 button: always visible once the page can serve the widget, from any page.
         caption.ShowWidgetButton(true);
@@ -196,6 +199,7 @@ internal sealed partial class OriginalUiWindow
             if (IsCurrent()) await Core.ExecuteScriptAsync("window.dispatchEvent(new Event('haoduoyu:review-widget-notes'))");
         };
 #if DESKTOP_PRODUCTION
+        AttachFocus((GlassTodoView)window.Content);
         widgetRecorder?.Attach(window);
 #endif
         RememberWidget(window);
