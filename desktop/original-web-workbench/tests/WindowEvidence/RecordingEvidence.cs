@@ -40,7 +40,7 @@ internal static class RecordingEvidence
             await Task.Delay(250);
             var caption=(Button)typeof(OriginalUiWindow).GetField("recordingsButton",flags)!.GetValue(window)!;
             if((string)caption.Content!="录音 · 整理好了")throw new IOException("Missing recording completion in workbench");
-            await new LiveCapture(window,target).Still("completion-"+mode);
+            if(mode=="light")await new LiveCapture(window,target).Still("completion-"+mode);
             if(mode=="light")await window.Core.ExecuteScriptAsync("document.querySelector('[data-desktop-recordings]').click()");
             else {
                 var actions=(string)typeof(App).GetProperty("ActivationDirectory",BindingFlags.NonPublic|BindingFlags.Static)!.GetValue(null)!;
@@ -67,6 +67,12 @@ internal static class RecordingEvidence
                 await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,image);
             }
             await Check("document.querySelector('#title').textContent==='植物观察册的第一页' && document.querySelector('article li')!==null && document.documentElement.style.colorScheme==='"+mode+"'");
+            if(mode=="dark"){
+                Call("RecordingChanged",newest,"整理好了",true);
+                await Task.Delay(250);
+                var page=(WebView2CompositionControl)typeof(OriginalUiWindow).GetField("recordingPage",flags)!.GetValue(window)!;
+                await new LiveCapture(window,target).Still("completion-"+mode,page);
+            }
             await Shot("analysis");
             await core.ExecuteScriptAsync("document.querySelector('#full').click()");
             await Check("document.querySelector('article').textContent.includes('放大镜')");

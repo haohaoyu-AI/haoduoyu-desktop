@@ -117,6 +117,7 @@ internal sealed partial class OriginalUiWindow
         var page=recordingPage;
         recordingPage=null;recordingPageReady=false;
         windowSurface.Children.Remove(page);page.Dispose();
+        if(!surfaceClosed)ApplyCaptionMaterial();
     }
 
     private void PostRecording(object value)
@@ -147,10 +148,15 @@ internal sealed partial class OriginalUiWindow
             for(const n of ['background','surface','text','text-secondary','divider','primary','primary-muted'])
                 theme[n]=s.getPropertyValue('--color-'+n).trim();
             const probe=document.createElement('span');probe.style.color=theme.text;document.body.append(probe);
-            const rgb=getComputedStyle(probe).color.match(/[\d.]+/g);probe.remove();
-            return {theme,scheme:rgb && Number(rgb[0])>150?'dark':'light'}})()
+            const rgb=getComputedStyle(probe).color.match(/[\d.]+/g);
+            probe.style.color=theme.background;const bg=getComputedStyle(probe).color.match(/[\d.]+/g);probe.remove();
+            return {theme,scheme:rgb && Number(rgb[0])>150?'dark':'light',backgroundRgb:bg?(bg[0]<<16)|(bg[1]<<8)|bg[2]:null}})()
             """);
-        PostRecording(JsonSerializer.Deserialize<JsonElement>(json));
+        var palette=JsonSerializer.Deserialize<JsonElement>(json);
+        if(recordingPage==null || palette.ValueKind!=JsonValueKind.Object)return;
+        PostRecording(palette);
+        if(palette.TryGetProperty("backgroundRgb",out var color) && color.TryGetInt32(out int rgb))
+            caption.ApplyPalette(System.Windows.Media.Color.FromRgb((byte)(rgb>>16),(byte)(rgb>>8),(byte)rgb),SystemParameters.HighContrast);
     }
 
     private async Task RecordingAction(string? action,string id)
