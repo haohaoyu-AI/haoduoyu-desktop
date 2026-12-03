@@ -191,6 +191,9 @@ internal static class WidgetEvidence
     {
         public DateTimeOffset Now = DateTimeOffset.UtcNow;
         public override DateTimeOffset GetUtcNow() => Now;
+        // Advancing the evidence clock advances monotonic time by the same amount.
+        public override long GetTimestamp() => Now.UtcTicks;
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
     }
 
     private static async Task FocusEvidence(Window main, Window widget, FrameworkElement view, string directory, string theme)

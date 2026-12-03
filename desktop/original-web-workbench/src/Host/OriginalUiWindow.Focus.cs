@@ -15,6 +15,8 @@ internal sealed partial class OriginalUiWindow
     private readonly DispatcherTimer focusTimer = new();
     internal TimeProvider FocusClock { get; set; } = TimeProvider.System;
     private bool focusFinished;
+    private readonly FocusTimeline focusTimeline = new();
+    private FocusSession Snapshot(DateTimeOffset wall) => focusTimeline.Snapshot(focus, FocusClock, wall);
 
     private void InitializeFocus()
     {
@@ -28,8 +30,9 @@ internal sealed partial class OriginalUiWindow
         } catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException) {
             SetWebsiteSyncStatus("专注设置读取失败：" + ex.Message);
         }
+        focusTimeline.Restore(focus, FocusClock);
         focusTimer.Tick += (_, _) => RefreshFocus();
-        Closed += (_, _) => focusTimer.Stop();
+        Closed += (_, _) => { focusTimer.Stop(); if (focus.Started.HasValue) SaveFocus(); };
         RefreshFocus();
         focusTimer.Start();
     }
@@ -42,14 +45,17 @@ internal sealed partial class OriginalUiWindow
             () => ChangeFocus((state, now) => state.Started.HasValue ? state.Pause(now) : state.Resume(now)),
             () => ChangeFocus((state, now) => state.End(now)),
             sound => ChangeFocus((state, _) => state with { Sound = sound }));
-        view.DisplayFocus(focus, FocusClock.GetUtcNow(), focusFinished);
+        var now = FocusClock.GetUtcNow();
+        view.DisplayFocus(Snapshot(now), now, focusFinished);
     }
 
     private void ChangeFocus(Func<FocusSession, DateTimeOffset, FocusSession> change)
     {
         var now = FocusClock.GetUtcNow();
-        if (!focus.Expired(now)) {
-            focus = change(focus, now);
+        var current = Snapshot(now);
+        if (!current.Expired(now)) {
+            focus = change(current, now);
+            if (!current.Started.HasValue && focus.Started.HasValue) focusTimeline.Begin(FocusClock);
             focusFinished = false;
             SaveFocus();
         }
@@ -58,7 +64,7 @@ internal sealed partial class OriginalUiWindow
 
     private void SaveFocus()
     {
-        try { SaveSystem("focus.json", focus); }
+        try { SaveSystem("focus.json", Snapshot(FocusClock.GetUtcNow())); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
             SetWebsiteSyncStatus("专注记录保存失败：" + ex.Message);
         }
@@ -67,8 +73,9 @@ internal sealed partial class OriginalUiWindow
     private void RefreshFocus()
     {
         var now = FocusClock.GetUtcNow();
-        if (focus.Expired(now)) {
-            focus = focus.End(now);
+        var current = Snapshot(now);
+        if (current.Expired(now)) {
+            focus = current = current.End(now);
             focusFinished = true;
             SaveFocus();
             try {
@@ -79,7 +86,7 @@ internal sealed partial class OriginalUiWindow
                 SetWebsiteSyncStatus("专注结束，Windows 通知暂不可用：" + ex.Message);
             }
         }
-        if (stickyWindow?.Content is GlassTodoView view) view.DisplayFocus(focus, now, focusFinished);
+        if (stickyWindow?.Content is GlassTodoView view) view.DisplayFocus(current, now, focusFinished);
         var interval = focus.Started.HasValue ? TimeSpan.FromSeconds(1) : TimeSpan.FromMinutes(1);
         if (focusTimer.Interval != interval) focusTimer.Interval = interval;
     }

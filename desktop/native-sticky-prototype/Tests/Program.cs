@@ -39,6 +39,26 @@ var again = new FocusSession(Minutes: 30).Start(noon).End(noon.AddMinutes(30)).A
 Check(again.Minutes == 30 && again.Planned == 5 && again.Left(noon.AddMinutes(33)) == TimeSpan.FromMinutes(3), "five more minutes keeps the chosen duration");
 Check(again.Again(noon.AddMinutes(32)) == again && again.Expired(noon.AddMinutes(36)), "five more minutes runs once and expires");
 Check(again.End(noon.AddMinutes(36)).Today(noon.AddMinutes(36)) == TimeSpan.FromMinutes(35), "five more minutes adds to today's total");
+var clock = new ShiftedClock { Wall = noon };
+var timeline = new FocusTimeline();
+var timed = new FocusSession().Start(clock.Wall);
+timeline.Begin(clock);
+FocusSession Snapshot(FocusSession state) => timeline.Snapshot(state, clock, clock.Wall);
+clock.Run(TimeSpan.FromMinutes(10));
+clock.Wall += TimeSpan.FromDays(1);
+Check(Snapshot(timed).Left(clock.Wall) == TimeSpan.FromMinutes(20) && !Snapshot(timed).Expired(clock.Wall), "moving the system clock forward does not expire focus");
+clock.Run(TimeSpan.FromMinutes(5));
+clock.Wall -= TimeSpan.FromDays(2);
+var paused = Snapshot(timed).Pause(clock.Wall);
+Check(paused.Remaining == TimeSpan.FromMinutes(15) && paused.Today(clock.Wall) == TimeSpan.FromMinutes(15)
+    && paused.Today(noon) == TimeSpan.Zero, "moving the clock back keeps focused time on the current Beijing day");
+var resumed = paused.Resume(clock.Wall);
+timeline.Begin(clock);
+clock.Run(TimeSpan.FromMinutes(15));
+Check(Snapshot(resumed).Expired(clock.Wall), "resumed focus expires after its monotonic remainder");
+clock.Wall = noon.AddMinutes(4);
+timeline.Restore(timed, clock);
+Check(Snapshot(timed).Left(clock.Wall) == TimeSpan.FromMinutes(26), "restart recovers elapsed time from disk");
 var legacy = JsonSerializer.Deserialize<FocusSession>("{\"Minutes\":45,\"Remaining\":\"00:10:00\"}")!;
 Check(legacy.Length == 0 && legacy.Planned == 45, "sessions saved before Length keep their duration");
 
@@ -368,4 +388,14 @@ internal sealed class GatedTransport(JsonElement first) : ILocalTodoTransport
             id = path["/todos/".Length..], date = "2026-11-11", text = "合成待办", completed = true,
             version = version + 1, deleted_at = (string?)null, note = "保留已有备注" }));
     }
+}
+
+sealed class ShiftedClock : TimeProvider
+{
+    public DateTimeOffset Wall;
+    private long ticks;
+    public void Run(TimeSpan span) { ticks += span.Ticks; Wall += span; }
+    public override DateTimeOffset GetUtcNow() => Wall;
+    public override long GetTimestamp() => ticks;
+    public override long TimestampFrequency => TimeSpan.TicksPerSecond;
 }

@@ -39,3 +39,31 @@ public sealed record FocusSession(int Minutes = 30, bool Sound = true, TimeSpan 
     };
     public FocusSession End(DateTimeOffset now) => Pause(now) with { Remaining = TimeSpan.Zero };
 }
+
+/// <summary>Tracks the running segment on a monotonic clock. Project its start onto the
+/// current wall clock for Beijing-day accounting and cross-process recovery.</summary>
+public sealed class FocusTimeline
+{
+    private long anchor;
+    private TimeSpan elapsedAtAnchor;
+
+    public void Begin(TimeProvider clock)
+    {
+        anchor = clock.GetTimestamp();
+        elapsedAtAnchor = TimeSpan.Zero;
+    }
+
+    public void Restore(FocusSession saved, TimeProvider clock)
+    {
+        Begin(clock);
+        if (saved.Started is {} start && clock.GetUtcNow() - start is var elapsed && elapsed > TimeSpan.Zero)
+            elapsedAtAnchor = elapsed;
+    }
+
+    public FocusSession Snapshot(FocusSession session, TimeProvider clock, DateTimeOffset wall)
+    {
+        if (!session.Started.HasValue) return session;
+        var elapsed = elapsedAtAnchor + clock.GetElapsedTime(anchor);
+        return session with { Started = wall - elapsed };
+    }
+}
