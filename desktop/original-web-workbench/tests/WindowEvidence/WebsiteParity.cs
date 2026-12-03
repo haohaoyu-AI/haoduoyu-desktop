@@ -24,7 +24,8 @@ internal static class WebsiteParity
             async Task<string> Snapshot(CoreWebView2 core,string file) {
                 const string layout="""
                   (()=>{const text=document.querySelector('#todo-text'),rows=[...document.querySelectorAll('.daily-todo-row')];
-                    if(!text || !rows.length)return null;
+                    if(!text || !rows.some(row=>row.innerText.includes("核对本周复盘指标")) ||
+                       document.querySelectorAll(".todo-due-row").length < 2)return null;
                     return [...document.querySelectorAll('#site-nav,.workspace,#main,#todo-text,.daily-todo-row')].map(el=>{
                       const r=el.getBoundingClientRect(),s=getComputedStyle(el);
                       return [el.id||el.className,r.x,r.y,r.width,r.height,s.font,s.color,s.backgroundColor,el.matches('.daily-todo-row')?el.innerText:''];
@@ -34,7 +35,7 @@ internal static class WebsiteParity
                     if(await core.ExecuteScriptAsync(layout)!="null")break;
                     await Task.Delay(150);
                 }
-                await Task.Delay(600);
+                await core.ExecuteScriptAsync("document.fonts.ready");
                 var data=await core.ExecuteScriptAsync(layout);
                 if(data=="null")throw new IOException("Synthetic todo page did not finish rendering");
                 var screenshot=await core.CallDevToolsProtocolMethodAsync("Page.captureScreenshot","""{"format":"png","captureBeyondViewport":false}""");

@@ -149,9 +149,14 @@ internal static class WidgetEvidence
             input.Text="安装态挂件合成待办";
             Press((Button)view.FindName("SaveDraft"));
             await Wait(()=>input.Text=="" && Item(rows,"安装态挂件合成待办")!=null,"native widget durable save");
-            var read=await evaluate("haoduoyuDesktop.readTodos(new Date(Date.now()+28800000).toISOString().slice(0,10))");
-            if(read.GetProperty("items").EnumerateArray().Count(row=>row.GetProperty("text").GetString()=="安装态挂件合成待办")!=1)
-                throw new IOException("Website did not observe exactly one native task");
+            // The widget updates its row before the website cache has necessarily observed the write.
+            for (int attempt = 0; ; attempt++) {
+                var read = await evaluate("haoduoyuDesktop.readTodos(new Date(Date.now()+28800000).toISOString().slice(0,10))");
+                var matches = read.GetProperty("items").EnumerateArray().Count(row => row.GetProperty("text").GetString() == "安装态挂件合成待办");
+                if (matches == 1) break;
+                if (matches > 1 || attempt >= 60) throw new IOException($"Website observed {matches} matching native tasks");
+                await Task.Delay(200);
+            }
             await evaluate("haoduoyuDesktop.createTodo({id:crypto.randomUUID(),date:new Date(Date.now()+28800000).toISOString().slice(0,10),text:'网页到挂件'})");
             await Wait(()=>Item(rows,"网页到挂件")!=null,"website commit in native window");
             area=System.Windows.Forms.Screen.PrimaryScreen!.Bounds;Snap(directory,"live-website-data");
