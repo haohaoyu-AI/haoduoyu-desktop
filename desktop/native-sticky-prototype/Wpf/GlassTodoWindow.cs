@@ -180,7 +180,7 @@ public sealed partial class GlassTodoWindow : Window
     }
 
     /// <summary>The capsule grows or shrinks with its text ("12/2 · 9" to "12/2 · 10"); the right edge stays put.</summary>
-    private void FitCapsule()
+    internal void FitCapsule()
     {
         var handle = new WindowInteropHelper(this).Handle;
         if (!Collapsed || handle == 0 || !GetWindowRect(handle, out var before)) return;

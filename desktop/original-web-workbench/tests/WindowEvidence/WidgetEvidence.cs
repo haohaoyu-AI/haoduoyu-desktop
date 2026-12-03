@@ -182,6 +182,48 @@ internal static class WidgetEvidence
         } finally {widget.Close();}
     }
 
+    private sealed class EvidenceClock : TimeProvider
+    {
+        public DateTimeOffset Now = DateTimeOffset.UtcNow;
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    private static async Task FocusEvidence(Window main, Window widget, FrameworkElement view, string directory, string theme)
+    {
+        T Find<T>(string name) where T : FrameworkElement => (T)view.FindName(name);
+        var clock = new EvidenceClock();
+        var clockProperty = main.GetType().GetProperty("FocusClock", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        clockProperty.SetValue(main, clock);
+        try {
+            Click(Find<Button>("FocusMore"));
+            Click(Find<Button>("FocusLess"));
+            if (Find<TextBlock>("FocusDuration").Text != "30 分钟") throw new Exception("Focus duration step failed");
+            Shot(Path.Combine(directory, $"focus-{theme}-ready.png"));
+            Click(Find<Button>("FocusStart"));
+            clock.Now += TimeSpan.FromMinutes(12.5);
+            await Wait(() => Find<TextBlock>("FocusClock").Text == "17:30", "running focus");
+            await Task.Delay(150);
+            Shot(Path.Combine(directory, $"focus-{theme}-running.png"));
+            Click(Find<Button>("FocusPause"));
+            clock.Now += TimeSpan.FromMinutes(8);
+            if (!Equals(Find<Button>("FocusPause").Content, "继续")) throw new Exception("Pause failed");
+            Click(Find<Button>("CollapseButton"));
+            await Wait(() => Find<TextBlock>("CapsuleFocus").IsVisible, "focus capsule");
+            if (!Find<TextBlock>("CapsuleFocus").Text.Contains("暂停 17:30")) throw new Exception("Paused capsule lost countdown");
+            var collapse = widget.GetType().GetMethod("SetCollapsed")!;
+            collapse.Invoke(widget, new object[]{false});
+            Click(Find<Button>("FocusPause"));
+            clock.Now += TimeSpan.FromMinutes(17.5);
+            await Wait(() => Find<TextBlock>("FocusHeading").Text == "专注结束", "completed focus notification");
+            await Task.Delay(250);
+            Shot(Path.Combine(directory, $"focus-{theme}-finished.png"));
+            var toast = Windows.UI.Notifications.ToastNotificationManager.History.GetHistory("HaoduoyuDesktopPreview")
+                .FirstOrDefault(item => item.Tag == "widget-focus");
+            if (toast is null || !toast.Content.GetXml().Contains("专注结束")) throw new Exception("Windows notification history missing focus completion");
+            File.WriteAllText(Path.Combine(directory, $"focus-{theme}-toast.xml"), toast.Content.GetXml());
+        } finally { clockProperty.SetValue(main, TimeProvider.System); }
+    }
+
     internal static async Task Run(Window main,Func<string,Task<JsonElement>> js,string directory)
     {
         const string toggle="chrome.webview.postMessage('haoduoyu-open-native-sticky')";
@@ -220,6 +262,7 @@ internal static class WidgetEvidence
             Press(Find<Button>("Pin"));await Wait(()=>window.Topmost,"pinned");
             await Task.Delay(450);
             Snap(directory,"pinned");
+            await FocusEvidence(main,window,view,directory,"light");
             Press(Find<Button>("More"));
             await Wait(()=>Find<Popup>("MoreMenu").IsOpen,"appearance choices");
             Snap(directory,"about-light");
@@ -227,6 +270,7 @@ internal static class WidgetEvidence
             await Wait(()=>Equals(window.GetType().GetProperty("Appearance")?.GetValue(window)?.ToString(),"Dark"),"dark theme");
             await Task.Delay(300);
             Snap(directory,"dark");
+            await FocusEvidence(main,window,view,directory,"dark");
             var initial=rows.Items.Count;
             var draft=Find<TextBox>("DraftBox");
             var save=Find<Button>("SaveDraft");

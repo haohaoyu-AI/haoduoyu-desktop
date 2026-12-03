@@ -161,6 +161,17 @@
     </ControlTemplate.Triggers>
    </ControlTemplate></Setter.Value></Setter>
   </Style>
+  <Style x:Key="FocusButton" TargetType="Button" BasedOn="{StaticResource PlainButton}">
+   <Setter Property="Background" Value="{DynamicResource TrackBrush}"/>
+   <Setter Property="Foreground" Value="{DynamicResource InkBrush}"/>
+   <Setter Property="HorizontalContentAlignment" Value="Center"/>
+   <Setter Property="MinWidth" Value="26"/><Setter Property="Height" Value="26"/>
+   <Setter Property="Padding" Value="5,0"/>
+   <Style.Triggers>
+    <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource HoverBrush}"/></Trigger>
+    <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".45"/></Trigger>
+   </Style.Triggers>
+  </Style>
   <Style x:Key="MenuItemButton" TargetType="Button" BasedOn="{StaticResource PlainButton}">
    <Setter Property="Foreground" Value="{DynamicResource InkBrush}"/>
    <Setter Property="Height" Value="28"/><Setter Property="Background" Value="Transparent"/>
@@ -245,7 +256,7 @@
    <Grid Margin="15,11,15,11">
     <Grid.RowDefinitions>
      <RowDefinition Height="32"/><RowDefinition Height="8"/><RowDefinition Height="32"/><RowDefinition Height="8"/>
-     <RowDefinition Height="*"/><RowDefinition Height="8"/><RowDefinition Height="36"/>
+     <RowDefinition Height="*"/><RowDefinition Height="8"/><RowDefinition Height="36"/><RowDefinition Height="Auto"/>
     </Grid.RowDefinitions>
 
     <!-- Row 1: date, an optional status icon, and four equal icons. The whole row drags the widget. -->
@@ -378,6 +389,32 @@
       </Button>
      </Grid>
     </Border>
+    <Border x:Name="FocusBar" Grid.Row="7" Margin="0,9,0,0" Padding="0,7,0,0" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource DividerBrush}" Visibility="Collapsed">
+     <StackPanel>
+      <DockPanel Margin="0,0,0,4">
+       <TextBlock x:Name="FocusHeading" Text="专注" FontSize="12" Foreground="{DynamicResource InkBrush}"/>
+       <TextBlock x:Name="FocusToday" HorizontalAlignment="Right" FontSize="11" Foreground="{DynamicResource MutedBrush}"/>
+      </DockPanel>
+      <Grid>
+       <DockPanel x:Name="FocusIdle">
+        <Button x:Name="FocusStart" DockPanel.Dock="Right" Style="{StaticResource FocusButton}" Content="▶ 开始专注" Padding="10,0" Background="{DynamicResource AccentSoftBrush}" Foreground="{DynamicResource AccentBrush}"/>
+        <StackPanel Orientation="Horizontal">
+         <Button x:Name="FocusLess" Style="{StaticResource FocusButton}" Content="−" AutomationProperties.Name="减少五分钟"/>
+         <TextBlock x:Name="FocusDuration" VerticalAlignment="Center" Margin="9,0" Text="30 分钟"/>
+         <Button x:Name="FocusMore" Style="{StaticResource FocusButton}" Content="+" AutomationProperties.Name="增加五分钟"/>
+        </StackPanel>
+       </DockPanel>
+       <DockPanel x:Name="FocusActive" Visibility="Collapsed">
+        <Button x:Name="FocusEnd" DockPanel.Dock="Right" Style="{StaticResource FocusButton}" Content="结束"/>
+        <Button x:Name="FocusPause" DockPanel.Dock="Right" Margin="5,0" Style="{StaticResource FocusButton}" Content="暂停"/>
+        <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
+         <TextBlock x:Name="FocusClock" FontSize="14" FontWeight="SemiBold"/>
+         <ProgressBar x:Name="FocusProgress" Maximum="1" Height="2" Margin="0,2,0,0" BorderThickness="0" Background="{DynamicResource TrackBrush}" Foreground="{DynamicResource AccentBrush}"/>
+        </StackPanel>
+       </DockPanel>
+      </Grid>
+     </StackPanel>
+    </Border>
    </Grid>
   </Border>
 
@@ -389,6 +426,7 @@
     <TextBlock Text="{Binding ShortDate}"/>
     <TextBlock Text="·" Foreground="{DynamicResource MutedBrush}" Margin="6,0"/>
     <TextBlock x:Name="CapsuleCount" Text="{Binding PendingCount}"/>
+    <TextBlock x:Name="CapsuleFocus" Foreground="{DynamicResource AccentBrush}"/>
    </StackPanel>
   </Border>
 
@@ -422,6 +460,7 @@
      <CheckBox x:Name="DesktopChoice" Margin="8,4" Content="待在桌面层" Foreground="{DynamicResource InkBrush}" Click="DesktopClicked"/>
      <TextBlock Text="桌面层和置顶只能选一个" Margin="8,0" Foreground="{DynamicResource MutedBrush}" FontSize="11"/>
      <TextBlock x:Name="VersionInfo" Margin="8,4" Foreground="{DynamicResource MutedBrush}" FontSize="11" TextWrapping="Wrap"/>
+     <CheckBox x:Name="FocusSound" Visibility="Collapsed" Margin="8,4" Content="专注结束提示音" Foreground="{DynamicResource InkBrush}"/>
      <Button x:Name="RecordingSettings" Visibility="Collapsed" Style="{StaticResource MenuItemButton}" Content="录音设置与本月用量"/>
      <Button x:Name="HideWidget" Style="{StaticResource MenuItemButton}" Click="HideClicked" AutomationProperties.Name="隐藏挂件">
       <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="24"/><ColumnDefinition/></Grid.ColumnDefinitions>

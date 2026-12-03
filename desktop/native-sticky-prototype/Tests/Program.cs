@@ -18,6 +18,23 @@ JsonElement Row(string rowId = id, string text = "合成待办", bool completed 
     });
 JsonElement Day(params JsonElement[] rows) => JsonSerializer.SerializeToElement(new { date = "2026-11-11", today = "2026-11-11", items = rows });
 
+var start = new DateTimeOffset(2026, 12, 3, 15, 58, 0, TimeSpan.Zero);
+var focus = new FocusSession();
+Check(focus.Minutes == 30 && focus.Sound && focus.Adjust(1).Minutes == 35 && focus.Adjust(-1).Minutes == 25, "focus defaults and five-minute steps");
+Check((focus with { Minutes = 5 }).Adjust(-1).Minutes == 5 && (focus with { Minutes = 240 }).Adjust(1).Minutes == 240, "focus duration bounds");
+focus = (focus with { Minutes = 5, Sound = false }).Start(start);
+Check(focus.Adjust(1) == focus && focus.Start(start.AddMinutes(1)) == focus, "running duration is fixed");
+focus = focus.Pause(start.AddMinutes(1));
+Check(focus.Today(start.AddMinutes(3)) == TimeSpan.Zero && focus.Left(start.AddMinutes(3)) == TimeSpan.FromMinutes(4), "paused clock across Beijing midnight");
+focus = JsonSerializer.Deserialize<FocusSession>(JsonSerializer.Serialize(focus))!.Resume(start.AddMinutes(3));
+Check(!focus.Sound && focus.Expired(start.AddHours(1)), "restored session and silent setting");
+focus = focus.End(start.AddHours(1));
+Check(!focus.Active && !focus.Expired(start.AddHours(1)) && focus.Today(start.AddHours(1)) == TimeSpan.FromMinutes(4), "late tick banks only remaining duration once");
+focus = focus.Start(start.AddHours(1)).End(start.AddHours(1).AddSeconds(12));
+Check(focus.Today(start.AddHours(2)) == TimeSpan.FromMinutes(4) + TimeSpan.FromSeconds(12), "manual end banks partial duration");
+var crossing = new FocusSession(Minutes: 5).Start(start).End(start.AddMinutes(8));
+Check(crossing.Today(start.AddMinutes(8)) == TimeSpan.FromMinutes(3) && crossing.Today(start.AddDays(2)) == TimeSpan.Zero, "split running time at Beijing midnight");
+
 var transport = new ScriptedTransport((_, _, _) => Day(Row()));
 var client = new LocalTodoClient(transport);
 var day = await client.ReadAsync(date);

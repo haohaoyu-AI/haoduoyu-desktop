@@ -182,13 +182,14 @@ jobs:
             ${{ runner.temp }}/window-evidence/**/*.mp4
             ${{ runner.temp }}/window-evidence/**/*.png
             ${{ runner.temp }}/window-evidence/**/*.txt
+            ${{ runner.temp }}/window-evidence/**/focus-*-toast.xml
             !${{ runner.temp }}/window-evidence/**/frames/**
           if-no-files-found: warn
       - name: Validate the Release assets and changelog against the built MSI
         run: ./desktop/original-web-workbench/packaging/Prepare-GitHubRelease.ps1 -BuildRoot "$env:RUNNER_TEMP/desktop-package" -Bundle "$env:RUNNER_TEMP/release-assets"
       - name: Upload the verified installer for independent integration acceptance
         # Integration branches are accepted from a manual run of the exact commit; the trial installer comes from that run.
-        if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' && (github.head_ref == 'codex/desktop-recordings' || github.head_ref == 'codex/widget-recorder' || github.head_ref == 'codex/desktop-36-batch-a' || github.head_ref == 'codex/desktop-3.3-integration' || github.head_ref == 'codex/desktop-glass-widget' || github.head_ref == 'claude/desktop-35-integration-fixes')
+        if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' && (github.head_ref == 'codex/widget-focus' || github.head_ref == 'codex/desktop-recordings' || github.head_ref == 'codex/widget-recorder' || github.head_ref == 'codex/desktop-36-batch-a' || github.head_ref == 'codex/desktop-3.3-integration' || github.head_ref == 'codex/desktop-glass-widget' || github.head_ref == 'claude/desktop-35-integration-fixes')
         uses: actions/upload-artifact@v4
         with:
           name: windows-integration-installer
