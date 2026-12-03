@@ -1,0 +1,25 @@
+name: Published 3.7 Windows smoke
+on:
+  push:
+    branches: [codex/370-published-smoke]
+permissions:
+  contents: read
+jobs:
+  installed:
+    if: github.repository == 'haohaoyu-AI/haoduoyu-desktop' && github.run_attempt == 1
+    runs-on: windows-2025
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install the public MSI and exercise the native widget
+        shell: powershell
+        run: |
+          $file = Join-Path $env:RUNNER_TEMP 'preview.msi'
+          curl.exe --fail --silent --show-error --location --output $file https://github.com/haohaoyu-AI/haoduoyu-desktop/releases/download/v3.7.0-preview/Haoduoyu.DesktopPreview-3.7.0-preview-win-x64.msi
+          if ($LASTEXITCODE -or (Get-FileHash $file).Hash -ne '7e2b23ba65a2844cf8e0e7769f3c3e281cb13599cb89207ed923e6bb22594b87') {throw 'Download hash failure'}
+          $setup = Start-Process msiexec.exe -ArgumentList "/i `"$file`" /qn /norestart" -Wait -PassThru
+          if ($setup.ExitCode -ne 0) {throw 'Installation failed'}
+          Write-Host 'PASS public MSI checksum and per-user installation'
+          & ./.github/release-smoke-once.ps1
