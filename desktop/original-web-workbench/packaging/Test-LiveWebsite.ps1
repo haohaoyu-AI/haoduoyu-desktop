@@ -12,12 +12,16 @@ function Capture($phase) {
 function Start-Fixture {
     Remove-Item "$temp/website-ready.txt" -ErrorAction SilentlyContinue
     $p=Start-Process node -PassThru -ArgumentList @("$root/desktop/screenshots/live-website-fixture.mjs",$site,"$temp/website-A/public",$temp) -RedirectStandardError "$temp/fixture-errors.txt" -RedirectStandardOutput "$temp/fixture-log.txt"
-    for ($i=0;$i -lt 100;$i++) {
+    # Cold Worker/D1 startup can exceed 30 s on the shared Windows image. Keep polling the ready file.
+    $deadline=[DateTime]::UtcNow.AddMinutes(2)
+    while ([DateTime]::UtcNow -lt $deadline) {
         if(Test-Path "$temp/website-ready.txt"){return $p}
         if($p.HasExited){throw (Get-Content "$temp/fixture-errors.txt" -Raw)}
         Start-Sleep -Milliseconds 300
     }
-    throw 'Synthetic HTTPS server did not start'
+    $errors=Get-Content "$temp/fixture-errors.txt" -Raw
+    Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+    throw "Synthetic HTTPS server did not become ready within two minutes: $errors"
 }
 git -C $site archive -o "$temp/website-A.zip" 03495dd public
 if($LASTEXITCODE){throw 'Cannot prepare previous website'}
