@@ -6,6 +6,9 @@ permissions:
 jobs:
   shell:
     runs-on: windows-2025
+    strategy:
+      matrix:
+        theme: [light, dark]
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -19,10 +22,18 @@ jobs:
           $p=Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/i `"$msi`" /qn /norestart"
           if ($p.ExitCode) {throw $p.ExitCode}
           mkdir "$env:RUNNER_TEMP/shell"
+          $key='HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+          $light=[int]('${{ matrix.theme }}' -eq 'light')
+          New-Item $key -Force | Out-Null
+          Set-ItemProperty $key AppsUseLightTheme $light
+          Set-ItemProperty $key SystemUsesLightTheme $light
+          Stop-Process -Name explorer -Force
+          Start-Process explorer
+          Start-Sleep -Seconds 5
           powershell -NoProfile -File desktop/original-web-workbench/packaging/Capture-FocusNotification.ps1 -Evidence "$env:RUNNER_TEMP/shell" -WidgetEvidence "$env:RUNNER_TEMP/evidence/after"
           if ($LASTEXITCODE) {throw $LASTEXITCODE}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: focus-notification
+          name: focus-notification-${{ matrix.theme }}
           path: ${{ runner.temp }}/shell/
