@@ -35,7 +35,10 @@ public partial class GlassTodoView
         var label = session.Active ? (session.Started.HasValue ? "  专注 " : "  暂停 ") + clock : "";
         if (CapsuleFocus.Text != label) {
             CapsuleFocus.Text = label;
-            if (Collapsed && Window.GetWindow(this) is GlassTodoWindow window) window.FitCapsule();
+            if (Window.GetWindow(this) is GlassTodoWindow window) {
+                window.Title = label.Length == 0 ? "好多鱼 · 桌面挂件" : label.Trim() + " · 好多鱼挂件";
+                if (Collapsed) window.FitCapsule();
+            }
         }
     }
 }
