@@ -18,6 +18,7 @@ const appFiles = new Set([
   'Haoduoyu.Core.dll','Haoduoyu.NativeSticky.Core.dll','Haoduoyu.NativeSticky.Wpf.dll',
   'Microsoft.Windows.SDK.NET.dll','WinRT.Runtime.dll','WebView2Loader.dll','runtimes/win-x64/native/WebView2Loader.dll',
   ...['Core','Wpf','WinForms'].flatMap(part => ['dll','xml'].map(ext => `Microsoft.Web.WebView2.${part}.${ext}`)),
+  ...['index.html','page.css','page.js','safe-markdown.mjs','dom.mjs'].map(file => 'RecordingsPage/' + file),
   ...['app.js','favicon.svg','glass.css','index.html','manifest.webmanifest','memos.css','mobile.css','offline.css',
     'review.css','style.css','sw-update.css','tokens.css','workbench.css'].map(site => 'site/' + site)
 ]);
