@@ -182,16 +182,15 @@ internal sealed class LiveCapture(OriginalUiWindow window,string directory)
             if(!OperatingSystem.IsWindowsVersionAtLeast(10,0,22000) || SystemParameters.HighContrast)return;
             var channels=JsonSerializer.Deserialize<int[]>(await core.ExecuteScriptAsync(
                 """getComputedStyle(document.body).backgroundColor.match(/\d+/g).map(Number)"""))!;
-            // DWMWA_CAPTION_COLOR is a set attribute. Sample the painted native title bar,
-            // midway between the top of the visible monitor and the first web pixel.
+            // Sample the native caption's left padding, before the icon. At high DPI
+            // the middle of the caption may contain a command label.
             var target=Drawing.Color.FromArgb(channels[0],channels[1],channels[2]);
             var actual=Drawing.Color.Empty;
             for(int n=0;n<8;n++){
                 GetWindowRect(Handle,out var outer);
-                var start=Browser.PointToScreen(new WpfPoint());
-                var visibleTop=Math.Max(outer.Top,Screen.FromHandle(Handle).WorkingArea.Top);
+                var point=window.Caption.PointToScreen(new WpfPoint(5,window.Caption.ActualHeight/2));
                 using var frame=await Capture();
-                actual=frame.GetPixel(frame.Width/2,(int)((start.Y+visibleTop)/2)-outer.Top);
+                actual=frame.GetPixel((int)point.X-outer.Left,(int)point.Y-outer.Top);
                 if(Math.Abs(actual.R-target.R)<=2 && Math.Abs(actual.G-target.G)<=2 && Math.Abs(actual.B-target.B)<=2)return;
                 await Task.Delay(90);
             }
