@@ -5,7 +5,7 @@ name: Published 3.7.0-preview read-only smoke
 # The repository is public: the script prints fixed labels, versions and yes/no results only.
 on:
   push:
-    branches: [claude/370-published-smoke]
+    branches: [codex/370-installed-today]
 
 permissions:
   contents: read
@@ -26,3 +26,19 @@ jobs:
       - name: Install the public MSI and open the live website read-only
         shell: powershell
         run: ./.github/published-smoke-370.ps1
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: desktop/original-web-workbench/global.json
+      - name: Open Today's page in the installed WebView2
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installed = @(Get-ChildItem "$env:LOCALAPPDATA/Programs/Haoduoyu/DesktopPreview" -Recurse -Filter Haoduoyu.OriginalUi.exe)
+          if ($installed.Count -ne 1) { throw 'Expected one installed preview' }
+          $env:INSTALLED_APP = $installed[0].DirectoryName
+          $output = Join-Path $env:RUNNER_TEMP today-probe
+          dotnet build .github/installed-today/Today.csproj "-p:AppDir=$env:INSTALLED_APP" -o $output
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet "$output/Haoduoyu.OriginalUi.IntegrationTests.dll"
+          exit $LASTEXITCODE

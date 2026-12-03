@@ -194,22 +194,6 @@ function Invoke-Smoke {
         SelectTab $widget 'TodoTab'
     }
 
-    # 7. Today's page (每日待办) on the live website inside the installed program.
-    $navigation = Until 60 { Inside $main (Both (Is $AE::ControlTypeProperty $Types::Hyperlink) (Is $AE::NameProperty '每日待办')) }
-    if (-not $navigation) { Record 'today' $false "the website navigation 每日待办 was not exposed (last probe error: $script:probeError)" }
-    else {
-        $composer = (Both (Is $AE::ControlTypeProperty $Types::Edit) (Is $AE::NameProperty '今天想完成什么？'))
-        try { Press $navigation } catch { Click $navigation }
-        $found = Until 30 { Inside $main $composer }
-        if (-not $found) { Click $navigation; $found = Until 30 { Inside $main $composer } }
-        Record 'today' ([bool]$found) "opened 每日待办 for today on the live website; composer 今天想完成什么？ present = $([bool]$found)"
-        if ($widget -and $null -ne $pendingBefore) {
-            Start-Sleep -Seconds 8
-            $pendingAfter = TabCount $widget 'TodoTab'
-            if ($null -ne $pendingAfter) { Info "widget open to-do count change after opening today's page (the website's own daily carry): $($pendingAfter - $pendingBefore)" }
-        }
-    }
-
     # 8. Close: the host takes the page snapshot and flushDrafts through the bridge, then exits.
     $closing = [DateTime]::UtcNow
     try { $main.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close() } catch { Info "close request: $($_.Exception.GetType().Name)" }
