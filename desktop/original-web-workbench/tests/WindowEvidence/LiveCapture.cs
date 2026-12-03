@@ -114,7 +114,7 @@ internal sealed class LiveCapture(OriginalUiWindow window,string directory)
     }
     // PrintWindow supplies the real nonclient surface. WebView2 supplies its composited pixels.
     // GDI desktop grabbing alone is unreliable on a hosted runner without a visible desktop.
-    private async Task<Bitmap> Capture(){
+    private async Task<Bitmap> Capture(WebView2CompositionControl? overlay=null){
         GetWindowRect(Handle,out var r);int w=Math.Max(1,r.Right-r.Left),h=Math.Max(1,r.Bottom-r.Top);
         var result=new Bitmap(w,h,PixelFormat.Format32bppRgb);
         using var g=Graphics.FromImage(result);
@@ -129,14 +129,15 @@ internal sealed class LiveCapture(OriginalUiWindow window,string directory)
         }
         if(window.Ready.IsCompletedSuccessfully && !(window.Content is System.Windows.Controls.Grid layers && layers.Children.Count>1 && layers.Children[^1] is System.Windows.Controls.Border)){
             using var stream=new MemoryStream();
-            await window.Core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,stream);stream.Position=0;
+            await (overlay?.CoreWebView2??window.Core).CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,stream);stream.Position=0;
             using var web=new Bitmap(stream);
-            var browser=Browser;var start=browser.PointToScreen(new WpfPoint());var end=browser.PointToScreen(new WpfPoint(browser.ActualWidth,browser.ActualHeight));
+            var browser=overlay??Browser;var start=browser.PointToScreen(new WpfPoint());var end=browser.PointToScreen(new WpfPoint(browser.ActualWidth,browser.ActualHeight));
             g.DrawImage(web,new Drawing.Rectangle((int)start.X-r.Left,(int)start.Y-r.Top,(int)Math.Round(end.X-start.X),(int)Math.Round(end.Y-start.Y)));
         }
         if(pointer is {} p)Cursors.Default.Draw(g,new Drawing.Rectangle((int)p.X-r.Left,(int)p.Y-r.Top,24,24));
         return result;
     }
+    internal async Task Still(string name,WebView2CompositionControl? overlay=null){using var image=await Capture(overlay);image.Save(Path.Combine(directory,name+".png"),ImageFormat.Png);}
     internal async Task Record(){
         var frameDir=Path.Combine(directory,"frames");Directory.CreateDirectory(frameDir);
         while(!stop){
@@ -181,16 +182,15 @@ internal sealed class LiveCapture(OriginalUiWindow window,string directory)
             if(!OperatingSystem.IsWindowsVersionAtLeast(10,0,22000) || SystemParameters.HighContrast)return;
             var channels=JsonSerializer.Deserialize<int[]>(await core.ExecuteScriptAsync(
                 """getComputedStyle(document.body).backgroundColor.match(/\d+/g).map(Number)"""))!;
-            // DWMWA_CAPTION_COLOR is a set attribute. Sample the painted native title bar,
-            // midway between the top of the visible monitor and the first web pixel.
+            // Sample the native caption's left padding, before the icon. At high DPI
+            // the middle of the caption may contain a command label.
             var target=Drawing.Color.FromArgb(channels[0],channels[1],channels[2]);
             var actual=Drawing.Color.Empty;
             for(int n=0;n<8;n++){
                 GetWindowRect(Handle,out var outer);
-                var start=Browser.PointToScreen(new WpfPoint());
-                var visibleTop=Math.Max(outer.Top,Screen.FromHandle(Handle).WorkingArea.Top);
+                var point=window.Caption.PointToScreen(new WpfPoint(5,window.Caption.ActualHeight/2));
                 using var frame=await Capture();
-                actual=frame.GetPixel(frame.Width/2,(int)((start.Y+visibleTop)/2)-outer.Top);
+                actual=frame.GetPixel((int)point.X-outer.Left,(int)point.Y-outer.Top);
                 if(Math.Abs(actual.R-target.R)<=2 && Math.Abs(actual.G-target.G)<=2 && Math.Abs(actual.B-target.B)<=2)return;
                 await Task.Delay(90);
             }

@@ -24,6 +24,9 @@ internal sealed class WidgetRecorder
     private bool changing,closing,settingsOpen;
     private DateTimeOffset nextWork;
     private string message="";
+    internal event Action<string,string,bool>? Changed;
+    internal string Store => store;
+    internal Task Retry(string id) => Sync(true,id);
     internal WidgetRecorder(string root)
     {
         store=Path.Combine(root,"WidgetRecordings");
@@ -31,6 +34,11 @@ internal sealed class WidgetRecorder
         queue=new(store,RecorderOAuth.Http,async cancel=>RecorderOAuth.Grant() is {} grant ?
             await RecorderOAuth.Access(grant,cancel) : null,()=>RecorderSecrets.Read("Gemini"),
             System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable,RecorderOAuth.UploadHttp);
+        queue.Changed+=(id,status,done)=>timer.Dispatcher.InvokeAsync(()=>{
+            if(closing)return;
+            if(!changing && capture==null){message=status;Paint();}
+            Changed?.Invoke(id,status,done);
+        });
         // The app is single-instance per profile. Recover an interrupted capture before starting the worker.
         foreach(var dir in Directory.EnumerateDirectories(store))
         {
@@ -121,15 +129,15 @@ internal sealed class WidgetRecorder
             job.Seconds=elapsed.Elapsed.TotalSeconds;
             var audio=new FileInfo(Path.Combine(Dir,RecordingFiles.Audio));
             if(!audio.Exists || audio.Length==0)throw new IOException();
-            job.Phase="queued";job.Status="已存本机 · 等待同步";job.Save(Dir);message=job.Status;
+            job.Phase="queued";job.Status="已存本机 · 等待同步";job.Save(Dir);message=job.Status;Changed?.Invoke(job.Id,message,false);
         }
         catch(Exception){message="录音未完整写入，请检查本机存储";}
         finally {job=null;changing=false;elapsed.Reset();Paint();}
         if(!closing)await Sync(false);
     }
-    private async Task Sync(bool retry)
+    private async Task Sync(bool retry,string? id=null)
     {
-        try {await Task.Run(()=>queue.Run(retry,lifetime.Token));if(!changing && capture==null)message=queue.Notice;}
+        try {await Task.Run(()=>queue.Run(retry,lifetime.Token,id));if(!changing && capture==null)message=queue.Notice;}
         catch(OperationCanceledException) when(lifetime.IsCancellationRequested){}
         catch(Exception){message="本机队列需核对";}
         Paint();

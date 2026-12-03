@@ -191,7 +191,12 @@ internal sealed partial class OriginalUiWindow
         }catch(Exception){ }
         ShowWorkspace(); SetWebsiteSyncStatus("记录已变化或尚未就绪，请在工作台核对。"); return false;
     }
-    internal void WakeSystem() => _ = ProcessSystemAsync();
+    internal void WakeSystem() {
+#if DESKTOP_NATIVE_STICKY_CANDIDATE
+        OpenRecordingActions();
+#endif
+        _ = ProcessSystemAsync();
+    }
     private async Task ProcessSystemAsync() {
         if(systemBusy||!ready.Task.IsCompletedSuccessfully||failed||flushingClose)return;
         systemBusy=true;
@@ -200,6 +205,11 @@ internal sealed partial class OriginalUiWindow
             if(!LiveWebsite && Directory.Exists(dir) && await Core.ExecuteScriptAsync("typeof globalThis.haoduoyuSystem==='function'")!="true")return;
             if(Directory.Exists(dir))foreach(var path in Directory.EnumerateFiles(dir,"*.action").Take(64)){
                 if(!Guid.TryParseExact(Path.GetFileNameWithoutExtension(path),"N",out var token)||token==Guid.Empty)continue;
+                #if DESKTOP_NATIVE_STICKY_CANDIDATE
+                if(recordingLibrary!=null && File.Exists(Path.Combine(recordingLibrary.DirectoryFor(token.ToString("N")),"job.json"))){
+                    OpenRecordingActions();continue;
+                }
+#endif
                 var entry=notices.FirstOrDefault(p=>p.Value.Open==token||p.Value.Complete==token||p.Value.Later==token);
                 if(entry.Key is not null){
                     var n=entry.Value;

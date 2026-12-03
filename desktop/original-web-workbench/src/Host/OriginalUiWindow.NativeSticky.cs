@@ -17,7 +17,6 @@ internal sealed partial class OriginalUiWindow
 {
 #if DESKTOP_PRODUCTION
     private Recorder.WidgetRecorder? widgetRecorder;
-    internal void StartRecorderQueue(string workspace) => widgetRecorder=new Recorder.WidgetRecorder(workspace);
 #endif
     private GlassTodoWindow? stickyWindow;
     private Action? refreshWidget;

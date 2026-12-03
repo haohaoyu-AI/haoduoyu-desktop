@@ -62,11 +62,26 @@ try
     var queue=new RecordingQueue(dir,http,_=>Task.FromResult<string?>("test"),()=>"test",()=>online);
     await queue.Run(false,default);
     if(fake.ModelCalls!=2 || !queue.Notice.Contains("等待联网"))throw new Exception("Offline job not retained");
+    var stages=new List<string>();
+    queue.Changed+=(id,status,done)=>{if(id==queued.Id)stages.Add(status);};
     online=true;
     await queue.Run(false,default);
     var receipt=JsonSerializer.Deserialize<RecordingJob>(File.ReadAllText(Path.Combine(pending,"job.json")))!;
     if(receipt.Phase!="done" || fake.ModelCalls!=3 || !File.Exists(Path.Combine(pending,RecordingFiles.Audio)))
         throw new Exception("Queued recording did not finish after reconnection");
+    var indexed=new RecordingLibrary(dir).List().Single();
+    if(indexed.Title!="合成整理" || !indexed.Transcript.Contains("合成转写") || !indexed.HasAudio ||
+        !stages.SequenceEqual(new[]{"上传中","转写中","正在保存整理结果","整理好了"}))throw new Exception("Offline library or progress missing");
+    foreach(var name in new[]{RecordingFiles.Audio,RecordingFiles.Transcript,RecordingFiles.Analysis})
+    {
+        var path=Path.Combine(pending,name);
+        var expected=File.ReadAllBytes(path);
+        File.Delete(path);
+        await drive.Restore(receipt,pending,name,default);
+        if(!File.ReadAllBytes(path).SequenceEqual(expected))throw new Exception("Cache restore differs");
+    }
+    if(Environment.GetEnvironmentVariable("RUNNER_TEMP") is {} evidenceRoot)
+        File.Copy(Path.Combine(pending,RecordingFiles.Audio),Path.Combine(evidenceRoot,"recording-tone.mp3"),true);
     await queue.Run(true,default);
     if(fake.ModelCalls!=3)throw new Exception("Completed job billed again");
     fake.Limited=true;
@@ -126,6 +141,7 @@ finally {Directory.Delete(dir,true);}
 sealed class GoogleFixture : HttpMessageHandler
 {
     private readonly Dictionary<string,JsonObject> objects=new();
+    private readonly Dictionary<string,byte[]> contents=new();
     private int nextId;
     public int Count=>objects.Count;
     public int ModelCalls;
@@ -158,6 +174,7 @@ sealed class GoogleFixture : HttpMessageHandler
                 var q=System.Web.HttpUtility.ParseQueryString(uri.Query)["q"]!;
                 return Ok(new {files=objects.Values.Where(x=>q.Contains("value='"+x["appProperties"]!["widgetKey"]+"'"))});
             }
+            if(uri.Query=="?alt=media")return new(HttpStatusCode.OK){Content=new ByteArrayContent(contents[id])};
             return objects.TryGetValue(id,out var item)?Ok(item):new(HttpStatusCode.NotFound);
         }
         JsonObject metadata;
@@ -177,6 +194,7 @@ sealed class GoogleFixture : HttpMessageHandler
         var saved=objects[id];
         if(data!=null)
         {
+            contents[id]=data;
             if(saved["name"]!.GetValue<string>()==RecordingFiles.Audio)LargestAudio=Math.Max(LargestAudio,data.LongLength);
             saved["md5Checksum"]=Convert.ToHexString(MD5.HashData(data)).ToLowerInvariant();
             if(saved["name"]!.GetValue<string>()==RecordingFiles.Info)description=System.Text.Encoding.UTF8.GetString(data);
