@@ -59,7 +59,7 @@ try {
     }
 
     # Stage only versioned native source; the candidate embeds the newly built shared UI.
-    $inputs = & git -C $repo -c core.quotepath=false ls-files --eol -- desktop/original-web-workbench/src desktop/original-web-workbench/packaging/windows-setup/Application.ico desktop/original-web-workbench/Directory.Build.props desktop/original-web-workbench/global.json desktop/windows/Haoduoyu.Api desktop/windows/Haoduoyu.Core desktop/native-sticky-prototype
+    $inputs = & git -C $repo -c core.quotepath=false ls-files --eol -- local-ui/frontend/web/core/safe-markdown.mjs local-ui/frontend/web/core/dom.mjs desktop/original-web-workbench/src desktop/original-web-workbench/packaging/windows-setup/Application.ico desktop/original-web-workbench/Directory.Build.props desktop/original-web-workbench/global.json desktop/windows/Haoduoyu.Api desktop/windows/Haoduoyu.Core desktop/native-sticky-prototype
     RequireSuccess 'Native source inventory'
     $utf8 = [Text.UTF8Encoding]::new($false, $true)
     foreach ($inputFile in $inputs) {

@@ -1,0 +1,14 @@
+:root{color-scheme:light dark;--background:light-dark(#eee7e2,#242221);--surface:light-dark(#fffaf7,#302d2b);--text:light-dark(#24323f,#ece6e1);--text-secondary:light-dark(#62646b,#c1bab4);--divider:light-dark(#dfd8d3,#514a47);--primary:light-dark(#a44e38,#f6bfa8);--primary-muted:light-dark(#f7e2d7,#59362b);font:15px/1.6 "Segoe UI","Microsoft YaHei UI",sans-serif;color:var(--text);background:var(--background)}
+*{box-sizing:border-box}body{margin:0;padding:clamp(16px,3vw,42px);height:100vh;display:flex;flex-direction:column}
+header,.topline,.tabs{display:flex;align-items:center;justify-content:space-between;gap:12px}header{margin-bottom:20px}h1,h2{margin:0;line-height:1.4}h1{font-size:28px}h2{font-size:24px;margin:16px 0 4px;overflow-wrap:anywhere}
+button,input{font:inherit;color:inherit}button{cursor:pointer;background:transparent;border:1px solid var(--divider);padding:5px 12px;border-radius:8px}button:hover{background:var(--primary-muted)}button:disabled{opacity:.55;cursor:default}
+main{display:grid;grid-template-columns:minmax(190px,30%) 1fr;min-height:0;flex:1;border-radius:14px;border:1px solid var(--divider);background:var(--surface);overflow:hidden}
+aside{border-right:1px solid var(--divider);padding:16px;display:flex;flex-direction:column;min-height:0}
+input{width:100%;padding:8px 12px;border-radius:8px;border:1px solid var(--divider);background:var(--surface)}
+#list{overflow-y:auto;margin-top:12px}#list button{display:block;width:100%;text-align:left;padding:12px;margin:3px 0;border-color:transparent}
+#list strong,#list small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+button[aria-current=true],.tabs [aria-pressed=true]{background:var(--primary-muted);color:var(--primary)}
+small,#status,#notice{font-size:13px;color:var(--text-secondary)}section{padding:clamp(16px,3vw,40px);overflow:auto}
+audio{display:block;width:100%;margin:20px 0 26px}.tabs{justify-content:flex-start;border-bottom:1px solid var(--divider);padding-bottom:10px}.tabs button{border:0}.tabs #copy{margin-left:auto}
+article{overflow-wrap:anywhere;line-height:1.85}article p{margin:14px 0}article a{color:var(--primary)}pre{white-space:pre-wrap}[hidden]{display:none!important}
+@media(max-width:620px){body{padding:10px}main{grid-template-columns:1fr;grid-template-rows:minmax(110px,32%) 1fr}aside{border-right:0;border-bottom:1px solid var(--divider);padding:8px}header{margin-bottom:8px}h1{font-size:21px}}

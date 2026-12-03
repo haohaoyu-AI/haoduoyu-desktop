@@ -137,6 +137,7 @@ internal sealed class LiveCapture(OriginalUiWindow window,string directory)
         if(pointer is {} p)Cursors.Default.Draw(g,new Drawing.Rectangle((int)p.X-r.Left,(int)p.Y-r.Top,24,24));
         return result;
     }
+    internal async Task Still(string name){using var image=await Capture();image.Save(Path.Combine(directory,name+".png"),ImageFormat.Png);}
     internal async Task Record(){
         var frameDir=Path.Combine(directory,"frames");Directory.CreateDirectory(frameDir);
         while(!stop){

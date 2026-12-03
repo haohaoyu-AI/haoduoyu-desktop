@@ -1,0 +1,83 @@
+using System;
+using System.IO;
+using System.Reflection;
+using System.Text.Json;
+using System.Threading.Tasks;
+using System.Windows.Controls;
+using Haoduoyu.OriginalUi;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.Wpf;
+
+internal static class RecordingEvidence
+{
+    internal static async Task Check(OriginalUiWindow window,string root,string evidence)
+    {
+        const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic;
+        void Call(string name,params object[] args)=>typeof(OriginalUiWindow).GetMethod(name,flags)!.Invoke(window,args);
+        const string newest="66660000000040008000000000000001";
+        var store=Directory.CreateDirectory(Path.Combine(root,"WidgetRecordings")).FullName;
+        var tone=Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"recording-tone.mp3");
+        void Seed(string id,string day,string title,string text)
+        {
+            var dir=Directory.CreateDirectory(Path.Combine(store,id)).FullName;
+            File.WriteAllText(Path.Combine(dir,"job.json"),JsonSerializer.Serialize(new {Id=id,Started=day,Seconds=1,Phase="done",
+                DriveIds=new System.Collections.Generic.Dictionary<string,string>{{id,"synthetic-folder"}}}));
+            File.Copy(tone,Path.Combine(dir,"音频.mp3"),true);
+            File.WriteAllText(Path.Combine(dir,"AI整理.md"),"## "+title+"\n\n"+text);
+            File.WriteAllText(Path.Combine(dir,"语音转文字.md"),"0:00 我想把三种叶片放进观察册。\n\n0:01 下次带上放大镜。");
+        }
+        Seed(newest,"2026-12-03T16:20:00+08:00","植物观察册的第一页","周末在温室采风。\n\n- 记录叶脉的形状\n- 用铅笔补一张侧面图");
+        Seed("66660000000040008000000000000002","2026-12-02T09:11:00+08:00","周末展台安排","展品按颜色分组。");
+        Call("StartRecorderQueue",root);
+        var target=Directory.CreateDirectory(Path.Combine(evidence,"recordings")).FullName;
+        foreach(var mode in new[]{"light","dark"})
+        {
+            // The isolated website snapshot predates skins. Supply its CSS variables as a synthetic theme.
+            var colors=mode=="light"?new[]{"#eee7e2","#fffaf7","#24323f","#62646b","#dfd8d3","#a44e38","#f7e2d7"}:
+                new[]{"#242221","#302d2b","#ece6e1","#c1bab4","#514a47","#f6bfa8","#59362b"};
+            await window.Core.ExecuteScriptAsync("['background','surface','text','text-secondary','divider','primary','primary-muted'].forEach((n,i)=>document.documentElement.style.setProperty('--color-'+n,"+JsonSerializer.Serialize(colors)+"[i]))");
+            Call("RecordingChanged",newest,"整理好了",true);
+            await Task.Delay(250);
+            var caption=(Button)typeof(OriginalUiWindow).GetField("recordingsButton",flags)!.GetValue(window)!;
+            if((string)caption.Content!="录音 · 整理好了")throw new IOException("Missing recording completion in workbench");
+            await new LiveCapture(window,target).Still("completion-"+mode);
+            if(mode=="light")await window.Core.ExecuteScriptAsync("document.querySelector('[data-desktop-recordings]').click()");
+            else {
+                var actions=(string)typeof(App).GetProperty("ActivationDirectory",BindingFlags.NonPublic|BindingFlags.Static)!.GetValue(null)!;
+                Directory.CreateDirectory(actions);
+                File.WriteAllText(Path.Combine(actions,newest+".action"),"");
+                Call("OpenRecordingActions");
+            }
+            CoreWebView2? core=null;
+            for(int n=0;n<120;n++)
+            {
+                var page=(WebView2CompositionControl?)typeof(OriginalUiWindow).GetField("recordingPage",flags)!.GetValue(window);
+                core=page?.CoreWebView2;
+                if(core!=null && await core.ExecuteScriptAsync("document.querySelectorAll('#list button').length===2 && document.documentElement.style.colorScheme==='"+mode+"'")== "true")break;
+                await Task.Delay(100);
+            }
+            if(core==null)throw new IOException("Recording page was not opened");
+            async Task Check(string js)
+            {
+                if(await core.ExecuteScriptAsync(js)!="true")throw new IOException("Recording interaction failed: "+js);
+            }
+            async Task Shot(string name){
+                await Task.Delay(150);
+                using var image=File.Create(Path.Combine(target,name+"-"+mode+".png"));
+                await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,image);
+            }
+            await Check("document.querySelector('#title').textContent==='植物观察册的第一页' && document.querySelector('article li')!==null && document.documentElement.style.colorScheme==='"+mode+"'");
+            await Shot("analysis");
+            await core.ExecuteScriptAsync("document.querySelector('#full').click()");
+            await Check("document.querySelector('article').textContent.includes('放大镜')");
+            await Shot("transcript");
+            await core.ExecuteScriptAsync("document.querySelector('#search').value='展品';document.querySelector('#search').dispatchEvent(new Event('input'))");
+            await Check("document.querySelectorAll('#list button').length===1 && document.querySelector('#title').textContent==='周末展台安排'");
+            await Shot("list-search");
+            for(int n=0;n<50 && await core.ExecuteScriptAsync("document.querySelector('audio').duration>0")!="true";n++)await Task.Delay(100);
+            await Check("document.querySelector('audio').duration>0 && (document.querySelector('audio').currentTime=.4)>0");
+            await core.ExecuteScriptAsync("document.querySelector('#back').click()");
+            await Task.Delay(150);
+        }
+    }
+}

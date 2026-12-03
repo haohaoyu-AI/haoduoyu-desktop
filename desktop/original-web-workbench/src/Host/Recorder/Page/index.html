@@ -1,0 +1,12 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; media-src https://audio.recordings.invalid; base-uri 'none'; form-action 'none'">
+<title>录音 · 好多鱼</title><link rel="stylesheet" href="page.css"><script type="module" src="page.js"></script></head>
+<body><header><h1>录音</h1><button id="back">返回工作台</button></header>
+<main><aside><input id="search" type="search" placeholder="搜索标题和文字" aria-label="搜索录音标题和文字"><div id="list"></div></aside>
+<section><p id="empty">还没有录音。在桌面挂件点麦克风即可开始。</p><div id="detail" hidden>
+<div class="topline"><small id="meta"></small><button id="drive">在 Drive 中打开 ↗</button></div>
+<h2 id="title"></h2><p id="status" role="status"></p><button id="retry" hidden>重试处理</button>
+<audio id="player" controls preload="metadata" aria-label="录音播放进度"></audio><button id="download" hidden>从 Drive 取回原音</button>
+<div class="tabs"><button id="summary" aria-pressed="true">AI 整理</button><button id="full" aria-pressed="false">转写全文</button><button id="copy">复制</button></div>
+<article id="body"></article><button id="restore" hidden>从 Drive 取回文字</button></div>
+<p id="notice" role="status"></p></section></main></body></html>

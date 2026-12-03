@@ -81,6 +81,7 @@ internal sealed partial class OriginalUiWindow
             if (!IsWebsite(e.Source) || core.Source != e.Source) return;
             var raw = e.WebMessageAsJson;
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
+            if (raw == "\"open-recordings\"") { ShowRecordings(null); return; }
             if (raw == "\"widget-changed\"") { refreshWidget?.Invoke(); return; }
 #endif
             if (raw.Length > 1024 * 1024 || !raw.StartsWith("[\"app-edit-state\",", StringComparison.Ordinal)) return;
@@ -125,6 +126,22 @@ internal sealed partial class OriginalUiWindow
         InstallCapture();
         InstallSystemTray();
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
+        await core.AddScriptToExecuteOnDocumentCreatedAsync("""
+            if(self===top && location.origin==='https://haoduoyu.xyz') {
+              const attach=()=>{
+                const nav=document.querySelector('#site-nav .nav-list');
+                if(!nav || nav.querySelector('[data-desktop-recordings]'))return;
+                const link=document.createElement('a');
+                link.className=nav.querySelector('a[data-nav]')?.className.replace(/\bactive\b/g,'') || 'nav-item';
+                link.dataset.desktopRecordings='';link.href='#recordings';link.textContent='录音';
+                link.onclick=e=>{e.preventDefault();e.stopPropagation();chrome.webview.postMessage('open-recordings')};
+                nav.append(link);
+              };
+              document.addEventListener('DOMContentLoaded',()=>{
+                attach();new MutationObserver(attach).observe(document.querySelector('#app') || document.body,{childList:true,subtree:true});
+              },{once:true});
+            }
+            """);
         EnableNativeStickyEntry(core);
 #endif
         core.Navigate(WebsiteHome);

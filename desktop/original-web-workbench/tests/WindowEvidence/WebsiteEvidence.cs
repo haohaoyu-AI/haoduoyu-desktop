@@ -171,6 +171,7 @@ internal static class WebsiteEvidence
                         await WebsiteParity.Compare(window.Core,evidence);
                         await WidgetEvidence.LiveWebsite(window,Evaluate,evidence);
                         await WebsiteMigrationEvidence.Verify(window,Evaluate);
+                        await RecordingEvidence.Check(window,root,evidence);
                     }
                     await using var image=File.Create(Path.Combine(evidence,phase+".png"));
                     await window.Core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,image);

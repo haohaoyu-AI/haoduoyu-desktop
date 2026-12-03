@@ -9,6 +9,14 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
 {
     private readonly SemaphoreSlim gate=new(1);
     internal string Notice { get; private set; }="可以录音";
+    internal event Action<string,string,bool>? Changed;
+    private void Report(RecordingJob job,string dir,string status,bool complete=false)
+    {
+        Notice=status;
+        job.Status=status;
+        job.Save(dir);
+        Changed?.Invoke(job.Id,status,complete);
+    }
     internal static void CredentialsChanged(string store,string provider) =>
         Disk.Write(Path.Combine(store,provider+".version"),Guid.NewGuid().ToString("N"));
 
@@ -17,21 +25,23 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
         string path=Path.Combine(store,provider+".version");
         return File.Exists(path)?File.ReadAllText(path):"";
     }
-    internal async Task Run(bool retry,CancellationToken cancel)
+    internal async Task Run(bool retry,CancellationToken cancel,string? onlyId=null)
     {
-        if(!await gate.WaitAsync(0,cancel)) return;
+        if(onlyId!=null) await gate.WaitAsync(cancel);
+        else if(!await gate.WaitAsync(0,cancel)) return;
         try
         {
             foreach(string dir in Directory.EnumerateDirectories(store).Order())
             {
                 cancel.ThrowIfCancellationRequested();
+                if(onlyId!=null && Path.GetFileName(dir)!=onlyId) continue;
                 string path=Path.Combine(dir,"job.json");
                 if(!File.Exists(path)) continue;
                 RecordingJob job;
                 try {job=JsonSerializer.Deserialize<RecordingJob>(File.ReadAllText(path))!;}
                 catch(JsonException){Notice="本机任务需核对";continue;}
                 if(job.Phase is "done" or "capturing") continue;
-                Notice=job.Status;
+
                 var driveVersion=Version("Drive");
                 var geminiVersion=Version("Gemini");
                 // Jobs created by the first preview only carried a generic status.
@@ -45,17 +55,18 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
                     job.CredentialVersion=version;job.Paused=false;job.RetryAfter=default;job.Save(dir);
                 }
                 if(job.Blocked || job.Paused && !retry || !retry && job.RetryAfter>DateTimeOffset.UtcNow) continue;
-                if(!online()){Notice="已存本机 · 等待联网";return;}
+                if(!online()){Report(job,dir,"已存本机 · 等待联网");continue;}
                 try
                 {
                     var token=await accessToken(cancel);
-                    if(token==null){Notice="已存本机 · 请在录音设置连接 Drive";return;}
+                    if(token==null){Report(job,dir,"已存本机 · 请在录音设置连接 Drive");continue;}
                     var drive=new RecordingDrive(http,token,store,uploadHttp);
                     if(job.Phase=="queued")
                     {
+                        Report(job,dir,"上传中");
                         if(await drive.Archive(job,dir,false,cancel))
                         {
-                            job.Progress();job.Phase="done";job.Status="已核对 Drive 归档";job.Save(dir);Notice=job.Status;
+                            job.Progress();job.Phase="done";Report(job,dir,"整理好了",true);
                             continue;
                         }
                         job.Progress();job.Phase="audio";job.Status="原音已存 Drive";job.Save(dir);
@@ -63,21 +74,22 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
                     if(job.Phase=="audio")
                     {
                         string key=geminiKey();
-                        if(key.Length==0){Notice="原音已存 Drive · 请设置 Gemini";continue;}
+                        if(key.Length==0){Report(job,dir,"原音已存 Drive · 请设置 Gemini");continue;}
+                        Report(job,dir,"转写中");
                         await new RecordingGemini(http,key,store).Generate(job,dir,cancel);
                         job.Progress();job.Phase="text";job.Save(dir);
                     }
+                    Report(job,dir,"正在保存整理结果");
                     await drive.Archive(job,dir,true,cancel);
-                    job.Progress();job.Phase="done";job.Status="四份文件已存 Drive";job.Save(dir);
+                    job.Progress();job.Phase="done";Report(job,dir,"整理好了",true);
                     foreach(var file in Directory.EnumerateFiles(dir,"segment-*.json")) File.Delete(file);
-                    File.Delete(Path.Combine(dir,RecordingFiles.Transcript));File.Delete(Path.Combine(dir,RecordingFiles.Analysis));
-                    Notice=job.Status;
+
                 }
                 catch(RecordingQuota quota)
                 {
                     job.Paused=false;job.RetryAfter=quota.Reset;
                     job.Status="Gemini 配额受限 · 太平洋时间次日零点后继续";
-                    job.Save(dir);Notice=job.Status;
+                    Report(job,dir,job.Status);
                 }
                 catch(OperationCanceledException) when(cancel.IsCancellationRequested){throw;}
                 catch(Exception ex)
@@ -93,7 +105,7 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
                     job.Paused=!temporary || job.Attempts>=5;
                     var next=DateTimeOffset.UtcNow.AddMinutes(Math.Min(60,Math.Pow(2,Math.Min(6,job.Attempts))));
                     if(job.RetryAfter<next)job.RetryAfter=next;
-                    job.Save(dir); Notice=job.Status;
+                    Report(job,dir,job.Status);
                 }
             }
         }

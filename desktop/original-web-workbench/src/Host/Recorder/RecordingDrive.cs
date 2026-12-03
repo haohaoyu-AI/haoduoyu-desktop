@@ -53,9 +53,51 @@ internal sealed class RecordingDrive(HttpClient http,string token,string root,Ht
                 var found=await Send(HttpMethod.Get,Api+"files?fields=files(id)&q="+Uri.EscapeDataString(q),null,cancel);
                 if(found.GetProperty("files").GetArrayLength()!=1)
                     throw new RecordingIssue("云端归档有缺件或重名，请核对");
+                job.DriveIds[job.Id+"-"+role]=found.GetProperty("files")[0].GetProperty("id").GetString()!;
             }
         }
         return complete || recoveredComplete;
+    }
+    // Restore only the exact file written by the widget in this recording's folder.
+    internal async Task Restore(RecordingJob job,string dir,string name,CancellationToken cancel)
+    {
+        if(name is not (RecordingFiles.Audio or RecordingFiles.Transcript or RecordingFiles.Analysis))
+            throw new ArgumentOutOfRangeException(nameof(name));
+        var path=Path.Combine(dir,name);
+        if(File.Exists(path))return;
+        var account=await Send(HttpMethod.Get,Api+"about?fields=user(permissionId)",null,cancel);
+        if(account.GetProperty("user").GetProperty("permissionId").GetString()!=job.Account)
+            throw new RecordingIssue("请连接此录音原先的 Drive 账号");
+        if(!job.DriveIds.TryGetValue(job.Id,out var folder))throw new RecordingIssue("尚无 Drive 归档");
+        string key=job.Id+"-"+name;
+        if(!job.DriveIds.TryGetValue(key,out var fileId))
+        {
+            // Early previews could recover the folder receipt without retaining its text file IDs.
+            string query=$"'{folder}' in parents and trashed=false and appProperties has {{ key='widgetKey' and value='{key}' }}";
+            var matches=await Send(HttpMethod.Get,Api+"files?pageSize=2&fields=nextPageToken,files(id)&q="+Uri.EscapeDataString(query),null,cancel);
+            var files=matches.GetProperty("files");
+            if(files.GetArrayLength()!=1 || matches.TryGetProperty("nextPageToken",out _))throw new RecordingIssue("归档文件缺失或重名，请在 Drive 核对");
+            fileId=files[0].GetProperty("id").GetString()!;
+        }
+        var uri=Api+"files/"+Uri.EscapeDataString(fileId);
+        var meta=await Send(HttpMethod.Get,uri+"?fields="+Fields,null,cancel);
+        if(meta.GetProperty("trashed").GetBoolean() || meta.GetProperty("appProperties").GetProperty("widgetKey").GetString()!=key ||
+            !meta.GetProperty("parents").EnumerateArray().Any(p=>p.GetString()==folder))
+            throw new RecordingIssue("归档文件已变动，请在 Drive 核对");
+        using var request=new HttpRequestMessage(HttpMethod.Get,uri+"?alt=media");
+        request.Headers.Authorization=new AuthenticationHeaderValue("Bearer",token);
+        using var response=await http.SendAsync(request,cancel);
+        if(!response.IsSuccessStatusCode)throw new RecordingIssue("无法下载归档文件，请检查网络和 Drive 授权");
+        var bytes=await response.Content.ReadAsByteArrayAsync(cancel);
+        if(!string.Equals(Convert.ToHexString(MD5.HashData(bytes)),meta.GetProperty("md5Checksum").GetString(),StringComparison.OrdinalIgnoreCase))
+            throw new RecordingIssue("下载校验失败，请重试");
+        var tmp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
+        try
+        {
+            await File.WriteAllBytesAsync(tmp,bytes,cancel);
+            if(!File.Exists(path)) File.Move(tmp,path);
+        }
+        finally { File.Delete(tmp); }
     }
     private static async Task<FileStream> AccountLock(string account,CancellationToken cancel)
     {
