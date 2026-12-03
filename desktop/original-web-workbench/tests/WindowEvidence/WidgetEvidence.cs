@@ -195,6 +195,17 @@ internal static class WidgetEvidence
         var clockProperty = main.GetType().GetProperty("FocusClock", BindingFlags.Instance | BindingFlags.NonPublic)!;
         clockProperty.SetValue(main, clock);
         try {
+            if (theme == "light") {
+                Click(Find<Button>("More"));
+                Click(Find<Button>("AppearanceLight"));
+                await Task.Delay(300);
+            }
+            if (theme == "dark") {
+                Click(Find<Button>("More"));
+                Click(Find<CheckBox>("FocusSound"));
+                Find<Popup>("MoreMenu").IsOpen = false;
+            }
+            Windows.UI.Notifications.ToastNotificationManager.History.Remove("widget-focus", "", "HaoduoyuDesktopPreview");
             Click(Find<Button>("FocusMore"));
             Click(Find<Button>("FocusLess"));
             if (Find<TextBlock>("FocusDuration").Text != "30 分钟") throw new Exception("Focus duration step failed");
@@ -217,9 +228,14 @@ internal static class WidgetEvidence
             await Wait(() => Find<TextBlock>("FocusHeading").Text == "专注结束", "completed focus notification");
             await Task.Delay(250);
             Shot(Path.Combine(directory, $"focus-{theme}-finished.png"));
-            var toast = Windows.UI.Notifications.ToastNotificationManager.History.GetHistory("HaoduoyuDesktopPreview")
+            Windows.UI.Notifications.ToastNotification? ReadToast() => Windows.UI.Notifications.ToastNotificationManager.History.GetHistory("HaoduoyuDesktopPreview")
                 .FirstOrDefault(item => item.Tag == "widget-focus");
-            if (toast is null || !toast.Content.GetXml().Contains("专注结束")) throw new Exception("Windows notification history missing focus completion");
+            await Wait(() => ReadToast()?.Content.GetXml().Contains("专注结束") == true, "Windows notification history");
+            var toast = ReadToast()!;
+            var xml = System.Xml.Linq.XElement.Parse(toast.Content.GetXml());
+            if (((string?)xml.Element("audio")?.Attribute("silent") == "true") != (theme == "dark"))
+                throw new Exception("Focus sound setting did not reach Windows");
+
             File.WriteAllText(Path.Combine(directory, $"focus-{theme}-toast.xml"), toast.Content.GetXml());
         } finally { clockProperty.SetValue(main, TimeProvider.System); }
     }
