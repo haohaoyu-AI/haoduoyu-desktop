@@ -149,9 +149,14 @@ internal static class WidgetEvidence
             input.Text="安装态挂件合成待办";
             Press((Button)view.FindName("SaveDraft"));
             await Wait(()=>input.Text=="" && Item(rows,"安装态挂件合成待办")!=null,"native widget durable save");
-            var read=await evaluate("haoduoyuDesktop.readTodos(new Date(Date.now()+28800000).toISOString().slice(0,10))");
-            if(read.GetProperty("items").EnumerateArray().Count(row=>row.GetProperty("text").GetString()=="安装态挂件合成待办")!=1)
-                throw new IOException("Website did not observe exactly one native task");
+            // The widget updates its row before the website cache has necessarily observed the write.
+            for (int attempt = 0; ; attempt++) {
+                var read = await evaluate("haoduoyuDesktop.readTodos(new Date(Date.now()+28800000).toISOString().slice(0,10))");
+                var matches = read.GetProperty("items").EnumerateArray().Count(row => row.GetProperty("text").GetString() == "安装态挂件合成待办");
+                if (matches == 1) break;
+                if (matches > 1 || attempt >= 60) throw new IOException($"Website observed {matches} matching native tasks");
+                await Task.Delay(200);
+            }
             await evaluate("haoduoyuDesktop.createTodo({id:crypto.randomUUID(),date:new Date(Date.now()+28800000).toISOString().slice(0,10),text:'网页到挂件'})");
             await Wait(()=>Item(rows,"网页到挂件")!=null,"website commit in native window");
             area=System.Windows.Forms.Screen.PrimaryScreen!.Bounds;Snap(directory,"live-website-data");
@@ -180,6 +185,69 @@ internal static class WidgetEvidence
             } finally {File.Delete(flag);}
             File.WriteAllText(Path.Combine(directory,"widget-live-notes.txt"),"当天碎碎念经独立网站请求读回，失败时以原 ID 留存本机。");
         } finally {widget.Close();}
+    }
+
+    private sealed class EvidenceClock : TimeProvider
+    {
+        public DateTimeOffset Now = DateTimeOffset.UtcNow;
+        public override DateTimeOffset GetUtcNow() => Now;
+        // Advancing the evidence clock advances monotonic time by the same amount.
+        public override long GetTimestamp() => Now.UtcTicks;
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+    }
+
+    private static async Task FocusEvidence(Window main, Window widget, FrameworkElement view, string directory, string theme)
+    {
+        T Find<T>(string name) where T : FrameworkElement => (T)view.FindName(name);
+        var clock = new EvidenceClock();
+        var clockProperty = main.GetType().GetProperty("FocusClock", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        clockProperty.SetValue(main, clock);
+        try {
+            if (theme == "light") {
+                Click(Find<Button>("More"));
+                Click(Find<Button>("AppearanceLight"));
+                await Task.Delay(300);
+            }
+            if (theme == "dark") {
+                Click(Find<Button>("More"));
+                Click(Find<CheckBox>("FocusSound"));
+                Find<Popup>("MoreMenu").IsOpen = false;
+            }
+            Click(Find<Button>("FocusMore"));
+            Click(Find<Button>("FocusLess"));
+            if (Find<TextBlock>("FocusDuration").Text != "30 分钟") throw new Exception("Focus duration step failed");
+            Shot(Path.Combine(directory, $"focus-{theme}-ready.png"));
+            Click(Find<Button>("FocusStart"));
+            clock.Now += TimeSpan.FromMinutes(12.5);
+            await Wait(() => Find<TextBlock>("FocusClock").Text == "17:30", "running focus");
+            await Task.Delay(150);
+            Shot(Path.Combine(directory, $"focus-{theme}-running.png"));
+            Click(Find<Button>("FocusPause"));
+            clock.Now += TimeSpan.FromMinutes(8);
+            if (!Equals(Find<Button>("FocusPause").Content, "继续")) throw new Exception("Pause failed");
+            Click(Find<Button>("CollapseButton"));
+            await Wait(() => Find<TextBlock>("CapsuleFocus").IsVisible, "focus capsule");
+            if (!Find<TextBlock>("CapsuleFocus").Text.Contains("暂停 17:30")) throw new Exception("Paused capsule lost countdown");
+            var collapse = widget.GetType().GetMethod("SetCollapsed")!;
+            collapse.Invoke(widget, new object[]{false});
+            Click(Find<Button>("FocusPause"));
+            clock.Now += TimeSpan.FromMinutes(17.5);
+            await Wait(() => Find<TextBlock>("FocusHeading").Text == "专注结束", "completed focus notification");
+            await Task.Delay(250);
+            Shot(Path.Combine(directory, $"focus-{theme}-finished.png"));
+            Windows.UI.Notifications.ToastNotification? ReadToast() => Windows.UI.Notifications.ToastNotificationManager.History.GetHistory("HaoduoyuDesktopPreview")
+                .FirstOrDefault(item => item.Tag == "widget-focus" &&
+                    (((string?)System.Xml.Linq.XElement.Parse(item.Content.GetXml()).Element("audio")?.Attribute("silent") == "true") == (theme == "dark")));
+            await Wait(() => ReadToast()?.Content.GetXml().Contains("专注结束") == true, "Windows notification history");
+            var toast = ReadToast()!;
+            File.WriteAllText(Path.Combine(directory, $"focus-{theme}-toast.xml"), toast.Content.GetXml());
+            if (!Find<Button>("FocusAgain").IsVisible) throw new Exception("Finished focus did not offer five more minutes");
+            Click(Find<Button>("FocusAgain"));
+            await Wait(() => Find<TextBlock>("FocusClock").Text == "05:00" && Find<TextBlock>("FocusDuration").Text == "30 分钟", "five more minutes");
+            if (Find<Button>("FocusAgain").IsVisible) throw new Exception("Five more minutes stayed visible while running");
+            Click(Find<Button>("FocusEnd"));
+            await Wait(() => Find<Button>("FocusStart").IsVisible, "ended extra focus");
+        } finally { clockProperty.SetValue(main, TimeProvider.System); }
     }
 
     internal static async Task Run(Window main,Func<string,Task<JsonElement>> js,string directory)
@@ -220,6 +288,7 @@ internal static class WidgetEvidence
             Press(Find<Button>("Pin"));await Wait(()=>window.Topmost,"pinned");
             await Task.Delay(450);
             Snap(directory,"pinned");
+            await FocusEvidence(main,window,view,directory,"light");
             Press(Find<Button>("More"));
             await Wait(()=>Find<Popup>("MoreMenu").IsOpen,"appearance choices");
             Snap(directory,"about-light");
@@ -227,6 +296,7 @@ internal static class WidgetEvidence
             await Wait(()=>Equals(window.GetType().GetProperty("Appearance")?.GetValue(window)?.ToString(),"Dark"),"dark theme");
             await Task.Delay(300);
             Snap(directory,"dark");
+            await FocusEvidence(main,window,view,directory,"dark");
             var initial=rows.Items.Count;
             var draft=Find<TextBox>("DraftBox");
             var save=Find<Button>("SaveDraft");

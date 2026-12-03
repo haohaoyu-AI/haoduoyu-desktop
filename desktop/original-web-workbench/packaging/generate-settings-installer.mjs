@@ -97,7 +97,7 @@ export function generate({packageRoot, outputRoot}) {
   const family = manifest.profileProduct.slice('Haoduoyu'.length);
   const revision = family.slice('WindowsPreview20261118'.length);
   const title = preview ? '好多鱼工作台 体验版' : production ? '好多鱼工作台' : readonly ? `好多鱼 Windows 只读同步候选 ${revision}`.trimEnd() : '好多鱼 设置入口候选';
-  const version = preview ? '3.7.0' : production ? '3.0.6' : readonly ? '3.0.2' : '0.1.1';
+  const version = preview ? '3.8.0' : production ? '3.0.6' : readonly ? '3.0.2' : '0.1.1';
   const identity = `${version}${preview ? '-preview' : ''}-${manifestHash.slice(0,12)}`;
   const appId = manifest.profileProduct;
   const runKey=['Software','Microsoft','Windows','CurrentVersion','Run'].join(String.fromCharCode(92));

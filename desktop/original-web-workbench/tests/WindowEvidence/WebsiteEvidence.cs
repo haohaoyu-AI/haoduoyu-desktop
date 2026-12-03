@@ -129,8 +129,17 @@ internal static class WebsiteEvidence
                     if(phase=="website-offline-reopen" && version!=File.ReadAllText(oldVersion))throw new IOException("Offline shell changed");
                     if(phase=="website-refresh"){
                         if(!(await Evaluate("fetch('/api/v1/auth/me').then(r=>r.ok)")).GetBoolean())throw new IOException("Still offline");
-                        window.Core.Reload();
-                        await Task.Delay(1500);
+                        var reloaded = new TaskCompletionSource<bool>();
+                        void OnNavigation(object? sender, CoreWebView2NavigationCompletedEventArgs args) => reloaded.TrySetResult(args.IsSuccess);
+                        window.Core.NavigationCompleted += OnNavigation;
+                        try {
+                            window.Core.Reload();
+                            if (!await reloaded.Task.WaitAsync(TimeSpan.FromSeconds(20))) throw new IOException("Reload navigation failed");
+                        } finally { window.Core.NavigationCompleted -= OnNavigation; }
+                        for (int attempt = 0; attempt < 100; attempt++) {
+                            if ((await Evaluate("!!document.querySelector('.shell[data-user] #main')")).GetBoolean()) break;
+                            await Task.Delay(150);
+                        }
                         if(!(await Evaluate("!!document.querySelector('.shell[data-user] #main')")).GetBoolean())throw new IOException("Refresh failed");
                     }
                     if(phase is "website-update-check" or "website-bad-update-check"){
