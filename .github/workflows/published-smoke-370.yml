@@ -1,0 +1,28 @@
+name: Published 3.7.0-preview read-only smoke
+
+# Runs only when this smoke branch is pushed. It installs the public Release MSI on a temporary
+# Windows runner and opens the live haoduoyu.xyz without typing, saving or ticking anything.
+# The repository is public: the script prints fixed labels, versions and yes/no results only.
+on:
+  push:
+    branches: [claude/370-published-smoke]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: published-smoke-370
+  cancel-in-progress: false
+
+jobs:
+  installed:
+    if: github.repository == 'haohaoyu-AI/haoduoyu-desktop'
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install the public MSI and open the live website read-only
+        shell: powershell
+        run: ./.github/published-smoke-370.ps1
