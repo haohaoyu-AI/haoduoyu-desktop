@@ -392,8 +392,9 @@
     <Border x:Name="FocusBar" Grid.Row="7" Margin="0,9,0,0" Padding="0,7,0,0" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource DividerBrush}" Visibility="Collapsed">
      <StackPanel>
       <DockPanel Margin="0,0,0,4">
-       <TextBlock x:Name="FocusHeading" Text="专注" FontSize="12" Foreground="{DynamicResource InkBrush}"/>
-       <TextBlock x:Name="FocusToday" HorizontalAlignment="Right" FontSize="11" Foreground="{DynamicResource MutedBrush}"/>
+       <TextBlock x:Name="FocusHeading" Text="专注" FontSize="12" VerticalAlignment="Center" Foreground="{DynamicResource InkBrush}"/>
+       <Button x:Name="FocusAgain" Visibility="Collapsed" Margin="8,0,0,0" Height="20" Padding="7,0" FontSize="11" Style="{StaticResource FocusButton}" Background="{DynamicResource AccentSoftBrush}" Foreground="{DynamicResource AccentBrush}" Content="再来 5 分钟"/>
+       <TextBlock x:Name="FocusToday" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource MutedBrush}"/>
       </DockPanel>
       <Grid>
        <DockPanel x:Name="FocusIdle">

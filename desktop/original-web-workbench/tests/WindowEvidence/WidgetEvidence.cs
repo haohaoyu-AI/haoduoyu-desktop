@@ -238,6 +238,12 @@ internal static class WidgetEvidence
             await Wait(() => ReadToast()?.Content.GetXml().Contains("专注结束") == true, "Windows notification history");
             var toast = ReadToast()!;
             File.WriteAllText(Path.Combine(directory, $"focus-{theme}-toast.xml"), toast.Content.GetXml());
+            if (!Find<Button>("FocusAgain").IsVisible) throw new Exception("Finished focus did not offer five more minutes");
+            Click(Find<Button>("FocusAgain"));
+            await Wait(() => Find<TextBlock>("FocusClock").Text == "05:00" && Find<TextBlock>("FocusDuration").Text == "30 分钟", "five more minutes");
+            if (Find<Button>("FocusAgain").IsVisible) throw new Exception("Five more minutes stayed visible while running");
+            Click(Find<Button>("FocusEnd"));
+            await Wait(() => Find<Button>("FocusStart").IsVisible, "ended extra focus");
         } finally { clockProperty.SetValue(main, TimeProvider.System); }
     }
 

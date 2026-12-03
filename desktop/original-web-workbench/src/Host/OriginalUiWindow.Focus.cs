@@ -21,7 +21,8 @@ internal sealed partial class OriginalUiWindow
         try {
             var saved = LoadSystem("focus.json", focus);
             if (saved.Minutes is >= 5 and <= 240 && saved.Minutes % 5 == 0 &&
-                saved.Remaining >= TimeSpan.Zero && saved.Remaining <= TimeSpan.FromMinutes(saved.Minutes) &&
+                saved.Length is >= 0 and <= 240 &&
+                saved.Remaining >= TimeSpan.Zero && saved.Remaining <= TimeSpan.FromMinutes(saved.Planned) &&
                 saved.Banked >= TimeSpan.Zero && saved.Banked <= TimeSpan.FromDays(1))
                 focus = saved;
         } catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException) {
@@ -37,6 +38,7 @@ internal sealed partial class OriginalUiWindow
     {
         view.EnableFocus(step => ChangeFocus((state, _) => state.Adjust(step)),
             () => ChangeFocus((state, now) => state.Start(now)),
+            () => ChangeFocus((state, now) => state.Again(now)),
             () => ChangeFocus((state, now) => state.Started.HasValue ? state.Pause(now) : state.Resume(now)),
             () => ChangeFocus((state, now) => state.End(now)),
             sound => ChangeFocus((state, _) => state with { Sound = sound }));
@@ -71,7 +73,7 @@ internal sealed partial class OriginalUiWindow
             SaveFocus();
             try {
                 var doc = new Windows.Data.Xml.Dom.XmlDocument();
-                doc.LoadXml(FocusNotification(focus.Minutes, focus.Sound).ToString());
+                doc.LoadXml(FocusNotification(focus.Planned, focus.Sound).ToString());
                 ToastNotificationManager.CreateToastNotifier(App.ProductionWorkspaceName).Show(new ToastNotification(doc) { Tag = "widget-focus" });
             } catch (Exception ex) {
                 SetWebsiteSyncStatus("专注结束，Windows 通知暂不可用：" + ex.Message);

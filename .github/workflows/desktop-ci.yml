@@ -228,7 +228,8 @@ jobs:
               echo "$checksum  $font" | sha256sum --check --status; then break; fi
           done
           echo "$checksum  $font" | sha256sum --check
-          sudo apt-get install -y "$font"
+          # apt re-downloads a local .deb whose version matches the archive; dpkg installs the verified file as is.
+          sudo dpkg -i "$font"
           npm install --prefix desktop/screenshots --no-save playwright@1.56.1 pngjs@7.0.0
           desktop/screenshots/node_modules/.bin/playwright install --with-deps chromium
       - name: Build the original website and desktop local-ui

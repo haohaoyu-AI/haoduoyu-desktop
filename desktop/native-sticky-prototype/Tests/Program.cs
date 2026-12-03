@@ -34,6 +34,13 @@ focus = focus.Start(start.AddHours(1)).End(start.AddHours(1).AddSeconds(12));
 Check(focus.Today(start.AddHours(2)) == TimeSpan.FromMinutes(4) + TimeSpan.FromSeconds(12), "manual end banks partial duration");
 var crossing = new FocusSession(Minutes: 5).Start(start).End(start.AddMinutes(8));
 Check(crossing.Today(start.AddMinutes(8)) == TimeSpan.FromMinutes(3) && crossing.Today(start.AddDays(2)) == TimeSpan.Zero, "split running time at Beijing midnight");
+var noon = start.AddHours(-10);
+var again = new FocusSession(Minutes: 30).Start(noon).End(noon.AddMinutes(30)).Again(noon.AddMinutes(31));
+Check(again.Minutes == 30 && again.Planned == 5 && again.Left(noon.AddMinutes(33)) == TimeSpan.FromMinutes(3), "five more minutes keeps the chosen duration");
+Check(again.Again(noon.AddMinutes(32)) == again && again.Expired(noon.AddMinutes(36)), "five more minutes runs once and expires");
+Check(again.End(noon.AddMinutes(36)).Today(noon.AddMinutes(36)) == TimeSpan.FromMinutes(35), "five more minutes adds to today's total");
+var legacy = JsonSerializer.Deserialize<FocusSession>("{\"Minutes\":45,\"Remaining\":\"00:10:00\"}")!;
+Check(legacy.Length == 0 && legacy.Planned == 45, "sessions saved before Length keep their duration");
 
 var transport = new ScriptedTransport((_, _, _) => Day(Row()));
 var client = new LocalTodoClient(transport);

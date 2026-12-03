@@ -1,12 +1,21 @@
 namespace Haoduoyu.NativeSticky;
 
-/// <summary>Remaining is the time left at the start of the current running segment, or at pause.</summary>
+/// <summary>
+/// Remaining is the time left at the start of the current running segment, or at pause.
+/// Minutes is the remembered choice; Length is the current or last run, which 「再来 5 分钟」 sets without changing the choice.
+/// </summary>
 public sealed record FocusSession(int Minutes = 30, bool Sound = true, TimeSpan Remaining = default,
-    DateTimeOffset? Started = null, DateOnly Day = default, TimeSpan Banked = default)
+    DateTimeOffset? Started = null, DateOnly Day = default, TimeSpan Banked = default, int Length = 0)
 {
+    public const int ExtraMinutes = 5;
     public bool Active => Remaining > TimeSpan.Zero;
+    /// <summary>Sessions saved before Length existed ran for Minutes.</summary>
+    public int Planned => Length > 0 ? Length : Minutes;
     public FocusSession Adjust(int step) => Active ? this : this with { Minutes = Math.Clamp(Minutes + step * 5, 5, 240) };
-    public FocusSession Start(DateTimeOffset now) => Active ? this : this with { Remaining = TimeSpan.FromMinutes(Minutes), Started = now };
+    public FocusSession Start(DateTimeOffset now) => Run(now, Minutes);
+    public FocusSession Again(DateTimeOffset now) => Run(now, ExtraMinutes);
+    private FocusSession Run(DateTimeOffset now, int minutes) =>
+        Active ? this : this with { Remaining = TimeSpan.FromMinutes(minutes), Started = now, Length = minutes };
     public FocusSession Resume(DateTimeOffset now) => Active && Started is null ? this with { Started = now } : this;
 
     private TimeSpan Elapsed(DateTimeOffset now) => Started is {} start
