@@ -132,8 +132,9 @@ internal sealed partial class OriginalUiWindow
                 const nav=document.querySelector('#site-nav .nav-list');
                 if(!nav || nav.querySelector('[data-desktop-recordings]'))return;
                 const link=document.createElement('a');
-                link.className=nav.querySelector('a[data-nav]')?.className.replace(/\bactive\b/g,'') || 'nav-item';
-                link.dataset.desktopRecordings='';link.href='#recordings';link.textContent='录音';
+                link.className='nav-item';
+                link.dataset.desktopRecordings='';link.href='#recordings';link.title='录音';link.setAttribute('aria-label','录音');
+                link.innerHTML='<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5m-4 0h8"/></svg><span class="nav-label">录音</span>';
                 link.onclick=e=>{e.preventDefault();e.stopPropagation();chrome.webview.postMessage('open-recordings')};
                 nav.append(link);
               };

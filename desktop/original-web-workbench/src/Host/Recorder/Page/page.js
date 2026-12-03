@@ -4,6 +4,8 @@ const el = id => document.getElementById(id);
 const send = (action, id = selected) => chrome.webview.postMessage({action, id});
 let rows = [], selected = '', tab = 'analysis', source = '';
 
+const requestedAudio = new Set();
+
 function render() {
   const query = el('search').value.trim().toLocaleLowerCase();
   const matches = rows.filter(r => [r.title,r.analysis,r.transcript].some(t => t.toLocaleLowerCase().includes(query)));
@@ -38,6 +40,10 @@ function render() {
   el('retry').hidden=!row.canRetry || ['上传中','转写中','正在保存整理结果'].includes(row.status);
   el('player').hidden=!row.hasAudio;
   el('download').hidden=row.hasAudio || !row.hasFolder;
+  if (row.archived && row.hasFolder && !row.hasAudio && !requestedAudio.has(row.id)) {
+    requestedAudio.add(row.id);
+    send('download',row.id);
+  }
   el('restore').hidden=!row.archived || !!row[tab];
   el('summary').setAttribute('aria-pressed',String(tab==='analysis'));
   el('full').setAttribute('aria-pressed',String(tab==='transcript'));

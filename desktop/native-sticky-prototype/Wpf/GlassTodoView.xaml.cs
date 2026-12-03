@@ -73,6 +73,8 @@ public partial class GlassTodoView : UserControl
         RecordingSettings.Click+=(_,_)=>{MoreMenu.IsOpen=false;settings();};
     }
 
+    private string lastRecordingStatus="";
+    private DateTimeOffset showRecordingStatusUntil;
     public void RecorderState(bool recording,bool changing,TimeSpan elapsed,string status)
     {
         RecordButton.IsEnabled=!changing;
@@ -80,9 +82,18 @@ public partial class GlassTodoView : UserControl
         string action=recording?"停止并保存录音":"开始录音";
         AutomationProperties.SetName(RecordButton,action);
         RecordButton.ToolTip=action+" · "+status;
-        RecordingClock.Text=$"● {elapsed:mm\\:ss}";
-        RecordingClock.Visibility=recording?Visibility.Visible:Visibility.Collapsed;
-        DateText.Visibility=recording?Visibility.Collapsed:Visibility.Visible;
+        if(lastRecordingStatus!=status){
+            lastRecordingStatus=status;
+            showRecordingStatusUntil=DateTimeOffset.UtcNow.AddSeconds(15);
+        }
+        bool show=recording || status is "上传中" or "转写中" or "正在保存整理结果" ||
+            status.Length>0 && status!="可以录音" && DateTimeOffset.UtcNow<showRecordingStatusUntil;
+        RecordingClock.Text=recording?$"● {elapsed:mm\\:ss}":status;
+        RecordingClock.MaxWidth=110;
+        RecordingClock.TextTrimming=TextTrimming.CharacterEllipsis;
+        RecordingClock.ToolTip=status;
+        RecordingClock.Visibility=show?Visibility.Visible:Visibility.Collapsed;
+        DateText.Visibility=show?Visibility.Collapsed:Visibility.Visible;
         CollapseButton.IsEnabled=!recording && !changing;
         if(recording)RecordButton.SetResourceReference(ForegroundProperty,"AccentBrush");
         else RecordButton.ClearValue(ForegroundProperty);
