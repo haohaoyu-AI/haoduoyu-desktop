@@ -5,7 +5,7 @@
 ## 开工前
 
 - 在 Orca 分配的 Git worktree 里工作。先看 `git status -sb`，取回远端更新，核对工作分支、PR 的 base 和正在做的改动。
-- 用 rclone 读 `gdrive:Obsidian知识库/AI共享记忆/00-总入口.md`。写代码时，总入口之后只读 `项目/` 和 `共享规则/` 的相关内容，项目状态在 `项目/好多鱼/`。不读 `个人/`。
+- 用 rclone 读 `gdrive:Obsidian知识库/AI共享记忆/00-总入口.md`。写代码时，总入口之后只读 `软件开发/` 和 `AI入口与规则/共享规则/` 的相关内容，项目状态在 `软件开发/好多鱼/`。不读 `个人/`。
 - 核对数据字段、身份权限或同步行为时，在只读参照库 `/var/lib/orca-mobile/projects/haoduoyu-web` 的 main 上执行 `git pull --ff-only`，对照实际的 `/api/v1` 路由。业务日期按北京时间。[架构总纲](docs/design-principles.md) · [模块对照表](docs/parity-gap-20261201.md)
 
 ## 从哪里读代码
@@ -33,4 +33,4 @@
 
 ## 每个阶段结束
 
-在 `gdrive:Obsidian知识库/AI共享记忆/更新日志/` 新建阶段日志，保留已有日志。文件名沿用 `codex-阿雅派单-YYYYMMDD-主题.md`，其他执行者使用自己的署名。普通阶段记录日期、依据、改动、PR、CI 和待核事项。发布阶段的 Drive 日志只记版本号、Release 链接和 MSI 的 SHA-256。安装包只放 GitHub Release，不上传到共享记忆。
+在 `gdrive:Obsidian知识库/AI共享记忆/AI入口与规则/更新日志/` 新建阶段日志，保留已有日志。文件名沿用 `codex-阿雅派单-YYYYMMDD-主题.md`，其他执行者使用自己的署名。普通阶段记录日期、依据、改动、PR、CI 和待核事项。发布阶段的 Drive 日志只记版本号、Release 链接和 MSI 的 SHA-256。安装包只放 GitHub Release，不上传到共享记忆。
