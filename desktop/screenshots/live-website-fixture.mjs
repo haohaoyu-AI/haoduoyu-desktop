@@ -26,7 +26,7 @@ const server = createServer({pfx: await readFile(resolve(temp,'website-test.pfx'
     if (url.pathname.startsWith('/api/v1/')) {
       if(req.method==='PUT' && url.pathname.startsWith('/api/v1/todo-tags/') &&
         await access(resolve(temp,'reject-widget-tag')).then(()=>true,()=>false)) {
-        res.writeHead(503,{'content-type':'application/json'}).end(JSON.stringify({error:{code:'FIXTURE_UNAVAILABLE'}}));
+        res.writeHead(400,{'content-type':'application/json'}).end(JSON.stringify({error:{code:'VALIDATION_ERROR',message:'合成标签不可用'}}));
         return;
       }
       if(req.method==='PUT' && url.pathname.startsWith('/api/v1/note-entries/') &&

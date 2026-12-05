@@ -220,11 +220,20 @@ internal static class WidgetEvidence
                 Press((Button)view.FindName("SaveDraft"));
                 await Wait(()=>input.Text=="" && ((TextBlock)view.FindName("WidgetFeedback")).Text.Contains("待办已保存，标签未保存"),
                     "saved todo with tag warning");
-                var day=await evaluate("haoduoyuDesktop.readTodos(new Date(Date.now()+28800000).toISOString().slice(0,10))");
-                var single=day.GetProperty("items").EnumerateArray().Single(row=>row.GetProperty("text").GetString()=="合成标签失败待办");
-                var untagged=await evaluate("haoduoyuDesktop.todoTags({ids:["+single.GetProperty("id").GetRawText()+"]})");
-                if(untagged.GetProperty("tags").TryGetProperty(single.GetProperty("id").GetString()!,out var tag) && tag.ValueKind!=JsonValueKind.Null)
-                    throw new IOException("Rejected tag was reported as saved");
+                // The website may acknowledge its local outbox before the independent server read sees the row.
+                for(int n=0;;n++){
+                    var day=await evaluate("fetch('/api/v1/todos?date='+new Date(Date.now()+28800000).toISOString().slice(0,10),{cache:'no-store'}).then(r=>r.json()).then(r=>r.data)");
+                    var matches=day.GetProperty("items").EnumerateArray().Where(row=>row.GetProperty("text").GetString()=="合成标签失败待办").ToArray();
+                    if(matches.Length==1){
+                        var idValue=matches[0].GetProperty("id");
+                        var untagged=await evaluate("haoduoyuDesktop.todoTags({ids:["+idValue.GetRawText()+"]})");
+                        if(untagged.GetProperty("tags").TryGetProperty(idValue.GetString()!,out var tag) && tag.ValueKind!=JsonValueKind.Null)
+                            throw new IOException("Rejected tag was reported as saved");
+                        break;
+                    }
+                    if(matches.Length>1 || n>=120)throw new IOException($"Expected one saved todo after tag rejection, found {matches.Length}");
+                    await Task.Delay(200);
+                }
             } finally {File.Delete(rejectTag);}
             input.Text="合成带标签待办";
             Press((Button)view.FindName("SaveDraft"));
