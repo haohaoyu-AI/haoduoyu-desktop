@@ -54,6 +54,17 @@ public partial class GlassTodoView : UserControl
     private Func<NativeTodo,string,Task<bool>>? saveRemark;
     private bool savingRemark;
 
+    private void PlaceEditor(ContentControl slot)
+    {
+        if(slot.Content==InlineEditor)return;
+        if(InlineEditor.Parent is Panel panel)panel.Children.Remove(InlineEditor);
+        if(InlineEditor.Parent is ContentControl previous)previous.Content=null;
+        slot.Content=InlineEditor;
+    }
+    private void DetailLoaded(object sender,RoutedEventArgs e)
+    {
+        if(sender is ContentControl {DataContext:NativeTodo row} slot && editing?.Id==row.Id)PlaceEditor(slot);
+    }
     private async Task<bool> CommitRemark()
     {
         if(editing==null || TodoRemark.Text==(editing.Note??""))return true;
@@ -71,15 +82,18 @@ public partial class GlassTodoView : UserControl
         if((sender as FrameworkElement)?.DataContext is NativeTodo row && saveRemark!=null){
             if(!await CommitRemark())return;
             if(editing?.Id==row.Id && InlineEditor.IsVisible){InlineEditor.Visibility=Visibility.Collapsed;editing=null;return;}
-            editing=row;RemarkTitle.Text=row.Text;TodoRemark.Text=row.Note??"";
+            if(sender is not Button {Parent:Grid grid} || grid.Children.OfType<ContentControl>().FirstOrDefault(x=>x.Name=="Details") is not {} slot)return;
+            editing=row;PlaceEditor(slot);TodoRemark.Text=row.Note??"";
             InlineEditor.Visibility=Visibility.Visible;TodoRemark.Focus();
         } else OpenRequested?.Invoke(this,(sender as FrameworkElement)?.DataContext as NativeTodo);
     }
     public void FocusNote(){QuickNote.Focus();Keyboard.Focus(QuickNote);}
     public void EnableInlineNotes(string draft,Action<string> persist,Func<string,Task<bool>> submit,Func<NativeTodo,string,Task<bool>> remark)
     {
-        saveRemark=remark;QuickNote.Text=draft;QuickNote.Visibility=Visibility.Visible;
-        QuickNote.TextChanged+=(_,_)=>persist(QuickNote.Text);
+        saveRemark=remark;QuickNote.Text=draft;QuickNotePanel.Visibility=Visibility.Visible;
+        void Hint()=>QuickNoteHint.Visibility=QuickNote.Text.Length==0?Visibility.Visible:Visibility.Collapsed;
+        Hint();
+        QuickNote.TextChanged+=(_,_)=>{Hint();persist(QuickNote.Text);};
         QuickNote.PreviewKeyDown+=async (_,e)=>{
             if(e.Key!=Key.Enter || QuickNote.IsReadOnly || string.IsNullOrWhiteSpace(QuickNote.Text))return;
             e.Handled=true;QuickNote.IsReadOnly=true;

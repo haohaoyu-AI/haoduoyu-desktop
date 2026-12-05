@@ -203,9 +203,11 @@
 
   <DataTemplate x:Key="TodoRow">
    <Grid x:Name="Row" Background="Transparent">
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <Grid.ColumnDefinitions>
      <ColumnDefinition Width="14"/><ColumnDefinition Width="10"/><ColumnDefinition Width="*"/><ColumnDefinition Width="40"/><ColumnDefinition Width="32"/>
     </Grid.ColumnDefinitions>
+    <ContentControl x:Name="Details" Grid.Row="1" Grid.Column="2" Grid.ColumnSpan="3" Loaded="DetailLoaded"/>
     <Border x:Name="Highlight" Grid.ColumnSpan="5" Margin="-8,0" CornerRadius="4" Background="Transparent" IsHitTestVisible="False"/>
     <CheckBox Style="{StaticResource TodoCompletion}" IsChecked="{Binding Completed, Mode=OneWay}" VerticalAlignment="Top" Margin="0,9,0,0" Click="CompletionClicked"
      Tag="{Binding AnimationTag, RelativeSource={RelativeSource AncestorType=UserControl}}" AutomationProperties.Name="{Binding Text}"/>
@@ -233,6 +235,7 @@
   <!-- 碎碎念: time + text; the dot is the category (green 生活, terracotta 工作). -->
   <DataTemplate x:Key="NoteRow">
    <Grid x:Name="Row" Background="Transparent">
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <Grid.ColumnDefinitions><ColumnDefinition Width="48"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
     <Border x:Name="Highlight" Grid.ColumnSpan="2" Margin="-8,0" CornerRadius="4" Background="Transparent" IsHitTestVisible="False"/>
     <StackPanel Orientation="Horizontal" VerticalAlignment="Top" Height="20" Margin="0,6,0,0" IsHitTestVisible="False">
@@ -391,9 +394,11 @@
       </Button>
      </Grid>
     </Border>
-    <TextBox Grid.Row="7" x:Name="QuickNote" Visibility="Collapsed" Margin="0,5,0,0" MaxLength="500" Padding="7,4" Background="{DynamicResource FieldBrush}" Foreground="{DynamicResource InkBrush}" BorderBrush="{DynamicResource FieldStrokeBrush}" ToolTip="碎碎念 · 回车保存" AutomationProperties.Name="记碎碎念"/>
+    <Grid Grid.Row="7" x:Name="QuickNotePanel" Visibility="Collapsed" Margin="0,5,0,0">
+     <TextBox x:Name="QuickNote" MaxLength="500" Padding="7,4" Background="{DynamicResource FieldBrush}" Foreground="{DynamicResource InkBrush}" BorderBrush="{DynamicResource FieldStrokeBrush}" ToolTip="碎碎念 · 回车保存" AutomationProperties.Name="记碎碎念"/>
+     <TextBlock x:Name="QuickNoteHint" Text="记一句碎碎念，回车保存" Margin="8,4" IsHitTestVisible="False" Foreground="{DynamicResource PlaceholderBrush}"/>
+    </Grid>
     <StackPanel Grid.Row="5" x:Name="InlineEditor" Visibility="Collapsed">
-     <TextBlock x:Name="RemarkTitle" FontSize="11" Foreground="{DynamicResource MutedBrush}" TextTrimming="CharacterEllipsis"/>
      <TextBox x:Name="TodoRemark" Foreground="{DynamicResource InkBrush}" Background="{DynamicResource FieldBrush}" Padding="5" ToolTip="待办备注 · 移开焦点自动保存" AutomationProperties.Name="待办备注"/>
      <Button x:Name="RowFocus" Content="开始专注" Style="{StaticResource FocusButton}"/>
     </StackPanel>
