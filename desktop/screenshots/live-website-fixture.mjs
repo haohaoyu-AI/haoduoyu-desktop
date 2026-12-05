@@ -11,7 +11,7 @@ const app = await comparisonFixture(site);
 const {buildServiceWorkerAssets,shellAssetPaths}=await import(pathToFileURL(resolve(site,'scripts/service-worker-build.mjs')));
 const fixtureAssets={};
 const names=await readdir(resolve(site,'public'));
-for(const name of names.filter(name=>name.endsWith('.css')||shellAssetPaths.includes('/'+name)))
+for(const name of names.filter(name=>name.endsWith('.css')||name==='skin-init.js'||shellAssetPaths.includes('/'+name)))
   fixtureAssets['/'+name]=await readFile(resolve(site,'public',name));
 fixtureAssets['/app.js']=Buffer.from("document.body.textContent='合成故障：网站启动未完成'");
 const broken=buildServiceWorkerAssets({indexHtml:await readFile(resolve(site,'public/index.html'),'utf8'),
