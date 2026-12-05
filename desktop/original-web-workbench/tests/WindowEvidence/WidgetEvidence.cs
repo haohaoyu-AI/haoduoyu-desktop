@@ -206,6 +206,54 @@ internal static class WidgetEvidence
                 if(count>1 || n>=60)throw new IOException("Quick note did not sync exactly once");
                 await Task.Delay(200);
             }
+            rows=(ItemsControl)view.FindName("TodoRows");
+            await Wait(()=>rows.Items.Count>0,"reopened todo list");
+            tags=(StackPanel)view.FindName("TagButtons");
+            Click(tags.Children.OfType<Button>().Single(b=>Equals(b.Content,"工作")));
+            input=(TextBox)view.FindName("DraftBox");
+            input.Text="合成带标签待办";
+            Press((Button)view.FindName("SaveDraft"));
+            await Wait(()=>Item(rows,"合成带标签待办")!=null && input.Text=="","tagged todo saved");
+            var taggedId=(string)Prop(Item(rows,"合成带标签待办"),"Id")!;
+            var savedTags=await evaluate("haoduoyuDesktop.todoTags({ids:['"+taggedId+"']})");
+            if(savedTags.GetProperty("tags").GetProperty(taggedId).GetString()!="工作")throw new IOException("Website missed selected tag");
+            var label=Descendants<Button>(RowView(rows,"合成带标签待办")).Single(b=>b.Name=="Label");
+            Click(label);
+            var remark=(TextBox)view.FindName("TodoRemark");
+            await Wait(()=>remark.IsVisible,"expanded todo editor");
+            remark.Text="挂件合成备注";
+            quick.Focus();
+            for(int n=0;;n++){
+                var day=await evaluate("haoduoyuDesktop.readTodos(new Date(Date.now()+28800000).toISOString().slice(0,10))");
+                if(day.GetProperty("items").EnumerateArray().Any(r=>r.GetProperty("id").GetString()==taggedId && r.GetProperty("note").GetString()=="挂件合成备注"))break;
+                if(n>=60)throw new IOException("Inline note not confirmed on website");
+                await Task.Delay(200);
+            }
+            Click((Button)view.FindName("RowFocus"));
+            async Task<JsonElement> Session(string status){
+                for(int n=0;n<80;n++){
+                    var state=await evaluate("haoduoyuDesktop.focusCurrent()");
+                    var session=state.GetProperty("session");
+                    if(session.ValueKind==JsonValueKind.Object && session.GetProperty("status").GetString()==status)return session;
+                    await Task.Delay(200);
+                }
+                throw new IOException("Missing focus state "+status);
+            }
+            var running=await Session("running");
+            if(running.GetProperty("todo_id").GetString()!=taggedId || running.GetProperty("label").GetString()!="工作")
+                throw new IOException("Website focus was not associated with selected todo and tag");
+            await Wait(()=>((Button)view.FindName("FocusPause")).IsVisible,"running website focus");
+            Click((Button)view.FindName("FocusPause"));
+            var paused=await Session("paused");
+            await evaluate("haoduoyuDesktop.focusResume("+JsonSerializer.Serialize(new {id=paused.GetProperty("id"),version=paused.GetProperty("version"),device="合成第二设备"})+")");
+            await Wait(()=>Equals(((Button)view.FindName("FocusPause")).Content,"暂停"),"resumed on another device");
+            Click((Button)view.FindName("FocusEnd"));
+            for(int n=0;;n++){
+                var state=await evaluate("haoduoyuDesktop.focusCurrent()");
+                if(state.GetProperty("session").ValueKind==JsonValueKind.Null)break;
+                if(n>=60)throw new IOException("Website focus did not finish");
+                await Task.Delay(200);
+            }
             File.WriteAllText(Path.Combine(directory,"widget-live-notes.txt"),"当天碎碎念经独立网站请求读回，失败时以原 ID 留存本机。");
         } finally {widget.Close();}
     }

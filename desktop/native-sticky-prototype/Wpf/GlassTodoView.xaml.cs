@@ -101,7 +101,7 @@ public partial class GlassTodoView : UserControl
             finally {QuickNote.IsReadOnly=false;}
         };
         TodoRemark.LostKeyboardFocus+=async (_,_)=>await CommitRemark();
-        RowFocus.Click+=(_,_)=>{if(FocusIdle.IsVisible)FocusStart.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));};
+        RowFocus.Click+=(_,_)=>{if(FocusIdle.IsVisible && editing!=null)RowFocusRequested?.Invoke(editing);};
     }
     public void ConfigureTags(string[] tags,string selected,Action<string> persist)
     {
@@ -127,7 +127,7 @@ public partial class GlassTodoView : UserControl
                 more.Click+=(_,_)=>{menu.PlacementTarget=more;menu.IsOpen=true;};TagButtons.Children.Add(more);
             }
         }
-        Model.SelectedTag=tags.Contains(selected)?selected:"全部";
+        Model.SelectedTag=tags.Contains(selected)?selected:tags[0];
         TagButtons.SizeChanged+=(_,_)=>Paint();Paint();
     }
     private void CollapseClicked(object sender, RoutedEventArgs e) => CollapseRequested?.Invoke(this, EventArgs.Empty);

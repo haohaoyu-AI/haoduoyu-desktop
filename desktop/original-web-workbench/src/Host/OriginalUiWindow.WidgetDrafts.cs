@@ -37,7 +37,8 @@ internal sealed partial class OriginalUiWindow
         string[] tags=["全部","工作","生活"];
         try {
             var settings=await WebsiteCallAsync("widgetTags",null);
-            tags=new[]{"全部"}.Concat(settings.GetProperty("tags").EnumerateArray().Select(x=>x.GetString()!).Where(x=>!string.IsNullOrWhiteSpace(x))).Distinct().ToArray();
+            var configured=settings.GetProperty("tags").EnumerateArray().Select(x=>x.GetString()!).Where(x=>!string.IsNullOrWhiteSpace(x)).Distinct().ToArray();
+            if(configured.Length>0)tags=configured;
         } catch(Exception){ }
         view.ConfigureTags(tags,Read("widget-selected-tag.txt"),tag=>Save("widget-selected-tag.txt",tag));
     }
@@ -140,7 +141,18 @@ internal sealed partial class OriginalUiWindow
         var result = category == null ? await WebsiteCallAsync("readTodos", date) :
             await WebsiteCallAsync("readNotes", new {date,category});
         var projection = JsonNode.Parse(result.GetRawText())!.AsObject();
-        if (category == null) projection["widgetNotesForReview"] = WidgetDrafts().Count();
+        if(category==null){
+            projection["widgetNotesForReview"]=WidgetDrafts().Count();
+            var items=projection["items"]!.AsArray();
+            foreach(var batch in items.Chunk(200)){
+                try {
+                    var assignments=await WebsiteCallAsync("todoTags",new {ids=batch.Select(r=>r!["id"]!.GetValue<string>())});
+                    var tags=assignments.GetProperty("tags");
+                    foreach(var item in batch)
+                        if(tags.TryGetProperty(item!["id"]!.GetValue<string>(),out var tag))item["tag"]=tag.GetString();
+                }catch(Exception){break;}
+            }
+        }
         else {
             var rows = projection["entries"]!.AsArray();
             var ids = rows.Select(node=>node?["id"]?.GetValue<string>()).ToHashSet();
