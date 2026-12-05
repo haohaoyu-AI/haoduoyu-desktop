@@ -281,6 +281,8 @@ internal static class Program
     {
         var model=new StickyViewModel(new LocalTodoClient(new UiTransport(Today)),Today);
         var window=new GlassTodoWindow(model);
+        bool closed=false;
+        window.Closed+=(_,_)=>closed=true;
         window.Show();
         await model.RefreshAsync();
         var view=(GlassTodoView)window.Content;
@@ -322,7 +324,8 @@ internal static class Program
         Check(window.IsVisible && remark.Text=="断网时编辑的合成备注" && view.UnsavedRemark,"failed save and cancel retain original text");
         if(!discard)online=true;
         await Attempt(discard?"放弃":"保存");
-        Check(!window.IsLoaded && (discard?confirmed==null:confirmed=="断网时编辑的合成备注"),"close only after explicit discard or confirmed save");
+        await Until(()=>closed,"widget closed after "+(discard?"discard":"save"));
+        Check(discard?confirmed==null:confirmed=="断网时编辑的合成备注","discard leaves website untouched and save receives confirmation");
     }
 
 }
