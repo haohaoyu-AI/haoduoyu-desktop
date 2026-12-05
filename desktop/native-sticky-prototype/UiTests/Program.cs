@@ -295,7 +295,7 @@ internal static class Program
         var rows=(ItemsControl)view.FindName("TodoRows");
         rows.UpdateLayout();
         var item=rows.Items.Cast<NativeTodo>().Single(row=>row.Text=="整理阅读笔记");
-        var container=rows.ItemContainerGenerator.ContainerFromItem(item);
+        var container=rows.ItemContainerGenerator.ContainerFromItem(item) ?? throw new InvalidOperationException("Missing synthetic todo row");
         Click(Descendants<Button>(container).Single(button=>button.Name=="Label"));
         var remark=(TextBox)view.FindName("TodoRemark");
         remark.Focus();
@@ -312,7 +312,8 @@ internal static class Program
                         await Until(()=>Choice("保存").IsEnabled && Descendants<TextBlock>(dialog).Any(t=>t.Text.StartsWith("网站未确认保存")),"failed save leaves choices open");
                         Click(Choice("取消"));
                     }
-                }finally {if(dialog.IsVisible && action!="保存")dialog.Close();}
+                    await Until(()=>!dialog.IsVisible,"remark close decision");
+                }finally {if(dialog.IsVisible)dialog.Close();}
             },System.Windows.Threading.DispatcherPriority.ApplicationIdle);
             window.Close();
             await interaction.Task.Unwrap();
