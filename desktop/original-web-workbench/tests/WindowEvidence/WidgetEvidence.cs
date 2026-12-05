@@ -183,6 +183,29 @@ internal static class WidgetEvidence
                 if(File.Exists(Path.Combine(folder,id+".json")) || pending.RootElement.GetProperty("text").GetString()!="网站无法确认时保留的原文")
                     throw new IOException("Successful and unconfirmed notes were not distinguished");
             } finally {File.Delete(flag);}
+            var quick=(TextBox)view.FindName("QuickNote");
+            var tags=(StackPanel)view.FindName("TagButtons");
+            if(!quick.IsVisible || !tags.Children.OfType<Button>().Select(b=>b.Content).SequenceEqual(new[]{"全部","工作","生活"}))
+                throw new IOException("Missing always-visible note editor or default tag filters");
+            quick.Text="重开挂件后继续写";
+            widget.Close();
+            main.Caption.Widget.IsChecked=true;
+            await Wait(()=>Widget!=null && Widget!=widget,"reopened widget");
+            widget=Widget!;
+            view=(FrameworkElement)widget.Content;
+            quick=(TextBox)view.FindName("QuickNote");
+            await Wait(()=>quick.IsVisible && quick.Text=="重开挂件后继续写","persistent quick note draft");
+            var source=PresentationSource.FromVisual(quick)!;
+            quick.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,source,0,System.Windows.Input.Key.Return)
+                {RoutedEvent=System.Windows.Input.Keyboard.PreviewKeyDownEvent});
+            await Wait(()=>quick.Text=="","quick note queued on Enter");
+            for(int n=0;;n++){
+                var day=await evaluate("haoduoyuDesktop.readNotes({category:'life',date:new Date(Date.now()+28800000).toISOString().slice(0,10)})");
+                var count=day.GetProperty("entries").EnumerateArray().Count(note=>note.GetProperty("text").GetString()=="重开挂件后继续写");
+                if(count==1)break;
+                if(count>1 || n>=60)throw new IOException("Quick note did not sync exactly once");
+                await Task.Delay(200);
+            }
             File.WriteAllText(Path.Combine(directory,"widget-live-notes.txt"),"当天碎碎念经独立网站请求读回，失败时以原 ID 留存本机。");
         } finally {widget.Close();}
     }

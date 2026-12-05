@@ -210,7 +210,7 @@
     <CheckBox Style="{StaticResource TodoCompletion}" IsChecked="{Binding Completed, Mode=OneWay}" VerticalAlignment="Top" Margin="0,9,0,0" Click="CompletionClicked"
      Tag="{Binding AnimationTag, RelativeSource={RelativeSource AncestorType=UserControl}}" AutomationProperties.Name="{Binding Text}"/>
     <Button x:Name="Label" Grid.Column="2" Style="{StaticResource RowText}" Click="OpenClicked"
-     AutomationProperties.Name="{Binding Text, StringFormat='在主窗口打开：{0}'}">
+     AutomationProperties.Name="{Binding Text, StringFormat='待办：{0}'}">
      <TextBlock x:Name="LabelText" Text="{Binding Text}" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="40"
       LineHeight="20" LineStackingStrategy="BlockLineHeight" Margin="0,6"/>
     </Button>
@@ -393,6 +393,7 @@
     </Border>
     <TextBox Grid.Row="7" x:Name="QuickNote" Visibility="Collapsed" Margin="0,5,0,0" MaxLength="500" Padding="7,4" Background="{DynamicResource FieldBrush}" Foreground="{DynamicResource InkBrush}" BorderBrush="{DynamicResource FieldStrokeBrush}" ToolTip="碎碎念 · 回车保存" AutomationProperties.Name="记碎碎念"/>
     <StackPanel Grid.Row="5" x:Name="InlineEditor" Visibility="Collapsed">
+     <TextBlock x:Name="RemarkTitle" FontSize="11" Foreground="{DynamicResource MutedBrush}" TextTrimming="CharacterEllipsis"/>
      <TextBox x:Name="TodoRemark" Foreground="{DynamicResource InkBrush}" Background="{DynamicResource FieldBrush}" Padding="5" ToolTip="待办备注 · 移开焦点自动保存" AutomationProperties.Name="待办备注"/>
      <Button x:Name="RowFocus" Content="开始专注" Style="{StaticResource FocusButton}"/>
     </StackPanel>

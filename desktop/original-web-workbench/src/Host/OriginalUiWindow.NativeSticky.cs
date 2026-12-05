@@ -229,9 +229,6 @@ internal sealed partial class OriginalUiWindow
                 }
                 noticed = false;
                 lastProbe = DateTime.UtcNow;
-                #if DESKTOP_PRODUCTION
-                if(LiveWebsite)await ReplayWidgetNotes();
-#endif
                 var requestedRevision = revision;
                 var token =
 #if DESKTOP_PRODUCTION

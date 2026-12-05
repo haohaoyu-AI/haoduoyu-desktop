@@ -70,7 +70,8 @@ public partial class GlassTodoView : UserControl
     {
         if((sender as FrameworkElement)?.DataContext is NativeTodo row && saveRemark!=null){
             if(!await CommitRemark())return;
-            editing=row;TodoRemark.Text=row.Note??"";
+            if(editing?.Id==row.Id && InlineEditor.IsVisible){InlineEditor.Visibility=Visibility.Collapsed;editing=null;return;}
+            editing=row;RemarkTitle.Text=row.Text;TodoRemark.Text=row.Note??"";
             InlineEditor.Visibility=Visibility.Visible;TodoRemark.Focus();
         } else OpenRequested?.Invoke(this,(sender as FrameworkElement)?.DataContext as NativeTodo);
     }

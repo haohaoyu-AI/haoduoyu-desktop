@@ -23,13 +23,13 @@ internal sealed partial class OriginalUiWindow
                 var day=DateTime.UtcNow.AddHours(8).ToString("yyyy-MM-dd");
                 bool work=view.Model.SelectedTag=="工作";
                 var input=JsonSerializer.SerializeToElement(new {date=day,category=work?"work":"life",text,labels=new[]{work?"工作":"生活"}});
-                var saved=await SubmitWidgetNoteAsync(Guid.NewGuid(),input,true);
+                await SubmitWidgetNoteAsync(Guid.NewGuid(),input,true);
                 refreshWidget?.Invoke();return true;
             } catch(Exception ex){MessageBox.Show(ex.Message);return false;}
         },async (row,note)=>{
             try {
                 var result=await WebsiteCallAsync("setTodoNote",new {id=row.Id,note,version=row.Version});
-                if(result.GetProperty("id").GetString()!=row.Id || (result.GetProperty("note").GetString()??"")!=note)
+                if(result.GetProperty("id").GetString()!=row.Id || result.GetProperty("version").GetInt64()!=row.Version+1 || (result.GetProperty("note").GetString()??"")!=note)
                     throw new IOException("网站尚未确认备注。");
                 refreshWidget?.Invoke();return true;
             } catch(Exception){MessageBox.Show("备注未确认，编辑框保留原文。请核对网站版本与待办。");return false;}
@@ -110,6 +110,12 @@ internal sealed partial class OriginalUiWindow
     {
         var row = JsonSerializer.SerializeToElement(new { id, autoUpload, version=1, created_at=DateTimeOffset.UtcNow,
             date=input.GetProperty("date"), category=input.GetProperty("category"), text=input.GetProperty("text"),labels=input.GetProperty("labels") });
+        if(autoUpload){
+            Directory.CreateDirectory(WidgetDraftsFolder);
+            Recorder.Disk.Write(Path.Combine(WidgetDraftsFolder,id+".json"),row.GetRawText());
+            _=ReplayWidgetNotes();
+            return row;
+        }
         if (WidgetDocument() && row.GetProperty("date").GetString() == DateTime.UtcNow.AddHours(8).ToString("yyyy-MM-dd")) {
             try {
                 var saved = await WebsiteCallAsync("createNote", row);

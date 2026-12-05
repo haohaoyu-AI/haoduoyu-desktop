@@ -51,6 +51,12 @@ internal sealed partial class OriginalUiWindow
             System.Diagnostics.Trace.TraceWarning(legacyWarning);
             caption.AddDesktopCommand("旧资料待处理", ShowWebsiteSettings);
         }
+#if DESKTOP_NATIVE_STICKY_CANDIDATE
+        var noteTimer=new DispatcherTimer {Interval=TimeSpan.FromMinutes(1)};
+        noteTimer.Tick+=async (_,_)=>await ReplayWidgetNotes();
+        Closed+=(_,_)=>noteTimer.Stop();
+        noteTimer.Start();
+#endif
         InstallCachedNavigation(core, environment);
         caption.AddDesktopCommand("桌面设置", ShowWebsiteSettings);
         caption.AddDesktopCommand("Windows 听写", BeginWebsiteDictation);
