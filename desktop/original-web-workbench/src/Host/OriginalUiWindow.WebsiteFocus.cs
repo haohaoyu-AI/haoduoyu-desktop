@@ -36,12 +36,14 @@ internal sealed partial class OriginalUiWindow
         if(!LiveWebsite || !websiteReady || !await websiteFocusGate.WaitAsync(0))return;
         try {
             await ReadWebsiteFocus();
+            bool uploaded=false;
             foreach(var record in pendingFocus.ToArray()){
                 var saved=await WebsiteCallAsync("focusRecord",new {id=record.Id,startedAt=record.StartedAt,endedAt=record.EndedAt,
                     focusedSeconds=record.FocusedSeconds,label=record.Label,todoId=record.TodoId,todoText=record.TodoText});
                 if(saved.GetProperty("id").GetGuid()!=record.Id)break;
-                pendingFocus.Remove(record);SaveFocus();
+                pendingFocus.Remove(record);SaveFocus();uploaded=true;
             }
+            if(uploaded)await ReadWebsiteFocus();
             if(!focus.Active && HasWebsiteFocus && websiteFocusSession.GetProperty("status").GetString()=="running" &&
                 websiteFocusSession.GetProperty("planned_seconds") is {ValueKind:JsonValueKind.Number} planned){
                 int excess=websiteFocusSession.GetProperty("focused_seconds").GetInt32()-planned.GetInt32();
@@ -59,22 +61,39 @@ internal sealed partial class OriginalUiWindow
 
     private void PaintFocus(GlassTodoView view,DateTimeOffset now)
     {
-        if(focus.Active || !websiteFocusKnown && !HasWebsiteFocus){
-            view.DisplayFocus(Snapshot(now),now,focusFinished);return;
+        var local=Snapshot(now);
+        if(focusReadAt==default){
+            view.DisplayFocus(local,now,focusFinished);return;
+        }
+        var beijing=now.ToOffset(TimeSpan.FromHours(8));
+        var midnight=new DateTimeOffset(beijing.Date,beijing.Offset);
+        int SinceMidnight(DateTimeOffset end,int amount)=>
+            Math.Clamp((int)Math.Max(0,(end-midnight).TotalSeconds),0,amount);
+        int total=websiteDay==beijing.ToString("yyyy-MM-dd")?websiteTodaySeconds:0;
+        foreach(var pending in pendingFocus)
+            if(pending.EndedAt is {} end)total+=SinceMidnight(end,pending.FocusedSeconds);
+        bool running=HasWebsiteFocus && websiteFocusSession.GetProperty("status").GetString()=="running";
+        var elapsed=running?(int)Math.Clamp((now-focusReadAt).TotalSeconds,0,86400):0;
+        if(running)total+=SinceMidnight(now,elapsed);
+        if(local.Active){
+            view.DisplayFocus(local,now,focusFinished);
+            if(localFocusRecord!=null)total+=SinceMidnight(now,(int)(TimeSpan.FromMinutes(local.Planned)-local.Left(now)).TotalSeconds);
+            view.ShowWebsiteFocusTotal(total,websiteFocusKnown);
+            return;
         }
         var session=focus with {Remaining=TimeSpan.Zero,Started=null,Banked=TimeSpan.Zero};
-        bool running=false;
+        var unplanned=false;
+        int focused=0;
         if(HasWebsiteFocus){
-            running=websiteFocusSession.GetProperty("status").GetString()=="running";
-            int planned=websiteFocusSession.GetProperty("planned_seconds").ValueKind==JsonValueKind.Number?
-                websiteFocusSession.GetProperty("planned_seconds").GetInt32():86400;
-            var left=Math.Max(1,planned-websiteFocusSession.GetProperty("focused_seconds").GetInt32());
+            unplanned=websiteFocusSession.GetProperty("planned_seconds").ValueKind!=JsonValueKind.Number;
+            int planned=unplanned?86400:websiteFocusSession.GetProperty("planned_seconds").GetInt32();
+            focused=websiteFocusSession.GetProperty("focused_seconds").GetInt32();
+            var left=Math.Max(1,planned-focused);
             session=session with {Length=Math.Max(1,planned/60),Remaining=TimeSpan.FromSeconds(left),Started=running?focusReadAt:null};
         }
         view.DisplayFocus(session,now,focusFinished && !HasWebsiteFocus);
-        var seconds=websiteDay==now.ToOffset(TimeSpan.FromHours(8)).ToString("yyyy-MM-dd")?websiteTodaySeconds:0;
-        if(running)seconds+=(int)Math.Max(0,(now-focusReadAt).TotalSeconds);
-        view.ShowWebsiteFocusTotal(seconds,websiteFocusKnown);
+        if(unplanned)view.ShowElapsedFocus(focused+elapsed,running);
+        view.ShowWebsiteFocusTotal(total,websiteFocusKnown);
     }
 
     private async Task FocusAction(string action,GlassTodoView view,NativeTodo? row=null)
