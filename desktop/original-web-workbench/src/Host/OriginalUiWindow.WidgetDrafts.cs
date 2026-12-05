@@ -39,7 +39,7 @@ internal sealed partial class OriginalUiWindow
                 string[] labels=view.Model.SelectedTag is "全部" or "生活" or "工作"?[work?"工作":"生活"]:["生活",view.Model.SelectedTag];
                 var input=JsonSerializer.SerializeToElement(new {date=day,category=work?"work":"life",text,labels});
                 await SubmitWidgetNoteAsync(Guid.NewGuid(),input,true);
-                view.Feedback("碎碎念已存本机，将自动同步。");
+                view.Feedback("碎碎念已存本机，将自动同步。",transient:true);
                 refreshWidget?.Invoke();return true;
             } catch(Exception ex){MessageBox.Show(ex.Message);return false;}
         },async (row,note)=>{
@@ -82,6 +82,7 @@ internal sealed partial class OriginalUiWindow
         try {
             while(replayRequested){
                 replayRequested=false;
+                bool archived=false;
                 foreach(var row in WidgetDrafts()){
                     try {
                         if(!row.TryGetProperty("autoUpload",out var auto) || auto.ValueKind!=JsonValueKind.True)continue;
@@ -94,9 +95,11 @@ internal sealed partial class OriginalUiWindow
                         if(MatchesWidgetNote(receipt,row)){
                             var archive=Directory.CreateDirectory(Path.Combine(WidgetDraftsFolder,"已确认"));
                             File.Move(Path.Combine(WidgetDraftsFolder,id+".json"),Path.Combine(archive.FullName,id+".json"));
+                            archived=true;
                         }
                     }catch(Exception){continue;}
                 }
+                if(archived)refreshWidget?.Invoke();
             }
         } catch(IOException){ }
           catch(UnauthorizedAccessException){ }

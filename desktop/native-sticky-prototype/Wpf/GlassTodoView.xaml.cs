@@ -28,7 +28,8 @@ public partial class GlassTodoView : UserControl
         InitializeComponent();
         DataContext = model;
         Loaded += (_, _) => { model.PropertyChanged += ModelChanged; UpdateHints(); };
-        Unloaded += (_, _) => model.PropertyChanged -= ModelChanged;
+        feedbackTimer.Tick+=(_,_)=>Feedback("");
+        Unloaded += (_, _) => {model.PropertyChanged -= ModelChanged;feedbackTimer.Stop();};
         DraftBox.TextChanged += (_, _) => { UpdateHints(); UpdateTagSuggestions(); };
         DraftBox.SelectionChanged += (_, _) => { if (TagPopup.IsOpen) UpdateTagSuggestions(); };
         DraftBox.PreviewKeyDown += DraftKeyDown;
@@ -53,6 +54,8 @@ public partial class GlassTodoView : UserControl
     private NativeTodo? editing;
     private Func<NativeTodo,string,Task<long?>>? saveRemark;
     private readonly SemaphoreSlim remarkGate=new(1);
+    private bool confirmingRemarkClose;
+    private readonly System.Windows.Threading.DispatcherTimer feedbackTimer=new(){Interval=TimeSpan.FromSeconds(5)};
     public bool UnsavedRemark=>editing!=null && TodoRemark.Text!=(editing.Note??"");
     public bool UnsavedQuickNote {get;private set;}
 
@@ -67,15 +70,58 @@ public partial class GlassTodoView : UserControl
     {
         if(sender is ContentControl {DataContext:NativeTodo row} slot && editing?.Id==row.Id)PlaceEditor(slot);
     }
-    internal async Task<bool> CommitRemark()
+    internal bool ConfirmRemarkClose(Window owner)
+    {
+        if(confirmingRemarkClose)return false;
+        var panel=new StackPanel {Margin=new Thickness(18)};
+        var status=new TextBlock {Text="这条待办备注有未保存的修改。",TextWrapping=TextWrapping.Wrap};
+        panel.Children.Add(status);
+        var actions=new StackPanel {Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,12,0,0)};
+        panel.Children.Add(actions);
+        var dialog=new Window {Owner=owner,Title="待办备注尚未保存",Content=panel,Width=340,SizeToContent=SizeToContent.Height,
+            WindowStartupLocation=WindowStartupLocation.CenterOwner,ResizeMode=ResizeMode.NoResize,ShowInTaskbar=false};
+        Button Add(string label){
+            var button=new Button {Content=label,MinWidth=68,Padding=new Thickness(8,4,8,4),Margin=new Thickness(4,0,0,0)};
+            actions.Children.Add(button);
+            return button;
+        }
+        var save=Add("保存");
+        var discard=Add("放弃");
+        var cancel=Add("取消");
+        cancel.IsCancel=true;
+        dialog.ContentRendered+=(_,_)=>cancel.Focus();
+        save.Click+=async (_,_)=>{
+            actions.IsEnabled=false;
+            status.Text="正在保存备注…";
+            bool saved=await CommitRemark(fromCloseDialog:true);
+            if(!dialog.IsVisible)return;
+            if(saved && !UnsavedRemark){dialog.DialogResult=true;return;}
+            status.Text="网站未确认保存。可重试、放弃本次修改，或取消关闭以保留原文。";
+            actions.IsEnabled=true;
+            cancel.Focus();
+        };
+        discard.Click+=(_,_)=>{
+            editing=null;
+            InlineEditor.Visibility=Visibility.Collapsed;
+            dialog.DialogResult=true;
+        };
+        confirmingRemarkClose=true;
+        try {return dialog.ShowDialog()==true;}
+        finally {confirmingRemarkClose=false;}
+    }
+
+    private async Task<bool> CommitRemark(bool fromCloseDialog=false)
     {
         await remarkGate.WaitAsync();
         try {
+            if(confirmingRemarkClose && !fromCloseDialog)return false;
             if(editing==null || !UnsavedRemark || saveRemark==null)return true;
+            var row=editing;
             var text=TodoRemark.Text;
-            var version=await saveRemark(editing,text);
+            var version=await saveRemark(row,text);
+            if(editing?.Id!=row.Id)return false;
             if(version==null){RemarkStatus.Text="网站尚未确认，备注原文保留。";return false;}
-            editing=editing with {Note=text,Version=version.Value};
+            editing=row with {Note=text,Version=version.Value};
             RemarkStatus.Text="";
             return true;
         } catch(Exception){RemarkStatus.Text="网站暂不可用，备注原文保留。";return false;}
@@ -91,7 +137,13 @@ public partial class GlassTodoView : UserControl
             InlineEditor.Visibility=Visibility.Visible;TodoRemark.Focus();
         } else OpenRequested?.Invoke(this,(sender as FrameworkElement)?.DataContext as NativeTodo);
     }
-    public void Feedback(string text){WidgetFeedback.Text=text;WidgetFeedback.Visibility=string.IsNullOrEmpty(text)?Visibility.Collapsed:Visibility.Visible;}
+    public void Feedback(string text,bool transient=false)
+    {
+        feedbackTimer.Stop();
+        WidgetFeedback.Text=text;
+        WidgetFeedback.Visibility=text.Length==0?Visibility.Collapsed:Visibility.Visible;
+        if(transient)feedbackTimer.Start();
+    }
     public void FocusNote(){QuickNote.Focus();Keyboard.Focus(QuickNote);}
     public void EnableInlineNotes(string draft,Func<string,bool> persist,Func<string,Task<bool>> submit,Func<NativeTodo,string,Task<long?>> remark)
     {

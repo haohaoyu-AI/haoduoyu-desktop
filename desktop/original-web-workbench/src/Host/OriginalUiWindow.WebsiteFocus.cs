@@ -97,8 +97,7 @@ internal sealed partial class OriginalUiWindow
             var left=Math.Max(1,planned-focused);
             session=session with {Length=Math.Max(1,planned/60),Remaining=TimeSpan.FromSeconds(left),Started=running?focusReadAt:null};
         }
-        view.DisplayFocus(session,now,focusFinished && !HasWebsiteFocus);
-        if(unplanned)view.ShowElapsedFocus(focused+elapsed,running);
+        view.DisplayFocus(session,now,focusFinished && !HasWebsiteFocus,unplanned?focused+elapsed:null);
         view.ShowWebsiteFocusTotal(total,websiteFocusKnown);
     }
 

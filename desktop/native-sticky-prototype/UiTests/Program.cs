@@ -274,7 +274,56 @@ internal static class Program
         Click(Find<Button>("HideWidget"));
         await Until(() => closed, "hidden");
         Check(closed, "隐藏挂件 closes the widget window");
+        await CheckRemarkClose(false);
+        await CheckRemarkClose(true);
     }
+    private static async Task CheckRemarkClose(bool discard)
+    {
+        var model=new StickyViewModel(new LocalTodoClient(new UiTransport(Today)),Today);
+        var window=new GlassTodoWindow(model);
+        window.Show();
+        await model.RefreshAsync();
+        var view=(GlassTodoView)window.Content;
+        bool online=false;
+        string? confirmed=null;
+        view.EnableInlineNotes("",_=>true,_=>Task.FromResult(true),async (row,text)=>{
+            await Task.Yield();
+            if(!online)return null;
+            confirmed=text;
+            return row.Version+1;
+        });
+        var rows=(ItemsControl)view.FindName("TodoRows");
+        rows.UpdateLayout();
+        var item=rows.Items.Cast<NativeTodo>().Single(row=>row.Text=="整理阅读笔记");
+        var container=rows.ItemContainerGenerator.ContainerFromItem(item);
+        Click(Descendants<Button>(container).Single(button=>button.Name=="Label"));
+        var remark=(TextBox)view.FindName("TodoRemark");
+        remark.Focus();
+        remark.Text="断网时编辑的合成备注";
+        async Task Attempt(string action,bool expectFailure=false)
+        {
+            // Closing opens a modal dispatcher loop. Drive its real buttons inside that loop.
+            var interaction=window.Dispatcher.InvokeAsync<Task>(async ()=>{
+                var dialog=window.OwnedWindows.OfType<Window>().Single(w=>w.Title=="待办备注尚未保存");
+                try {
+                    Button Choice(string label)=>Descendants<Button>(dialog).Single(b=>Equals(b.Content,label));
+                    Click(Choice(action));
+                    if(expectFailure){
+                        await Until(()=>Choice("保存").IsEnabled && Descendants<TextBlock>(dialog).Any(t=>t.Text.StartsWith("网站未确认保存")),"failed save leaves choices open");
+                        Click(Choice("取消"));
+                    }
+                }finally {if(dialog.IsVisible && action!="保存")dialog.Close();}
+            },System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            window.Close();
+            await interaction.Task.Unwrap();
+        }
+        await Attempt("保存",expectFailure:true);
+        Check(window.IsVisible && remark.Text=="断网时编辑的合成备注" && view.UnsavedRemark,"failed save and cancel retain original text");
+        if(!discard)online=true;
+        await Attempt(discard?"放弃":"保存");
+        Check(!window.IsLoaded && (discard?confirmed==null:confirmed=="断网时编辑的合成备注"),"close only after explicit discard or confirmed save");
+    }
+
 }
 
 /// <summary>A synthetic local API: three open todos (plain, open tally, full tally), one done, two notes, three labels.</summary>
