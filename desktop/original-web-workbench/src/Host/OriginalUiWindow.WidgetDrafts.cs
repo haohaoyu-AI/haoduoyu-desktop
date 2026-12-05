@@ -27,13 +27,23 @@ internal sealed partial class OriginalUiWindow
                 refreshWidget?.Invoke();return true;
             } catch(Exception ex){MessageBox.Show(ex.Message);return false;}
         },async (row,note)=>{
-            try {
-                var result=await WebsiteCallAsync("setTodoNote",new {id=row.Id,note,version=row.Version});
-                string savedNote=result.TryGetProperty("note",out var field)?field.GetString()??"":"";
-                if(result.GetProperty("id").GetString()!=row.Id || result.GetProperty("version").GetInt64()!=row.Version+1 || savedNote!=note)
-                    throw new IOException("网站尚未确认备注。");
-                refreshWidget?.Invoke();return true;
-            } catch(Exception){MessageBox.Show("备注未确认，编辑框保留原文。请核对网站版本与待办。");return false;}
+            var version=row.Version;
+            for(int attempt=0;attempt<3;attempt++){
+                try {
+                    var saved=await WebsiteCallAsync("setTodoNote",new {id=row.Id,note,version});
+                    if(saved.GetProperty("id").GetString()==row.Id && NoteText(saved)==note){
+                        refreshWidget?.Invoke();return saved.GetProperty("version").GetInt64();
+                    }
+                }catch(InvalidOperationException){ }
+                var day=await WebsiteCallAsync("readTodos",row.Date.ToString("yyyy-MM-dd"));
+                var fresh=day.GetProperty("items").EnumerateArray().FirstOrDefault(r=>r.GetProperty("id").GetString()==row.Id);
+                if(fresh.ValueKind==JsonValueKind.Undefined)break;
+                version=fresh.GetProperty("version").GetInt64();
+                if(NoteText(fresh)==note)return version;
+                if(NoteText(fresh)!=(row.Note??""))break;
+                await Task.Delay(250*(attempt+1));
+            }
+            return null;
         });
         string[] tags=["全部","工作","生活"];
         try {
@@ -43,6 +53,8 @@ internal sealed partial class OriginalUiWindow
         } catch(Exception){ }
         view.ConfigureTags(tags,Read("widget-selected-tag.txt"),tag=>Save("widget-selected-tag.txt",tag));
     }
+
+    private static string NoteText(JsonElement row)=>row.TryGetProperty("note",out var value)?value.GetString()??"":"";
 
     private bool replayingNotes;
     private async Task ReplayWidgetNotes()

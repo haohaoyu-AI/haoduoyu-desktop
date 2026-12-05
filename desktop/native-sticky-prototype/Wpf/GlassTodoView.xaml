@@ -400,6 +400,7 @@
     </Grid>
     <StackPanel Grid.Row="5" x:Name="InlineEditor" Visibility="Collapsed">
      <TextBox x:Name="TodoRemark" Foreground="{DynamicResource InkBrush}" Background="{DynamicResource FieldBrush}" Padding="5" ToolTip="待办备注 · 移开焦点自动保存" AutomationProperties.Name="待办备注"/>
+     <TextBlock x:Name="RemarkStatus" Foreground="{DynamicResource AccentBrush}" FontSize="11"><TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers><Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger></Style.Triggers></Style></TextBlock.Style></TextBlock>
      <Button x:Name="RowFocus" Content="开始专注" Style="{StaticResource FocusButton}"/>
     </StackPanel>
     <Border x:Name="FocusBar" Grid.Row="8" Margin="0,9,0,0" Padding="0,7,0,0" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource DividerBrush}" Visibility="Collapsed">

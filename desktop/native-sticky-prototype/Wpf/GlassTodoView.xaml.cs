@@ -51,7 +51,7 @@ public partial class GlassTodoView : UserControl
     }
 
     private NativeTodo? editing;
-    private Func<NativeTodo,string,Task<bool>>? saveRemark;
+    private Func<NativeTodo,string,Task<long?>>? saveRemark;
     private bool savingRemark;
 
     private void PlaceEditor(ContentControl slot)
@@ -72,10 +72,13 @@ public partial class GlassTodoView : UserControl
         savingRemark=true;
         var text=TodoRemark.Text;
         try {
-            if(!await saveRemark(editing,text))return false;
-            editing=editing with {Note=text,Version=editing.Version+1};
+            var version=await saveRemark(editing,text);
+            if(version==null){RemarkStatus.Text="网站尚未确认，备注原文保留。";return false;}
+            editing=editing with {Note=text,Version=version.Value};
+            RemarkStatus.Text="";
             return true;
-        } finally {savingRemark=false;}
+        } catch(Exception){RemarkStatus.Text="网站暂不可用，备注原文保留。";return false;}
+        finally {savingRemark=false;}
     }
     private async void OpenClicked(object sender,RoutedEventArgs e)
     {
@@ -83,12 +86,12 @@ public partial class GlassTodoView : UserControl
             if(!await CommitRemark())return;
             if(editing?.Id==row.Id && InlineEditor.IsVisible){InlineEditor.Visibility=Visibility.Collapsed;editing=null;return;}
             if(sender is not Button {Parent:Grid grid} || grid.Children.OfType<ContentControl>().FirstOrDefault(x=>x.Name=="Details") is not {} slot)return;
-            editing=row;PlaceEditor(slot);TodoRemark.Text=row.Note??"";
+            editing=row;RemarkStatus.Text="";PlaceEditor(slot);TodoRemark.Text=row.Note??"";
             InlineEditor.Visibility=Visibility.Visible;TodoRemark.Focus();
         } else OpenRequested?.Invoke(this,(sender as FrameworkElement)?.DataContext as NativeTodo);
     }
     public void FocusNote(){QuickNote.Focus();Keyboard.Focus(QuickNote);}
-    public void EnableInlineNotes(string draft,Action<string> persist,Func<string,Task<bool>> submit,Func<NativeTodo,string,Task<bool>> remark)
+    public void EnableInlineNotes(string draft,Action<string> persist,Func<string,Task<bool>> submit,Func<NativeTodo,string,Task<long?>> remark)
     {
         saveRemark=remark;QuickNote.Text=draft;QuickNotePanel.Visibility=Visibility.Visible;
         void Hint()=>QuickNoteHint.Visibility=QuickNote.Text.Length==0?Visibility.Visible:Visibility.Collapsed;

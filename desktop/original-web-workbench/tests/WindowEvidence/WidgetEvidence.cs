@@ -228,7 +228,7 @@ internal static class WidgetEvidence
             for(int n=0;;n++){
                 var day=await evaluate("haoduoyuDesktop.readTodos(new Date(Date.now()+28800000).toISOString().slice(0,10))");
                 if(day.GetProperty("items").EnumerateArray().Any(r=>r.GetProperty("id").GetString()==taggedId && r.TryGetProperty("note",out var note) && note.GetString()=="挂件合成备注"))break;
-                if(n>=60)throw new IOException("Inline note not confirmed on website");
+                if(n>=60)throw new IOException("Inline note not confirmed: "+((TextBlock)view.FindName("RemarkStatus")).Text+" editor="+remark.Text+" rows="+day.GetRawText());
                 await Task.Delay(200);
             }
             Click((Button)view.FindName("RowFocus"));
