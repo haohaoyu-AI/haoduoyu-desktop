@@ -29,7 +29,8 @@ internal sealed partial class OriginalUiWindow
         },async (row,note)=>{
             try {
                 var result=await WebsiteCallAsync("setTodoNote",new {id=row.Id,note,version=row.Version});
-                if(result.GetProperty("id").GetString()!=row.Id || result.GetProperty("version").GetInt64()!=row.Version+1 || (result.GetProperty("note").GetString()??"")!=note)
+                string savedNote=result.TryGetProperty("note",out var field)?field.GetString()??"":"";
+                if(result.GetProperty("id").GetString()!=row.Id || result.GetProperty("version").GetInt64()!=row.Version+1 || savedNote!=note)
                     throw new IOException("网站尚未确认备注。");
                 refreshWidget?.Invoke();return true;
             } catch(Exception){MessageBox.Show("备注未确认，编辑框保留原文。请核对网站版本与待办。");return false;}

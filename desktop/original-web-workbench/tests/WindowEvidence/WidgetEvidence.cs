@@ -225,7 +225,7 @@ internal static class WidgetEvidence
             quick.Focus();
             for(int n=0;;n++){
                 var day=await evaluate("haoduoyuDesktop.readTodos(new Date(Date.now()+28800000).toISOString().slice(0,10))");
-                if(day.GetProperty("items").EnumerateArray().Any(r=>r.GetProperty("id").GetString()==taggedId && r.GetProperty("note").GetString()=="挂件合成备注"))break;
+                if(day.GetProperty("items").EnumerateArray().Any(r=>r.GetProperty("id").GetString()==taggedId && r.TryGetProperty("note",out var note) && note.GetString()=="挂件合成备注"))break;
                 if(n>=60)throw new IOException("Inline note not confirmed on website");
                 await Task.Delay(200);
             }
