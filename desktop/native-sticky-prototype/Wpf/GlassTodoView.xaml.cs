@@ -90,6 +90,7 @@ public partial class GlassTodoView : UserControl
             InlineEditor.Visibility=Visibility.Visible;TodoRemark.Focus();
         } else OpenRequested?.Invoke(this,(sender as FrameworkElement)?.DataContext as NativeTodo);
     }
+    public void Feedback(string text){WidgetFeedback.Text=text;WidgetFeedback.Visibility=string.IsNullOrEmpty(text)?Visibility.Collapsed:Visibility.Visible;}
     public void FocusNote(){QuickNote.Focus();Keyboard.Focus(QuickNote);}
     public void EnableInlineNotes(string draft,Action<string> persist,Func<string,Task<bool>> submit,Func<NativeTodo,string,Task<long?>> remark)
     {
@@ -98,7 +99,7 @@ public partial class GlassTodoView : UserControl
         Hint();
         QuickNote.TextChanged+=(_,_)=>{Hint();persist(QuickNote.Text);};
         QuickNote.PreviewKeyDown+=async (_,e)=>{
-            if(e.Key!=Key.Enter || QuickNote.IsReadOnly || string.IsNullOrWhiteSpace(QuickNote.Text))return;
+            if(e.Key!=Key.Enter || e.IsRepeat || QuickNote.IsReadOnly || string.IsNullOrWhiteSpace(QuickNote.Text))return;
             e.Handled=true;QuickNote.IsReadOnly=true;
             try {if(await submit(QuickNote.Text))QuickNote.Clear();}
             finally {QuickNote.IsReadOnly=false;}

@@ -10,8 +10,8 @@ namespace Haoduoyu.OriginalUi.Recorder;
 
 internal sealed class RecorderSettings : Window
 {
-    internal bool Retry,Changed;
-    internal RecorderSettings(string store,string status)
+    internal bool Retry,Changed,StartRequested;
+    internal RecorderSettings(string store,string status,bool onboarding=false)
     {
         Title="录音设置";SizeToContent=SizeToContent.Height;Width=420;
         WindowStartupLocation=WindowStartupLocation.CenterOwner;ResizeMode=ResizeMode.NoResize;
@@ -65,6 +65,13 @@ internal sealed class RecorderSettings : Window
         if(latest.Any(item=>item is {Paused:true,Blocked:false,Phase:"audio"} && item.Status.Contains("结果未知")))
             Label("有 AI 请求未收到回执。手动重试这些录音可能再次产生费用。");
         Add("手动重试待处理录音",()=>{Retry=true;Close();return Task.CompletedTask;});
+        if(onboarding){
+            Add("设置完成，开始录音",()=>{
+                if(RecorderOAuth.Grant()==null || RecorderSecrets.Read("Gemini").Length==0){notice.Text="请先连接 Drive 并保存 Gemini 密钥。";return Task.CompletedTask;}
+                StartRequested=true;Close();return Task.CompletedTask;
+            });
+            Add("仅录到本机，稍后再整理",()=>{StartRequested=true;Close();return Task.CompletedTask;});
+        }
         panel.Children.Add(notice);
     }
 }

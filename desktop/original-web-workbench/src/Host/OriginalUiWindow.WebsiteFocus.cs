@@ -38,10 +38,12 @@ internal sealed partial class OriginalUiWindow
             await ReadWebsiteFocus();
             bool uploaded=false;
             foreach(var record in pendingFocus.ToArray()){
+                try {
                 var saved=await WebsiteCallAsync("focusRecord",new {id=record.Id,startedAt=record.StartedAt,endedAt=record.EndedAt,
                     focusedSeconds=record.FocusedSeconds,label=record.Label,todoId=record.TodoId,todoText=record.TodoText});
-                if(saved.GetProperty("id").GetGuid()!=record.Id)break;
+                if(saved.GetProperty("id").GetGuid()!=record.Id)continue;
                 pendingFocus.Remove(record);SaveFocus();uploaded=true;
+                }catch(Exception){continue;}
             }
             if(uploaded)await ReadWebsiteFocus();
             if(!focus.Active && HasWebsiteFocus && websiteFocusSession.GetProperty("status").GetString()=="running" &&
@@ -98,6 +100,8 @@ internal sealed partial class OriginalUiWindow
 
     private async Task FocusAction(string action,GlassTodoView view,NativeTodo? row=null)
     {
+        var label=row!=null && row.Original.TryGetProperty("tag",out var tag) && tag.ValueKind==JsonValueKind.String?
+            tag.GetString():view.Model.SelectedTag=="全部"?null:view.Model.SelectedTag;
         var expected=websiteFocusSession;
         if(!await websiteFocusGate.WaitAsync(TimeSpan.FromSeconds(8)))return;
         try {
@@ -108,7 +112,7 @@ internal sealed partial class OriginalUiWindow
                 if(action is "start" or "again"){
                     if(HasWebsiteFocus)return;
                     await WebsiteCallAsync("focusStart",new {id=Guid.NewGuid(),plannedMinutes=action=="again"?5:focus.Minutes,
-                        label=view.Model.SelectedTag=="全部"?null:view.Model.SelectedTag,todoId=row?.Id,todoText=row?.Text});
+                        label,todoId=row?.Id,todoText=row?.Text});
                     focusFinished=false;
                 } else {
                     if(!HasWebsiteFocus || expected.ValueKind!=JsonValueKind.Object ||
@@ -120,7 +124,7 @@ internal sealed partial class OriginalUiWindow
                 await ReadWebsiteFocus();
             } else {
                 if(!focus.Active && action is ("start" or "again") && LiveWebsite)
-                    localFocusRecord=new(Guid.NewGuid(),FocusClock.GetUtcNow(),view.Model.SelectedTag=="全部"?null:view.Model.SelectedTag,row?.Id,row?.Text);
+                    localFocusRecord=new(Guid.NewGuid(),FocusClock.GetUtcNow(),label,row?.Id,row?.Text);
                 ChangeFocus((state,now)=>action switch {
                     "start"=>state.Start(now),"again"=>state.Again(now),"end"=>state.End(now),
                     _=>state.Started.HasValue?state.Pause(now):state.Resume(now)});
@@ -134,7 +138,11 @@ internal sealed partial class OriginalUiWindow
         if(localFocusRecord is not {} record || !before.Active || focus.Active)return;
         var elapsed=TimeSpan.FromMinutes(before.Planned)-before.Left(now);
         var end=before.Started is {} start && before.Expired(now)?start+before.Remaining:now;
-        if(elapsed.TotalSeconds>=1)pendingFocus.Add(record with {EndedAt=end,FocusedSeconds=(int)elapsed.TotalSeconds});
+        if(elapsed.TotalSeconds>=1){
+            int seconds=(int)elapsed.TotalSeconds;
+            if(end<record.StartedAt.AddSeconds(seconds))end=record.StartedAt.AddSeconds(seconds);
+            pendingFocus.Add(record with {EndedAt=end,FocusedSeconds=seconds});
+        }
         localFocusRecord=null;
     }
 }

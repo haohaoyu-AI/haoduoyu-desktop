@@ -87,6 +87,8 @@ internal sealed class RecordingGemini(HttpClient http,string key,string store)
             }
             if(status>=500)
             {
+                job.ModelCalls--;
+                Disk.Write(ledger,JsonSerializer.Serialize(usage with {Minutes=usage.Minutes-minutes,Dollars=usage.Dollars-estimate}));
                 if(response.Headers.RetryAfter?.Delta is {} delay) job.RetryAfter=DateTimeOffset.UtcNow+delay;
                 throw new RecordingIssue("Gemini 限流或暂不可用",true);
             }

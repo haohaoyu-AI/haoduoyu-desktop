@@ -31,7 +31,7 @@ internal sealed partial class OriginalUiWindow
         UnregisterHotKey(captureSource.Handle,RecordId);
         if(!BindRecorder(key)){BindRecorder(recordKey);return false;}
         try {File.WriteAllText(RecordSetting,key.ToString());recordKey=key;return true;}
-        catch(IOException){UnregisterHotKey(captureSource.Handle,RecordId);BindRecorder(recordKey);return false;}
+        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){UnregisterHotKey(captureSource.Handle,RecordId);BindRecorder(recordKey);return false;}
     }
     private async Task FocusWidgetNote()
     {
@@ -47,7 +47,9 @@ internal sealed partial class OriginalUiWindow
         if (captureSource is null) return;
         captureSource.AddHook(CaptureHook);
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
-        if(File.Exists(RecordSetting) && Enum.TryParse<Key>(File.ReadAllText(RecordSetting),out var saved))recordKey=saved;
+        try {
+            if(File.Exists(RecordSetting) && Enum.TryParse<Key>(File.ReadAllText(RecordSetting),out var saved) && saved is (Key.R or Key.M or Key.F9))recordKey=saved;
+        }catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){ }
         if(!BindRecorder(recordKey))SetWebsiteSyncStatus("录音快捷键被占用，请在桌面设置更换。");
         if(!RegisterHotKey(captureSource.Handle,NoteId,0x4003,0x4e))SetWebsiteSyncStatus("挂件碎碎念快捷键 Ctrl+Alt+N 被占用。");
         Closed+=(_,_)=>{UnregisterHotKey(captureSource.Handle,NoteId);UnregisterHotKey(captureSource.Handle,RecordId);};
@@ -81,7 +83,7 @@ internal sealed partial class OriginalUiWindow
         if (msg == 0x0312 && wParam.ToInt32() == CaptureId) { handled = true; OpenCapture(); }
         #if DESKTOP_NATIVE_STICKY_CANDIDATE
         if(msg==0x0312 && wParam.ToInt32()==NoteId){handled=true;_=FocusWidgetNote();}
-        if(msg==0x0312 && wParam.ToInt32()==RecordId && widgetRecorder!=null){handled=true;_=widgetRecorder.Toggle(this);}
+        if(msg==0x0312 && wParam.ToInt32()==RecordId && widgetRecorder!=null){handled=true;ShowWorkspace();_=widgetRecorder.Toggle(this);}
 #endif
         return IntPtr.Zero;
     }

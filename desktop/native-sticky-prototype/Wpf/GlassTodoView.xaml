@@ -398,8 +398,9 @@
      <TextBox x:Name="QuickNote" MaxLength="500" Padding="7,4" Background="{DynamicResource FieldBrush}" Foreground="{DynamicResource InkBrush}" BorderBrush="{DynamicResource FieldStrokeBrush}" ToolTip="碎碎念 · 回车保存" AutomationProperties.Name="记碎碎念"/>
      <TextBlock x:Name="QuickNoteHint" Text="记一句碎碎念，回车保存" Margin="8,4" IsHitTestVisible="False" Foreground="{DynamicResource PlaceholderBrush}"/>
     </Grid>
+    <StackPanel Grid.Row="5" x:Name="WidgetFeedbackPanel"><TextBlock x:Name="WidgetFeedback" Visibility="Collapsed" Foreground="{DynamicResource AccentBrush}" TextWrapping="Wrap"/></StackPanel>
     <StackPanel Grid.Row="5" x:Name="InlineEditor" Visibility="Collapsed">
-     <TextBox x:Name="TodoRemark" Foreground="{DynamicResource InkBrush}" Background="{DynamicResource FieldBrush}" Padding="5" ToolTip="待办备注 · 移开焦点自动保存" AutomationProperties.Name="待办备注"/>
+     <TextBox MaxLength="4000" TextWrapping="Wrap" x:Name="TodoRemark" Foreground="{DynamicResource InkBrush}" Background="{DynamicResource FieldBrush}" Padding="5" ToolTip="待办备注 · 移开焦点自动保存" AutomationProperties.Name="待办备注"/>
      <TextBlock x:Name="RemarkStatus" Foreground="{DynamicResource AccentBrush}" FontSize="11"><TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers><Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger></Style.Triggers></Style></TextBlock.Style></TextBlock>
      <Button x:Name="RowFocus" Content="开始专注" Style="{StaticResource FocusButton}"/>
     </StackPanel>

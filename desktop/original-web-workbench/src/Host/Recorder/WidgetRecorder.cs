@@ -72,8 +72,8 @@ internal sealed class WidgetRecorder
         if(changing || closing || settingsOpen)return;
         if(capture!=null){await Stop();return;}
         try {
-            if(RecorderOAuth.Grant()==null || RecorderSecrets.Read("Gemini").Length==0)Settings(owner);
-        } catch(RecordingIssue issue){message=issue.Message;Paint();return;}
+            if((RecorderOAuth.Grant()==null || RecorderSecrets.Read("Gemini").Length==0) && !Settings(owner,true))return;
+        } catch(Exception ex) when(ex is RecordingIssue or JsonException){message="录音设置未能读取，请重新连接 Drive 并检查 Gemini 密钥。";Paint();return;}
         if(!closing)await Start();
     }
     internal void Attach(GlassTodoWindow window)
@@ -148,17 +148,19 @@ internal sealed class WidgetRecorder
         catch(Exception){message="本机队列需核对";}
         Paint();
     }
-    internal void Settings(Window owner)
+    internal bool Settings(Window owner,bool onboarding=false)
     {
-        if(settingsOpen)return;
+        if(settingsOpen)return false;
         settingsOpen=true;
         try
         {
-            var dialog=new RecorderSettings(store,queue.Notice){Owner=owner};
+            var dialog=new RecorderSettings(store,queue.Notice,onboarding);
+            if(owner.IsVisible)dialog.Owner=owner;else dialog.WindowStartupLocation=WindowStartupLocation.CenterScreen;
             dialog.ShowDialog();
             if(dialog.Retry || dialog.Changed)_=Sync(dialog.Retry);
+            return dialog.StartRequested;
         }
-        catch(Exception){message="暂时无法打开录音设置";Paint();}
+        catch(Exception){message="暂时无法打开录音设置";Paint();return false;}
         finally {settingsOpen=false;}
     }
 }

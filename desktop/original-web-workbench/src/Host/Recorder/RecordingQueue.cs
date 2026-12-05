@@ -54,7 +54,7 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
                 {
                     job.CredentialVersion=version;job.Paused=false;job.RetryAfter=default;job.Save(dir);
                 }
-                if(job.Paused && job.Attempts>=5 && job.Status is ("已存本机 · 等待网络恢复" or "Drive 暂不可用" or "等待核对上传结果" or "Gemini 限流或暂不可用"))
+                if(job.Paused && job.Attempts>=5 && job.Status is ("已存本机 · 等待网络恢复" or "其他窗口正在归档录音" or "Drive 暂不可用" or "等待核对上传结果" or "Gemini 限流或暂不可用"))
                     job.Paused=false;
                 if(job.Blocked || job.Paused && !retry || !retry && job.RetryAfter>DateTimeOffset.UtcNow) continue;
                 if(!online()){Report(job,dir,"已存本机 · 等待联网");continue;}

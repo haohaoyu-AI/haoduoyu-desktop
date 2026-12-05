@@ -390,7 +390,15 @@ internal sealed partial class OriginalUiWindow : Window
 #endif
         if (closeAuthorized) return;
         if (IsWorkbenchBundle) {
-            if ((failed || !ready.Task.IsCompletedSuccessfully) && lastEdits.Length == 0) return;
+            if ((failed || !ready.Task.IsCompletedSuccessfully) && lastEdits.Length == 0) {
+#if DESKTOP_PRODUCTION && DESKTOP_NATIVE_STICKY_CANDIDATE
+                if(widgetRecorder!=null){
+                    args.Cancel=true;
+                    if(!flushingClose){flushingClose=true;await AuthorizeWindowClose();}
+                }
+#endif
+                return;
+            }
             args.Cancel = true;
             await CloseWorkbenchAsync();
             return;

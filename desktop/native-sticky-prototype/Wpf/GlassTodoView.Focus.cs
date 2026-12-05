@@ -10,7 +10,7 @@ public partial class GlassTodoView
         var clock=$"{seconds/60:D2}:{seconds%60:D2}";
         FocusClock.Text="已专注 "+clock;
         FocusProgress.Visibility=Visibility.Collapsed;
-        CapsuleFocus.Text=(running?"  专注 ":"  暂停 ")+clock;
+        SetFocusLabel((running?"  专注 ":"  暂停 ")+clock);
     }
     public void ShowWebsiteFocusTotal(int seconds,bool confirmed)
     {
@@ -51,6 +51,10 @@ public partial class GlassTodoView
         FocusPause.Content = session.Started.HasValue ? "暂停" : "继续";
         FocusProgress.Value = 1 - left.TotalMinutes / session.Planned;
         var label = session.Active ? (session.Started.HasValue ? "  专注 " : "  暂停 ") + clock : "";
+        SetFocusLabel(label);
+    }
+    private void SetFocusLabel(string label)
+    {
         if (CapsuleFocus.Text != label) {
             CapsuleFocus.Text = label;
             if (Window.GetWindow(this) is GlassTodoWindow window) {

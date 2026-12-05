@@ -259,14 +259,14 @@ internal sealed partial class OriginalUiWindow
             } catch (Exception) { status.Text = "上次缓存暂不可用，可重试联网或继续写草稿。"; }
         };
         foreach(var button in new[]{retry,cache}){
-            button.Background=new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(147,71,49));
-            button.Foreground=System.Windows.Media.Brushes.White;
+            button.Background=SystemParameters.HighContrast?SystemColors.HighlightBrush:new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(147,71,49));
+            button.Foreground=SystemParameters.HighContrast?SystemColors.HighlightTextBrush:System.Windows.Media.Brushes.White;
             button.BorderThickness=new Thickness(0);button.Padding=new Thickness(18,9,18,9);
             button.HorizontalAlignment=HorizontalAlignment.Left;
         }
         panel.Children.Add(retry);
         panel.Children.Add(cache);
-        websiteError = new Border { Margin = new Thickness(0,WorkbenchCaption.RowHeight,0,0), Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(249,246,241)), Child = panel };
+        websiteError = new Border { Margin = new Thickness(0,WorkbenchCaption.RowHeight,0,0), Background = SystemParameters.HighContrast?SystemColors.WindowBrush:new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(249,246,241)), Child = panel };
         windowSurface.Children.Add(websiteError);
     }
 }
