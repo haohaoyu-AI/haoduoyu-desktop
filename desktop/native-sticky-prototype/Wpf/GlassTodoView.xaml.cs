@@ -318,7 +318,10 @@ public partial class GlassTodoView : UserControl
         var today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(8));
         if (Model.Date != today && !await Model.ChangeDateAsync(today)) return;
         if (Model.NotesTab) await Model.AddNoteAsync();
-        else await Model.AddAsync();
+        else {
+            await Model.AddAsync();
+            if (Model.Status == StickyViewModel.TagNotSavedHint) Feedback(Model.Status,transient:true);
+        }
     }
     private async void DraftKeyDown(object sender, KeyEventArgs e)
     {

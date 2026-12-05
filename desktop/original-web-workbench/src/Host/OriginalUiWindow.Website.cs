@@ -171,18 +171,29 @@ internal sealed partial class OriginalUiWindow
         }
         if(!surfaceClosed && generation==websiteGeneration && !websiteReady)ShowWebsiteRecovery();
     }
+    private sealed class WebsiteRequestException(int status, string? code) : InvalidOperationException("网站未确认操作，请核对原记录。")
+    {
+        public int Status { get; } = status;
+        public string? Code { get; } = code;
+    }
+
     private async Task<JsonElement> WebsiteCallAsync(string method, object? input)
     {
         if (!IsWebsite(Core.Source) || !websiteReady) throw new InvalidOperationException("网站尚未就绪");
         var generation = websiteGeneration;
-        var expression = "location.origin==='https://haoduoyu.xyz' && self===top && window.haoduoyuDesktop[" +
+        var call = "location.origin==='https://haoduoyu.xyz' && self===top && window.haoduoyuDesktop[" +
             JsonSerializer.Serialize(method) + "](" + JsonSerializer.Serialize(input) + ")";
+        // Runtime.evaluate omits custom Error fields on rejected promises. Keep the site's HTTP status and code.
+        var expression = "Promise.resolve(" + call + ").then(value=>({value}), error=>({status:error?.status??0,code:error?.code??null}))";
         var result = await Core.CallDevToolsProtocolMethodAsync("Runtime.evaluate",
             JsonSerializer.Serialize(new { expression, awaitPromise = true, returnByValue = true }));
         using var doc = JsonDocument.Parse(result);
         if (generation != websiteGeneration || doc.RootElement.TryGetProperty("exceptionDetails", out _))
             throw new InvalidOperationException("网站未确认操作，请核对原记录。");
-        return doc.RootElement.GetProperty("result").TryGetProperty("value", out var value) ? value.Clone() : default;
+        var reply = doc.RootElement.GetProperty("result").GetProperty("value");
+        if (reply.TryGetProperty("status", out var status))
+            throw new WebsiteRequestException(status.GetInt32(), reply.GetProperty("code").GetString());
+        return reply.TryGetProperty("value", out var value) ? value.Clone() : default;
     }
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);

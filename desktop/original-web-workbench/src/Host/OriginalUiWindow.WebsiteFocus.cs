@@ -8,12 +8,15 @@ internal sealed partial class OriginalUiWindow
 {
     private sealed record LocalFocusRecord(Guid Id,DateTimeOffset StartedAt,string? Label,string? TodoId,string? TodoText,
         DateTimeOffset? EndedAt=null,int FocusedSeconds=0,DateTimeOffset RetryAt=default);
-    private sealed record LocalFocusState(FocusSession Timer,LocalFocusRecord? Recording,List<LocalFocusRecord> Pending);
+    private sealed record FocusUploadLog(Guid Id,DateTimeOffset At,string Code);
+    private sealed record LocalFocusState(FocusSession Timer,LocalFocusRecord? Recording,List<LocalFocusRecord> Pending,
+        List<FocusUploadLog>? Skipped=null);
     private LocalFocusRecord? localFocusRecord;
     private List<LocalFocusRecord> pendingFocus=[];
+    private List<FocusUploadLog> skippedFocus=[];
     private readonly SemaphoreSlim websiteFocusGate=new(1);
     private JsonElement websiteFocusSession;
-    private DateTimeOffset nextFocusRead,focusReadAt,focusServerTime;
+    private DateTimeOffset nextFocusRead,focusReadAt;
     private int websiteTodaySeconds;
     private bool websiteFocusKnown;
     private string websiteDay="";
@@ -25,7 +28,6 @@ internal sealed partial class OriginalUiWindow
         var today=data.GetProperty("today");
         websiteTodaySeconds=today.GetProperty("total_seconds").GetInt32();
         websiteDay=today.GetProperty("date").GetString()!;
-        focusServerTime=data.GetProperty("server_time").GetDateTimeOffset();
         focusReadAt=FocusClock.GetUtcNow();
         websiteFocusSession=data.GetProperty("session").Clone();
         websiteFocusKnown=true;
@@ -40,10 +42,14 @@ internal sealed partial class OriginalUiWindow
             foreach(var record in pendingFocus.ToArray()){
                 if(record.RetryAt>DateTimeOffset.UtcNow)continue;
                 try {
-                var saved=await WebsiteCallAsync("focusRecord",new {id=record.Id,startedAt=record.StartedAt,endedAt=record.EndedAt,
-                    focusedSeconds=record.FocusedSeconds,label=record.Label,todoId=record.TodoId,todoText=record.TodoText});
-                if(saved.GetProperty("id").GetGuid()!=record.Id)continue;
-                pendingFocus.Remove(record);SaveFocus();uploaded=true;
+                    var saved=await WebsiteCallAsync("focusRecord",new {id=record.Id,startedAt=record.StartedAt,endedAt=record.EndedAt,
+                        focusedSeconds=record.FocusedSeconds,label=record.Label,todoId=record.TodoId,todoText=record.TodoText});
+                    if(saved.GetProperty("id").GetGuid()!=record.Id)continue;
+                    pendingFocus.Remove(record);SaveFocus();uploaded=true;
+                }catch(WebsiteRequestException error) when(error.Status==409 && error.Code=="FOCUS_OVERLAP"){
+                    pendingFocus.Remove(record);
+                    skippedFocus.Add(new(record.Id,DateTimeOffset.UtcNow,"FOCUS_OVERLAP"));
+                    SaveFocus();
                 }catch(Exception){
                     int index=pendingFocus.IndexOf(record);
                     if(index>=0){pendingFocus[index]=record with {RetryAt=DateTimeOffset.UtcNow.AddMinutes(5)};SaveFocus();}
@@ -52,10 +58,9 @@ internal sealed partial class OriginalUiWindow
             if(uploaded)await ReadWebsiteFocus();
             if(!focus.Active && HasWebsiteFocus && websiteFocusSession.GetProperty("status").GetString()=="running" &&
                 websiteFocusSession.GetProperty("planned_seconds") is {ValueKind:JsonValueKind.Number} planned){
-                int excess=websiteFocusSession.GetProperty("focused_seconds").GetInt32()-planned.GetInt32();
-                if(excess>=0){
+                if(websiteFocusSession.GetProperty("focused_seconds").GetInt32()>=planned.GetInt32()){
                     await WebsiteCallAsync("focusFinish",new {id=websiteFocusSession.GetProperty("id"),
-                        version=websiteFocusSession.GetProperty("version"),endAt=focusServerTime.AddSeconds(-excess)});
+                        version=websiteFocusSession.GetProperty("version")});
                     focusFinished=true;NotifyFocusEnded(planned.GetInt32()/60);
                     await ReadWebsiteFocus();
                 }

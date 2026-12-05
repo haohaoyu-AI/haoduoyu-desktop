@@ -25,6 +25,7 @@ internal sealed partial class OriginalUiWindow
             var saved = local?.Timer ?? LoadSystem("focus.json", focus);
             localFocusRecord=local?.Recording;
             pendingFocus=local?.Pending??[];
+            skippedFocus=local?.Skipped??[];
             if (saved.Minutes is >= 5 and <= 240 && saved.Minutes % 5 == 0 &&
                 saved.Length is >= 0 and <= 240 &&
                 saved.Remaining >= TimeSpan.Zero && saved.Remaining <= TimeSpan.FromMinutes(saved.Planned) &&
@@ -69,7 +70,7 @@ internal sealed partial class OriginalUiWindow
 
     private void SaveFocus()
     {
-        try { SaveSystem("focus-workspace.json",new LocalFocusState(Snapshot(FocusClock.GetUtcNow()),localFocusRecord,pendingFocus)); }
+        try { SaveSystem("focus-workspace.json",new LocalFocusState(Snapshot(FocusClock.GetUtcNow()),localFocusRecord,pendingFocus,skippedFocus)); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
             SetWebsiteSyncStatus("专注记录保存失败：" + ex.Message);
         }

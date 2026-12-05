@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net.Http;
+using System.Net.Http.Json;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text.Json;
@@ -211,6 +213,19 @@ internal static class WidgetEvidence
             tags=(StackPanel)view.FindName("TagButtons");
             Click(tags.Children.OfType<Button>().Single(b=>Equals(b.Content,"工作")));
             input=(TextBox)view.FindName("DraftBox");
+            var rejectTag=Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"reject-widget-tag");
+            File.WriteAllText(rejectTag,"reject only the tag write");
+            try {
+                input.Text="合成标签失败待办";
+                Press((Button)view.FindName("SaveDraft"));
+                await Wait(()=>input.Text=="" && ((TextBlock)view.FindName("WidgetFeedback")).Text.Contains("待办已保存，标签未保存"),
+                    "saved todo with tag warning");
+                var day=await evaluate("haoduoyuDesktop.readTodos(new Date(Date.now()+28800000).toISOString().slice(0,10))");
+                var single=day.GetProperty("items").EnumerateArray().Single(row=>row.GetProperty("text").GetString()=="合成标签失败待办");
+                var untagged=await evaluate("haoduoyuDesktop.todoTags({ids:["+single.GetProperty("id").GetRawText()+"]})");
+                if(untagged.GetProperty("tags").TryGetProperty(single.GetProperty("id").GetString()!,out var tag) && tag.ValueKind!=JsonValueKind.Null)
+                    throw new IOException("Rejected tag was reported as saved");
+            } finally {File.Delete(rejectTag);}
             input.Text="合成带标签待办";
             Press((Button)view.FindName("SaveDraft"));
             await Wait(()=>Item(rows,"合成带标签待办")!=null && input.Text=="","tagged todo saved");
@@ -247,7 +262,17 @@ internal static class WidgetEvidence
             await Wait(()=>((Button)view.FindName("FocusPause")).IsVisible,"running website focus");
             Click((Button)view.FindName("FocusPause"));
             var paused=await Session("paused");
-            await evaluate("haoduoyuDesktop.focusResume("+JsonSerializer.Serialize(new {id=paused.GetProperty("id"),version=paused.GetProperty("version"),device="合成第二设备"})+")");
+            await Wait(()=>Equals(((Button)view.FindName("FocusPause")).Content,"继续"),"paused in widget");
+            using var secondDevice=new HttpClient(new HttpClientHandler {UseProxy=false,AllowAutoRedirect=false})
+                {BaseAddress=new Uri("https://haoduoyu.xyz/api/v1/")};
+            secondDevice.DefaultRequestHeaders.Add("X-Public-Business","1");
+            var deviceState=await secondDevice.GetFromJsonAsync<JsonElement>("focus/current");
+            var observed=deviceState.GetProperty("data").GetProperty("session");
+            if(observed.GetProperty("id").GetGuid()!=paused.GetProperty("id").GetGuid() || observed.GetProperty("status").GetString()!="paused")
+                throw new IOException("Second device did not see the paused session");
+            using var resume=await secondDevice.PostAsJsonAsync("focus/sessions/"+observed.GetProperty("id").GetGuid()+"/resume",
+                new {version=observed.GetProperty("version"),device="合成第二设备"});
+            resume.EnsureSuccessStatusCode();
             await Wait(()=>Equals(((Button)view.FindName("FocusPause")).Content,"暂停"),"resumed on another device");
             Click((Button)view.FindName("FocusEnd"));
             for(int n=0;;n++){
@@ -257,6 +282,7 @@ internal static class WidgetEvidence
                 await Task.Delay(200);
             }
             File.WriteAllText(Path.Combine(directory,"widget-live-notes.txt"),"当天碎碎念经独立网站请求读回，失败时以原 ID 留存本机。");
+            File.WriteAllText(Path.Combine(directory,"widget-live-focus.txt"),"挂件按待办启动并暂停专注，第二设备继续同一会话，挂件读回并结束。");
         } finally {widget.Close();}
     }
 

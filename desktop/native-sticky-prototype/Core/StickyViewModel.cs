@@ -66,6 +66,7 @@ public sealed class StickyViewModel(LocalTodoClient client, DateOnly date, bool 
     public const string OfflineHint = "离线：改动先存在本机，联网后自动同步";
     public const string ReviewHint = "有挂件碎碎念待确认。点击查看原文，当天可提交，往日记录留在本机。";
     public const string UnknownHint = "保存结果尚未确认，请在主窗口核对。输入仍保留。";
+    public const string TagNotSavedHint = "待办已保存，标签未保存。可在「全部」查看这条待办。";
 
     /// <summary>The host reports the website connection; the widget itself always writes to this computer first.</summary>
     public void SetOffline(bool value, string? detail = null)
@@ -110,7 +111,9 @@ public sealed class StickyViewModel(LocalTodoClient client, DateOnly date, bool 
         var originalDraft = draft;
         var saved = await client.CreateAsync(Date, originalDraft,tag:selectedTag=="全部"?null:selectedTag);
         if (draft == originalDraft) ClearDraft();
-        Merge(saved); status = "";
+        Merge(saved);
+        status = saved.Original.TryGetProperty("tag_error", out var error) && error.ValueKind == JsonValueKind.String
+            ? TagNotSavedHint : "";
     }, queue: true);
     /// <summary>Saves the box as a note in the chosen category; recognised "#标签" become labels and leave the text.</summary>
     public async Task AddNoteAsync()
