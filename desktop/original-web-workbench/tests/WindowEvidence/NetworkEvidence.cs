@@ -178,7 +178,7 @@ internal static class NetworkEvidence
                 var widget = (ToggleButton)Get(caption, "Widget");
                 string State() => Get(caption, "Connection").ToString()!;
                 var title = (string)Get(caption, "TitleText");
-                if (!Regex.IsMatch(title, @"^好多鱼工作台 体验版 · \d+\.\d+\.\d+-preview · \d{2}-\d{2} \d{2}:\d{2}$")) throw new Exception("Caption title without version: " + title);
+                if (!Regex.IsMatch(title, @"^好多鱼工作台 体验版 · \d+\.\d+\.\d+-preview · \d{4}-\d{2}-\d{2} \d{2}:\d{2} 北京时间$")) throw new Exception("Caption title without version: " + title);
                 if (AutomationProperties.GetName(widget) != "挂件" || ((ToolTip)widget.ToolTip).Content as string != "打开或关闭桌面挂件")
                     throw new Exception("The widget button lost its name or hint.");
                 Mark("caption title: " + title);
