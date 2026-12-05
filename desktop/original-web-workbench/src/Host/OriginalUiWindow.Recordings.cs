@@ -29,6 +29,11 @@ internal sealed partial class OriginalUiWindow
     {
         widgetRecorder=new WidgetRecorder(workspace);
         recordingLibrary=new(widgetRecorder.Store);
+        var toggle=caption.AddDesktopCommand("开始录音",async ()=>await widgetRecorder.Toggle(this));
+        widgetRecorder.StateChanged+=(active,notice)=>{
+            toggle.Content=active?"停止录音":"开始录音";
+            toggle.ToolTip=notice;
+        };
         recordingsButton=caption.AddDesktopCommand("录音",()=>ShowRecordings(null));
         widgetRecorder.Changed+=RecordingChanged;
         Loaded+=(_,_)=>OpenRecordingActions();
@@ -161,6 +166,7 @@ internal sealed partial class OriginalUiWindow
 
     private async Task RecordingAction(string? action,string id)
     {
+        if(action=="settings"){widgetRecorder!.Settings(this);return;}
         if(action=="back"){CloseRecordings();return;}
         if(action=="ready"){
             recordingPageReady=true;

@@ -66,14 +66,20 @@ internal sealed class WidgetRecorder
         };
         timer.Start();
     }
+    internal event Action<bool,string>? StateChanged;
+    internal async Task Toggle(Window owner)
+    {
+        if(changing || closing || settingsOpen)return;
+        if(capture!=null){await Stop();return;}
+        try {
+            if(RecorderOAuth.Grant()==null || RecorderSecrets.Read("Gemini").Length==0)Settings(owner);
+        } catch(RecordingIssue issue){message=issue.Message;Paint();return;}
+        if(!closing)await Start();
+    }
     internal void Attach(GlassTodoWindow window)
     {
         view=(GlassTodoView)window.Content;
-        view.EnableRecorder(async ()=>{
-            if(changing || closing)return;
-            if(capture==null)await Start();else await Stop();
-        },()=>Settings(window));
-        window.IsVisibleChanged+=async (_,_)=>{if(!window.IsVisible && capture!=null) await Stop();};
+        view.EnableRecorder(()=>Toggle(window),()=>Settings(window));
         window.Closed+=(_,_)=>view=null;
         Paint();
     }
@@ -84,8 +90,8 @@ internal sealed class WidgetRecorder
         if(capture!=null)await Stop();
     }
     private string Dir=>Path.Combine(store,job!.Id);
-    private void Paint() => view?.RecorderState(capture!=null && elapsed.IsRunning,changing,
-        elapsed.Elapsed,message.Length==0?queue.Notice:message);
+    private void Paint() { StateChanged?.Invoke(capture!=null && elapsed.IsRunning,message); view?.RecorderState(capture!=null && elapsed.IsRunning,changing,
+        elapsed.Elapsed,message.Length==0?queue.Notice:message); }
     private async Task Start()
     {
         changing=true;message="正在打开麦克风";Paint();
@@ -93,7 +99,7 @@ internal sealed class WidgetRecorder
         {
             capture=new MediaCapture();
             await capture.InitializeAsync(new MediaCaptureInitializationSettings{StreamingCaptureMode=StreamingCaptureMode.Audio});
-            if(closing || view?.IsVisible!=true)throw new OperationCanceledException();
+            if(closing)throw new OperationCanceledException();
             job=new RecordingJob();Directory.CreateDirectory(Dir);
             var folder=await StorageFolder.GetFolderFromPathAsync(Dir);
             var file=await folder.CreateFileAsync(RecordingFiles.Audio,CreationCollisionOption.FailIfExists);
@@ -111,7 +117,7 @@ internal sealed class WidgetRecorder
             message="无法录音，请检查默认麦克风、隐私权限及媒体功能包";
         }
         finally {changing=false;Paint();}
-        if((closing || view?.IsVisible!=true) && capture!=null)await Stop();
+        if(closing && capture!=null)await Stop();
     }
     private void CaptureFailed(MediaCapture sender,MediaCaptureFailedEventArgs args) =>
         Application.Current.Dispatcher.InvokeAsync(async ()=>{if(sender==capture)await Stop();});
@@ -142,7 +148,7 @@ internal sealed class WidgetRecorder
         catch(Exception){message="本机队列需核对";}
         Paint();
     }
-    private void Settings(Window owner)
+    internal void Settings(Window owner)
     {
         if(settingsOpen)return;
         settingsOpen=true;

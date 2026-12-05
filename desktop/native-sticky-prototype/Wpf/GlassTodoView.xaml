@@ -203,14 +203,16 @@
 
   <DataTemplate x:Key="TodoRow">
    <Grid x:Name="Row" Background="Transparent">
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <Grid.ColumnDefinitions>
      <ColumnDefinition Width="14"/><ColumnDefinition Width="10"/><ColumnDefinition Width="*"/><ColumnDefinition Width="40"/><ColumnDefinition Width="32"/>
     </Grid.ColumnDefinitions>
+    <ContentControl x:Name="Details" Grid.Row="1" Grid.Column="2" Grid.ColumnSpan="3" Loaded="DetailLoaded"/>
     <Border x:Name="Highlight" Grid.ColumnSpan="5" Margin="-8,0" CornerRadius="4" Background="Transparent" IsHitTestVisible="False"/>
     <CheckBox Style="{StaticResource TodoCompletion}" IsChecked="{Binding Completed, Mode=OneWay}" VerticalAlignment="Top" Margin="0,9,0,0" Click="CompletionClicked"
      Tag="{Binding AnimationTag, RelativeSource={RelativeSource AncestorType=UserControl}}" AutomationProperties.Name="{Binding Text}"/>
     <Button x:Name="Label" Grid.Column="2" Style="{StaticResource RowText}" Click="OpenClicked"
-     AutomationProperties.Name="{Binding Text, StringFormat='在主窗口打开：{0}'}">
+     AutomationProperties.Name="{Binding Text, StringFormat='待办：{0}'}">
      <TextBlock x:Name="LabelText" Text="{Binding Text}" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="40"
       LineHeight="20" LineStackingStrategy="BlockLineHeight" Margin="0,6"/>
     </Button>
@@ -233,6 +235,7 @@
   <!-- 碎碎念: time + text; the dot is the category (green 生活, terracotta 工作). -->
   <DataTemplate x:Key="NoteRow">
    <Grid x:Name="Row" Background="Transparent">
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <Grid.ColumnDefinitions><ColumnDefinition Width="48"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
     <Border x:Name="Highlight" Grid.ColumnSpan="2" Margin="-8,0" CornerRadius="4" Background="Transparent" IsHitTestVisible="False"/>
     <StackPanel Orientation="Horizontal" VerticalAlignment="Top" Height="20" Margin="0,6,0,0" IsHitTestVisible="False">
@@ -256,7 +259,7 @@
    <Grid Margin="15,11,15,11">
     <Grid.RowDefinitions>
      <RowDefinition Height="32"/><RowDefinition Height="8"/><RowDefinition Height="32"/><RowDefinition Height="8"/>
-     <RowDefinition Height="*"/><RowDefinition Height="8"/><RowDefinition Height="36"/><RowDefinition Height="Auto"/>
+     <RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="36"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
     </Grid.RowDefinitions>
 
     <!-- Row 1: date, an optional status icon, and four equal icons. The whole row drags the widget. -->
@@ -319,7 +322,9 @@
 
     <!-- Row 3: the list. 8px extra on each side keeps the row highlight inside the scroll viewport. -->
     <Grid Grid.Row="4" Margin="-8,0">
-     <ScrollViewer x:Name="TodoScroll" Style="{StaticResource OverlayScroll}">
+     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+     <StackPanel x:Name="TagButtons" Orientation="Horizontal" Margin="8,0" Visibility="Collapsed"/>
+     <ScrollViewer Grid.Row="1" x:Name="TodoScroll" Style="{StaticResource OverlayScroll}">
       <StackPanel Margin="8,0">
        <ItemsControl x:Name="TodoRows" ItemsSource="{Binding PendingItems}" ItemTemplate="{StaticResource TodoRow}" Focusable="False"/>
        <Button x:Name="CompletedToggle" Background="Transparent" Style="{StaticResource PlainButton}" Height="28" Margin="0,4,0,0" Click="CompletedToggleClicked"
@@ -344,7 +349,7 @@
         Visibility="{Binding TodosEmpty, Converter={StaticResource Shown}}"/>
       </StackPanel>
      </ScrollViewer>
-     <ScrollViewer x:Name="NoteScroll" Style="{StaticResource OverlayScroll}" Visibility="Collapsed">
+     <ScrollViewer Grid.Row="1" x:Name="NoteScroll" Style="{StaticResource OverlayScroll}" Visibility="Collapsed">
       <StackPanel Margin="8,0">
        <ItemsControl x:Name="NoteRows" ItemsSource="{Binding Notes}" ItemTemplate="{StaticResource NoteRow}" Focusable="False"/>
        <TextBlock x:Name="NoteEmpty" Text="今天还没有碎碎念" FontSize="12" Foreground="{DynamicResource MutedBrush}" Margin="0,8,0,0"
@@ -389,7 +394,15 @@
       </Button>
      </Grid>
     </Border>
-    <Border x:Name="FocusBar" Grid.Row="7" Margin="0,9,0,0" Padding="0,7,0,0" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource DividerBrush}" Visibility="Collapsed">
+    <Grid Grid.Row="7" x:Name="QuickNotePanel" Visibility="Collapsed" Margin="0,5,0,0">
+     <TextBox x:Name="QuickNote" MaxLength="500" Padding="7,4" Background="{DynamicResource FieldBrush}" Foreground="{DynamicResource InkBrush}" BorderBrush="{DynamicResource FieldStrokeBrush}" ToolTip="碎碎念 · 回车保存" AutomationProperties.Name="记碎碎念"/>
+     <TextBlock x:Name="QuickNoteHint" Text="记一句碎碎念，回车保存" Margin="8,4" IsHitTestVisible="False" Foreground="{DynamicResource PlaceholderBrush}"/>
+    </Grid>
+    <StackPanel Grid.Row="5" x:Name="InlineEditor" Visibility="Collapsed">
+     <TextBox x:Name="TodoRemark" Foreground="{DynamicResource InkBrush}" Background="{DynamicResource FieldBrush}" Padding="5" ToolTip="待办备注 · 移开焦点自动保存" AutomationProperties.Name="待办备注"/>
+     <Button x:Name="RowFocus" Content="开始专注" Style="{StaticResource FocusButton}"/>
+    </StackPanel>
+    <Border x:Name="FocusBar" Grid.Row="8" Margin="0,9,0,0" Padding="0,7,0,0" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource DividerBrush}" Visibility="Collapsed">
      <StackPanel>
       <DockPanel Margin="0,0,0,4">
        <TextBlock x:Name="FocusHeading" Text="专注" FontSize="12" VerticalAlignment="Center" Foreground="{DynamicResource InkBrush}"/>

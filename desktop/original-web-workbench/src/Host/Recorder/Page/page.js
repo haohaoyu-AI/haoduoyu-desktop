@@ -31,7 +31,7 @@ function render() {
   }
   el('detail').hidden=!row;
   el('empty').hidden=!!row;
-  el('empty').textContent=query?'没有找到匹配的录音。':'还没有录音。在桌面挂件点麦克风即可开始。';
+  el('empty').textContent=query?'没有找到匹配的录音。':'还没有录音。点主窗口「开始录音」或挂件麦克风即可开始。';
   if (!row) return;
   el('title').textContent=row.title;
   el('meta').textContent=row.date+' · '+row.duration;
@@ -53,7 +53,7 @@ function render() {
 el('search').oninput=render;
 el('summary').onclick=()=>{tab='analysis';render()};
 el('full').onclick=()=>{tab='transcript';render()};
-for(const action of ['drive','retry','download','restore','back']) el(action).onclick=()=>send(action);
+for(const action of ['drive','retry','download','restore','settings','back']) el(action).onclick=()=>send(action);
 el('copy').onclick=()=>send(tab==='analysis'?'copyAnalysis':'copyTranscript');
 chrome.webview.addEventListener('message',({data})=>{
   if(data.theme) {

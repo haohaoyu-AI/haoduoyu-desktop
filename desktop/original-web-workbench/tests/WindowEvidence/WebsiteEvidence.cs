@@ -93,16 +93,7 @@ internal static class WebsiteEvidence
                     // Keep the upgrade fixture draft aside while independently measuring the real service worker.
                     if(!fresh)File.Move(draft,syntheticFile,true);
                 } else {
-                    if(phase=="website-cached-recovery"){
-                        Button? cache=null;
-                        for(int n=0;n<150 && cache==null;n++){
-                            await Task.Delay(200);
-                            cache=Find<Button>(window,b=>b.Content as string=="用上次缓存");
-                        }
-                        if(cache==null || window.Ready.IsCompleted)throw new IOException("Bad shell did not offer manual cache recovery");
-                        cache.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                    }
-                    await window.Ready.WaitAsync(TimeSpan.FromSeconds(45));
+                    await window.Ready.WaitAsync(TimeSpan.FromSeconds(95));
                     if (new Uri(window.Core.Source).Host!="haoduoyu.xyz") throw new IOException("Wrong top-level origin");
                     async Task<JsonElement> Evaluate(string expression) {
                         var raw=await window.Core.CallDevToolsProtocolMethodAsync("Runtime.evaluate",
@@ -147,7 +138,7 @@ internal static class WebsiteEvidence
                         await Evaluate("(async()=>{const r=await navigator.serviceWorker.ready;await r.update();for(let n=0;n<100&&r.installing;n++)await new Promise(f=>setTimeout(f,100));return true})()");
                     }
                     if(phase=="website-cached-recovery" && version!=File.ReadAllText(Path.Combine(evidence,"website-B.txt")))
-                        throw new IOException("Manual cache recovery did not open the last ready shell");
+                        throw new IOException("Automatic cache recovery did not open the last ready shell");
                     if(submitDraft){
                         for(int i=0;i<100&&File.Exists(draftFile);i++)await Task.Delay(200);
                         if(File.Exists(draftFile))throw new IOException("The website did not acknowledge the offline draft");

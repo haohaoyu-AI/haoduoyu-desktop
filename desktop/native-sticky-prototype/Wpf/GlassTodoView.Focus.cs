@@ -4,6 +4,21 @@ namespace Haoduoyu.NativeSticky;
 
 public partial class GlassTodoView
 {
+    public Action<NativeTodo>? RowFocusRequested {get;set;}
+    public void ShowElapsedFocus(int seconds,bool running)
+    {
+        var clock=$"{seconds/60:D2}:{seconds%60:D2}";
+        FocusClock.Text="已专注 "+clock;
+        FocusProgress.Visibility=Visibility.Collapsed;
+        CapsuleFocus.Text=(running?"  专注 ":"  暂停 ")+clock;
+    }
+    public void ShowWebsiteFocusTotal(int seconds,bool confirmed)
+    {
+        int minutes=seconds/60;
+        FocusToday.Text=minutes<60?$"今天 {minutes} 分":$"今天 {minutes/60} 小时 {minutes%60} 分";
+        FocusToday.ToolTip=confirmed?"网站多设备合计":"上次读取的网站合计";
+    }
+
     public void EnableFocus(Action<int> adjust, Action start, Action again, Action togglePause, Action end, Action<bool> sound)
     {
         FocusBar.Visibility = FocusSound.Visibility = Visibility.Visible;
@@ -18,6 +33,7 @@ public partial class GlassTodoView
 
     public void DisplayFocus(FocusSession session, DateTimeOffset now, bool finished)
     {
+        FocusProgress.Visibility=Visibility.Visible;
         var minutes = (int)session.Today(now).TotalMinutes;
         FocusToday.Text = minutes < 60 ? $"今天 {minutes} 分" : $"今天 {minutes / 60} 小时 {minutes % 60} 分";
         FocusHeading.Text = finished ? "专注结束" : "专注";

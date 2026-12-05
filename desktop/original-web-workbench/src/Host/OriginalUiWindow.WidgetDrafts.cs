@@ -10,6 +10,61 @@ namespace Haoduoyu.OriginalUi;
 
 internal sealed partial class OriginalUiWindow
 {
+    private async Task ConfigureWidgetEditors(Haoduoyu.NativeSticky.GlassTodoView view)
+    {
+        var root=Path.GetDirectoryName(profileDirectory)!;
+        string Read(string name)=>File.Exists(Path.Combine(root,name))?File.ReadAllText(Path.Combine(root,name)):"";
+        void Save(string name,string text){
+            var file=Path.Combine(root,name);
+            File.WriteAllText(file+".tmp",text);File.Move(file+".tmp",file,true);
+        }
+        view.EnableInlineNotes(Read("widget-note-draft.txt"),text=>Save("widget-note-draft.txt",text),async text=>{
+            try {
+                var day=DateTime.UtcNow.AddHours(8).ToString("yyyy-MM-dd");
+                bool work=view.Model.SelectedTag=="工作";
+                var input=JsonSerializer.SerializeToElement(new {date=day,category=work?"work":"life",text,labels=new[]{work?"工作":"生活"}});
+                await SubmitWidgetNoteAsync(Guid.NewGuid(),input,true);
+                refreshWidget?.Invoke();return true;
+            } catch(Exception ex){MessageBox.Show(ex.Message);return false;}
+        },async (row,note)=>{
+            try {
+                var result=await WebsiteCallAsync("setTodoNote",new {id=row.Id,note,version=row.Version});
+                string savedNote=result.TryGetProperty("note",out var field)?field.GetString()??"":"";
+                if(result.GetProperty("id").GetString()!=row.Id || result.GetProperty("version").GetInt64()!=row.Version+1 || savedNote!=note)
+                    throw new IOException("网站尚未确认备注。");
+                refreshWidget?.Invoke();return true;
+            } catch(Exception){MessageBox.Show("备注未确认，编辑框保留原文。请核对网站版本与待办。");return false;}
+        });
+        string[] tags=["全部","工作","生活"];
+        try {
+            var settings=await WebsiteCallAsync("widgetTags",null);
+            var configured=settings.GetProperty("tags").EnumerateArray().Select(x=>x.GetString()!).Where(x=>!string.IsNullOrWhiteSpace(x)).Distinct().ToArray();
+            if(configured.Length>0)tags=configured;
+        } catch(Exception){ }
+        view.ConfigureTags(tags,Read("widget-selected-tag.txt"),tag=>Save("widget-selected-tag.txt",tag));
+    }
+
+    private bool replayingNotes;
+    private async Task ReplayWidgetNotes()
+    {
+        if(replayingNotes || !WidgetDocument())return;
+        replayingNotes=true;
+        try {
+            foreach(var row in WidgetDrafts().Where(r=>r.TryGetProperty("autoUpload",out var auto) && auto.GetBoolean())){
+                var id=row.GetProperty("id").GetGuid();
+                var date=row.GetProperty("date").GetString();
+                if(date!=DateTime.UtcNow.AddHours(8).ToString("yyyy-MM-dd"))continue;
+                var list=await WebsiteCallAsync("readNotes",new {date,category=row.GetProperty("category")});
+                var receipt=list.GetProperty("entries").EnumerateArray().FirstOrDefault(x=>x.GetProperty("id").GetGuid()==id);
+                if(receipt.ValueKind==JsonValueKind.Undefined)receipt=await WebsiteCallAsync("createNote",row);
+                if(MatchesWidgetNote(receipt,row)){
+                    var archive=Directory.CreateDirectory(Path.Combine(WidgetDraftsFolder,"已确认"));
+                    File.Move(Path.Combine(WidgetDraftsFolder,id+".json"),Path.Combine(archive.FullName,id+".json"));
+                }
+            }
+        } catch(Exception){ /* Retain both the local text and its original ID for the next reconciliation. */ }
+        finally{replayingNotes=false;}
+    }
     private string WidgetDraftsFolder => Path.Combine(Path.GetDirectoryName(profileDirectory)!, "挂件待确认");
     private IEnumerable<JsonElement> WidgetDrafts()
     {
@@ -53,10 +108,16 @@ internal sealed partial class OriginalUiWindow
                 .SetEquals(row.GetProperty("labels").EnumerateArray().Select(x => x.GetString()));
     }
 
-    private async Task<JsonElement> SubmitWidgetNoteAsync(Guid id, JsonElement input)
+    private async Task<JsonElement> SubmitWidgetNoteAsync(Guid id, JsonElement input,bool autoUpload=false)
     {
-        var row = JsonSerializer.SerializeToElement(new { id, version=1, created_at=DateTimeOffset.UtcNow,
+        var row = JsonSerializer.SerializeToElement(new { id, autoUpload, version=1, created_at=DateTimeOffset.UtcNow,
             date=input.GetProperty("date"), category=input.GetProperty("category"), text=input.GetProperty("text"),labels=input.GetProperty("labels") });
+        if(autoUpload){
+            Directory.CreateDirectory(WidgetDraftsFolder);
+            Recorder.Disk.Write(Path.Combine(WidgetDraftsFolder,id+".json"),row.GetRawText());
+            _=ReplayWidgetNotes();
+            return row;
+        }
         if (WidgetDocument() && row.GetProperty("date").GetString() == DateTime.UtcNow.AddHours(8).ToString("yyyy-MM-dd")) {
             try {
                 var saved = await WebsiteCallAsync("createNote", row);
@@ -81,7 +142,18 @@ internal sealed partial class OriginalUiWindow
         var result = category == null ? await WebsiteCallAsync("readTodos", date) :
             await WebsiteCallAsync("readNotes", new {date,category});
         var projection = JsonNode.Parse(result.GetRawText())!.AsObject();
-        if (category == null) projection["widgetNotesForReview"] = WidgetDrafts().Count();
+        if(category==null){
+            projection["widgetNotesForReview"]=WidgetDrafts().Count();
+            var items=projection["items"]!.AsArray();
+            foreach(var batch in items.Chunk(200)){
+                try {
+                    var assignments=await WebsiteCallAsync("todoTags",new {ids=batch.Select(r=>r!["id"]!.GetValue<string>())});
+                    var tags=assignments.GetProperty("tags");
+                    foreach(var item in batch)
+                        if(tags.TryGetProperty(item!["id"]!.GetValue<string>(),out var tag))item["tag"]=tag.GetString();
+                }catch(Exception){break;}
+            }
+        }
         else {
             var rows = projection["entries"]!.AsArray();
             var ids = rows.Select(node=>node?["id"]?.GetValue<string>()).ToHashSet();

@@ -50,7 +50,86 @@ public partial class GlassTodoView : UserControl
         else OpenRequested?.Invoke(this, null);
     }
 
-    private void OpenClicked(object sender, RoutedEventArgs e) => OpenRequested?.Invoke(this, (sender as FrameworkElement)?.DataContext as NativeTodo);
+    private NativeTodo? editing;
+    private Func<NativeTodo,string,Task<bool>>? saveRemark;
+    private bool savingRemark;
+
+    private void PlaceEditor(ContentControl slot)
+    {
+        if(slot.Content==InlineEditor)return;
+        if(InlineEditor.Parent is Panel panel)panel.Children.Remove(InlineEditor);
+        if(InlineEditor.Parent is ContentControl previous)previous.Content=null;
+        slot.Content=InlineEditor;
+    }
+    private void DetailLoaded(object sender,RoutedEventArgs e)
+    {
+        if(sender is ContentControl {DataContext:NativeTodo row} slot && editing?.Id==row.Id)PlaceEditor(slot);
+    }
+    private async Task<bool> CommitRemark()
+    {
+        if(editing==null || TodoRemark.Text==(editing.Note??""))return true;
+        if(savingRemark || saveRemark==null)return false;
+        savingRemark=true;
+        var text=TodoRemark.Text;
+        try {
+            if(!await saveRemark(editing,text))return false;
+            editing=editing with {Note=text,Version=editing.Version+1};
+            return true;
+        } finally {savingRemark=false;}
+    }
+    private async void OpenClicked(object sender,RoutedEventArgs e)
+    {
+        if((sender as FrameworkElement)?.DataContext is NativeTodo row && saveRemark!=null){
+            if(!await CommitRemark())return;
+            if(editing?.Id==row.Id && InlineEditor.IsVisible){InlineEditor.Visibility=Visibility.Collapsed;editing=null;return;}
+            if(sender is not Button {Parent:Grid grid} || grid.Children.OfType<ContentControl>().FirstOrDefault(x=>x.Name=="Details") is not {} slot)return;
+            editing=row;PlaceEditor(slot);TodoRemark.Text=row.Note??"";
+            InlineEditor.Visibility=Visibility.Visible;TodoRemark.Focus();
+        } else OpenRequested?.Invoke(this,(sender as FrameworkElement)?.DataContext as NativeTodo);
+    }
+    public void FocusNote(){QuickNote.Focus();Keyboard.Focus(QuickNote);}
+    public void EnableInlineNotes(string draft,Action<string> persist,Func<string,Task<bool>> submit,Func<NativeTodo,string,Task<bool>> remark)
+    {
+        saveRemark=remark;QuickNote.Text=draft;QuickNotePanel.Visibility=Visibility.Visible;
+        void Hint()=>QuickNoteHint.Visibility=QuickNote.Text.Length==0?Visibility.Visible:Visibility.Collapsed;
+        Hint();
+        QuickNote.TextChanged+=(_,_)=>{Hint();persist(QuickNote.Text);};
+        QuickNote.PreviewKeyDown+=async (_,e)=>{
+            if(e.Key!=Key.Enter || QuickNote.IsReadOnly || string.IsNullOrWhiteSpace(QuickNote.Text))return;
+            e.Handled=true;QuickNote.IsReadOnly=true;
+            try {if(await submit(QuickNote.Text))QuickNote.Clear();}
+            finally {QuickNote.IsReadOnly=false;}
+        };
+        TodoRemark.LostKeyboardFocus+=async (_,_)=>await CommitRemark();
+        RowFocus.Click+=(_,_)=>{if(FocusIdle.IsVisible && editing!=null)RowFocusRequested?.Invoke(editing);};
+    }
+    public void ConfigureTags(string[] tags,string selected,Action<string> persist)
+    {
+        TagButtons.Visibility=Visibility.Visible;
+        void Paint(){
+            TagButtons.Children.Clear();
+            double available=TagButtons.ActualWidth;
+            double used=0;
+            var menu=new ContextMenu();
+            foreach(var tag in tags){
+                void Select(){Model.SelectedTag=tag;persist(tag);Paint();}
+                var button=new Button{Content=tag,Style=(Style)FindResource("FocusButton"),Padding=new Thickness(6,1,6,1),
+                    FontWeight=tag==Model.SelectedTag?FontWeights.Bold:FontWeights.Normal};
+                button.Measure(new Size(double.PositiveInfinity,double.PositiveInfinity));
+                used+=button.DesiredSize.Width;
+                if(available>0 && used+44>available && tag!=tags[0]){
+                    var option=new MenuItem{Header=tag,IsChecked=tag==Model.SelectedTag};
+                    option.Click+=(_,_)=>Select();menu.Items.Add(option);
+                } else {button.Click+=(_,_)=>Select();TagButtons.Children.Add(button);}
+            }
+            if(menu.Items.Count>0){
+                var more=new Button{Content="更多",Style=(Style)FindResource("FocusButton"),ContextMenu=menu};
+                more.Click+=(_,_)=>{menu.PlacementTarget=more;menu.IsOpen=true;};TagButtons.Children.Add(more);
+            }
+        }
+        Model.SelectedTag=tags.Contains(selected)?selected:tags[0];
+        TagButtons.SizeChanged+=(_,_)=>Paint();Paint();
+    }
     private void CollapseClicked(object sender, RoutedEventArgs e) => CollapseRequested?.Invoke(this, EventArgs.Empty);
     private void PinClicked(object sender, RoutedEventArgs e)
     {
