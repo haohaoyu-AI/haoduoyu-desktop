@@ -221,8 +221,10 @@ internal static class WidgetEvidence
             Click(label);
             var remark=(TextBox)view.FindName("TodoRemark");
             await Wait(()=>remark.IsVisible,"expanded todo editor");
+            widget.Activate();
+            await Wait(()=>remark.Focus() && remark.IsKeyboardFocusWithin,"caret in inline editor");
             remark.Text="挂件合成备注";
-            quick.Focus();
+            await Wait(()=>quick.Focus() && quick.IsKeyboardFocusWithin,"leave inline editor");
             for(int n=0;;n++){
                 var day=await evaluate("haoduoyuDesktop.readTodos(new Date(Date.now()+28800000).toISOString().slice(0,10))");
                 if(day.GetProperty("items").EnumerateArray().Any(r=>r.GetProperty("id").GetString()==taggedId && r.TryGetProperty("note",out var note) && note.GetString()=="挂件合成备注"))break;

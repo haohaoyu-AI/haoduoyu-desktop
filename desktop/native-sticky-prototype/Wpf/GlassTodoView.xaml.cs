@@ -100,6 +100,14 @@ public partial class GlassTodoView : UserControl
             try {if(await submit(QuickNote.Text))QuickNote.Clear();}
             finally {QuickNote.IsReadOnly=false;}
         };
+        // A website refresh can recreate a row between focus and input. Also settle a
+        // changed editor which has already lost keyboard focus during reattachment.
+        var deferredSave=new System.Windows.Threading.DispatcherTimer {Interval=TimeSpan.FromMilliseconds(350)};
+        deferredSave.Tick+=async (_,_)=>{
+            deferredSave.Stop();
+            if(!TodoRemark.IsKeyboardFocusWithin)await CommitRemark();
+        };
+        TodoRemark.TextChanged+=(_,_)=>{deferredSave.Stop();deferredSave.Start();};
         TodoRemark.LostKeyboardFocus+=async (_,_)=>await CommitRemark();
         RowFocus.Click+=(_,_)=>{if(FocusIdle.IsVisible && editing!=null)RowFocusRequested?.Invoke(editing);};
     }
