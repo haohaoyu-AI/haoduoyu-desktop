@@ -138,7 +138,7 @@ internal static class WebsiteEvidence
                         await Evaluate("(async()=>{const r=await navigator.serviceWorker.ready;await r.update();for(let n=0;n<100&&r.installing;n++)await new Promise(f=>setTimeout(f,100));return true})()");
                     }
                     if(phase=="website-cached-recovery" && version!=File.ReadAllText(Path.Combine(evidence,"website-B.txt")))
-                        throw new IOException("Manual cache recovery did not open the last ready shell");
+                        throw new IOException("Automatic cache recovery did not open the last ready shell");
                     if(submitDraft){
                         for(int i=0;i<100&&File.Exists(draftFile);i++)await Task.Delay(200);
                         if(File.Exists(draftFile))throw new IOException("The website did not acknowledge the offline draft");

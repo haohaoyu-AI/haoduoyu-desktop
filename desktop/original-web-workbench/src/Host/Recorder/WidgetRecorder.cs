@@ -71,7 +71,9 @@ internal sealed class WidgetRecorder
     {
         if(changing || closing || settingsOpen)return;
         if(capture!=null){await Stop();return;}
-        if(RecorderOAuth.Grant()==null || RecorderSecrets.Read("Gemini").Length==0)Settings(owner);
+        try {
+            if(RecorderOAuth.Grant()==null || RecorderSecrets.Read("Gemini").Length==0)Settings(owner);
+        } catch(RecordingIssue issue){message=issue.Message;Paint();return;}
         if(!closing)await Start();
     }
     internal void Attach(GlassTodoWindow window)
@@ -146,7 +148,7 @@ internal sealed class WidgetRecorder
         catch(Exception){message="本机队列需核对";}
         Paint();
     }
-    private void Settings(Window owner)
+    internal void Settings(Window owner)
     {
         if(settingsOpen)return;
         settingsOpen=true;

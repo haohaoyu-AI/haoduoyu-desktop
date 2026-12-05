@@ -49,7 +49,7 @@ internal sealed class RecordingLibrary(string store)
                 items.Add((time,new(id,Title(job,summary),time.ToString("yyyy-MM-dd HH:mm"),
                     $"{(int)duration.TotalMinutes}:{duration.Seconds:00}",job.Phase=="done"?"整理好了":job.Status,
                     summary,Text(RecordingFiles.Transcript),File.Exists(Path.Combine(dir,RecordingFiles.Audio)),
-                    job.DriveIds.ContainsKey(id),job.Phase!="done" && !job.Blocked,job.Phase=="done")));
+                    job.DriveIds.ContainsKey(id),job.Phase!="done" && job.Paused && !job.Blocked,job.Phase=="done")));
             }
             catch(Exception ex) when(ex is JsonException or IOException or RecordingIssue or UnauthorizedAccessException)
             { /* One unreadable receipt should not hide other recordings. */ }

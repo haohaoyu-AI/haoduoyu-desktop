@@ -166,6 +166,7 @@ internal sealed partial class OriginalUiWindow
 
     private async Task RecordingAction(string? action,string id)
     {
+        if(action=="settings"){widgetRecorder!.Settings(this);return;}
         if(action=="back"){CloseRecordings();return;}
         if(action=="ready"){
             recordingPageReady=true;
