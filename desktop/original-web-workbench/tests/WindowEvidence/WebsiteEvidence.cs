@@ -93,16 +93,7 @@ internal static class WebsiteEvidence
                     // Keep the upgrade fixture draft aside while independently measuring the real service worker.
                     if(!fresh)File.Move(draft,syntheticFile,true);
                 } else {
-                    if(phase=="website-cached-recovery"){
-                        Button? cache=null;
-                        for(int n=0;n<150 && cache==null;n++){
-                            await Task.Delay(200);
-                            cache=Find<Button>(window,b=>b.Content as string=="用上次缓存");
-                        }
-                        if(cache==null || window.Ready.IsCompleted)throw new IOException("Bad shell did not offer manual cache recovery");
-                        cache.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                    }
-                    await window.Ready.WaitAsync(TimeSpan.FromSeconds(45));
+                    await window.Ready.WaitAsync(TimeSpan.FromSeconds(95));
                     if (new Uri(window.Core.Source).Host!="haoduoyu.xyz") throw new IOException("Wrong top-level origin");
                     async Task<JsonElement> Evaluate(string expression) {
                         var raw=await window.Core.CallDevToolsProtocolMethodAsync("Runtime.evaluate",

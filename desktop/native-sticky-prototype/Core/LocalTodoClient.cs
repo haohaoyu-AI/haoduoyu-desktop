@@ -82,11 +82,11 @@ public sealed class LocalTodoClient(ILocalTodoTransport transport)
         finally { serial.Release(); }
     }
 
-    public Task<NativeTodo> CreateAsync(DateOnly date, string text, CancellationToken cancellation = default)
+    public Task<NativeTodo> CreateAsync(DateOnly date, string text, CancellationToken cancellation = default,string? tag=null)
     {
         text = ValidateText(text);
         var id = Guid.NewGuid().ToString("D");
-        return WriteAsync("/todos", "POST", JsonSerializer.SerializeToElement(new { id, date = Day(date), text }),
+        return WriteAsync("/todos", "POST", tag==null?JsonSerializer.SerializeToElement(new { id, date = Day(date), text }):JsonSerializer.SerializeToElement(new {id,date=Day(date),text,tag}),
             row => row.Id == id && row.Date == date && row.Text == text && !row.Completed && row.Version == 1, cancellation);
     }
 

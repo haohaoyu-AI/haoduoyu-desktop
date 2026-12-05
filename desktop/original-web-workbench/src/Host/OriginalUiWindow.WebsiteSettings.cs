@@ -35,6 +35,14 @@ internal sealed partial class OriginalUiWindow
         backup.Click += (_, _) => ShowLegacyReview();
         panel.Children.Add(backup);
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
+        panel.Children.Add(new TextBlock {Text="录音快捷键 · Ctrl+Alt 加以下按键"});
+        var keys=new ComboBox {ItemsSource=new[]{System.Windows.Input.Key.R,System.Windows.Input.Key.M,System.Windows.Input.Key.F9},SelectedItem=recordKey};
+        keys.SelectionChanged+=(_,_)=>{
+            if(keys.SelectedItem is System.Windows.Input.Key key && key!=recordKey && !SetRecordKey(key)){
+                keys.SelectedItem=recordKey;MessageBox.Show(this,"快捷键不可用，请换一个。");
+            }
+        };
+        panel.Children.Add(keys);
         var review = new Button {Content="查看待确认的挂件碎碎念"};
         review.Click += (_, _) => ReviewWidgetDrafts();
         panel.Children.Add(review);

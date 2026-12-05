@@ -200,6 +200,7 @@ internal sealed partial class OriginalUiWindow
 #if DESKTOP_PRODUCTION
         AttachFocus((GlassTodoView)window.Content);
         widgetRecorder?.Attach(window);
+        if(LiveWebsite)await ConfigureWidgetEditors((GlassTodoView)window.Content);
 #endif
         RememberWidget(window);
         stickyWindow = window;
@@ -229,6 +230,9 @@ internal sealed partial class OriginalUiWindow
                 }
                 noticed = false;
                 lastProbe = DateTime.UtcNow;
+                #if DESKTOP_PRODUCTION
+                if(LiveWebsite)await ReplayWidgetNotes();
+#endif
                 var requestedRevision = revision;
                 var token =
 #if DESKTOP_PRODUCTION

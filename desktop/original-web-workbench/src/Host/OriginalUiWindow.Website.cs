@@ -57,6 +57,7 @@ internal sealed partial class OriginalUiWindow
         core.NavigationStarting += (_, e) => {
             if (!IsWebsite(e.Uri)) { e.Cancel = true; return; }
             websiteReady = false;
+            if(e.Uri!=cachedNavigation)cacheTried=false;
             _ = WatchWebsiteAsync(++websiteGeneration);
         };
         core.NewWindowRequested += (_, e) => { e.Handled = true; if (e.IsUserInitiated) OpenExternal(e.Uri); };
@@ -92,9 +93,9 @@ internal sealed partial class OriginalUiWindow
         };
         core.NavigationCompleted += async (_, e) => {
             if (e.WebErrorStatus == CoreWebView2WebErrorStatus.OperationCanceled) return;
-            if (!e.IsSuccess) { ShowWebsiteRecovery(); return; }
+            if (!e.IsSuccess) { await TryWebsiteRecovery(websiteGeneration); return; }
             var generation = websiteGeneration;
-            for (var n = 0; n < 50 && generation == websiteGeneration && !surfaceClosed; n++) {
+            for (var n = 0; n < 225 && generation == websiteGeneration && !surfaceClosed; n++) {
                 try {
                     if (await core.ExecuteScriptAsync("!!document.querySelector('.shell[data-user] #main') && !!document.querySelector('meta[name=haoduoyu-shell-version]')") == "true")
                     {
@@ -109,6 +110,9 @@ internal sealed partial class OriginalUiWindow
                         if (ready.TrySetResult()) _ = OpenWidgetWhenReadyAsync();
 #else
                         ready.TrySetResult();
+#endif
+                        #if DESKTOP_NATIVE_STICKY_CANDIDATE
+                        _=ReplayWidgetNotes();
 #endif
                         _ = CarryPendingTodosAsync();
                         await OfferWebsiteDraftAsync();
@@ -149,8 +153,17 @@ internal sealed partial class OriginalUiWindow
     }
     private async Task WatchWebsiteAsync(int generation)
     {
-        await Task.Delay(TimeSpan.FromSeconds(12));
-        if (!surfaceClosed && !websiteReady && generation == websiteGeneration) ShowWebsiteRecovery();
+        await Task.Delay(TimeSpan.FromSeconds(45));
+        if (!surfaceClosed && !websiteReady && generation == websiteGeneration) await TryWebsiteRecovery(generation);
+    }
+    private bool cacheTried;
+    private async Task TryWebsiteRecovery(int generation)
+    {
+        if(!cacheTried && !offlineDraftUnsaved){
+            cacheTried=true;
+            try {if(await NavigateLastCacheAsync(generation))return;} catch(Exception){ }
+        }
+        if(!surfaceClosed && generation==websiteGeneration && !websiteReady)ShowWebsiteRecovery();
     }
     private async Task<JsonElement> WebsiteCallAsync(string method, object? input)
     {
@@ -239,9 +252,15 @@ internal sealed partial class OriginalUiWindow
                 status.Text = await NavigateLastCacheAsync() ? "正在打开上次可用的网站缓存。" : "此设备还没有可用的网站缓存，可继续写草稿。";
             } catch (Exception) { status.Text = "上次缓存暂不可用，可重试联网或继续写草稿。"; }
         };
+        foreach(var button in new[]{retry,cache}){
+            button.Background=new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(147,71,49));
+            button.Foreground=System.Windows.Media.Brushes.White;
+            button.BorderThickness=new Thickness(0);button.Padding=new Thickness(18,9,18,9);
+            button.HorizontalAlignment=HorizontalAlignment.Left;
+        }
         panel.Children.Add(retry);
         panel.Children.Add(cache);
-        websiteError = new Border { Margin = new Thickness(0,WorkbenchCaption.RowHeight,0,0), Background = SystemColors.WindowBrush, Child = panel };
+        websiteError = new Border { Margin = new Thickness(0,WorkbenchCaption.RowHeight,0,0), Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(249,246,241)), Child = panel };
         windowSurface.Children.Add(websiteError);
     }
 }

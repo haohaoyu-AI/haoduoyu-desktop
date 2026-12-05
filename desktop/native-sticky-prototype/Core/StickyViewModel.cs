@@ -38,16 +38,19 @@ public sealed class StickyViewModel(LocalTodoClient client, DateOnly date, bool 
     public string CategoryLabel => noteWork ? "工作" : "生活";
     public string Placeholder => notesTab ? "记一句…" : "待办…";
 
-    public IReadOnlyList<NativeTodo> PendingItems => day?.Items.Where(row => !row.Completed).ToArray() ?? [];
-    public IReadOnlyList<NativeTodo> CompletedItems => day?.Items.Where(row => row.Completed).ToArray() ?? [];
+    private string selectedTag="全部";
+    public string SelectedTag {get=>selectedTag;set { if(value!=selectedTag){selectedTag=value;NotifyAll();} }}
+    private bool MatchesTag(NativeTodo row)=>selectedTag=="全部" || row.Original.TryGetProperty("tag",out var tag) && tag.ToString()==selectedTag;
+    public IReadOnlyList<NativeTodo> PendingItems => day?.Items.Where(row => !row.Completed && MatchesTag(row)).ToArray() ?? [];
+    public IReadOnlyList<NativeTodo> CompletedItems => day?.Items.Where(row => row.Completed && MatchesTag(row)).ToArray() ?? [];
     public IReadOnlyList<NativeNote> Notes => notes;
     /// <summary>Existing, unarchived labels offered after "#" in the note box.</summary>
     public IReadOnlyList<string> Labels => labels;
-    public int PendingCount => day?.Items.Count(row => !row.Completed) ?? 0;
-    public int CompletedCount => day?.Items.Count(row => row.Completed) ?? 0;
+    public int PendingCount => day?.Items.Count(row => !row.Completed && MatchesTag(row)) ?? 0;
+    public int CompletedCount => day?.Items.Count(row => row.Completed && MatchesTag(row)) ?? 0;
     public int NoteCount => notes.Count;
     public bool HasCompleted => CompletedCount > 0;
-    public bool TodosEmpty => day is not null && day.Items.Count == 0;
+    public bool TodosEmpty => day is not null && PendingCount + CompletedCount == 0;
     public bool NotesEmpty => day is not null && notes.Count == 0;
     public string DateLabel => Date.ToString("M月d日") + " " + new[] { "周日", "周一", "周二", "周三", "周四", "周五", "周六" }[(int)Date.DayOfWeek];
     public string ShortDate => Date.Month + "/" + Date.Day;
@@ -105,7 +108,7 @@ public sealed class StickyViewModel(LocalTodoClient client, DateOnly date, bool 
     public Task AddAsync() => day is null ? Task.CompletedTask : RunAsync(async () =>
     {
         var originalDraft = draft;
-        var saved = await client.CreateAsync(Date, originalDraft);
+        var saved = await client.CreateAsync(Date, originalDraft,tag:selectedTag=="全部"?null:selectedTag);
         if (draft == originalDraft) ClearDraft();
         Merge(saved); status = "";
     }, queue: true);

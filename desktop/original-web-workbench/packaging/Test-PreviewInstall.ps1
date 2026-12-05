@@ -53,6 +53,12 @@ if ($previousCommand -notmatch '^"([^"]+)"') {throw 'Missing installed 3.6 execu
 $previousApp=Split-Path -Parent $Matches[1]
 dotnet run --project (Join-Path $PSScriptRoot '../tests/WindowEvidence/WindowEvidence.csproj') -c Release "-p:AppDir=$previousApp" -- $previousApp legacy-seed "$env:RUNNER_TEMP/window-evidence/live" "$env:RUNNER_TEMP/window-seed.js"
 if ($LASTEXITCODE) {throw 'Could not seed 3.6 data before upgrade'}
+$releasedName='Haoduoyu.DesktopPreview-3.8.0-preview-win-x64.msi'
+gh release download v3.8.0-preview --repo $env:GITHUB_REPOSITORY --pattern $releasedName --dir $env:RUNNER_TEMP
+if ($LASTEXITCODE) {throw 'Could not download released 3.8 preview'}
+$released=Join-Path $env:RUNNER_TEMP $releasedName
+if ((Get-FileHash $released -Algorithm SHA256).Hash -ine '9af42ddcb68c701cf54732ffe7acb0fc1c6eac5ff1787a1f3895e6d279071805') {throw 'Released 3.8 preview checksum mismatch'}
+Invoke-Installer i $released
 # An owner who turned on 「登录 Windows 时只显示桌面挂件」 keeps it across updates, although every
 # build installs into its own versioned folder and the old one is removed.
 $runPath='HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
@@ -110,4 +116,4 @@ Invoke-Installer x $fixture
 foreach ($file in $markers) {
     if ([IO.File]::ReadAllText($file) -cne 'synthetic queue/draft marker') {throw 'A data marker changed'}
 }
-'Preview installed and uninstalled with msiexec. The tested 3.6.0 preview (4e369c1) upgraded in place, a widget sign-in entry turned on after installing was removed on uninstall, the installed synthetic 3.0.5 family survived, and both user-data roots kept their synthetic markers.' | Set-Content (Join-Path $Evidence 'install-result.txt')
+'Preview installed and uninstalled with msiexec. The tested 3.6.0 preview upgraded via released 3.8.0 in place, a widget sign-in entry turned on after installing was removed on uninstall, the installed synthetic 3.0.5 family survived, and both user-data roots kept their synthetic markers.' | Set-Content (Join-Path $Evidence 'install-result.txt')
