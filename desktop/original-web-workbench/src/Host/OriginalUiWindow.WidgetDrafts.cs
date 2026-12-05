@@ -22,14 +22,14 @@ internal sealed partial class OriginalUiWindow
                 unreadable.Add(name);view.Feedback("本机草稿或设置读取失败，原文件已保留。");return "";
             }
         }
-        void Save(string name,string text){
+        bool Save(string name,string text){
             var file=Path.Combine(root,name);
             try{
                 if(unreadable.Contains(name))throw new IOException();
                 FileSystemTrust.RejectLinksInExistingPath(file);FileSystemTrust.RejectLinksInExistingPath(file+".tmp");
-                File.WriteAllText(file+".tmp",text);File.Move(file+".tmp",file,true);
+                File.WriteAllText(file+".tmp",text);File.Move(file+".tmp",file,true);return true;
             }catch(Exception ex) when(ex is IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException){
-                view.Feedback("未能保存到本机。请保留输入框中的原文，再试一次。");
+                view.Feedback("未能保存到本机。请保留输入框中的原文，再试一次。");return false;
             }
         }
         view.EnableInlineNotes(Read("widget-note-draft.txt"),text=>Save("widget-note-draft.txt",text),async text=>{

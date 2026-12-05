@@ -52,7 +52,9 @@ public partial class GlassTodoView : UserControl
 
     private NativeTodo? editing;
     private Func<NativeTodo,string,Task<long?>>? saveRemark;
-    private bool savingRemark;
+    private readonly SemaphoreSlim remarkGate=new(1);
+    public bool UnsavedRemark=>editing!=null && TodoRemark.Text!=(editing.Note??"");
+    public bool UnsavedQuickNote {get;private set;}
 
     private void PlaceEditor(ContentControl slot)
     {
@@ -65,20 +67,19 @@ public partial class GlassTodoView : UserControl
     {
         if(sender is ContentControl {DataContext:NativeTodo row} slot && editing?.Id==row.Id)PlaceEditor(slot);
     }
-    private async Task<bool> CommitRemark()
+    internal async Task<bool> CommitRemark()
     {
-        if(editing==null || TodoRemark.Text==(editing.Note??""))return true;
-        if(savingRemark || saveRemark==null)return false;
-        savingRemark=true;
-        var text=TodoRemark.Text;
+        await remarkGate.WaitAsync();
         try {
+            if(editing==null || !UnsavedRemark || saveRemark==null)return true;
+            var text=TodoRemark.Text;
             var version=await saveRemark(editing,text);
             if(version==null){RemarkStatus.Text="网站尚未确认，备注原文保留。";return false;}
             editing=editing with {Note=text,Version=version.Value};
             RemarkStatus.Text="";
             return true;
         } catch(Exception){RemarkStatus.Text="网站暂不可用，备注原文保留。";return false;}
-        finally {savingRemark=false;}
+        finally {remarkGate.Release();}
     }
     private async void OpenClicked(object sender,RoutedEventArgs e)
     {
@@ -92,12 +93,12 @@ public partial class GlassTodoView : UserControl
     }
     public void Feedback(string text){WidgetFeedback.Text=text;WidgetFeedback.Visibility=string.IsNullOrEmpty(text)?Visibility.Collapsed:Visibility.Visible;}
     public void FocusNote(){QuickNote.Focus();Keyboard.Focus(QuickNote);}
-    public void EnableInlineNotes(string draft,Action<string> persist,Func<string,Task<bool>> submit,Func<NativeTodo,string,Task<long?>> remark)
+    public void EnableInlineNotes(string draft,Func<string,bool> persist,Func<string,Task<bool>> submit,Func<NativeTodo,string,Task<long?>> remark)
     {
         saveRemark=remark;QuickNote.Text=draft;QuickNotePanel.Visibility=Visibility.Visible;
         void Hint()=>QuickNoteHint.Visibility=QuickNote.Text.Length==0?Visibility.Visible:Visibility.Collapsed;
         Hint();
-        QuickNote.TextChanged+=(_,_)=>{Hint();persist(QuickNote.Text);};
+        QuickNote.TextChanged+=(_,_)=>{Hint();UnsavedQuickNote=!persist(QuickNote.Text) && QuickNote.Text.Length>0;};
         QuickNote.PreviewKeyDown+=async (_,e)=>{
             if(e.Key!=Key.Enter || e.IsRepeat || QuickNote.IsReadOnly || string.IsNullOrWhiteSpace(QuickNote.Text))return;
             e.Handled=true;QuickNote.IsReadOnly=true;

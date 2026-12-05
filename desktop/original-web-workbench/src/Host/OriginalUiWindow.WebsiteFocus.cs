@@ -7,7 +7,7 @@ namespace Haoduoyu.OriginalUi;
 internal sealed partial class OriginalUiWindow
 {
     private sealed record LocalFocusRecord(Guid Id,DateTimeOffset StartedAt,string? Label,string? TodoId,string? TodoText,
-        DateTimeOffset? EndedAt=null,int FocusedSeconds=0);
+        DateTimeOffset? EndedAt=null,int FocusedSeconds=0,DateTimeOffset RetryAt=default);
     private sealed record LocalFocusState(FocusSession Timer,LocalFocusRecord? Recording,List<LocalFocusRecord> Pending);
     private LocalFocusRecord? localFocusRecord;
     private List<LocalFocusRecord> pendingFocus=[];
@@ -38,12 +38,16 @@ internal sealed partial class OriginalUiWindow
             await ReadWebsiteFocus();
             bool uploaded=false;
             foreach(var record in pendingFocus.ToArray()){
+                if(record.RetryAt>DateTimeOffset.UtcNow)continue;
                 try {
                 var saved=await WebsiteCallAsync("focusRecord",new {id=record.Id,startedAt=record.StartedAt,endedAt=record.EndedAt,
                     focusedSeconds=record.FocusedSeconds,label=record.Label,todoId=record.TodoId,todoText=record.TodoText});
                 if(saved.GetProperty("id").GetGuid()!=record.Id)continue;
                 pendingFocus.Remove(record);SaveFocus();uploaded=true;
-                }catch(Exception){continue;}
+                }catch(Exception){
+                    int index=pendingFocus.IndexOf(record);
+                    if(index>=0){pendingFocus[index]=record with {RetryAt=DateTimeOffset.UtcNow.AddMinutes(5)};SaveFocus();}
+                }
             }
             if(uploaded)await ReadWebsiteFocus();
             if(!focus.Active && HasWebsiteFocus && websiteFocusSession.GetProperty("status").GetString()=="running" &&
