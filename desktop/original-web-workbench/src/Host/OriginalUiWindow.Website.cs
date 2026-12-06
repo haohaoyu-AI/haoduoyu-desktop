@@ -173,16 +173,18 @@ internal sealed partial class OriginalUiWindow
                 updateVersion=typeof data.version==='string' && data.version?data.version:null;paintUpdate();
               });
               // 录音页打开时，侧栏只高亮「录音」；点侧栏其他模块就收起录音页。
-              new MutationObserver(()=>{
-                const open=document.documentElement.hasAttribute('data-desktop-recordings-open');
-                document.querySelector('[data-desktop-recordings]')?.classList.toggle('active',open);
-              }).observe(document.documentElement,{attributes:true,attributeFilter:['data-desktop-recordings-open']});
               document.addEventListener('click',e=>{
+                if(!document.documentElement)return;
                 const item=e.target.closest?.('#site-nav .nav-item, #site-nav .brand');
                 if(!item || item.matches('[data-desktop-recordings],[data-desktop-update]'))return;
                 if(document.documentElement.hasAttribute('data-desktop-recordings-open'))chrome.webview.postMessage('close-recordings');
               },true);
               document.addEventListener('DOMContentLoaded',()=>{
+                // documentElement only exists once parsing starts, so observe it here, not at document creation.
+                new MutationObserver(()=>{
+                  const open=document.documentElement.hasAttribute('data-desktop-recordings-open');
+                  document.querySelector('[data-desktop-recordings]')?.classList.toggle('active',open);
+                }).observe(document.documentElement,{attributes:true,attributeFilter:['data-desktop-recordings-open']});
                 const style=document.createElement('style');
                 style.textContent='html[data-desktop-recordings-open] #site-nav .nav-item.active:not([data-desktop-recordings]){background:transparent;color:var(--ink-2)}html[data-desktop-recordings-open] #site-nav .nav-item.active:not([data-desktop-recordings])>svg{color:inherit}';
                 document.head.append(style);
