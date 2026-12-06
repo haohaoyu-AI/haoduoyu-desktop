@@ -64,6 +64,8 @@ if (!$production -and $upgrades.Count) { throw 'Candidate MSI may not upgrade an
 if ($production) {
     if (!$upgrades.Count) { throw 'Production update family is missing.' }
     foreach ($rule in $xml.SelectNodes('//w:Upgrade',$ns)) {
+        if (!$preview -and $rule.GetAttribute('Id').Trim('{}') -ieq '83ed3759-2397-5ac6-8a0f-8ae30817d7bf' -and
+            $rule.SelectSingleNode('w:UpgradeVersion[@Property="RELATEDPREVIEWS"]',$ns).GetAttribute('Maximum') -eq $candidateInput.version) { continue }
         if ($rule.GetAttribute('Id').Trim('{}') -ine $candidateInput.upgrade_code) { throw 'Unexpected upgrade family.' }
     }
 }
@@ -75,16 +77,21 @@ $familyNode = $xml.SelectSingleNode('//w:Directory[@Id="CandidateFamilyFolder"]'
 if ($familyNode.GetAttribute('Name') -cne $family) { throw 'Unexpected installation directory.' }
 $registryKey = "Software\Haoduoyu\$family\Installer\" + $candidateInput.identity
 $appTarget = '[#F_' + [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes('app/haoduoyu.originalui.exe'))).ToLowerInvariant().Substring(0,32) + ']'
+$widgetOn = if ($preview) { 'EXISTINGWIDGETLOGIN' } else { 'EXISTINGWIDGETLOGIN OR PREVIEWWIDGETLOGIN' }
+$widgetOff = if ($preview) { 'NOT EXISTINGWIDGETLOGIN' } else { 'NOT (EXISTINGWIDGETLOGIN OR PREVIEWWIDGETLOGIN)' }
 foreach ($entry in $xml.SelectNodes('//w:RegistryValue',$ns)) {
+    if ($production -and !$preview -and $entry.GetAttribute('Root') -eq 'HKCU' -and
+        $entry.GetAttribute('Key') -ceq 'Software\Microsoft\Windows\CurrentVersion\Run' -and $entry.GetAttribute('Name') -ceq 'HaoduoyuDesktop' -and
+        $entry.ParentNode.GetAttribute('Condition') -ceq 'EXISTINGLOGIN OR PREVIEWLOGIN' -and $entry.GetAttribute('Value') -ceq ('"' + $appTarget + '"')) { continue }
     if ($production -and $entry.GetAttribute('Root') -eq 'HKCU' -and $entry.GetAttribute('Key') -ceq 'Software\Microsoft\Windows\CurrentVersion\Run' -and
         $entry.GetAttribute('Name') -ceq ('Haoduoyu' + $family) -and $entry.GetAttribute('Value') -ceq '[EXISTINGLOGIN]') { continue }
-    if ($preview -and $entry.GetAttribute('Root') -eq 'HKCU' -and $entry.GetAttribute('Key') -ceq 'Software\Microsoft\Windows\CurrentVersion\Run' -and
+    if ($production -and $entry.GetAttribute('Root') -eq 'HKCU' -and $entry.GetAttribute('Key') -ceq 'Software\Microsoft\Windows\CurrentVersion\Run' -and
         $entry.GetAttribute('Name') -ceq ('Haoduoyu' + $family + '.Widget') -and $entry.GetAttribute('Value') -ceq ('"' + $appTarget + '" --widget') -and
-        $entry.ParentNode.LocalName -ceq 'Component' -and $entry.ParentNode.GetAttribute('Condition') -ceq 'EXISTINGWIDGETLOGIN') { continue }
+        $entry.ParentNode.LocalName -ceq 'Component' -and $entry.ParentNode.GetAttribute('Condition') -ceq $widgetOn) { continue }
     # Without an earlier choice the install only owns the entry's name, so uninstall removes a later one.
-    if ($preview -and $entry.GetAttribute('Root') -eq 'HKCU' -and $entry.GetAttribute('Key') -ceq 'Software\Microsoft\Windows\CurrentVersion\Run' -and
+    if ($production -and $entry.GetAttribute('Root') -eq 'HKCU' -and $entry.GetAttribute('Key') -ceq 'Software\Microsoft\Windows\CurrentVersion\Run' -and
         $entry.GetAttribute('Name') -ceq ('Haoduoyu' + $family + '.Widget') -and $entry.GetAttribute('Value') -ceq '[EXISTINGWIDGETLOGIN]' -and
-        $entry.ParentNode.LocalName -ceq 'Component' -and $entry.ParentNode.GetAttribute('Condition') -ceq 'NOT EXISTINGWIDGETLOGIN') { continue }
+        $entry.ParentNode.LocalName -ceq 'Component' -and $entry.ParentNode.GetAttribute('Condition') -ceq $widgetOff) { continue }
     $protocol = 'Software\Classes\haoduoyu' + $family.ToLowerInvariant()
     if ($production -and $entry.GetAttribute('Root') -eq 'HKCU' -and $entry.GetAttribute('Key') -cin @($protocol, "$protocol\shell\open\command")) { continue }
     if ($entry.GetAttribute('Root') -ne 'HKCU' -or $entry.GetAttribute('Key') -cne $registryKey) {

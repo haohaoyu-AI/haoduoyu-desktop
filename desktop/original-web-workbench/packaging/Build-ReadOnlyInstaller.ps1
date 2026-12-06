@@ -5,6 +5,7 @@ param(
     [string]$DotnetPath = 'dotnet',
     [string]$WixPath = 'wix',
     [string]$NugetConfig,
+    [DateTimeOffset]$ReleaseTime,
     [switch]$Production,
     [switch]$Preview
 )
@@ -86,8 +87,9 @@ try {
     RequireSuccess 'Shared frontend adoption'
     & python (Join-Path $toolsDir 'verify-shared-bundle.py') $pin
     RequireSuccess 'Host assets verification'
-    $productVersion = if ($Preview) { '3.9.0-preview' } elseif ($Production) { '3.0.6' } else { '3.0.2' }
-    $buildMinute = [DateTime]::UtcNow.AddHours(8).ToString('yyyyMMddHHmm',[Globalization.CultureInfo]::InvariantCulture)
+    $productVersion = if ($Preview) { '3.9.0-preview' } elseif ($Production) { '3.9.0' } else { '3.0.2' }
+    $stamp = if ($PSBoundParameters.ContainsKey('ReleaseTime')) { $ReleaseTime } else { [DateTimeOffset]::UtcNow }
+    $buildMinute = $stamp.ToOffset([TimeSpan]::FromHours(8)).ToString('yyyyMMddHHmm',[Globalization.CultureInfo]::InvariantCulture)
     $flags = @("-p:DesktopBuildMinute=$buildMinute",'-p:DesktopNativeStickyCandidate=true', "-p:Version=$productVersion",
         "-p:DesktopImportAddonPath=$stickyAddon","-p:PathMap=$native=/_/native")
     if ($Preview) { $flags += '-p:DesktopPreview=true' }

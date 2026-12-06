@@ -1,6 +1,11 @@
 name: Desktop Release
 
 on:
+  pull_request:
+    paths:
+      - '.github/workflows/release.yml'
+      - 'desktop/original-web-workbench/packaging/**'
+      - 'desktop/original-web-workbench/src/Host/App.xaml.cs'
   push:
     tags: ['v*']
 
@@ -12,16 +17,15 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
+  package:
     runs-on: windows-latest
     timeout-minutes: 30
-    permissions:
-      contents: write
     steps:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -33,14 +37,41 @@ jobs:
       - name: Build and verify the unsigned x64 installer for this tag
         shell: pwsh
         env:
-          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
         run: |
           dotnet tool install wix --version 4.0.6 --tool-path "$env:RUNNER_TEMP/wix"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $build = Join-Path $env:RUNNER_TEMP 'desktop-package'
-          $preview = $env:RELEASE_TAG.Contains('-preview')
-          ./desktop/original-web-workbench/packaging/Build-ReadOnlyInstaller.ps1 -Production -Preview:$preview -OutputRoot $build -WixPath "$env:RUNNER_TEMP/wix/wix.exe"
+          $preview = $env:RELEASE_TAG -like '*-preview*'
+          $stamp = @{}
+          if ($env:RELEASE_TAG) {
+            $epoch = git for-each-ref --format='%(creatordate:unix)' "refs/tags/$env:RELEASE_TAG"
+            if (!$epoch -or $LASTEXITCODE) { throw 'Release tag timestamp unavailable' }
+            $stamp.ReleaseTime = [DateTimeOffset]::FromUnixTimeSeconds([long]$epoch)
+          }
+          ./desktop/original-web-workbench/packaging/Build-ReadOnlyInstaller.ps1 @stamp -Production -Preview:$preview -OutputRoot $build -WixPath "$env:RUNNER_TEMP/wix/wix.exe"
           ./desktop/original-web-workbench/packaging/Prepare-GitHubRelease.ps1 -BuildRoot $build -Bundle "$env:GITHUB_WORKSPACE/release-assets" -Tag $env:RELEASE_TAG
+      - name: Upgrade the published 3.8 installation with the stable release asset
+        if: "!contains(github.ref_name, '-preview')"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./desktop/original-web-workbench/packaging/Test-StableUpgrade.ps1 -Bundle release-assets
+      - uses: actions/upload-artifact@v4
+        with:
+          name: checked-release
+          path: release-assets/
+          if-no-files-found: error
+  release:
+    if: github.ref_type == 'tag'
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: checked-release
+          path: release-assets
       - name: Publish the checked MSI and SHA-256 file
         working-directory: release-assets
         shell: bash
