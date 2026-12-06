@@ -26,6 +26,7 @@ internal sealed partial class OriginalUiWindow
               }
               if(id==='ai-settings'){
                 button('管理这台电脑的 Gemini 钥匙','keys');
+                button('⟳ 检查更新','check-update');section.lastElementChild.id='desktop-update';section.lastElementChild.hidden=true;
               }else{
                 for(const [key,title] of Object.entries({startup:'登录 Windows 时启动主窗口',alerts:'北京时间 09:00 后提醒今日工作和待办',resident:'关闭主窗口时保留托盘',widgetStartup:'登录 Windows 时只显示挂件',keepWidget:'关闭主窗口时保留挂件'})){
                   const line=document.createElement('div'),label=document.createElement('label'),box=document.createElement('input');
@@ -47,6 +48,7 @@ internal sealed partial class OriginalUiWindow
           chrome.webview.addEventListener('message',({data})=>{
             if(data.kind!=='desktop-options')return;
             document.querySelectorAll('[data-desktop-choice]').forEach(box=>box.checked=data[box.dataset.desktopChoice]);
+            const update=document.querySelector('#desktop-update');if(update)update.hidden=!data.updateFallback;
             const key=document.querySelector('#desktop-record-key');if(key)key.value=data.recordKey;
             const info=document.querySelector('#desktop-settings-info');if(info)info.textContent=data.info;
           });
@@ -63,6 +65,7 @@ internal sealed partial class OriginalUiWindow
             }
             switch(command){
                 case "read":break;
+                case "check-update":if(checkUpdate!=null)_=checkUpdate();break;
                 case "keys":if(widgetRecorder!=null){new Recorder.RecordingKeysWindow(widgetRecorder.Keys){Owner=this}.ShowDialog();widgetRecorder.Resume();}break;
                 case "legacy" when legacyWarning==null:ShowLegacyReview();break;
                 case "backup" when legacyWarning==null:OpenFolder(LegacyFolder);break;
@@ -80,7 +83,7 @@ internal sealed partial class OriginalUiWindow
             }
         }catch(Exception){error="操作未完成，请检查本机设置。";}
         Core.PostWebMessageAsJson(JsonSerializer.Serialize(new {kind="desktop-options",recordKey=recordKey.ToString(),
-            startup=AutoStarts(),alerts=preferences.Alerts,resident=preferences.Resident,widgetStartup=preferences.WidgetStartup,
+            updateFallback=checkUpdate!=null && tray?.Visible!=true,startup=AutoStarts(),alerts=preferences.Alerts,resident=preferences.Resident,widgetStartup=preferences.WidgetStartup,
             keepWidget=preferences.KeepWidget,info=error??legacyWarning??("安装包 "+WorkbenchCaption.VersionLabel)}));
     }
 }

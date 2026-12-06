@@ -24,7 +24,24 @@ $offlineDraft=@{Id=[guid]::NewGuid();Date=[DateTime]::UtcNow.AddHours(8).ToStrin
 $run='HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 New-Item -Path $run -Force | Out-Null
 Set-ItemProperty -Path $run -Name HaoduoyuDesktop.Widget -Value 'old enabled widget'
-Install $current
+# The installed 3.9.1 predates the updater. Load the candidate UI from its build
+# against the installed base, and serve the real candidate MSI via a mock release.
+Add-Content "$env:SystemRoot/System32/drivers/etc/hosts" -Encoding ascii -Value "`r`n127.0.0.1 haoduoyu.xyz`r`n::1 haoduoyu.xyz"
+ipconfig /flushdns | Out-Null
+if (@([Net.Dns]::GetHostAddresses('haoduoyu.xyz') | Where-Object {!([Net.IPAddress]::IsLoopback($_))}).Count) {throw 'Test domain not isolated'}
+$appDir="$env:RUNNER_TEMP/desktop-package/package/App"
+$activation=(Get-Item 'HKCU:\Software\Classes\haoduoyudesktop\shell\open\command').GetValue('')
+if ($activation -notmatch '^"([^"]+Haoduoyu\.OriginalUi\.exe)"') {throw 'No stable executable'}
+$installedExe=$Matches[1]
+$evidence="$env:RUNNER_TEMP/update-evidence"
+dotnet run --project "$PSScriptRoot/../tests/StableUpdate" -c Release "-p:AppDir=$appDir" -- $appDir $current $installedExe $evidence
+if ($LASTEXITCODE) {throw 'Update card walkthrough failed'}
+$deadline=[DateTime]::UtcNow.AddMinutes(3)
+do {
+    Start-Sleep -Milliseconds 400
+    $p=Get-Process -Name 'Haoduoyu.OriginalUi' -ErrorAction SilentlyContinue | Where-Object Path -eq $installedExe | Select-Object -First 1
+} until ($p -or [DateTime]::UtcNow -ge $deadline)
+if (!$p) {throw 'Updater did not restart the installed application'}
 $stable=@($installer.RelatedProducts('{C5979D93-B039-5389-8F05-872676F842A3}'))
 if ($stable.Count -ne 1 -or $installer.ProductInfo($stable[0],'VersionString') -ne '3.9.2' -or @($installer.RelatedProducts($previewCode)).Count) {
     throw 'Expected only stable 3.9.2 after the in-place upgrade'
@@ -41,11 +58,6 @@ if (!(Test-Path $exe) -or $widget -ine ('"'+$exe+'" --widget')) {
     throw "Widget sign-in target differs from installed executable: '$widget' versus '$exe'"
 }
 if ([IO.File]::ReadAllText($draft) -cne 'upgrade-draft-38') {throw 'Old draft changed'}
-# The installed process uses the real startup path and an empty loopback endpoint.
-Add-Content "$env:SystemRoot/System32/drivers/etc/hosts" -Encoding ascii -Value "`r`n127.0.0.1 haoduoyu.xyz`r`n::1 haoduoyu.xyz"
-ipconfig /flushdns | Out-Null
-if (@([Net.Dns]::GetHostAddresses('haoduoyu.xyz') | Where-Object {!([Net.IPAddress]::IsLoopback($_))}).Count) {throw 'Test domain not isolated'}
-$p=Start-Process $exe -PassThru
 try {
     # UIAutomationClient uses the Windows Desktop framework in Windows PowerShell.
     if ($env:GITHUB_REF_TYPE -eq 'tag') {
@@ -79,5 +91,13 @@ try {
     $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($verify.ToString()))
     powershell.exe -NoProfile -EncodedCommand $encoded
     if ($LASTEXITCODE) {throw 'Installed window title check failed'}
+    Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+    $bounds=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $image=New-Object Drawing.Bitmap $bounds.Width,$bounds.Height
+    $graphics=[Drawing.Graphics]::FromImage($image)
+    try {
+        $graphics.CopyFromScreen($bounds.Location,[Drawing.Point]::Empty,$bounds.Size)
+        $image.Save("$evidence/10-reopened.png",[Drawing.Imaging.ImageFormat]::Png)
+    } finally {$graphics.Dispose();$image.Dispose()}
 } finally {if (!$p.HasExited) {Stop-Process -Id $p.Id -Force}}
 Write-Output '3.9.1 -> 3.9.2 passed: one installed product, stable title and release time, original workspace, retained draft and widget startup.'

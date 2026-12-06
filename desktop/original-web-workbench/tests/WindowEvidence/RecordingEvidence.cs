@@ -132,6 +132,18 @@ internal static class RecordingEvidence
             await Shot("delete-5-reopened");
             await core.ExecuteScriptAsync("document.querySelector('#back').click()");
             await Task.Delay(150);
+            await window.Core.ExecuteScriptAsync("document.querySelector('[data-nav=settings]').click()");
+            foreach(var (tab,id,prefix) in new[]{("ai","desktop-ai-settings","04"),("todo","desktop-widget-tags-settings","05")}){
+                for(int n=0;;n++){
+                    if(await window.Core.ExecuteScriptAsync($"!!document.getElementById('{id}')")=="true")break;
+                    await window.Core.ExecuteScriptAsync($"document.querySelector('[data-action=settings-tab][data-tab={tab}]')?.click()");
+                    if(n>70)throw new IOException("Missing desktop settings: "+tab);
+                    await Task.Delay(120);
+                }
+                await window.Core.ExecuteScriptAsync($"document.getElementById('{id}').scrollIntoView({{block:'center'}})");
+                await Task.Delay(200);
+                await new LiveCapture(window,target).Still(prefix+"-settings-"+mode);
+            }
         }
     }
 }

@@ -57,6 +57,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: ./desktop/original-web-workbench/packaging/Test-StableUpgrade.ps1 -Bundle release-assets
       - uses: actions/upload-artifact@v4
+        if: always() && !contains(github.ref_name, '-preview')
+        with:
+          name: update-evidence
+          path: ${{ runner.temp }}/update-evidence/
+      - uses: actions/upload-artifact@v4
         with:
           name: checked-release
           path: release-assets/

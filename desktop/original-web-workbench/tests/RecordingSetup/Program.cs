@@ -140,6 +140,15 @@ internal static class Program
                         Click(darkKeys,"删除");Shot(darkKeys,evidence,"11-last-key-confirm");Click(darkKeys,"取消");darkKeys.Close();
                     }finally{if(old==null)theme.DeleteValue("AppsUseLightTheme");else theme.SetValue("AppsUseLightTheme",old);}
                 }
+                // Model a 3.9.1 credential previously rejected by the client-side format check.
+                foreach(var entry in keys.List().Keys.ToArray())keys.Delete(entry.Id);
+                keys.Add("原有钥匙","synthetic:legacy+restored","用不了");
+                File.Delete(Path.Combine(recorder.Store,"key-check-392"));
+                await recorder.Shutdown();
+                recorder=new WidgetRecorder(root,_=>new Tone(tone),http);
+                await Wait(()=>keys.List().Keys.Single().State=="可以用" && keys.List().Notice.Contains("重新检查"));
+                var restored=new RecordingKeysWindow(keys){Owner=owner};restored.Show();Shot(restored,evidence,"01-legacy-restored");
+                restored.Close();
                 await recorder.Shutdown();code=0;
             }catch(Exception e){Console.Error.WriteLine(e);File.WriteAllText(Path.Combine(evidence,"error.txt"),e.ToString());}
             finally{app.Shutdown(code);}

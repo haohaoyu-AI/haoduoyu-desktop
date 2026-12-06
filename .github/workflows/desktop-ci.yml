@@ -211,30 +211,6 @@ jobs:
             ${{ runner.temp }}/release-assets/SHA256SUMS.txt
             ${{ runner.temp }}/release-assets/notes.md
           if-no-files-found: error
-  stable-upgrade:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      - uses: actions/setup-dotnet@v4
-        with:
-          global-json-file: desktop/original-web-workbench/global.json
-      - run: npm ci --prefix local-ui
-      - name: Build the stable upgrade candidate
-        run: |
-          dotnet tool install wix --version 4.0.6 --tool-path "$env:RUNNER_TEMP/wix"
-          ./desktop/original-web-workbench/packaging/Build-ReadOnlyInstaller.ps1 -Production -OutputRoot "$env:RUNNER_TEMP/stable" -WixPath "$env:RUNNER_TEMP/wix/wix.exe"
-          ./desktop/original-web-workbench/packaging/Prepare-GitHubRelease.ps1 -BuildRoot "$env:RUNNER_TEMP/stable" -Bundle release-assets
-      - name: Upgrade the installed 3.9.1 release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: ./desktop/original-web-workbench/packaging/Test-StableUpgrade.ps1 -Bundle release-assets
-      - uses: actions/upload-artifact@v4
-        with:
-          name: stable-upgrade-installer
-          path: release-assets/
   screenshots:
     runs-on: ubuntu-24.04
     timeout-minutes: 15

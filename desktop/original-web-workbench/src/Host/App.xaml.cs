@@ -90,6 +90,9 @@ public partial class App : Application
             if (widgetLaunch) window.LaunchForWidget();
             window.RepairWidgetLogin();
             window.StartRecorderQueue(root);
+#if !DESKTOP_PREVIEW
+            window.Loaded+=(_,_)=>window.WatchUpdates(root);
+#endif
 #else
             widgetListener=ThreadPool.RegisterWaitForSingleObject(widgetRequested,(_,_)=>Dispatcher.InvokeAsync(ShowWindow),null,Timeout.Infinite,false);
 #endif

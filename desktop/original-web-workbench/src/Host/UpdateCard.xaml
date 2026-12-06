@@ -1,0 +1,22 @@
+<Border x:Class="Haoduoyu.OriginalUi.UpdateCard" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+  HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="16" Padding="16,12" MinWidth="230" CornerRadius="12"
+  Background="{DynamicResource CaptionTipFill}" BorderBrush="{DynamicResource CaptionTipEdge}" BorderThickness="1">
+  <Border.Resources>
+    <Style TargetType="Button">
+      <Setter Property="Cursor" Value="Hand"/><Setter Property="Padding" Value="12,5"/>
+      <Setter Property="Foreground" Value="{DynamicResource CaptionPillOnInk}"/>
+      <Setter Property="Background" Value="{DynamicResource CaptionPillOnFill}"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+        <Border CornerRadius="7" Padding="{TemplateBinding Padding}" Background="{TemplateBinding Background}"><ContentPresenter HorizontalAlignment="Center"/></Border>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
+  </Border.Resources>
+  <Grid>
+    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+    <Grid.RowDefinitions><RowDefinition/><RowDefinition/></Grid.RowDefinitions>
+    <TextBlock Text="好多鱼工作台" Foreground="{DynamicResource CaptionInk}" FontWeight="SemiBold"/>
+    <Button Grid.Column="1" x:Name="Dismiss" Content="×" Background="Transparent" Padding="6,0" HorizontalAlignment="Right" AutomationProperties.Name="关闭更新提示"/>
+    <TextBlock Grid.Row="1" x:Name="Message" Foreground="{DynamicResource CaptionQuietInk}" Margin="0,8,16,0" VerticalAlignment="Center"/>
+    <Button Grid.Row="1" Grid.Column="1" x:Name="Install" Content="更新" Margin="0,4,0,0"/>
+  </Grid>
+</Border>
