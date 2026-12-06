@@ -13,6 +13,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using Haoduoyu.OriginalUi;
 using Haoduoyu.OriginalUi.Policy;
+using Haoduoyu.OriginalUi.Recorder;
 using Forms=System.Windows.Forms;
 
 internal static class Program
@@ -25,7 +26,36 @@ internal static class Program
         };
         NativeLibrary.Load(Path.Combine(args[0],"WebView2Loader.dll"));
         AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY",args[0]+Path.DirectorySeparatorChar);
+        if (args[1] is "seed-recording" or "verify-recording")
+            return CheckRecordingUpgrade(args[1],args[2],args[3]);
         return Run(args[0],args[1],args[2],args[3]);
+    }
+    static int CheckRecordingUpgrade(string phase,string workspace,string tone)
+    {
+        const string id="39200000000040008000000000000001";
+        const string name="升级验收合成钥匙";
+        // Generated only in the isolated runner. The model endpoint resolves to loopback.
+        string syntheticKey="AIza"+new string('0',35);
+        string store=Directory.CreateDirectory(Path.Combine(workspace,"WidgetRecordings")).FullName;
+        var library=new RecordingLibrary(store);
+        var keys=new RecordingKeys(store);
+        string dir=library.DirectoryFor(id);
+        if (phase=="seed-recording") {
+            Directory.CreateDirectory(dir);
+            new RecordingJob {Id=id,Seconds=1,Phase="done"}.Save(dir);
+            File.Copy(tone,Path.Combine(dir,RecordingFiles.Audio));
+            keys.Add(name,syntheticKey);
+        }
+        var entry=library.List().Single(r=>r.Id==id);
+        var list=keys.List();
+        if (!entry.Archived || !entry.HasAudio || !File.ReadAllBytes(Path.Combine(dir,RecordingFiles.Audio)).SequenceEqual(File.ReadAllBytes(tone)) ||
+            list.Keys.Single(k=>k.Id==list.Current).Name!=name || keys.Secret(list.Current)!=syntheticKey)
+            throw new IOException("Recording or current Windows credential did not survive the upgrade");
+        if (phase=="verify-recording") {
+            keys.Delete(list.Current);
+            Console.WriteLine("3.9.2 read back the 3.9.1 recording, identical MP3 and selected Windows credential.");
+        }
+        return 0;
     }
     static void Shot(string dir,string name){
         var size=Forms.Screen.PrimaryScreen!.Bounds;

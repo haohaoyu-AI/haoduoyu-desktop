@@ -26,13 +26,21 @@ New-Item -Path $run -Force | Out-Null
 Set-ItemProperty -Path $run -Name HaoduoyuDesktop.Widget -Value 'old enabled widget'
 # The installed 3.9.1 predates the updater. Load the candidate UI from its build
 # against the installed base, and serve the real candidate MSI via a mock release.
-Add-Content "$env:SystemRoot/System32/drivers/etc/hosts" -Encoding ascii -Value "`r`n127.0.0.1 haoduoyu.xyz`r`n::1 haoduoyu.xyz"
+Add-Content "$env:SystemRoot/System32/drivers/etc/hosts" -Encoding ascii -Value "`r`n127.0.0.1 haoduoyu.xyz generativelanguage.googleapis.com`r`n::1 haoduoyu.xyz generativelanguage.googleapis.com"
 ipconfig /flushdns | Out-Null
 if (@([Net.Dns]::GetHostAddresses('haoduoyu.xyz') | Where-Object {!([Net.IPAddress]::IsLoopback($_))}).Count) {throw 'Test domain not isolated'}
 $appDir="$env:RUNNER_TEMP/desktop-package/package/App"
 $activation=(Get-Item 'HKCU:\Software\Classes\haoduoyudesktop\shell\open\command').GetValue('')
 if ($activation -notmatch '^"([^"]+Haoduoyu\.OriginalUi\.exe)"') {throw 'No stable executable'}
 $installedExe=$Matches[1]
+dotnet run --project "$PSScriptRoot/../tests/WidgetRecorder" -c Release
+if ($LASTEXITCODE) {throw 'Synthetic audio fixture failed'}
+function Check-RecordingUpgrade($phase,$installed) {
+    $workspace=Join-Path $env:LOCALAPPDATA 'HaoduoyuDesktop/v1'
+    dotnet run --project "$PSScriptRoot/../tests/StableUpdate" -c Release "-p:AppDir=$appDir" -- (Split-Path -Parent $installed) $phase $workspace "$env:RUNNER_TEMP/recording-tone.mp3"
+    if ($LASTEXITCODE) {throw "Installed recording retention check failed: $phase"}
+}
+Check-RecordingUpgrade 'seed-recording' $installedExe
 $evidence="$env:RUNNER_TEMP/update-evidence"
 dotnet run --project "$PSScriptRoot/../tests/StableUpdate" -c Release "-p:AppDir=$appDir" -- $appDir $current $installedExe $evidence
 if ($LASTEXITCODE) {throw 'Update card walkthrough failed'}
@@ -106,4 +114,5 @@ try {
         $image.Save("$evidence/10-reopened.png",[Drawing.Imaging.ImageFormat]::Png)
     } finally {$graphics.Dispose();$image.Dispose()}
 } finally {if (!$p.HasExited) {Stop-Process -Id $p.Id -Force}}
+Check-RecordingUpgrade 'verify-recording' $exe
 Write-Output '3.9.1 -> 3.9.2 passed: one installed product, stable title and release time, original workspace, retained draft and widget startup.'

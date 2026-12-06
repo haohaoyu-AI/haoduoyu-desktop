@@ -90,8 +90,6 @@ jobs:
           $command=(Get-Item 'HKCU:\Software\Classes\haoduoyudesktop\shell\open\command').GetValue('')
           if($command -notmatch '^"([^"]+)"'){throw 'No installed stable application'}
           $app=Split-Path -Parent $Matches[1]
-          dotnet run --project desktop/original-web-workbench/tests/WidgetRecorder -c Release
-          if($LASTEXITCODE){throw 'Synthetic audio fixture failed'}
           $output="$env:RUNNER_TEMP/update-evidence"
           $drive=New-Item -Type Directory -Force "$env:RUNNER_TEMP/accept-drive/My Drive"
           subst R: $drive.Parent.FullName
