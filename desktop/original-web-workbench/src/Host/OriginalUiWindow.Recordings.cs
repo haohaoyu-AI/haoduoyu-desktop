@@ -154,7 +154,7 @@ internal sealed partial class OriginalUiWindow
         {
             var rows=await Task.Run(recordingLibrary.List);
             if(revision!=indexRevision || !recordingPageReady)return;
-            PostRecording(new {rows=rows.Select(r=>processing.TryGetValue(r.Id,out var status)?r with {Status=status,CanRetry=false,Failed=false}:r),select=requestedRecording});
+            PostRecording(new {rows=rows.Select(r=>processing.TryGetValue(r.Id,out var status)?r with {Status=status,CanRetry=false,Failed=false,SetupHint=null}:r),select=requestedRecording});
             requestedRecording=null;
         }
         catch(IOException){PostRecording(new {notice="本机录音索引暂时无法读取，请重新打开录音页。"});}

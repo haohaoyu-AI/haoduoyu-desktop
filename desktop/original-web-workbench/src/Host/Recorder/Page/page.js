@@ -21,7 +21,16 @@ function render() {
       button.append(label);
     }
     button.onclick = () => { selected=r.id; el('notice').textContent=''; render(); };
-    return button;
+    if (!r.setupHint) return button;
+    const item = document.createElement('div');
+    item.className='needs-setup';
+    const setup = document.createElement('a');
+    setup.href='#settings';
+    setup.textContent='去设置';
+    setup.setAttribute('aria-label',r.title+'：去设置');
+    setup.onclick=event=>{event.preventDefault();send('settings',r.id);};
+    item.append(button,setup);
+    return item;
   }));
   const next = row?.hasAudio ? 'https://audio.recordings.invalid/'+row.id+'/'+encodeURIComponent('音频.mp3') : '';
   if (source !== next) {
@@ -49,8 +58,9 @@ function render() {
   el('restore').hidden=!row.archived || !!row[tab];
   el('summary').setAttribute('aria-pressed',String(tab==='analysis'));
   el('full').setAttribute('aria-pressed',String(tab==='transcript'));
-  document.querySelector('.tabs').hidden=row.failed;
+  document.querySelector('.tabs').hidden=row.failed || !!row.setupHint;
   if(row.failed)el('body').textContent='这条没整理成功。可以'+(row.canRetry?'点「重试」再试一次，或':'在保留原音后')+'删除它。';
+  else if(row.setupHint)el('body').textContent=row.setupHint;
   else el('body').innerHTML=renderSafeMarkdown(row[tab] || (row.archived?'本机尚未缓存这份文字。':'处理完成后，文字会显示在这里。'));
   el('copy').disabled=!row[tab];
 }

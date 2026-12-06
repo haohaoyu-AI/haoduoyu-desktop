@@ -102,7 +102,9 @@ internal static class RecordingEvidence
                 await Check("document.querySelector('#status').textContent.includes('重新整理')");
                 await Shot("retry-processing");
             }finally{gate.Release();}
-            await Task.Delay(500);
+            const string setupState="document.querySelector('#list .needs-setup a')?.textContent==='去设置' && document.querySelector('#status').textContent==='设置还没完成' && !document.querySelector('#status').classList.contains('failed') && document.querySelector('#retry').hidden";
+            for(int i=0;i<80 && await core.ExecuteScriptAsync(setupState)!="true";i++)await Task.Delay(100);
+            await Check(setupState);
             await core.ExecuteScriptAsync("document.querySelector('#delete').click()");
             await Check("document.querySelector('#confirmDelete').open && !document.querySelector('#deleteDrive').checked");
             await Shot(mode=="dark"?"delete-2-confirm-with-cloud":"delete-2-confirm-local-only");

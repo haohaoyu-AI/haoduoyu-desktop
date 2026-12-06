@@ -80,7 +80,7 @@ internal sealed class RecorderSettings : RecordingDialog
         start=Command(panel,"开始录音",()=>{StartRequested=true;Close();},true);
         panel.Children.Add(notice);
         var details=new StackPanel();
-        panel.Children.Add(new Expander{Header="更多",Content=details,Margin=new Thickness(0,12,0,0)});
+        panel.Children.Add(new Expander{Header=new TextBlock{Text="更多",Foreground=Foreground},Foreground=Foreground,Content=details,Margin=new Thickness(0,12,0,0)});
         try{var usage=RecordingGemini.ReadUsage(store);
             Label(details,$"本月用了约 {usage.Minutes:F1} 分钟 · 约 {usage.Dollars:F3} 美元");}
         catch(System.Text.Json.JsonException){Label(details,"本月用量暂时读不出来，原记录已保留。");}
@@ -95,7 +95,7 @@ internal sealed class RecorderSettings : RecordingDialog
         Draw();
         void Draw(){
             first.Text="① 录音保存到哪"+(folder==null?"":"  ✓");
-            location.Text=folder??"没找到 Google 云端硬盘。请选择桌面版的同步文件夹。";
+            location.Text=folder??"没找到 Google 云端硬盘。点击「选择文件夹」，选电脑上的「我的云端硬盘」。没安装的话，也可以选其他文件夹。";
             second.Text="② Gemini 钥匙"+(hasKey?(Changed?"   已保存 ✓":"   已就绪 ✓"):"");
             var list=ReadKeys();
             if(list.Keys.FirstOrDefault(k=>k.Id==list.Current) is {} current)

@@ -213,6 +213,11 @@ internal static class WidgetEvidence
             input.Text="当天挂件直接传网站";
             Press((Button)view.FindName("SaveDraft"));
             await Wait(()=>input.Text=="" && notes.Items.Cast<object>().Count(n=>Equals(Prop(n,"Text"),"当天挂件直接传网站"))==2,"two distinct same-day entries with identical text");
+            var matchingIds=notes.Items.Cast<object>().Where(n=>Equals(Prop(n,"Text"),"当天挂件直接传网站")).Select(n=>(string)Prop(n,"Id")!).ToHashSet();
+            var site=await evaluate("fetch('/api/v1/note-entries?category=life&date='+new Date(Date.now()+28800000).toISOString().slice(0,10),{cache:'no-store'}).then(r=>r.json()).then(r=>r.data)");
+            var submitted=site.GetProperty("entries").EnumerateArray().Where(n=>n.GetProperty("text").GetString()=="当天挂件直接传网站").ToArray();
+            if(matchingIds.Count!=2 || submitted.Length!=2 || !matchingIds.SetEquals(submitted.Select(n=>n.GetProperty("id").GetString()!)))
+                throw new IOException("Two clicks must produce exactly two distinct matching website IDs");
             var flag=Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"reject-widget-note");
             File.WriteAllText(flag,"fail one synthetic note write");
             try {
