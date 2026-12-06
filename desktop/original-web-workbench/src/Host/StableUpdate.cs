@@ -157,7 +157,6 @@ internal sealed partial class OriginalUiWindow
 
         }
         card.Install.Click+=(_,_)=>Apply();
-        installUpdate=()=>{if(pending!=null)Apply();else _=Check(true);};
         var client=transport??new HttpClient();
         var gate=new SemaphoreSlim(1);
         async Task Check(bool manual,bool first=false){
@@ -195,6 +194,7 @@ internal sealed partial class OriginalUiWindow
             if(epoch==presentation)card.Visibility=Visibility.Collapsed;
         }
         checkUpdate=()=>Check(true);
+        installUpdate=()=>{if(pending!=null)Apply();else _=Check(true);};
         async Task Monitor(){
             try{
                 await Check(false,true);
