@@ -26,8 +26,11 @@ internal sealed partial class OriginalUiWindow
     private readonly CancellationTokenSource libraryLifetime=new();
 
     internal void StartRecorderQueue(string workspace)
+        =>AttachRecorder(new WidgetRecorder(workspace));
+
+    internal void AttachRecorder(WidgetRecorder recorder)
     {
-        widgetRecorder=new WidgetRecorder(workspace);
+        widgetRecorder=recorder;
         recordingLibrary=new(widgetRecorder.Store);
         var toggle=caption.AddDesktopCommand("开始录音",async ()=>await widgetRecorder.Toggle(this));
         widgetRecorder.StateChanged+=(active,notice)=>{
@@ -139,7 +142,7 @@ internal sealed partial class OriginalUiWindow
         {
             var rows=await Task.Run(recordingLibrary.List);
             if(revision!=indexRevision || !recordingPageReady)return;
-            PostRecording(new {rows=rows.Select(r=>processing.TryGetValue(r.Id,out var status)?r with {Status=status,CanRetry=false}:r),select=requestedRecording});
+            PostRecording(new {rows=rows.Select(r=>processing.TryGetValue(r.Id,out var status)?r with {Status=status,CanRetry=false,Failed=false}:r),select=requestedRecording});
             requestedRecording=null;
         }
         catch(IOException){PostRecording(new {notice="本机录音索引暂时无法读取，请重新打开录音页。"});}

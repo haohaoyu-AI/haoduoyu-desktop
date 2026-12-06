@@ -75,7 +75,7 @@ internal sealed partial class OriginalUiWindow
     private bool replayingNotes,replayRequested;
     private readonly HashSet<Guid> failedWidgetNotes=new();
 
-    private async Task<bool> FindWidgetReceipt(JsonElement row)
+    private async Task<bool> FindWidgetReceipt(JsonElement row,string? alternative=null)
     {
         var date=row.GetProperty("date").GetString();
         var category=row.GetProperty("category").GetString();
@@ -84,7 +84,8 @@ internal sealed partial class OriginalUiWindow
         var id=row.GetProperty("id").GetGuid();
         bool Matches(JsonElement note)=>note.GetProperty("date").GetString()==date &&
             note.GetProperty("category").GetString()==category &&
-            note.GetProperty("text").GetString()?.ReplaceLineEndings("\n")==row.GetProperty("text").GetString()?.ReplaceLineEndings("\n");
+            (note.GetProperty("text").GetString()?.ReplaceLineEndings("\n")==row.GetProperty("text").GetString()?.ReplaceLineEndings("\n") ||
+             alternative!=null && note.GetProperty("text").GetString()?.ReplaceLineEndings("\n")==alternative.ReplaceLineEndings("\n"));
         var sameId=entries.FirstOrDefault(x=>x.GetProperty("id").GetGuid()==id);
         if(sameId.ValueKind!=JsonValueKind.Undefined && !Matches(sameId))throw new IOException("网站原文已变化");
         return entries.Any(Matches);
@@ -106,7 +107,7 @@ internal sealed partial class OriginalUiWindow
                 found=await FindWidgetReceipt(JsonSerializer.SerializeToElement(payload));
             }
             payload["date"]=today;
-            if(!found)found=await FindWidgetReceipt(JsonSerializer.SerializeToElement(payload));
+            if(!found)found=await FindWidgetReceipt(JsonSerializer.SerializeToElement(payload),row.GetProperty("text").GetString());
         }
         if(!found){
             var journal=JsonNode.Parse(row.GetRawText())!.AsObject();

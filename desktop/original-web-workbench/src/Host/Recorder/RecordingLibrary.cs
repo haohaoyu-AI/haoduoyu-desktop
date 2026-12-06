@@ -31,6 +31,17 @@ internal sealed class RecordingLibrary(string store)
         return text.Length==0 ? $"录音 {job.Started:MM-dd HH:mm}" : text;
     }
 
+    private static string Status(RecordingJob job)
+    {
+        if(job.Phase=="done")return "整理好了";
+        if(job.Status.StartsWith("Gemini 配额受限"))return "钥匙额度已用完，恢复后会自动整理。";
+        if(!job.Paused && !job.Blocked && job.Attempts==0)return job.Status;
+        if(job.Status.Contains("MP3") || job.Status.Contains("未完整"))return "录音文件不完整，没法转成文字。原音还在电脑上。";
+        if(job.Status.Contains("结果未知"))return "上次整理时连接中断。重试可能再次计费。";
+        if(job.Status.Contains("没有返回") || job.Status.Contains("整理为空"))return "没有转出文字，录音可能太安静或太短。";
+        return job.Status;
+    }
+
     internal IReadOnlyList<RecordingEntry> List()
     {
         var items=new List<(DateTimeOffset Time,RecordingEntry Entry)>();
@@ -47,7 +58,7 @@ internal sealed class RecordingLibrary(string store)
                 var time=job.Started.ToOffset(TimeSpan.FromHours(8));
                 var duration=TimeSpan.FromSeconds(job.Seconds);
                 items.Add((time,new(id,Title(job,summary),time.ToString("yyyy-MM-dd HH:mm"),
-                    $"{(int)duration.TotalMinutes}:{duration.Seconds:00}",job.Phase=="done"?"整理好了":job.Status,
+                    $"{(int)duration.TotalMinutes}:{duration.Seconds:00}",Status(job),
                     summary,Text(RecordingFiles.Transcript),File.Exists(Path.Combine(dir,RecordingFiles.Audio)),
                     job.SyncRoot.Length>0 || job.DriveIds.ContainsKey(id),job.Phase!="done" && (job.Paused || job.RetryAfter>DateTimeOffset.UtcNow) && !job.Blocked,job.Phase=="done",job.Phase!="done" && (job.Attempts>0 || job.Paused || job.Blocked))));
             }

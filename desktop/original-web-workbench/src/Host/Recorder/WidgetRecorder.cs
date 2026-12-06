@@ -5,9 +5,6 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Threading;
 using Haoduoyu.NativeSticky;
-using Windows.Media.Capture;
-using Windows.Media.MediaProperties;
-using Windows.Storage;
 
 namespace Haoduoyu.OriginalUi.Recorder;
 
@@ -76,7 +73,7 @@ internal sealed class WidgetRecorder
         if(capture!=null){await Stop();return;}
         try {
             if((RecordingFolder.Find(store)==null || new RecordingKeys(store).List().Current.Length==0) && !Settings(owner,true))return;
-        } catch(Exception ex) when(ex is RecordingIssue or JsonException){message="录音设置未能读取，请重新连接 Drive 并检查 Gemini 密钥。";Paint();return;}
+        } catch(Exception ex) when(ex is RecordingIssue or JsonException){message="录音设置未能读取，请检查保存文件夹和 Gemini 钥匙。";Paint();return;}
         if(!closing)await Start();
     }
     internal void Attach(GlassTodoWindow window)

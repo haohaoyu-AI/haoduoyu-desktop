@@ -85,16 +85,16 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
                     job.Paused=false;
                 if(job.Status.StartsWith("Gemini 配额受限") && job.CredentialVersion!=geminiVersion)job.RetryAfter=default;
                 if(job.Blocked || job.Paused && !retry || !retry && job.RetryAfter>DateTimeOffset.UtcNow) continue;
-                if(!online()){Report(job,dir,"已存本机 · 等待联网");continue;}
+                if(!online() && syncFolder==null){Report(job,dir,"已存本机 · 等待联网");continue;}
                 try
                 {
-                    var folder=syncFolder?.Invoke();
+                    var folder=job.SyncRoot.Length==0?syncFolder?.Invoke():job.SyncRoot;
                     RecordingDrive? drive=null;
                     if(syncFolder!=null && folder==null){Report(job,dir,"已存本机 · 请选择录音保存文件夹");continue;}
                     if(folder==null){
-                    var token=await accessToken(cancel);
-                    if(token==null){Report(job,dir,"已存本机 · 请在录音设置连接 Drive");continue;}
-                    drive=new RecordingDrive(http,token,store,uploadHttp);
+                        var token=await accessToken(cancel);
+                        if(token==null){Report(job,dir,"已存本机 · 请在录音设置连接 Drive");continue;}
+                        drive=new RecordingDrive(http,token,store,uploadHttp);
                     }
                     async Task<bool> Archive(bool complete){
                         if(folder==null)return await drive!.Archive(job,dir,complete,cancel);
@@ -113,6 +113,7 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
                     }
                     if(job.Phase=="audio")
                     {
+                        if(!online()){Report(job,dir,"原音已保存，联网后自动整理");continue;}
                         string key=keys==null?geminiKey():keys.List().Current;
                         if(key.Length==0){Report(job,dir,"原音已存 Drive · 请设置 Gemini");continue;}
                         Report(job,dir,"转写中");

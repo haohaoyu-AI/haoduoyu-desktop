@@ -21,7 +21,19 @@ function render() {
       button.append(label);
     }
     button.onclick = () => { selected=r.id; el('notice').textContent=''; render(); };
-    return button;
+    if (!r.failed) return button;
+    const group=document.createElement('div');
+    group.className='failed-row';
+    group.append(button);
+    const action=(title,click)=>{
+      const control=document.createElement('button');
+      control.className='row-action';control.textContent=title;
+      control.onclick=()=>{selected=r.id;render();click();};
+      group.append(control);
+    };
+    if(r.canRetry)action('重试',()=>send('retry',r.id));
+    action('删除',()=>el('delete').click());
+    return group;
   }));
   const next = row?.hasAudio ? 'https://audio.recordings.invalid/'+row.id+'/'+encodeURIComponent('音频.mp3') : '';
   if (source !== next) {

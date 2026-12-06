@@ -14,6 +14,9 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Haoduoyu.OriginalUi.Recorder;
+using Haoduoyu.OriginalUi;
+using Haoduoyu.OriginalUi.Policy;
+using System.Runtime.InteropServices;
 
 internal static class Program
 {
@@ -23,7 +26,9 @@ internal static class Program
             var file=Path.Combine(args[0],name.Name+".dll");
             return File.Exists(file)?AssemblyLoadContext.Default.LoadFromAssemblyPath(file):null;
         };
-        return Run(args[1]);
+        NativeLibrary.Load(Path.Combine(args[0],"WebView2Loader.dll"));
+        AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY",args[0]+Path.DirectorySeparatorChar);
+        return Run(args[0],args[1]);
     }
     static IEnumerable<T> Children<T>(DependencyObject node) where T:FrameworkElement{
         for(int i=0;i<VisualTreeHelper.GetChildrenCount(node);i++){
@@ -43,23 +48,28 @@ internal static class Program
         for(int i=0;i<200;i++){if(ready())return;await Task.Delay(50);}
         throw new IOException("Expected recording setup state not reached");
     }
-    static int Run(string evidence){
+    static int Run(string installed,string evidence){
         Directory.CreateDirectory(evidence);
         var root=Directory.CreateTempSubdirectory().FullName;
         var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
-        var owner=new Window{Title="录音",Width=360,Height=180};
-        var label=new Button{Content="开始录音"};owner.Content=label;
+        using var manifest=typeof(App).Assembly.GetManifestResourceStream("HostAssetManifest")!;
+        using var stream=new MemoryStream();manifest.CopyTo(stream);
+        var assets=AssetCatalog.Load(Path.Combine(installed,"site"),stream.ToArray());
+        var owner=new OriginalUiWindow(assets,FileSystemTrust.PrepareProfile(root),Path.Combine(root,"Recovery"),false)
+            {Title="好多鱼工作台",LiveWebsite=true,IsolatedWebsiteFixture=true};
         var tone=Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"recording-tone.mp3");
         var model=new Model();
         using var http=new HttpClient(model);
         var recorder=new WidgetRecorder(root,_=>new Tone(tone),http);
         var library=new RecordingLibrary(recorder.Store);
         var keys=new RecordingKeys(recorder.Store);
-        recorder.StateChanged+=(active,status)=>{label.Content=active?"停止录音":status;};
-        label.Click+=async (_,_)=>await recorder.Toggle(owner);
+        owner.AttachRecorder(recorder);
         var code=1;
         owner.Loaded+=async (_,_)=>{
             try{
+                await Wait(()=>Children<Button>(owner).Any(b=>Equals(b.Content,"开始录音")));
+                var label=Children<Button>(owner).First(b=>Equals(b.Content,"开始录音"));
+                Shot(owner,evidence,"00-first-launch");
                 var setup=owner.Dispatcher.InvokeAsync(()=>label.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)));
                 await Wait(()=>app.Windows.OfType<RecorderSettings>().Any());
                 var w=app.Windows.OfType<RecorderSettings>().Single();

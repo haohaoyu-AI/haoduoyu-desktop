@@ -14,7 +14,9 @@ internal static class RecordingFolder
         foreach(var drive in DriveInfo.GetDrives()){
             foreach(var name in new[]{"我的云端硬盘","My Drive","我的雲端硬碟"}){
                 var root=Path.Combine(drive.Name,name);
-                if(Directory.Exists(root))return Path.Combine(root,"好多鱼录音");
+                if(!Directory.Exists(root))continue;
+                try{return Directory.CreateDirectory(Path.Combine(root,"好多鱼录音")).FullName;}
+                catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){continue;}
             }
         }
         return null;
@@ -34,16 +36,21 @@ internal static class RecordingFolder
     {
         if(job.SyncRoot.Length!=0)root=job.SyncRoot;
         string destination=DirectoryFor(root,job);
+        var alreadyOurs=job.SyncRoot.Length!=0;
+        if(!alreadyOurs && Directory.Exists(destination) && Directory.EnumerateFileSystemEntries(destination).Any())
+            throw new RecordingIssue("同步文件夹已有同名录音，请保留原文件并更换保存位置");
         Directory.CreateDirectory(destination);
         job.SyncRoot=root;job.Save(source);
         string[] names=complete?[RecordingFiles.Audio,RecordingFiles.Transcript,RecordingFiles.Analysis]:[RecordingFiles.Audio];
         foreach(var name in names){
             string target=Path.Combine(destination,name);
             string temp=target+"."+job.Id+".tmp";
-            await using(var input=File.OpenRead(Path.Combine(source,name)))
-            await using(var output=File.Create(temp))
-                await input.CopyToAsync(output,cancel);
-            File.Move(temp,target,true);
+            try{
+                await using(var input=File.OpenRead(Path.Combine(source,name)))
+                await using(var output=File.Create(temp))
+                    await input.CopyToAsync(output,cancel);
+                File.Move(temp,target,true);
+            }finally{File.Delete(temp);}
         }
         Disk.Write(Path.Combine(destination,RecordingFiles.Info),RecordingFiles.Description(job,source,complete));
     }
