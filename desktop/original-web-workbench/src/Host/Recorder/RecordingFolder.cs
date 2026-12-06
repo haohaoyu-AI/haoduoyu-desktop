@@ -32,8 +32,10 @@ internal static class RecordingFolder
 
     internal static async Task Archive(string root,RecordingJob job,string source,bool complete,CancellationToken cancel)
     {
+        if(job.SyncRoot.Length!=0)root=job.SyncRoot;
         string destination=DirectoryFor(root,job);
         Directory.CreateDirectory(destination);
+        job.SyncRoot=root;job.Save(source);
         string[] names=complete?[RecordingFiles.Audio,RecordingFiles.Transcript,RecordingFiles.Analysis]:[RecordingFiles.Audio];
         foreach(var name in names){
             string target=Path.Combine(destination,name);

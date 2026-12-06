@@ -5,7 +5,7 @@ using System.Text.Json;
 namespace Haoduoyu.OriginalUi.Recorder;
 
 internal sealed record RecordingEntry(string Id,string Title,string Date,string Duration,string Status,
-    string Analysis,string Transcript,bool HasAudio,bool HasFolder,bool CanRetry,bool Archived);
+    string Analysis,string Transcript,bool HasAudio,bool HasFolder,bool CanRetry,bool Archived,bool Failed);
 
 internal sealed class RecordingLibrary(string store)
 {
@@ -49,7 +49,7 @@ internal sealed class RecordingLibrary(string store)
                 items.Add((time,new(id,Title(job,summary),time.ToString("yyyy-MM-dd HH:mm"),
                     $"{(int)duration.TotalMinutes}:{duration.Seconds:00}",job.Phase=="done"?"整理好了":job.Status,
                     summary,Text(RecordingFiles.Transcript),File.Exists(Path.Combine(dir,RecordingFiles.Audio)),
-                    job.DriveIds.ContainsKey(id),job.Phase!="done" && (job.Paused || job.RetryAfter>DateTimeOffset.UtcNow) && !job.Blocked,job.Phase=="done")));
+                    job.SyncRoot.Length>0 || job.DriveIds.ContainsKey(id),job.Phase!="done" && (job.Paused || job.RetryAfter>DateTimeOffset.UtcNow) && !job.Blocked,job.Phase=="done",job.Phase!="done" && (job.Attempts>0 || job.Paused || job.Blocked))));
             }
             catch(Exception ex) when(ex is JsonException or IOException or RecordingIssue or UnauthorizedAccessException)
             { /* One unreadable receipt should not hide other recordings. */ }

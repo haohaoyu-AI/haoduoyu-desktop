@@ -18,7 +18,8 @@ internal sealed class WidgetRecorder
     private readonly DispatcherTimer timer=new(){Interval=TimeSpan.FromSeconds(1)};
     private readonly CancellationTokenSource lifetime=new();
     private readonly Stopwatch elapsed=new();
-    private MediaCapture? capture;
+    private IRecordingCapture? capture;
+    private readonly Func<Action,IRecordingCapture> makeCapture;
     private RecordingJob? job;
     private GlassTodoView? view;
     private bool changing,closing,settingsOpen;
@@ -26,12 +27,14 @@ internal sealed class WidgetRecorder
     private string message="";
     internal event Action<string,string,bool>? Changed;
     internal string Store => store;
+    internal Task Delete(string id,bool includeDrive)=>queue.Delete(id,includeDrive,lifetime.Token);
     internal Task Retry(string id) => Sync(true,id);
-    internal WidgetRecorder(string root)
+    internal WidgetRecorder(string root, Func<Action,IRecordingCapture>? captureFactory=null,System.Net.Http.HttpClient? modelHttp=null)
     {
+        makeCapture=captureFactory??(interrupted=>new MicrophoneCapture(interrupted));
         store=Path.Combine(root,"WidgetRecordings");
         Directory.CreateDirectory(store);
-        queue=new(store,RecorderOAuth.Http,async cancel=>RecorderOAuth.Grant() is {} grant ?
+        queue=new(store,modelHttp??RecorderOAuth.Http,async cancel=>RecorderOAuth.Grant() is {} grant ?
             await RecorderOAuth.Access(grant,cancel) : null,()=>RecorderSecrets.Read("Gemini"),
             System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable,RecorderOAuth.UploadHttp,()=>RecordingFolder.Find(store),new RecordingKeys(store));
         queue.Changed+=(id,status,done)=>timer.Dispatcher.InvokeAsync(()=>{
@@ -97,18 +100,12 @@ internal sealed class WidgetRecorder
         changing=true;message="正在打开麦克风";Paint();
         try
         {
-            capture=new MediaCapture();
-            await capture.InitializeAsync(new MediaCaptureInitializationSettings{StreamingCaptureMode=StreamingCaptureMode.Audio});
-            if(closing)throw new OperationCanceledException();
+            var current=makeCapture(()=>Application.Current.Dispatcher.InvokeAsync(async ()=>{if(!closing)await Stop();}));
+            capture=current;
             job=new RecordingJob();Directory.CreateDirectory(Dir);
-            var folder=await StorageFolder.GetFolderFromPathAsync(Dir);
-            var file=await folder.CreateFileAsync(RecordingFiles.Audio,CreationCollisionOption.FailIfExists);
-            var profile=MediaEncodingProfile.CreateMp3(AudioEncodingQuality.Medium);
-            profile.Audio.ChannelCount=1;profile.Audio.SampleRate=44100;profile.Audio.Bitrate=64000;
-            capture.Failed+=CaptureFailed;
             job.Started=DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8));job.Save(Dir);
             Disk.Write(Path.Combine(Dir,"capture.json"),JsonSerializer.Serialize(job));
-            await capture.StartRecordToStorageFileAsync(profile,file);
+            await capture.Start(Dir);
             elapsed.Restart();message="录音中";
         }
         catch(Exception)
@@ -119,15 +116,13 @@ internal sealed class WidgetRecorder
         finally {changing=false;Paint();}
         if(closing && capture!=null)await Stop();
     }
-    private void CaptureFailed(MediaCapture sender,MediaCaptureFailedEventArgs args) =>
-        Application.Current.Dispatcher.InvokeAsync(async ()=>{if(sender==capture)await Stop();});
     private async Task Stop()
     {
         if(changing || job==null || capture==null)return;
         changing=true;elapsed.Stop();Paint();
         try
         {
-            try {await capture.StopRecordAsync();} finally {capture.Failed-=CaptureFailed;capture.Dispose();capture=null;}
+            try {await capture.Stop();} finally {capture.Dispose();capture=null;}
         }
         catch(Exception){message="录音已中断";}
         try

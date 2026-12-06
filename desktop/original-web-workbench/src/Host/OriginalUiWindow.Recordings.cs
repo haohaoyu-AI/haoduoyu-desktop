@@ -184,7 +184,17 @@ internal sealed partial class OriginalUiWindow
                 if(job.Paused && job.Status.Contains("计费") &&
                     MessageBox.Show(this,job.Status+"。再次提交？","重试这一条录音",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
                 await widgetRecorder!.Retry(id);break;
+            case "delete": case "deleteIncludingDrive":
+                await restoreGate.WaitAsync(libraryLifetime.Token);
+                try{await widgetRecorder!.Delete(id,action=="deleteIncludingDrive");}
+                finally{restoreGate.Release();}
+                await RefreshRecordingIndex();PostRecording(new {notice="录音已删除"});break;
             case "drive":
+                if(job.SyncRoot.Length>0){
+                    var folderPath=RecordingFolder.DirectoryFor(job.SyncRoot,job);
+                    if(!Directory.Exists(folderPath))throw new RecordingIssue("Drive 同步文件夹暂时无法打开");
+                    Process.Start(new ProcessStartInfo("explorer.exe"){ArgumentList={folderPath}});break;
+                }
                 if(job.DriveIds.TryGetValue(id,out var folder))
                     Process.Start(new ProcessStartInfo("https://drive.google.com/drive/folders/"+Uri.EscapeDataString(folder)){UseShellExecute=true});
                 break;
@@ -207,6 +217,11 @@ internal sealed partial class OriginalUiWindow
             var dir=recordingLibrary!.DirectoryFor(job.Id);
             var missing=files.Where(f=>!File.Exists(Path.Combine(dir,f))).ToArray();
             if(missing.Length==0)return;
+            if(job.SyncRoot.Length>0){
+                var folder=RecordingFolder.DirectoryFor(job.SyncRoot,job);
+                foreach(var name in missing)File.Copy(Path.Combine(folder,name),Path.Combine(dir,name));
+                return;
+            }
             var grant=RecorderOAuth.Grant() ?? throw new RecordingIssue("请在录音设置连接原先的 Drive 账号");
             var token=await RecorderOAuth.Access(grant,cancel);
             var drive=new RecordingDrive(RecorderOAuth.Http,token,widgetRecorder!.Store);

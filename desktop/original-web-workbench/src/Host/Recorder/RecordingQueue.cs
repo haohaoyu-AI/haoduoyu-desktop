@@ -20,6 +20,33 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
     internal static void CredentialsChanged(string store,string provider) =>
         Disk.Write(Path.Combine(store,provider+".version"),Guid.NewGuid().ToString("N"));
 
+    internal async Task Delete(string id,bool includeDrive,CancellationToken cancel)
+    {
+        await gate.WaitAsync(cancel);
+        try{
+            var library=new RecordingLibrary(store);
+            var job=library.Read(id);
+            if(job.Phase=="capturing")throw new RecordingIssue("请先停止录音");
+            if(includeDrive && job.SyncRoot.Length>0){
+                var folder=RecordingFolder.DirectoryFor(job.SyncRoot,job);
+                if(!Directory.Exists(job.SyncRoot))throw new RecordingIssue("Drive 文件夹未连接，请连接后重试或只删本机");
+                if(Directory.Exists(folder)){
+                    foreach(var name in new[]{RecordingFiles.Audio,RecordingFiles.Transcript,RecordingFiles.Analysis,RecordingFiles.Info})
+                        File.Delete(Path.Combine(folder,name));
+                    if(!Directory.EnumerateFileSystemEntries(folder).Any())Directory.Delete(folder);
+                }
+            }
+            if(includeDrive && job.DriveIds.ContainsKey(id)){
+                var token=await accessToken(cancel)??throw new RecordingIssue("无法连接原先的 Drive 账号，可以选择只删本机");
+                await new RecordingDrive(http,token,store).Trash(job,cancel);
+            }
+            var removed=Directory.CreateDirectory(Path.Combine(store,"removed")).FullName;
+            var tombstone=Path.Combine(removed,id);
+            Directory.Move(library.DirectoryFor(id),tombstone);
+            Directory.Delete(tombstone,true);
+        }finally{gate.Release();}
+    }
+
     private string Version(string provider)
     {
         string path=Path.Combine(store,provider+".version");

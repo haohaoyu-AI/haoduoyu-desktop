@@ -39,7 +39,7 @@ internal sealed partial class OriginalUiWindow
                 string[] labels=view.Model.SelectedTag is "全部" or "生活" or "工作"?[work?"工作":"生活"]:["生活",view.Model.SelectedTag];
                 var input=JsonSerializer.SerializeToElement(new {date=day,category=work?"work":"life",text,labels});
                 await SubmitWidgetNoteAsync(Guid.NewGuid(),input);
-                view.Feedback("碎碎念已存本机，将自动同步。",transient:true);
+
                 refreshWidget?.Invoke();return true;
             } catch(Exception ex){MessageBox.Show(ex.Message);return false;}
         },async (row,note)=>{
@@ -226,6 +226,6 @@ internal sealed partial class OriginalUiWindow
         return JsonSerializer.SerializeToElement(projection);
     }
 
-    private void ReviewWidgetDrafts()=>_=ReplayWidgetNotes();
+
 }
 #endif

@@ -99,6 +99,18 @@ internal sealed class RecordingDrive(HttpClient http,string token,string root,Ht
         }
         finally { File.Delete(tmp); }
     }
+    internal async Task Trash(RecordingJob job,CancellationToken cancel)
+    {
+        var account=await Send(HttpMethod.Get,Api+"about?fields=user(permissionId)",null,cancel);
+        if(account.GetProperty("user").GetProperty("permissionId").GetString()!=job.Account)
+            throw new RecordingIssue("请连接原先的 Drive 账号，或选择只删本机");
+        string uri=Api+"files/"+Uri.EscapeDataString(job.DriveIds[job.Id]);
+        var meta=await Send(HttpMethod.Get,uri+"?fields="+Fields,null,cancel);
+        if(meta.GetProperty("appProperties").GetProperty("widgetKey").GetString()!=job.Id ||
+            meta.GetProperty("mimeType").GetString()!=FolderType)throw new RecordingIssue("Drive 文件夹不匹配，请核对");
+        if(!meta.GetProperty("trashed").GetBoolean())
+            await Send(HttpMethod.Patch,uri+"?fields=id",JsonContent.Create(new {trashed=true}),cancel);
+    }
     private static async Task<FileStream> AccountLock(string account,CancellationToken cancel)
     {
         var dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"HaoduoyuRecorderLocks");

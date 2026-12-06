@@ -187,12 +187,16 @@ internal sealed partial class OriginalUiWindow
         ((GlassTodoView)window.Content).SetVersion(WorkbenchCaption.VersionLabel);
         ((GlassTodoView)window.Content).ReviewRequested += async (_, _) => {
 #if DESKTOP_PRODUCTION
+            if(LiveWebsite){
+                var view=(GlassTodoView)window.Content;
+                view.Feedback("正在重试…");
+                await ReplayWidgetNotes();
+                view.Feedback(failedWidgetNotes.Count==0?"已传到网站 ✓":"还没传上去，原文已保存在这台电脑上。",transient:true);
+                return;
+            }
             ShowWorkspace();
 #else
             Show(); if(WindowState==WindowState.Minimized) WindowState=WindowState.Normal; Activate();
-#endif
-#if DESKTOP_PRODUCTION
-            if (LiveWebsite) { ReviewWidgetDrafts(); return; }
 #endif
             if (IsCurrent()) await Core.ExecuteScriptAsync("window.dispatchEvent(new Event('haoduoyu:review-widget-notes'))");
         };

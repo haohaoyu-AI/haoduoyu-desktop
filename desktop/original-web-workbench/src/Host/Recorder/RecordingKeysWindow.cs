@@ -21,6 +21,7 @@ internal sealed class RecordingKeysWindow : Window
             button.Click+=(_,_)=>{try{click();Draw();}catch(RecordingIssue e){notice.Text=e.Message;}catch(Exception){notice.Text="更改未完成，请检查 Windows 凭据和本机存储。";}};
             target.Children.Add(button);
         }
+        string? deleting=null;
         void Draw(){
             rows.Children.Clear();
             var list=keys.List();
@@ -29,7 +30,10 @@ internal sealed class RecordingKeysWindow : Window
                 row.Children.Add(new TextBlock{VerticalAlignment=VerticalAlignment.Center,Text=key.Name+" ···"+key.Suffix});
                 if(list.Current==key.Id)row.Children.Add(new TextBlock{Text="   当前 ✓   ",VerticalAlignment=VerticalAlignment.Center});
                 else ActionButton(row,"使用",()=>keys.Select(key.Id));
-                ActionButton(row,"删除",()=>{if(MessageBox.Show(this,"删除「"+key.Name+"」？","录音 API",MessageBoxButton.YesNo)==MessageBoxResult.Yes)keys.Delete(key.Id);});
+                if(deleting==key.Id){
+                    ActionButton(row,"确认删除",()=>{keys.Delete(key.Id);deleting=null;});
+                    ActionButton(row,"取消",()=>deleting=null);
+                }else ActionButton(row,"删除",()=>deleting=key.Id);
             }
             notice.Text=list.Notice;
         }

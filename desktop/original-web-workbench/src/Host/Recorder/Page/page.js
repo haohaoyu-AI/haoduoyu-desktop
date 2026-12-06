@@ -13,6 +13,7 @@ function render() {
   selected = row?.id || '';
   el('list').replaceChildren(...matches.map(r => {
     const button = document.createElement('button');
+    button.classList.toggle('failed',r.failed);
     button.setAttribute('aria-current',String(r.id === selected));
     for (const [tag,text] of [['strong',r.title],['small',r.date+' · '+r.duration],['small',r.status]]) {
       const label = document.createElement(tag);
@@ -36,6 +37,7 @@ function render() {
   el('title').textContent=row.title;
   el('meta').textContent=row.date+' · '+row.duration;
   el('status').textContent=row.status;
+  el('status').classList.toggle('failed',row.failed);
   el('drive').disabled=!row.hasFolder;
   el('retry').hidden=!row.canRetry || ['上传中','转写中','正在保存整理结果'].includes(row.status);
   el('player').hidden=!row.hasAudio;
@@ -50,6 +52,25 @@ function render() {
   el('body').innerHTML=renderSafeMarkdown(row[tab] || (row.archived?'本机尚未缓存这份文字。':'处理完成后，文字会显示在这里。'));
   el('copy').disabled=!row[tab];
 }
+let deleteId='';
+el('delete').onclick=()=>{
+  const row=rows.find(r=>r.id===selected);
+  if(!row)return;
+  deleteId=row.id;
+  el('deleteTitle').textContent=row.title;
+  el('driveChoice').hidden=!row.hasFolder;
+  el('deleteDrive').checked=false;
+  el('confirmDelete').showModal();
+};
+el('cancelDelete').onclick=()=>el('confirmDelete').close();
+el('confirmButton').onclick=()=>{
+  el('confirmDelete').close();
+  el('player').pause();
+  el('player').removeAttribute('src');
+  el('player').load();
+  source='';
+  send(el('deleteDrive').checked?'deleteIncludingDrive':'delete',deleteId);
+};
 el('search').oninput=render;
 el('summary').onclick=()=>{tab='analysis';render()};
 el('full').onclick=()=>{tab='transcript';render()};

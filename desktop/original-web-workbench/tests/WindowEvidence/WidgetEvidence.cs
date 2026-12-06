@@ -165,6 +165,18 @@ internal static class WidgetEvidence
             Click((RadioButton)view.FindName("NoteTab"));
             var notes=(ItemsControl)view.FindName("NoteRows");
             await Wait(()=>notes.IsVisible && notes.Items.Count>0,"website notes in the native widget");
+            foreach(var (legacyId,expected) in new[]{
+                ("dada0000-0000-4000-8000-000000000001","【12月2日补记】synthetic-old-note"),
+                ("dada0000-0000-4000-8000-000000000002","【12月3日补记】合成挂件记录")})
+            {
+                await Wait(()=>Item(notes,expected)!=null,"Automatically recovered old note");
+                var server=await evaluate("fetch('/api/v1/note-entries/"+legacyId+"',{cache:'no-store'}).then(r=>r.json()).then(r=>r.data)");
+                if(server.GetProperty("text").GetString()!=expected || server.GetProperty("category").GetString()!="life")
+                    throw new IOException("Historical note differs in website storage");
+                var folder=(string)typeof(Haoduoyu.OriginalUi.OriginalUiWindow).GetProperty("WidgetDraftsFolder",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(main)!;
+                if(File.Exists(Path.Combine(folder,legacyId+".json")))throw new IOException("Confirmed note remains pending");
+            }
+            Shot(Path.Combine(directory,"widget-recovered-notes.png"));
             input.Text="当天挂件直接传网站";
             Press((Button)view.FindName("SaveDraft"));
             await Wait(()=>input.Text=="" && Item(notes,"当天挂件直接传网站")!=null,"native note save");
@@ -266,8 +278,8 @@ internal static class WidgetEvidence
                 throw new IOException("Missing focus state "+status);
             }
             var running=await Session("running");
-            if(running.GetProperty("todo_id").GetString()!=taggedId || running.GetProperty("label").GetString()!="工作")
-                throw new IOException("Website focus was not associated with selected todo and tag");
+            if(running.GetProperty("todo_id").GetString()!=taggedId || !string.IsNullOrEmpty(running.GetProperty("label").GetString()))
+                throw new IOException("Website focus was not associated with selected todo without a focus label");
             await Wait(()=>((Button)view.FindName("FocusPause")).IsVisible,"running website focus");
             Click((Button)view.FindName("FocusPause"));
             var paused=await Session("paused");
