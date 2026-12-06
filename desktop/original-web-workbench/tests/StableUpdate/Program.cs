@@ -53,7 +53,7 @@ internal static class Program
             throw new IOException("Recording or current Windows credential did not survive the upgrade");
         if (phase=="verify-recording") {
             keys.Delete(list.Current);
-            Console.WriteLine("3.9.2 read back the 3.9.1 recording, identical MP3 and selected Windows credential.");
+            Console.WriteLine("3.9.3 read back the 3.9.2 recording, identical MP3 and selected Windows credential.");
         }
         return 0;
     }
@@ -76,12 +76,12 @@ internal static class Program
         var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
         var w=new OriginalUiWindow(assets,FileSystemTrust.PrepareProfile(root),Path.Combine(root,"Recovery"),false)
             {Title="好多鱼工作台",LiveWebsite=true,IsolatedWebsiteFixture=true};
-        var handler=new UpdateReleaseFixture(msi,"3.9.1","3.9.2");
+        var handler=new UpdateReleaseFixture(msi,"3.9.2","3.9.3");
         using var http=new HttpClient(handler);
         int code=1;
         w.Loaded+=async (_,_)=>{
             try{
-                w.WatchUpdates(root,http,new Version(3,9,1),package=>{
+                w.WatchUpdates(root,http,new Version(3,9,2),package=>{
                     File.WriteAllText(Path.Combine(evidence,"update-directory.txt"),Path.GetDirectoryName(package.FileName));
                     package.InstallAfterExit(Environment.ProcessId);
                     code=0;app.Shutdown();
@@ -96,7 +96,7 @@ internal static class Program
                 handler.Newer=handler.RejectDigest=true;menu.Items[0].PerformClick();
                 await Wait(()=>card.Message.Text.StartsWith("检查更新失败"));
                 handler.RejectDigest=false;menu.Items[0].PerformClick();
-                await Wait(()=>card.Install.IsVisible && card.Message.Text=="3.9.1 → 3.9.2");
+                await Wait(()=>card.Install.IsVisible && card.Message.Text=="3.9.2 → 3.9.3");
                 foreach(var mode in new[]{"light","dark"}){
                     w.Caption.ApplyPalette(mode=="dark"?Colors.Black:Colors.White,false);
                     await Task.Delay(250);Shot(evidence,"10-ready-"+mode);
