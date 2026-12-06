@@ -15,8 +15,12 @@ internal sealed partial class OriginalUiWindow
           const send=command=>chrome.webview.postMessage('desktop-settings/'+command);
           function attach(){
             for(const [id,title] of [['ai-settings','录音 API'],['widget-tags-settings','Windows 桌面']]){
-              const anchor=document.getElementById(id) || (id==='widget-tags-settings' && document.querySelector('.todo-settings'));
-              if(!anchor || document.getElementById('desktop-'+id))continue;
+              const tab=id==='ai-settings'?'ai':'todo';
+              const selected=document.querySelector('[data-action=settings-tab][aria-pressed=true]')?.dataset.tab;
+              const existing=document.getElementById('desktop-'+id);
+              if(selected!==tab){existing?.remove();continue;}
+              const anchor=document.querySelector('#page-content');
+              if(!anchor || existing)continue;
               const section=document.createElement('section');
               section.className='settings-block';section.id='desktop-'+id;
               const heading=document.createElement('h2');heading.textContent=title;section.append(heading);

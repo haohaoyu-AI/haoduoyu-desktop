@@ -136,8 +136,8 @@ internal static class RecordingEvidence
             foreach(var (tab,id,prefix) in new[]{("ai","desktop-ai-settings","04"),("todo","desktop-widget-tags-settings","05")}){
                 for(int n=0;;n++){
                     if(await window.Core.ExecuteScriptAsync($"!!document.getElementById('{id}')")=="true")break;
-                    await window.Core.ExecuteScriptAsync($"document.querySelector('[data-action=settings-tab][data-tab={tab}]')?.click()");
-                    if(n>70)throw new IOException("Missing desktop settings: "+tab);
+                    await window.Core.ExecuteScriptAsync($"document.querySelector('[data-action=settings-tab][data-tab={tab}]:not([aria-pressed=true])')?.click()");
+                    if(n>70)throw new IOException("Missing desktop settings: "+tab+" "+await window.Core.ExecuteScriptAsync("document.querySelector('[data-action=settings-tab][aria-pressed=true]')?.outerHTML"));
                     await Task.Delay(120);
                 }
                 await window.Core.ExecuteScriptAsync($"document.getElementById('{id}').scrollIntoView({{block:'center'}})");
