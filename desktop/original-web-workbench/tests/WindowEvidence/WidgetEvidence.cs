@@ -178,6 +178,18 @@ internal static class WidgetEvidence
                 if(File.Exists(Path.Combine(folder,legacyId+".json")))throw new IOException("Confirmed note remains pending");
             }
             Shot(Path.Combine(directory,"widget-recovered-notes.png"));
+            await evaluate("(()=>{const link=document.querySelector('[data-nav=notes][data-notes-category=life]')??document.querySelector('[data-nav=notes]');link.click();return true})()");
+            for(int i=0;;i++){
+                var present=await evaluate("(()=>{const list=document.querySelector('#notes-entry-list');return !!list && ['【12月2日补记】synthetic-old-note','【12月3日补记】合成挂件记录'].every(s=>list.innerText.includes(s))})()");
+                if(present.GetBoolean())break;
+                if(i>=80)throw new IOException("Historical notes did not appear on the website page");
+                await Task.Delay(100);
+            }
+            await evaluate("(()=>{const row=[...document.querySelectorAll('#notes-entry-list article')].find(a=>a.innerText.includes('12月2日补记'));row?.scrollIntoView({block:'center'});return true})()");
+            await Task.Delay(250);
+            using(var webImage=File.Create(Path.Combine(directory,"widget-note-website-recovery.png")))
+                await main.Core.CapturePreviewAsync(Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png,webImage);
+            await evaluate("(()=>{document.querySelector('[data-nav=todos]').click();return true})()");
             input.Text="当天挂件直接传网站";
             Press((Button)view.FindName("SaveDraft"));
             await Wait(()=>input.Text=="" && Item(notes,"当天挂件直接传网站")!=null,"native note save");
@@ -201,10 +213,18 @@ internal static class WidgetEvidence
                 if(File.Exists(Path.Combine(folder,id+".json")) || pending.RootElement.GetProperty("text").GetString()!="网站无法确认时保留的原文")
                     throw new IOException("Successful and unconfirmed notes were not distinguished");
                 await Wait(()=>((Button)view.FindName("NoticeIcon")).ToolTip?.ToString()?.Contains("重试")==true && Descendants<TextBlock>(view).Any(t=>t.IsVisible && t.Text=="未同步"),"failed row and retry icon");
+                var scroll=(ScrollViewer)view.FindName("NoteScroll");
+                var badge=Descendants<TextBlock>(notes).First(t=>t.IsVisible && t.Text=="未同步");
+                badge.BringIntoView();scroll.UpdateLayout();
+                await Task.Delay(200);
+                var point=badge.TranslatePoint(new Point(0,0),scroll);
+                if(point.Y<0 || point.Y+badge.ActualHeight>scroll.ActualHeight)throw new IOException("Unsynced badge outside visible scroll area");
                 Shot(Path.Combine(directory,"widget-note-unsynced.png"));
             } finally {File.Delete(flag);}
             Click((Button)view.FindName("NoticeIcon"));
-            await Wait(()=>((TextBlock)view.FindName("WidgetFeedback")).Text.Contains("已传到网站"),"retry confirmed");
+            await Wait(()=>((TextBlock)view.FindName("WidgetFeedback")).Text.Contains("已传到网站") && !((Button)view.FindName("NoticeIcon")).IsVisible &&
+                !Descendants<TextBlock>(notes).Any(t=>t.IsVisible && t.Text=="未同步"),"retry confirmed and pending badge cleared");
+            ((ScrollViewer)view.FindName("NoteScroll")).ScrollToEnd();await Task.Delay(150);
             Shot(Path.Combine(directory,"widget-note-retried.png"));
             if(((TextBox)view.FindName("QuickNote")).IsVisible)throw new IOException("Duplicate editor on notes tab");
             Click((RadioButton)view.FindName("TodoTab"));

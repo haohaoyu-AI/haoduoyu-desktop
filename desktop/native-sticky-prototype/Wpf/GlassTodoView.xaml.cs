@@ -318,7 +318,13 @@ public partial class GlassTodoView : UserControl
         TagPopup.IsOpen = false;
         var today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(8));
         if (Model.Date != today && !await Model.ChangeDateAsync(today)) return;
-        if (Model.NotesTab) await Model.AddNoteAsync();
+        if (Model.NotesTab) {
+            await Model.AddNoteAsync();
+            if(Model.Draft.Length==0){
+                NoteScroll.UpdateLayout();
+                NoteScroll.ScrollToEnd();
+            }
+        }
         else {
             await Model.AddAsync();
             if (Model.Status == StickyViewModel.TagNotSavedHint) Feedback(Model.Status,transient:true);
