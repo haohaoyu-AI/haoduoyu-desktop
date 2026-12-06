@@ -34,7 +34,11 @@ public partial class GlassTodoView
         FocusHeading.Text = finished ? "专注结束" : "专注";
         FocusAgain.Visibility = finished && !session.Active ? Visibility.Visible : Visibility.Collapsed;
         FocusSound.IsChecked = session.Sound;
-        FocusDuration.Text = session.Unlimited?"不限时":$"{session.Minutes} 分钟";
+        FocusMinuteControls.Visibility = session.Unlimited ? Visibility.Collapsed : Visibility.Visible;
+        FocusDuration.Text = $"{session.Minutes} 分钟";
+        FocusUnlimited.Content = session.Unlimited ? "不限时 ✓" : "不限时";
+        System.Windows.Automation.AutomationProperties.SetName(FocusUnlimited,
+            session.Unlimited ? "不限时已选中，切换为定时专注" : "切换不限时专注");
         FocusLess.IsEnabled = !session.Unlimited && session.Minutes > 5;
         FocusMore.IsEnabled = !session.Unlimited && session.Minutes < 240;
         if (session.Unlimited) {

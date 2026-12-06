@@ -412,9 +412,11 @@
        <DockPanel x:Name="FocusIdle">
         <Button x:Name="FocusStart" DockPanel.Dock="Right" Style="{StaticResource FocusButton}" Content="▶ 开始专注" Padding="10,0" Background="{DynamicResource AccentSoftBrush}" Foreground="{DynamicResource AccentBrush}"/>
         <StackPanel Orientation="Horizontal">
-         <Button x:Name="FocusLess" Style="{StaticResource FocusButton}" Content="−" AutomationProperties.Name="减少五分钟"/>
-         <TextBlock x:Name="FocusDuration" VerticalAlignment="Center" Margin="9,0" Text="30 分钟"/>
-         <Button x:Name="FocusMore" Style="{StaticResource FocusButton}" Content="+" AutomationProperties.Name="增加五分钟"/>
+         <StackPanel x:Name="FocusMinuteControls" Orientation="Horizontal">
+          <Button x:Name="FocusLess" Style="{StaticResource FocusButton}" Content="−" AutomationProperties.Name="减少五分钟"/>
+          <TextBlock x:Name="FocusDuration" VerticalAlignment="Center" Margin="9,0" Text="30 分钟"/>
+          <Button x:Name="FocusMore" Style="{StaticResource FocusButton}" Content="+" AutomationProperties.Name="增加五分钟"/>
+         </StackPanel>
          <Button x:Name="FocusUnlimited" Style="{StaticResource FocusButton}" Content="不限时" Margin="4,0,0,0" Padding="4,0" AutomationProperties.Name="切换不限时专注"/>
         </StackPanel>
        </DockPanel>

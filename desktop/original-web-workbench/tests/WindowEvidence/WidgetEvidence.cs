@@ -386,6 +386,21 @@ internal static class WidgetEvidence
                     Shot(Path.Combine(directory,$"12-{state}-{mode}.png"));
                 }
             }
+            await Capture("timed");
+            var unlimited = Find<Button>("FocusUnlimited");
+            Click(unlimited);
+            if (Find<Button>("FocusLess").IsVisible || Find<TextBlock>("FocusDuration").IsVisible ||
+                Find<Button>("FocusMore").IsVisible || !unlimited.IsVisible || !Equals(unlimited.Content,"不限时 ✓"))
+                throw new IOException("Unlimited selection must hide the minute controls");
+            await Capture("selected");
+            var today=Find<TextBlock>("FocusToday").Text;
+            Click(Find<Button>("FocusStart"));
+            await Wait(()=>Find<TextBlock>("FocusClock").IsVisible && Find<TextBlock>("FocusClock").Text.StartsWith("已专注 00:"),"website count up");
+            await Task.Delay(TimeSpan.FromSeconds(62));await Capture("running");
+            Click(Find<Button>("FocusEnd"));
+            await Wait(()=>Find<Button>("FocusStart").IsVisible && Find<TextBlock>("FocusToday").Text!=today,"website total increased");
+            await Capture("stopped");
+            Click(unlimited);
             await RecordShots("todo");
             Click(Find<RadioButton>("NoteTab"));
             await RecordShots("note");
@@ -395,15 +410,6 @@ internal static class WidgetEvidence
             Click(record);
             await Wait(()=>System.Windows.Automation.AutomationProperties.GetName(record)=="开始录音" && record.IsEnabled,"widget recording saved");
             Click(Find<RadioButton>("TodoTab"));
-            await Capture("timed");
-            Click(Find<Button>("FocusUnlimited"));await Capture("selected");
-            var today=Find<TextBlock>("FocusToday").Text;
-            Click(Find<Button>("FocusStart"));
-            await Wait(()=>Find<TextBlock>("FocusClock").IsVisible && Find<TextBlock>("FocusClock").Text.StartsWith("已专注 00:"),"website count up");
-            await Task.Delay(TimeSpan.FromSeconds(62));await Capture("running");
-            Click(Find<Button>("FocusEnd"));
-            await Wait(()=>Find<Button>("FocusStart").IsVisible && Find<TextBlock>("FocusToday").Text!=today,"website total increased");
-            await Capture("stopped");
         }finally{widget.Close();}
     }
 
@@ -467,9 +473,10 @@ internal static class WidgetEvidence
             if (Find<Button>("FocusAgain").IsVisible) throw new Exception("Five more minutes stayed visible while running");
             Click(Find<Button>("FocusEnd"));
             await Wait(() => Find<Button>("FocusStart").IsVisible, "ended extra focus");
+            Click(Find<Button>("FocusMore"));
             Click(Find<Button>("FocusUnlimited"));
-            if(Find<Button>("FocusMore").IsEnabled || Find<Button>("FocusLess").IsEnabled ||
-                Find<TextBlock>("FocusDuration").Text!="不限时")throw new IOException("Invalid unlimited selection");
+            if(Find<Button>("FocusMore").IsVisible || Find<Button>("FocusLess").IsVisible ||
+                Find<TextBlock>("FocusDuration").IsVisible || !Equals(Find<Button>("FocusUnlimited").Content,"不限时 ✓"))throw new IOException("Invalid unlimited selection");
             await Task.Delay(200);Shot(Path.Combine(directory,$"11-unlimited-{theme}.png"));
             var previousTotal=Find<TextBlock>("FocusToday").Text;
             Click(Find<Button>("FocusStart"));clock.Now+=TimeSpan.FromSeconds(754);
@@ -479,6 +486,10 @@ internal static class WidgetEvidence
             await Wait(()=>Find<Button>("FocusStart").IsVisible && previousTotal!=Find<TextBlock>("FocusToday").Text,"elapsed time banked");
             Shot(Path.Combine(directory,$"11-ended-{theme}.png"));
             Click(Find<Button>("FocusUnlimited"));
+            if(!Find<Button>("FocusMore").IsVisible || !Find<Button>("FocusLess").IsVisible ||
+                !Find<TextBlock>("FocusDuration").IsVisible || Find<TextBlock>("FocusDuration").Text!="35 分钟" ||
+                !Equals(Find<Button>("FocusUnlimited").Content,"不限时"))throw new IOException("Timed selection lost the previous minutes");
+            Click(Find<Button>("FocusLess"));
         } finally { clockProperty.SetValue(main, TimeProvider.System); }
     }
 
