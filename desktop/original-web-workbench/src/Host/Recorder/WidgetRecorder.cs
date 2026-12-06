@@ -93,7 +93,7 @@ internal sealed class WidgetRecorder
         if(changing || closing || settingsOpen)return;
         if(capture!=null){await Stop();return;}
         try {
-            if(((RecordingFolder.Find(store)==null && RecorderOAuth.Grant()==null) || Keys.List().Current.Length==0) && !Settings(owner,true))return;
+            if(((RecordingFolder.Selected(store)==null && RecordingFolder.Find(store)==null && RecorderOAuth.Grant()==null) || Keys.List().Current.Length==0) && !Settings(owner,true))return;
         } catch(Exception ex) when(ex is RecordingIssue or JsonException){message="录音设置未能读取，请检查保存文件夹和 Gemini 钥匙。";Paint();return;}
         if(!closing)await Start();
     }

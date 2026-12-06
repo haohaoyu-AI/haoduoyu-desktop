@@ -7,7 +7,17 @@ namespace Haoduoyu.OriginalUi.Recorder;
 
 internal static class RecordingFolder
 {
+    private static readonly object SelectionLock=new();
+    internal static string? Selected(string store){
+        var config=Path.Combine(store,"sync-folder.txt");
+        return File.Exists(config)?File.ReadAllText(config):null;
+    }
+
     internal static string? Find(string store)
+    {
+        lock(SelectionLock)return FindRoot(store);
+    }
+    private static string? FindRoot(string store)
     {
         var config=Path.Combine(store,"sync-folder.txt");
         if(File.Exists(config)){
@@ -18,7 +28,10 @@ internal static class RecordingFolder
             foreach(var name in new[]{"我的云端硬盘","My Drive","我的雲端硬碟"}){
                 var root=Path.Combine(drive.Name,name);
                 if(!Directory.Exists(root))continue;
-                try{return Directory.CreateDirectory(Path.Combine(root,"好多鱼录音")).FullName;}
+                try{
+                    var archive=Directory.CreateDirectory(Path.Combine(root,"好多鱼录音")).FullName;
+                    Disk.Write(config,archive);return archive;
+                }
                 catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){continue;}
             }
         }
@@ -30,7 +43,7 @@ internal static class RecordingFolder
         path=Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
         if(Path.GetFileName(path)!="好多鱼录音")path=Path.Combine(path,"好多鱼录音");
         Directory.CreateDirectory(path);
-        Disk.Write(Path.Combine(store,"sync-folder.txt"),path);
+        lock(SelectionLock)Disk.Write(Path.Combine(store,"sync-folder.txt"),path);
     }
 
     internal static string DirectoryFor(string root,RecordingJob job)=>

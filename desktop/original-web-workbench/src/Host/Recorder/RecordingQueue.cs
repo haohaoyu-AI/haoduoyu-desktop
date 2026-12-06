@@ -99,7 +99,7 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
                 try
                 {
                     bool oldUpload=job.DriveIds.Count>0 && job.SyncRoot.Length==0;
-                    var folder=oldUpload?null:job.SyncRoot.Length==0?syncFolder?.Invoke():job.SyncRoot;
+                    var folder=oldUpload?null:job.SyncRoot.Length==0?(syncFolder?.Invoke()??RecordingFolder.Selected(store)):job.SyncRoot;
                     if(folder!=null)RecordingFolder.CheckMount(folder);
                     RecordingDrive? drive=null;
                     if(folder==null){
@@ -151,6 +151,7 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
                 {
                     job.Attempts++;
                     var issue=ex as RecordingIssue;
+                    if(ex is IOException && job.SyncRoot.Length>0 && !Directory.Exists(job.SyncRoot))issue=new RecordingIssue(RecordingFolder.Waiting,true);
                     bool temporary=issue?.Transient ?? (!job.Paused && ex is HttpRequestException or TaskCanceledException);
                     job.Credential=issue?.Credential??"";
                     job.CredentialVersion=job.Credential=="Drive"?driveVersion:job.Credential=="Gemini"?geminiVersion:"";

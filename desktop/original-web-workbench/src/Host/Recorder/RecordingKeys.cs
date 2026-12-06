@@ -68,7 +68,8 @@ internal sealed class RecordingKeys(string store,HttpClient? verificationHttp=nu
         try{
             using var response=await (verificationHttp??throw new InvalidOperationException()).SendAsync(request,deadline.Token);
             if((int)response.StatusCode is 400 or 401 or 403)throw new RecordingIssue("这把钥匙用不了，请检查有没有复制完整，或换一把。");
-            if(!response.IsSuccessStatusCode)state="尚未检查";
+            if((int)response.StatusCode==429)state="今天额度用完";
+            else if(!response.IsSuccessStatusCode)state="尚未检查";
         }catch(HttpRequestException){state="尚未检查";}
         catch(OperationCanceledException) when(!cancel.IsCancellationRequested){state="尚未检查";}
         cancel.ThrowIfCancellationRequested();Add(name,secret,state);
@@ -80,8 +81,9 @@ internal sealed class RecordingKeys(string store,HttpClient? verificationHttp=nu
             if(list.Keys.Any(k=>RecorderSecrets.Read(Target(k.Id))==secret))throw new RecordingIssue("这把钥匙已经保存。");
             var id=Guid.NewGuid().ToString("N");
             RecorderSecrets.Write(Target(id),secret);
-            list.Keys.Add(new(id,string.IsNullOrWhiteSpace(name)?$"钥匙 {list.Keys.Count+1}":name.Trim(),Suffix(secret),state));
-            try{Save(list with {Current=id,Notice=state=="尚未检查"?"已保存 ✓ · 联网后整理时检查":"已保存 ✓"});}catch{if(!List().Keys.Any(k=>k.Id==id))RecorderSecrets.Delete(Target(id));throw;}
+            if(state=="今天额度用完")Disk.Write(Path.Combine(store,"quota-"+id+".json"),JsonSerializer.Serialize(RecordingGemini.NextQuotaDay(DateTimeOffset.UtcNow)));
+            list.Keys.Add(new(id,string.IsNullOrWhiteSpace(name)?$"钥匙 {list.Keys.Count+1}":name.Trim(),Suffix(secret),state=="今天额度用完"?"可以用":state));
+            try{Save(list with {Current=id,Notice=state=="尚未检查"?"已保存 ✓ · 联网后整理时检查":state=="今天额度用完"?"已保存 ✓ · 今天额度用完，恢复后自动整理":"已保存 ✓"});}catch{if(!List().Keys.Any(k=>k.Id==id))RecorderSecrets.Delete(Target(id));throw;}
         }
     }
     internal void Rename(string id,string name){
@@ -95,7 +97,7 @@ internal sealed class RecordingKeys(string store,HttpClient? verificationHttp=nu
     internal void Select(string id){
         lock(Gate){
             var list=List();if(list.Keys.All(k=>k.Id!=id))return;
-            Save(list with {Current=id,Notice="已切换 ✓"});
+            Save(list with {Current=id,Notice="✓ 已换成「"+list.Keys.Single(k=>k.Id==id).Name+"」"});
         }
     }
     internal void Delete(string id){

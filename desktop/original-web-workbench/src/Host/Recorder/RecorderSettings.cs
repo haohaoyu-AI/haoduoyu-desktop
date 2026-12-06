@@ -32,7 +32,13 @@ internal sealed class RecorderSettings : RecordingDialog
         }
         string? folder=RecordingFolder.Find(store);
 
-        bool hasKey=keys.List().Current.Length>0,editing=!hasKey;
+        RecordingKeyList ReadKeys(){
+            try{return keys.List();}
+            catch(RecordingIssue issue){notice.Text=issue.Message;}
+            catch(Exception){notice.Text="钥匙名单暂时读不出来，原文件已保留。";}
+            return new([], "", "");
+        }
+        bool hasKey=ReadKeys().Current.Length>0,editing=!hasKey;
         TextBlock second=null!; StackPanel editor=null!; Button replace=null!,start=null!;
         var first=Label(panel,"",19);
         var location=Label(panel,"");
@@ -91,7 +97,7 @@ internal sealed class RecorderSettings : RecordingDialog
             first.Text="① 录音保存到哪"+(folder==null?"":"  ✓");
             location.Text=folder??"没找到 Google 云端硬盘。请选择桌面版的同步文件夹。";
             second.Text="② Gemini 钥匙"+(hasKey?(Changed?"   已保存 ✓":"   已就绪 ✓"):"");
-            var list=keys.List();
+            var list=ReadKeys();
             if(list.Keys.FirstOrDefault(k=>k.Id==list.Current) is {} current)
                 second.Text+="\n"+current.Name+" · 尾号 "+current.Suffix;
             editor.Visibility=editing?Visibility.Visible:Visibility.Collapsed;

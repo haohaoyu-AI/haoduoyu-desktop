@@ -156,7 +156,8 @@ try
     var localDir=Directory.CreateDirectory(Path.Combine(localStore,localJob.Id)).FullName;
     File.Copy(wav,Path.Combine(localDir,"unrelated.txt"));
     File.Copy(Path.Combine(dir,RecordingFiles.Audio),Path.Combine(localDir,RecordingFiles.Audio));localJob.Save(localDir);
-    var localQueue=new RecordingQueue(localStore,http,_=>Task.FromResult<string?>(null),()=>"test",()=>true,syncFolder:()=>mount);
+    using var mountHttp=new HttpClient(new GoogleFixture());
+    var localQueue=new RecordingQueue(localStore,mountHttp,_=>Task.FromResult<string?>(null),()=>"test",()=>true,syncFolder:()=>mount);
     var localIndex=new RecordingLibrary(localStore);
     await localQueue.Run(false,default);
     if(localIndex.Read(localJob.Id).Paused || localIndex.Read(localJob.Id).Status!=RecordingFolder.Waiting || Directory.Exists(mount))
@@ -164,7 +165,7 @@ try
     RecordingFolder.Select(localStore,mount+Path.DirectorySeparatorChar);
     if(RecordingFolder.Find(localStore)!=mount)throw new Exception("Nested archive root");
     await localQueue.Run(false,default);
-    if(localIndex.Read(localJob.Id).Phase!="done")throw new Exception("Mount did not resume job");
+    if(localIndex.Read(localJob.Id).Phase!="done")throw new Exception("Mount did not resume job: "+localIndex.Read(localJob.Id).Status);
     var remote=RecordingFolder.DirectoryFor(mount,localJob);
     using(var locked=File.Open(Path.Combine(localDir,RecordingFiles.Audio),FileMode.Open,FileAccess.Read,FileShare.None)){
         try{await localQueue.Delete(localJob.Id,true,default);throw new Exception("Locked deletion succeeded");}
@@ -181,6 +182,27 @@ try
     RecordingFolder.Delete(localJob);
     if(Directory.GetFiles(remote).Length!=1 || !File.Exists(Path.Combine(remote,"主人加的文件.txt")))
         throw new Exception("Unrelated cloud file lost");
+    // A malformed old credential must fall through without charging or pausing the recording.
+    var keys=new RecordingKeys(localStore,mountHttp);
+    foreach(var malformed in new[]{"AIza"+new string('A',31)+"\nX","AIza"+new string('A',31)+"中","short"}){
+        try{keys.Add("合成",malformed);throw new Exception("Malformed key was accepted");}
+        catch(RecordingIssue){}
+    }
+    keys.Add("第一把"," AIza"+new string('A',33)+" ");
+    var firstId=keys.List().Current;
+    keys.Add("第二把","AIza"+new string('B',33));
+    var secondId=keys.List().Current;
+    try{
+        keys.Select(firstId);
+        RecorderSecrets.Write("Gemini-"+firstId,"legacy\ninvalid");
+        var newJob=new RecordingJob{Phase="audio",Seconds=1};
+        var keyDir=Directory.CreateDirectory(Path.Combine(localStore,newJob.Id)).FullName;
+        File.Copy(Path.Combine(dir,RecordingFiles.Audio),Path.Combine(keyDir,RecordingFiles.Audio));newJob.Save(keyDir);
+        await keys.Generate(mountHttp,newJob,keyDir,default);
+        var keyList=keys.List();
+        if(keyList.Current!=secondId || !keyList.Notice.Contains("用不了了") || newJob.ModelCalls!=1)
+            throw new Exception("A bad saved key blocked fallback");
+    }finally{keys.Delete(firstId);keys.Delete(secondId);}
     Console.WriteLine($"Verified {length} bytes of synthetic MP3, eight segments and credential-specific automatic recovery.");
     Console.WriteLine("Windows synthetic MP3, early diary metadata, four archive files, restart deduplication, usage, and safety refusal verified.");
 }

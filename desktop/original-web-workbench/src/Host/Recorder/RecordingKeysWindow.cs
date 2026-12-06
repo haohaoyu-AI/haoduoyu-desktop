@@ -27,7 +27,10 @@ internal sealed class RecordingKeysWindow : RecordingDialog
         string? deleting=null,renaming=null;
         void Draw(){
             rows.Children.Clear();
-            var list=keys.List();
+            RecordingKeyList list;
+            try{list=keys.List();}
+            catch(RecordingIssue issue){notice.Text=issue.Message;return;}
+            catch(Exception){notice.Text="读不到这台电脑上的钥匙，原记录已保留。";return;}
             foreach(var key in list.Keys){
                 var row=new WrapPanel();rows.Children.Add(row);
                 row.Children.Add(new TextBlock{VerticalAlignment=VerticalAlignment.Center,Text=key.Name+" · 尾号 "+key.Suffix+" · "+keys.Status(key)});
