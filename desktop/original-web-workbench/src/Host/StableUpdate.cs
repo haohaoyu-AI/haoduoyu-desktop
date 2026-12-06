@@ -75,23 +75,20 @@ internal sealed record StableUpdate(Version Version,string FileName,string Diges
         // Inputs are process environment values, never interpolated into executable script text.
         const string install="""
             $ErrorActionPreference='Stop'
-            Wait-Process -Id ([int]$env:HdyUpdatePid) -ErrorAction SilentlyContinue
             $path=$env:HdyUpdateMsi
+            $log=Join-Path ([IO.Path]::GetDirectoryName($path)) 'install.log'
             try {
-              $file=[IO.File]::Open($path,'Open','Read','Read')
-              try {
-                if ((Get-FileHash -InputStream $file -Algorithm SHA256).Hash -ine $env:HdyUpdateDigest){throw 'Invalid installer digest'}
-                $result=Start-Process "$env:SystemRoot/System32/msiexec.exe" -ArgumentList ('/i "'+$path+'" /qn /norestart') -Wait -PassThru
-                if($result.ExitCode -notin 0,3010){throw "Installer failed ($($result.ExitCode))"}
-              } finally {$file.Dispose()}
+              Wait-Process -Id ([int]$env:HdyUpdatePid) -ErrorAction SilentlyContinue
+              if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ine $env:HdyUpdateDigest){throw 'Invalid installer digest'}
+              $result=Start-Process "$env:SystemRoot/System32/msiexec.exe" -ArgumentList ('/i "'+$path+'" /qn /norestart /l*v "'+$log+'"') -Wait -PassThru
+              if($result.ExitCode -notin 0,3010){throw "Installer failed ($($result.ExitCode))"}
               Remove-Item -LiteralPath $path
             } catch {
-              # A failed package must not cause an install/restart loop.
+              [IO.File]::WriteAllText(($log+'.error'),$_.Exception.Message)
               if(Test-Path -LiteralPath $path){Move-Item -LiteralPath $path -Destination ($path+'.failed') -Force}
-              Add-Type -AssemblyName PresentationFramework
-              [Windows.MessageBox]::Show('更新没有完成，原有资料已保留。请稍后再试。','好多鱼工作台')
             }
-            Start-Process -FilePath (Join-Path ([Environment]::GetFolderPath('Programs')) '好多鱼工作台/好多鱼工作台.lnk')
+            $shortcut=Join-Path ([Environment]::GetFolderPath('Programs')) '好多鱼工作台/好多鱼工作台.lnk'
+            Start-Process -FilePath $shortcut
             """;
         var start=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe")){
             UseShellExecute=false,CreateNoWindow=true

@@ -76,6 +76,7 @@ internal static class Program
         w.Loaded+=async (_,_)=>{
             try{
                 w.WatchUpdates(root,http,new Version(3,9,1),package=>{
+                    File.WriteAllText(Path.Combine(evidence,"update-directory.txt"),Path.GetDirectoryName(package.FileName));
                     package.InstallAfterExit(Environment.ProcessId);
                     code=0;app.Shutdown();
                 });

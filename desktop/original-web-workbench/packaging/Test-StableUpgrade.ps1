@@ -41,6 +41,12 @@ do {
     Start-Sleep -Milliseconds 400
     $p=Get-Process -Name 'Haoduoyu.OriginalUi' -ErrorAction SilentlyContinue | Select-Object -First 1
 } until ($p -or [DateTime]::UtcNow -ge $deadline)
+$cache=[IO.File]::ReadAllText("$evidence/update-directory.txt")
+Remove-Item "$evidence/update-directory.txt"
+if (Test-Path "$cache/install.log.error"){
+    if(Test-Path "$cache/install.log"){Select-String -Path "$cache/install.log" -Pattern 'Return value 3' -Context 12,2}
+    throw (Get-Content "$cache/install.log.error" -Raw)
+}
 if (!$p) {throw 'Updater did not restart the installed application'}
 $stable=@($installer.RelatedProducts('{C5979D93-B039-5389-8F05-872676F842A3}'))
 if ($stable.Count -ne 1 -or $installer.ProductInfo($stable[0],'VersionString') -ne '3.9.2' -or @($installer.RelatedProducts($previewCode)).Count) {
