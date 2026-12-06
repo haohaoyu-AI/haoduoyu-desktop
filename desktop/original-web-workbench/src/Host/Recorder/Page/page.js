@@ -27,6 +27,7 @@ function render() {
     item.append(button);
     if(r.canRetry){
       const retry=document.createElement('button');
+      retry.className='list-retry';
       retry.textContent='重试';
       retry.onclick=()=>send('retry',r.id);
       item.append(retry);
@@ -56,7 +57,7 @@ function render() {
   el('status').textContent=row.status;
   el('status').classList.toggle('failed',row.failed);
   el('drive').hidden=!row.hasFolder;
-  el('retry').hidden=!row.canRetry || ['上传中','转写中','正在保存整理结果'].includes(row.status);
+  el('retry').hidden=!row.canRetry;
   el('player').hidden=!row.hasAudio;
   el('download').hidden=row.hasAudio || !row.hasFolder;
   if (row.archived && row.hasFolder && !row.hasAudio && !requestedAudio.has(row.id)) {

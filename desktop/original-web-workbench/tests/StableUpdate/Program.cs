@@ -81,7 +81,7 @@ internal static class Program
                 });
                 var surface=(Panel)typeof(OriginalUiWindow).GetField("windowSurface",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(w)!;
                 var card=surface.Children.OfType<UpdateCard>().Single();
-                using var menu=new Forms.ContextMenuStrip();
+                using var menu=TrayMenu.Build(new TraySnapshot("今天",0,[],[]),_=>{},()=>{},()=>{});
                 w.AddUpdateMenuItem(menu);await Task.Delay(600);
                 menu.Show(Forms.Cursor.Position=new System.Drawing.Point(380,260));
                 await Task.Delay(250);Shot(evidence,"10-check-menu");menu.Close();menu.Items[0].PerformClick();

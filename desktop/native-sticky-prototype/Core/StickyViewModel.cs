@@ -125,12 +125,13 @@ public sealed class StickyViewModel(LocalTodoClient client, DateOnly date, bool 
     public async Task AddNoteAsync()
     {
         if (!CanInteract) return;
-        if (labels.Length == 0 && draft.IndexOfAny(['#', '＃']) >= 0) await LoadLabelsAsync();
+        var original=noteDraft;
+        var selectedCategory=category;
+        if (labels.Length == 0 && original.IndexOfAny(['#', '＃']) >= 0) await LoadLabelsAsync();
         await RunAsync(async () => {
-            var original = noteDraft;
             var (text, tags) = NoteTags.Extract(original, labels);
-            if(category is not ("工作" or "生活"))tags=tags.Append(category).Distinct().ToArray();
-            var saved = await client.CreateNoteAsync(Date, text, noteWork ? "work" : "life", tags);
+            if(selectedCategory is not ("工作" or "生活"))tags=tags.Append(selectedCategory).Distinct().ToArray();
+            var saved = await client.CreateNoteAsync(Date, text, selectedCategory=="工作" ? "work" : "life", tags);
             if (noteDraft == original){noteDraft="";SavedNoteDraft=PersistNote?.Invoke("")==true;Changed(nameof(Draft));Changed(nameof(HasDraft));}
             notes = notes.Where(note => note.Id != saved.Id).Append(saved)
                 .OrderBy(note => note.CreatedAt ?? DateTimeOffset.MaxValue).ThenBy(note => note.Id, StringComparer.Ordinal).ToArray();
@@ -154,7 +155,6 @@ public sealed class StickyViewModel(LocalTodoClient client, DateOnly date, bool 
     public static TimeSpan CompletionPause { get; set; } = TimeSpan.FromMilliseconds(180);
     private NativeTodo Current(NativeTodo row) => day?.Items.FirstOrDefault(item => item.Id == row.Id) ?? row;
     private string Settled() => client.WriteOutcomeUnknown ? UnknownHint : "";
-    private void ClearDraft() { draft = ""; Changed(nameof(Draft)); Changed(nameof(HasDraft)); }
 
     private async Task ReadNotesQuietly(DateOnly target)
     {

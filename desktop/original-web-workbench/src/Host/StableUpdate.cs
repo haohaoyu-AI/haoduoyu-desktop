@@ -14,6 +14,21 @@ namespace Haoduoyu.OriginalUi;
 internal sealed record StableUpdate(Version Version,string FileName,string Digest,bool PreviouslyReady)
 {
     private const string Repository="haohaoyu-AI/haoduoyu-desktop";
+    private const string Receipt="pending.bin";
+    internal static async Task<StableUpdate?> Pending(string directory,Version installed,CancellationToken cancel){
+        string receipt=Path.Combine(directory,Receipt);
+        FileSystemTrust.RejectLinksInExistingPath(receipt);
+        if(!File.Exists(receipt))return null;
+        var data=ProtectedData.Unprotect(await File.ReadAllBytesAsync(receipt,cancel),null,DataProtectionScope.CurrentUser);
+        var parts=System.Text.Encoding.ASCII.GetString(data).Split(' ');
+        if(parts.Length!=2 || !Version.TryParse(parts[0],out var version) || version<=installed)return null;
+        string path=Path.Combine(directory,$"Haoduoyu.Desktop-{version}-win-x64.msi");
+        FileSystemTrust.RejectLinksInExistingPath(path);
+        if(!File.Exists(path))return null;
+        using var file=File.OpenRead(path);
+        return Convert.ToHexString(await SHA256.HashDataAsync(file,cancel)).Equals(parts[1],StringComparison.OrdinalIgnoreCase)
+            ?new(version,path,parts[1],true):null;
+    }
     internal static async Task<StableUpdate?> Check(HttpClient http,string directory,Version installed,CancellationToken cancel){
         using var request=new HttpRequestMessage(HttpMethod.Get,$"https://api.github.com/repos/{Repository}/releases/latest");
         request.Headers.UserAgent.ParseAdd("Haoduoyu-Desktop/"+installed);
@@ -45,6 +60,11 @@ internal sealed record StableUpdate(Version Version,string FileName,string Diges
                 await download.Content.CopyToAsync(file,cancel);
             if(!await Matches(temp))throw new InvalidDataException("安装包摘要不符");
             File.Move(temp,path,true);
+            var receipt=Path.Combine(directory,Receipt);
+            FileSystemTrust.RejectLinksInExistingPath(receipt);
+            var data=System.Text.Encoding.ASCII.GetBytes(version+" "+digest[7..]);
+            await File.WriteAllBytesAsync(temp,ProtectedData.Protect(data,null,DataProtectionScope.CurrentUser),cancel);
+            File.Move(temp,receipt,true);
             return new(version,path,digest[7..],false);
         }finally{File.Delete(temp);}
     }
@@ -134,7 +154,13 @@ internal sealed partial class OriginalUiWindow
                 if(lifetime.IsCancellationRequested)return;
                 using var deadline=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
                 deadline.CancelAfter(TimeSpan.FromMinutes(15));
-                pending=await StableUpdate.Check(client,Path.Combine(root,"Updates"),current,deadline.Token);
+                var directory=Path.Combine(root,"Updates");
+                StableUpdate? cached=null;
+                if(first){
+                    try{cached=await StableUpdate.Pending(directory,current,deadline.Token);}
+                    catch(CryptographicException){/* A receipt copied from another profile must be reverified online. */}
+                }
+                pending=cached??await StableUpdate.Check(client,directory,current,deadline.Token);
                 if(lifetime.IsCancellationRequested)return;
                 if(pending!=null){
                     if(manual || dismissed!=pending.FileName){
@@ -144,7 +170,7 @@ internal sealed partial class OriginalUiWindow
                     if(first && pending.PreviouslyReady)Apply();
                 }else if(manual)Brief("已是最新版");
                 else card.Visibility=Visibility.Collapsed;
-            }catch(Exception ex) when(ex is HttpRequestException or IOException or JsonException or OperationCanceledException or InvalidOperationException or UnauthorizedAccessException or KeyNotFoundException){
+            }catch(Exception ex) when(ex is HttpRequestException or IOException or InvalidDataException or CryptographicException or JsonException or OperationCanceledException or InvalidOperationException or UnauthorizedAccessException or KeyNotFoundException){
                 if(manual && !lifetime.IsCancellationRequested)Brief("检查更新失败，请稍后再试。");
             }finally{gate.Release();}
         }

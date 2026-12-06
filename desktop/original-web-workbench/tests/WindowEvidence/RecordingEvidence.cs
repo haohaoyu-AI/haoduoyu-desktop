@@ -89,7 +89,7 @@ internal static class RecordingEvidence
                 Status="录音文件不完整，没法转成文字。",SyncRoot=mode=="dark"?syncRoot:""}));
             Call("ShowRecordings",broken);
             for(int i=0;i<80 && await core.ExecuteScriptAsync("!document.querySelector('#retry').hidden")!="true";i++)await Task.Delay(100);
-            await Check("!document.querySelector('#retry').hidden && document.querySelector('#status').classList.contains('failed')");
+            await Check("!!document.querySelector('#list .list-retry') && !document.querySelector('#retry').hidden && document.querySelector('#status').classList.contains('failed')");
             await Check("document.querySelector('.tabs').hidden && document.querySelector('#body').textContent.includes('没整理成功')");
             await Shot("delete-1-failed");
             var recorder=typeof(OriginalUiWindow).GetField("widgetRecorder",flags)!.GetValue(window)!;

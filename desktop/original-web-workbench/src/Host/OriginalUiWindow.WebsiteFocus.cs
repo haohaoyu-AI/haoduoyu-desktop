@@ -102,7 +102,7 @@ internal sealed partial class OriginalUiWindow
             var left=Math.Max(1,planned-focused);
             session=session with {Length=Math.Max(1,planned/60),Remaining=TimeSpan.FromSeconds(left),Started=running?focusReadAt:null};
         }
-        view.DisplayFocus(session,now,focusFinished && !HasWebsiteFocus,unplanned?focused+elapsed:null);
+        view.DisplayFocus(session,now,focusFinished && !HasWebsiteFocus,unplanned?Math.Min(86400,focused+elapsed):null);
         view.ShowWebsiteFocusTotal(total,websiteFocusKnown);
     }
 
@@ -118,7 +118,7 @@ internal sealed partial class OriginalUiWindow
             if(!focus.Active && (websiteFocusKnown || HasWebsiteFocus)){
                 if(action is "start" or "again"){
                     if(HasWebsiteFocus)return;
-                    await WebsiteCallAsync("focusStart",new {id=Guid.NewGuid(),plannedMinutes=action=="again"?5:focus.Minutes,
+                    await WebsiteCallAsync("focusStart",new {id=Guid.NewGuid(),plannedMinutes=action=="again"?5:focus.Unlimited?(int?)null:focus.Minutes,
                         todoId=row?.Id,todoText=row?.Text});
                     focusFinished=false;
                 } else {

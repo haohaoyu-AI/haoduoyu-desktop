@@ -305,6 +305,7 @@ internal static class WidgetEvidence
                 if(n>=60)throw new IOException("Inline note not confirmed: "+((TextBlock)view.FindName("RemarkStatus")).Text+" editor="+remark.Text+" rows="+day.GetRawText());
                 await Task.Delay(200);
             }
+            Click((Button)view.FindName("FocusUnlimited"));
             Click((Button)view.FindName("RowFocus"));
             async Task<JsonElement> Session(string status){
                 for(int n=0;n<80;n++){
@@ -316,7 +317,7 @@ internal static class WidgetEvidence
                 throw new IOException("Missing focus state "+status);
             }
             var running=await Session("running");
-            if(running.GetProperty("todo_id").GetString()!=taggedId || !string.IsNullOrEmpty(running.GetProperty("label").GetString()))
+            if(running.GetProperty("planned_seconds").ValueKind!=JsonValueKind.Null || running.GetProperty("todo_id").GetString()!=taggedId || !string.IsNullOrEmpty(running.GetProperty("label").GetString()))
                 throw new IOException("Website focus was not associated with selected todo without a focus label");
             await Wait(()=>((Button)view.FindName("FocusPause")).IsVisible,"running website focus");
             Click((Button)view.FindName("FocusPause"));
@@ -405,6 +406,18 @@ internal static class WidgetEvidence
             if (Find<Button>("FocusAgain").IsVisible) throw new Exception("Five more minutes stayed visible while running");
             Click(Find<Button>("FocusEnd"));
             await Wait(() => Find<Button>("FocusStart").IsVisible, "ended extra focus");
+            Click(Find<Button>("FocusUnlimited"));
+            if(Find<Button>("FocusMore").IsEnabled || Find<Button>("FocusLess").IsEnabled ||
+                Find<TextBlock>("FocusDuration").Text!="不限时")throw new IOException("Invalid unlimited selection");
+            await Task.Delay(200);Shot(Path.Combine(directory,$"11-unlimited-{theme}.png"));
+            var previousTotal=Find<TextBlock>("FocusToday").Text;
+            Click(Find<Button>("FocusStart"));clock.Now+=TimeSpan.FromSeconds(754);
+            await Wait(()=>Find<TextBlock>("FocusClock").Text.Contains("00:12:34"),"unlimited elapsed time");
+            Shot(Path.Combine(directory,$"11-running-{theme}.png"));
+            Click(Find<Button>("FocusEnd"));
+            await Wait(()=>Find<Button>("FocusStart").IsVisible && previousTotal!=Find<TextBlock>("FocusToday").Text,"elapsed time banked");
+            Shot(Path.Combine(directory,$"11-ended-{theme}.png"));
+            Click(Find<Button>("FocusUnlimited"));
         } finally { clockProperty.SetValue(main, TimeProvider.System); }
     }
 

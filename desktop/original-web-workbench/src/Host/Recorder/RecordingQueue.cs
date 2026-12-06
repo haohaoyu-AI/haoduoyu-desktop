@@ -98,6 +98,7 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
                     job.Blocked=false;
                     job.ModelCalls=0;
                 }
+                if(retry && onlyId==job.Id)job.RetryAfter=default;
                 if(job.Blocked || job.Paused && !retry || !retry && job.RetryAfter>DateTimeOffset.UtcNow) continue;
                 if(!online() && syncFolder==null){Report(job,dir,"已存本机 · 等待联网");continue;}
                 try
