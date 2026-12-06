@@ -64,6 +64,17 @@ internal static class Program
         var library=new RecordingLibrary(recorder.Store);
         var keys=recorder.Keys;
         owner.AttachRecorder(recorder);
+        void KeyShots(string label){
+            using var theme=Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+            var old=theme.GetValue("AppsUseLightTheme");
+            try{
+                foreach(var mode in new[]{"Light","Dark"}){
+                    theme.SetValue("AppsUseLightTheme",mode=="Light"?1:0);
+                    var dialog=new RecordingKeysWindow(keys){Owner=owner};dialog.Show();
+                    Shot(dialog,evidence,label+"-"+mode);dialog.Close();
+                }
+            }finally{if(old==null)theme.DeleteValue("AppsUseLightTheme");else theme.SetValue("AppsUseLightTheme",old);}
+        }
         var code=1;
         owner.Loaded+=async (_,_)=>{
             try{
@@ -84,6 +95,7 @@ internal static class Program
                 Children<PasswordBox>(w).Single().Password="synthetic:key+first-a1b2";
                 Click(w,"保存");await Wait(()=>!Children<PasswordBox>(w).Any());Shot(w,evidence,"02-key-saved");
                 if(Children<PasswordBox>(w).Any() || !Children<TextBlock>(w).Any(t=>t.Text.Contains("已保存")))throw new IOException("Missing key receipt");
+                KeyShots("01-added");
                 Click(w,"开始录音");await setup;
                 await Wait(()=>label.Content?.ToString()?.Contains("00:01")==true);Shot(owner,evidence,"03-recording");
                 label.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -122,7 +134,7 @@ internal static class Program
                 manager.Close();manager=new RecordingKeysWindow(keys){Owner=owner};manager.Show();
                 if(!keys.List().Notice.Contains("所有钥匙"))throw new IOException("Missing exhausted key notice");
                 Shot(manager,evidence,"07b-all-keys-exhausted");
-                var toast=Windows.UI.Notifications.ToastNotificationManager.History.GetHistory("HaoduoyuDesktopPreview")
+                var toast=Windows.UI.Notifications.ToastNotificationManager.History.GetHistory(App.ProductionWorkspaceName)
                     .FirstOrDefault(t=>t.Tag=="recorder-keys" && t.Content.GetXml().Contains("所有钥匙"));
                 if(toast==null)throw new IOException("No quota notification in Windows history");
                 File.WriteAllText(Path.Combine(evidence,"quota-toast.xml"),toast.Content.GetXml());
@@ -147,8 +159,7 @@ internal static class Program
                 await recorder.Shutdown();
                 recorder=new WidgetRecorder(root,_=>new Tone(tone),http);
                 await Wait(()=>keys.List().Keys.Single().State=="可以用" && keys.List().Notice.Contains("重新检查"));
-                var restored=new RecordingKeysWindow(keys){Owner=owner};restored.Show();Shot(restored,evidence,"01-legacy-restored");
-                restored.Close();
+                KeyShots("01-restored");
                 await recorder.Shutdown();code=0;
             }catch(Exception e){Console.Error.WriteLine(e);File.WriteAllText(Path.Combine(evidence,"error.txt"),e.ToString());}
             finally{app.Shutdown(code);}

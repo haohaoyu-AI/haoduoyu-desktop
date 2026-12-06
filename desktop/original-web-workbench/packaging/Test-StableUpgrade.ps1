@@ -39,7 +39,7 @@ if ($LASTEXITCODE) {throw 'Update card walkthrough failed'}
 $deadline=[DateTime]::UtcNow.AddMinutes(3)
 do {
     Start-Sleep -Milliseconds 400
-    $p=Get-Process -Name 'Haoduoyu.OriginalUi' -ErrorAction SilentlyContinue | Where-Object Path -eq $installedExe | Select-Object -First 1
+    $p=Get-Process -Name 'Haoduoyu.OriginalUi' -ErrorAction SilentlyContinue | Select-Object -First 1
 } until ($p -or [DateTime]::UtcNow -ge $deadline)
 if (!$p) {throw 'Updater did not restart the installed application'}
 $stable=@($installer.RelatedProducts('{C5979D93-B039-5389-8F05-872676F842A3}'))

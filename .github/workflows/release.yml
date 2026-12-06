@@ -56,6 +56,50 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: ./desktop/original-web-workbench/packaging/Test-StableUpgrade.ps1 -Bundle release-assets
+      - if: github.event_name == 'pull_request'
+        uses: actions/checkout@v4
+        with:
+          repository: haohaoyu-AI/haoduoyu-web
+          ref: d5b76a8f1df9d3b6dddbb3a880806000a2f57f71 # Deployed website, PR #297
+          path: live-website
+          fetch-depth: 0
+          persist-credentials: false
+      - if: github.event_name == 'pull_request'
+        name: Build the isolated live website for the installed WebView2
+        working-directory: live-website
+        run: |
+          npm ci
+          npm run build
+      - if: github.event_name == 'pull_request'
+        name: Trust the isolated runner HTTPS fixture and resolve the website only to loopback
+        run: |
+          $temp=$env:RUNNER_TEMP
+          $hostsFile="$env:SystemRoot/System32/drivers/etc/hosts"
+          Add-Content -LiteralPath $hostsFile -Encoding ascii -Value "`r`n127.0.0.1 haoduoyu.xyz`r`n::1 haoduoyu.xyz"
+          ipconfig /flushdns | Out-Null
+          if (@([Net.Dns]::GetHostAddresses('haoduoyu.xyz') | Where-Object {!([Net.IPAddress]::IsLoopback($_))}).Count) {throw 'Test domain not isolated'}
+          $cert=New-SelfSignedCertificate -DnsName 'haoduoyu.xyz' -CertStoreLocation Cert:\CurrentUser\My
+          $password=ConvertTo-SecureString 'runner-fixture' -AsPlainText -Force
+          Export-PfxCertificate -Cert $cert -FilePath "$temp/website-test.pfx" -Password $password | Out-Null
+          Export-Certificate -Cert $cert -FilePath "$temp/website-test.cer" | Out-Null
+          Import-Certificate -FilePath "$temp/website-test.cer" -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+      - name: Capture settings, recorder and widget from the upgraded stable installation
+        if: github.event_name == 'pull_request'
+        run: |
+          $ErrorActionPreference='Stop'
+          $command=(Get-Item 'HKCU:\Software\Classes\haoduoyudesktop\shell\open\command').GetValue('')
+          if($command -notmatch '^"([^"]+)"'){throw 'No installed stable application'}
+          $app=Split-Path -Parent $Matches[1]
+          dotnet run --project desktop/original-web-workbench/tests/WidgetRecorder -c Release
+          if($LASTEXITCODE){throw 'Synthetic audio fixture failed'}
+          $output="$env:RUNNER_TEMP/update-evidence"
+          $drive=New-Item -Type Directory -Force "$env:RUNNER_TEMP/accept-drive/My Drive"
+          subst R: $drive.Parent.FullName
+          try{
+            dotnet run --project desktop/original-web-workbench/tests/RecordingSetup -c Release "-p:AppDir=$app" -- $app "$output/keys"
+            if($LASTEXITCODE){throw 'Installed recorder evidence failed'}
+          }finally{subst R: /D}
+          ./desktop/original-web-workbench/packaging/Test-LiveWebsite.ps1 -AppDir $app -Evidence "$output/live" -AcceptanceOnly
       - uses: actions/upload-artifact@v4
         if: always() && !contains(github.ref_name, '-preview')
         with:

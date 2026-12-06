@@ -76,7 +76,7 @@ internal static class Program
         w.Loaded+=async (_,_)=>{
             try{
                 w.WatchUpdates(root,http,new Version(3,9,1),package=>{
-                    package.InstallAfterExit(exe,Environment.ProcessId);
+                    package.InstallAfterExit(Environment.ProcessId);
                     code=0;app.Shutdown();
                 });
                 var surface=(Panel)typeof(OriginalUiWindow).GetField("windowSurface",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(w)!;

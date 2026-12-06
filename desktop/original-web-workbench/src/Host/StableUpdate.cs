@@ -69,7 +69,7 @@ internal sealed record StableUpdate(Version Version,string FileName,string Diges
         }finally{File.Delete(temp);}
     }
 
-    internal void InstallAfterExit(string executable,int pid){
+    internal void InstallAfterExit(int pid){
         // Inputs are process environment values, never interpolated into executable script text.
         const string install="""
             $ErrorActionPreference='Stop'
@@ -89,7 +89,7 @@ internal sealed record StableUpdate(Version Version,string FileName,string Diges
               Add-Type -AssemblyName PresentationFramework
               [Windows.MessageBox]::Show('更新没有完成，原有资料已保留。请稍后再试。','好多鱼工作台')
             }
-            Start-Process -FilePath $env:HdyUpdateExe
+            Start-Process -FilePath (Join-Path ([Environment]::GetFolderPath('Programs')) '好多鱼工作台/好多鱼工作台.lnk')
             """;
         var start=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe")){
             UseShellExecute=false,CreateNoWindow=true
@@ -98,7 +98,6 @@ internal sealed record StableUpdate(Version Version,string FileName,string Diges
         start.ArgumentList.Add("-EncodedCommand");
         start.ArgumentList.Add(Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(install)));
         start.Environment["HdyUpdatePid"]=pid.ToString();
-        start.Environment["HdyUpdateExe"]=executable;
         start.Environment["HdyUpdateMsi"]=FileName;
         start.Environment["HdyUpdateDigest"]=Digest;
         Process.Start(start)?.Dispose();
@@ -129,7 +128,7 @@ internal sealed partial class OriginalUiWindow
             lifetime.Cancel();
             if(install && pending!=null){
                 if(handoff!=null)handoff(pending);
-                else pending.InstallAfterExit(Environment.ProcessPath!,Environment.ProcessId);
+                else pending.InstallAfterExit(Environment.ProcessId);
             }
         };
         void Apply(){

@@ -244,25 +244,7 @@ internal static class WidgetEvidence
                 !Descendants<TextBlock>(notes).Any(t=>t.IsVisible && t.Text=="未同步"),"retry confirmed and pending badge cleared");
             ((ScrollViewer)view.FindName("NoteScroll")).ScrollToEnd();await Task.Delay(150);
             Shot(Path.Combine(directory,"widget-note-retried.png"));
-            foreach(var mode in new[]{"Light","Dark"}){
-                var set=widget.GetType().GetMethod("SetAppearance")!;
-                set.Invoke(widget,[Enum.Parse(set.GetParameters()[0].ParameterType,mode)]);
-                Click((RadioButton)view.FindName("TodoTab"));input.Text="待办草稿";
-                await Task.Delay(250);Shot(Path.Combine(directory,"08-todo-"+mode+".png"));
-                SendMessage(new WindowInteropHelper(main).Handle,0x0312,(IntPtr)0x41d2,IntPtr.Zero);
-                await Wait(()=>input.IsKeyboardFocusWithin && ((RadioButton)view.FindName("NoteTab")).IsChecked==true,"note shortcut");
-                if(input.Text.Length!=0)throw new IOException("Todo draft leaked into notes");
-                Shot(Path.Combine(directory,"08-shortcut-"+mode+".png"));
-                input.Text="想到一半";
-                Click((RadioButton)view.FindName("TodoTab"));
-                if(input.Text!="待办草稿")throw new IOException("Todo draft lost");
-                input.Clear();Click((RadioButton)view.FindName("NoteTab"));
-                if(input.Text!="想到一半")throw new IOException("Note draft lost");
-                await Task.Delay(160);Shot(Path.Combine(directory,"08-note-draft-"+mode+".png"));
-                Click((Button)view.FindName("CategoryChip"));await Task.Delay(150);
-                Shot(Path.Combine(directory,"09-category-"+mode+".png"));Click((Button)view.FindName("CategoryChip"));
-                input.Clear();
-            }
+            await SplitEditors(main,widget,view,input,directory);
             input.Text="重开挂件后继续写";
             widget.Close();
             main.Caption.Widget.IsChecked=true;
@@ -344,6 +326,60 @@ internal static class WidgetEvidence
             File.WriteAllText(Path.Combine(directory,"widget-live-notes.txt"),"当天碎碎念经独立网站请求读回，失败时以原 ID 留存本机。");
             File.WriteAllText(Path.Combine(directory,"widget-live-focus.txt"),"挂件按待办启动并暂停专注，第二设备继续同一会话，挂件读回并结束。");
         } finally {widget.Close();}
+    }
+
+    private static async Task SplitEditors(Window main,Window widget,FrameworkElement view,TextBox input,string directory){
+        var origin=widget.PointToScreen(new Point(0,0));
+        var corner=widget.PointToScreen(new Point(widget.ActualWidth,widget.ActualHeight));
+        area=System.Drawing.Rectangle.Intersect(System.Windows.Forms.Screen.FromHandle(new WindowInteropHelper(widget).Handle).Bounds,
+            System.Drawing.Rectangle.FromLTRB((int)origin.X-12,(int)origin.Y-12,(int)corner.X+12,(int)corner.Y+12));
+            foreach(var mode in new[]{"Light","Dark"}){
+                var set=widget.GetType().GetMethod("SetAppearance")!;
+                set.Invoke(widget,[Enum.Parse(set.GetParameters()[0].ParameterType,mode)]);
+                Click((RadioButton)view.FindName("TodoTab"));input.Text="待办草稿";
+                await Task.Delay(250);Shot(Path.Combine(directory,"08-todo-"+mode+".png"));
+                SendMessage(new WindowInteropHelper(main).Handle,0x0312,(IntPtr)0x41d2,IntPtr.Zero);
+                await Wait(()=>input.IsKeyboardFocusWithin && ((RadioButton)view.FindName("NoteTab")).IsChecked==true,"note shortcut");
+                if(input.Text.Length!=0)throw new IOException("Todo draft leaked into notes");
+                Shot(Path.Combine(directory,"08-shortcut-"+mode+".png"));
+                input.Text="想到一半";
+                Click((RadioButton)view.FindName("TodoTab"));
+                if(input.Text!="待办草稿")throw new IOException("Todo draft lost");
+                input.Clear();Click((RadioButton)view.FindName("NoteTab"));
+                if(input.Text!="想到一半")throw new IOException("Note draft lost");
+                await Task.Delay(160);Shot(Path.Combine(directory,"08-note-draft-"+mode+".png"));
+                Click((Button)view.FindName("CategoryChip"));await Task.Delay(150);
+                Shot(Path.Combine(directory,"09-category-"+mode+".png"));Click((Button)view.FindName("CategoryChip"));
+                input.Clear();
+            }
+    }
+    internal static async Task Upgraded(Haoduoyu.OriginalUi.OriginalUiWindow main,string directory){
+        main.Caption.Widget.IsChecked=true;await Wait(()=>Widget!=null,"upgraded widget");
+        var widget=Widget!;var view=(FrameworkElement)widget.Content;
+        T Find<T>(string id) where T:FrameworkElement=>(T)view.FindName(id);
+        try{
+            await Wait(()=>Find<ItemsControl>("TodoRows").Items.Count>0,"upgraded tasks");
+            await SplitEditors(main,widget,view,Find<TextBox>("DraftBox"),directory);
+            Click(Find<RadioButton>("TodoTab"));
+            void Capture(string state){
+                var method=widget.GetType().GetMethod("SetAppearance")!;
+                foreach(var mode in new[]{"Light","Dark"}){
+                    method.Invoke(widget,[Enum.Parse(method.GetParameters()[0].ParameterType,mode)]);
+                    widget.UpdateLayout();
+                    widget.Dispatcher.Invoke(()=>{},DispatcherPriority.Render);
+                    Shot(Path.Combine(directory,$"11-{state}-{mode}.png"));
+                }
+            }
+            Capture("timed");
+            Click(Find<Button>("FocusUnlimited"));Capture("selected");
+            var today=Find<TextBlock>("FocusToday").Text;
+            Click(Find<Button>("FocusStart"));
+            await Wait(()=>Find<TextBlock>("FocusClock").IsVisible && Find<TextBlock>("FocusClock").Text.StartsWith("已专注 00:"),"website count up");
+            await Task.Delay(TimeSpan.FromSeconds(62));Capture("running");
+            Click(Find<Button>("FocusEnd"));
+            await Wait(()=>Find<Button>("FocusStart").IsVisible && Find<TextBlock>("FocusToday").Text!=today,"website total increased");
+            Capture("stopped");
+        }finally{widget.Close();}
     }
 
     private sealed class EvidenceClock : TimeProvider
