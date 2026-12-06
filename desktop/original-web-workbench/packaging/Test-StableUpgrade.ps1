@@ -19,6 +19,8 @@ $oldWorkspace=Join-Path $env:LOCALAPPDATA 'HaoduoyuDesktopPreview/v1/Haoduoyu/Or
 New-Item -ItemType Directory -Path $oldWorkspace -Force | Out-Null
 $draft=Join-Path $oldWorkspace 'widget-note-draft.txt'
 [IO.File]::WriteAllText($draft,'upgrade-draft-38')
+$offlineDraft=@{Id=[guid]::NewGuid();Date=[DateTime]::UtcNow.AddHours(8).ToString('yyyy-MM-dd');Text='retained-offline-draft-38'}
+[IO.File]::WriteAllText((Join-Path $oldWorkspace '断网草稿.json'),($offlineDraft | ConvertTo-Json))
 $run='HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 New-Item -Path $run -Force | Out-Null
 Set-ItemProperty -Path $run -Name HaoduoyuDesktopPreview.Widget -Value 'old enabled widget'
@@ -43,7 +45,6 @@ if ([IO.File]::ReadAllText($draft) -cne 'upgrade-draft-38') {throw 'Old draft ch
 Add-Content "$env:SystemRoot/System32/drivers/etc/hosts" -Encoding ascii -Value "`r`n127.0.0.1 haoduoyu.xyz`r`n::1 haoduoyu.xyz"
 ipconfig /flushdns | Out-Null
 if (@([Net.Dns]::GetHostAddresses('haoduoyu.xyz') | Where-Object {!([Net.IPAddress]::IsLoopback($_))}).Count) {throw 'Test domain not isolated'}
-$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--no-proxy-server --host-resolver-rules="MAP haoduoyu.xyz 127.0.0.1, MAP * ~NOTFOUND"'
 $p=Start-Process $exe -PassThru
 try {
     # UIAutomationClient uses the Windows Desktop framework in Windows PowerShell.
@@ -63,17 +64,20 @@ try {
             if ($process.HasExited) {throw 'Installed application exited'}
             if (!$process.MainWindowHandle.ToInt64()) {continue}
             $window=[Windows.Automation.AutomationElement]::FromHandle($process.MainWindowHandle)
-            $names=$window.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition) | ForEach-Object {$_.Current.Name}
+            $elements=$window.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)
+            $names=$elements | ForEach-Object {$_.Current.Name}
+            $editors=$elements | Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::Edit}
+            $oldDraftShown=$editors | Where-Object {
+                $pattern=$null
+                $_.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern,[ref]$pattern) -and $pattern.Current.Value -ceq 'retained-offline-draft-38'
+            }
             $caption=$names | Where-Object {$_ -match '3\.9\.0 · \d{4}-\d{2}-\d{2} \d{2}:\d{2} 北京时间'}
-            if ($caption -and (!$env:HAODUOYU_RELEASE_MINUTE -or $caption -like "*$env:HAODUOYU_RELEASE_MINUTE 北京时间*") -and $window.Current.Name -ceq '好多鱼工作台') {Write-Output $caption; exit 0}
+            if ($oldDraftShown -and $caption -and (!$env:HAODUOYU_RELEASE_MINUTE -or $caption -like "*$env:HAODUOYU_RELEASE_MINUTE 北京时间*") -and $window.Current.Name -ceq '好多鱼工作台') {Write-Output $caption; exit 0}
         } while ([DateTime]::UtcNow -lt $deadline)
-        throw "Stable release caption missing: $names"
+        throw "Expected formal release caption and retained offline draft, visible controls: $names"
     }
     $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($verify.ToString()))
     powershell.exe -NoProfile -EncodedCommand $encoded
     if ($LASTEXITCODE) {throw 'Installed window title check failed'}
-    $deadline=[DateTime]::UtcNow.AddSeconds(45)
-    while (!(Test-Path (Join-Path $oldWorkspace 'WebView2/EBWebView')) -and [DateTime]::UtcNow -lt $deadline) {Start-Sleep -Milliseconds 300}
-    if (!(Test-Path (Join-Path $oldWorkspace 'WebView2/EBWebView'))) {throw 'Installed application did not open the 3.8 workspace'}
 } finally {if (!$p.HasExited) {Stop-Process -Id $p.Id -Force}}
 Write-Output '3.8 -> 3.9.0 passed: one installed product, stable title and release time, original workspace, retained draft and widget startup.'
