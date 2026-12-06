@@ -79,7 +79,11 @@ internal sealed record StableUpdate(Version Version,string FileName,string Diges
             $log=Join-Path ([IO.Path]::GetDirectoryName($path)) 'install.log'
             try {
               Wait-Process -Id ([int]$env:HdyUpdatePid) -ErrorAction SilentlyContinue
-              if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ine $env:HdyUpdateDigest){throw 'Invalid installer digest'}
+              $sha=[Security.Cryptography.SHA256]::Create()
+              $stream=[IO.File]::OpenRead($path)
+              try {$digest=[BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-','')}
+              finally {$stream.Dispose();$sha.Dispose()}
+              if ($digest -ine $env:HdyUpdateDigest){throw 'Invalid installer digest'}
               $result=Start-Process "$env:SystemRoot/System32/msiexec.exe" -ArgumentList ('/i "'+$path+'" /qn /norestart /l*v "'+$log+'"') -Wait -PassThru
               if($result.ExitCode -notin 0,3010){throw "Installer failed ($($result.ExitCode))"}
               Remove-Item -LiteralPath $path

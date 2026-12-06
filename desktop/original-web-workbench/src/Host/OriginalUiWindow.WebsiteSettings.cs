@@ -30,7 +30,7 @@ internal sealed partial class OriginalUiWindow
               }
               if(id==='ai-settings'){
                 button('管理这台电脑的 Gemini 钥匙','keys');
-                button('⟳ 检查更新','check-update');section.lastElementChild.id='desktop-update';section.lastElementChild.hidden=true;
+                button('⟳ 检查更新','check-update');section.lastElementChild.id='desktop-update';section.lastElementChild.style.display='none';
               }else{
                 for(const [key,title] of Object.entries({startup:'登录 Windows 时启动主窗口',alerts:'北京时间 09:00 后提醒今日工作和待办',resident:'关闭主窗口时保留托盘',widgetStartup:'登录 Windows 时只显示挂件',keepWidget:'关闭主窗口时保留挂件'})){
                   const line=document.createElement('div'),label=document.createElement('label'),box=document.createElement('input');
@@ -52,7 +52,7 @@ internal sealed partial class OriginalUiWindow
           chrome.webview.addEventListener('message',({data})=>{
             if(data.kind!=='desktop-options')return;
             document.querySelectorAll('[data-desktop-choice]').forEach(box=>box.checked=data[box.dataset.desktopChoice]);
-            const update=document.querySelector('#desktop-update');if(update)update.hidden=!data.updateFallback;
+            const update=document.querySelector('#desktop-update');if(update)update.style.display=data.updateFallback?'':'none';
             const key=document.querySelector('#desktop-record-key');if(key)key.value=data.recordKey;
             const info=document.querySelector('#desktop-settings-info');if(info)info.textContent=data.info;
           });
