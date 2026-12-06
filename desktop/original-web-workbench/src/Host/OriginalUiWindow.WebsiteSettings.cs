@@ -13,7 +13,29 @@ internal sealed partial class OriginalUiWindow
     private const string SettingsScript="""
         if(self===top && location.origin==='https://haoduoyu.xyz'){
           const send=command=>chrome.webview.postMessage('desktop-settings/'+command);
+          let updateState={version:null,current:''};
+          function paintUpdate(){
+            const line=document.querySelector('#desktop-update-line');if(!line)return;
+            line.textContent=updateState.version?('当前 '+updateState.current+' · 有可用更新 '+updateState.version):('当前版本 '+updateState.current);
+            const install=document.querySelector('#desktop-update-install');
+            if(install)install.style.display=updateState.version?'':'none';
+          }
           function attach(){
+            if(document.querySelector('[data-action=settings-tab]') && !document.getElementById('desktop-update-settings')){
+              const anchor=document.querySelector('#page-content');
+              if(anchor){
+                const section=document.createElement('section');section.className='card panel';section.id='desktop-update-settings';
+                const heading=document.createElement('h2');heading.textContent='桌面端更新';
+                const line=document.createElement('p');line.id='desktop-update-line';line.className='hint';
+                const actions=document.createElement('div');actions.className='head-actions';
+                const check=document.createElement('button');check.className='btn small';check.textContent='⟳ 检查更新';check.id='desktop-update';
+                check.onclick=e=>{if(e.isTrusted)send('check-update')};
+                const install=document.createElement('button');install.className='btn small primary';install.textContent='立即更新';install.id='desktop-update-install';
+                install.style.display='none';install.onclick=e=>{if(e.isTrusted)send('update-install')};
+                actions.append(check,install);section.append(heading,line,actions);
+                document.querySelector('#page-content').before(section);paintUpdate();send('update-read');
+              }
+            }
             for(const [id,title] of [['ai-settings','录音 API'],['widget-tags-settings','Windows 桌面']]){
               const tab=id==='ai-settings'?'ai':'todo';
               const selected=document.querySelector('[data-action=settings-tab][aria-pressed=true]')?.dataset.tab;
@@ -31,7 +53,6 @@ internal sealed partial class OriginalUiWindow
               }
               if(id==='ai-settings'){
                 button('管理这台电脑的 Gemini 钥匙','keys');
-                const update=button('⟳ 检查更新','check-update');update.id='desktop-update';update.style.display='none';
                 section.append(actions);
               }else{
                 for(const [key,title] of Object.entries({startup:'登录 Windows 时启动主窗口',alerts:'北京时间 09:00 后提醒今日工作和待办',resident:'关闭主窗口时保留托盘',widgetStartup:'登录 Windows 时只显示挂件',keepWidget:'关闭主窗口时保留挂件'})){
@@ -52,9 +73,9 @@ internal sealed partial class OriginalUiWindow
             }
           }
           chrome.webview.addEventListener('message',({data})=>{
+            if(data?.kind==='desktop-update'){updateState={version:data.version||null,current:data.current||''};paintUpdate();return;}
             if(data.kind!=='desktop-options')return;
             document.querySelectorAll('[data-desktop-choice]').forEach(box=>box.checked=data[box.dataset.desktopChoice]);
-            const update=document.querySelector('#desktop-update');if(update)update.style.display=data.updateFallback?'':'none';
             const key=document.querySelector('#desktop-record-key');if(key)key.value=data.recordKey;
             const info=document.querySelector('#desktop-settings-info');if(info)info.textContent=data.info;
           });
@@ -87,6 +108,8 @@ internal sealed partial class OriginalUiWindow
             switch(command){
                 case "read":break;
                 case "check-update":if(checkUpdate!=null)_=checkUpdate();break;
+                case "update-read":PublishUpdateState();return;
+                case "update-install":installUpdate?.Invoke();PublishUpdateState();return;
                 case "keys":if(widgetRecorder!=null){new Recorder.RecordingKeysWindow(widgetRecorder.Keys){Owner=this}.ShowDialog();widgetRecorder.Resume();}break;
                 case "legacy" when legacyWarning==null:ShowLegacyReview();break;
                 case "backup" when legacyWarning==null:OpenFolder(LegacyFolder);break;

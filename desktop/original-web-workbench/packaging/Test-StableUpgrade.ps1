@@ -2,11 +2,11 @@
 $ErrorActionPreference='Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows') {throw 'Ephemeral Windows runner required'}
 $installer = New-Object -ComObject WindowsInstaller.Installer
-$previous = 'Haoduoyu.Desktop-3.9.1-win-x64.msi'
-gh release download v3.9.1 --repo $env:GITHUB_REPOSITORY --pattern $previous --dir $env:RUNNER_TEMP
-if ($LASTEXITCODE) {throw 'Could not download the released 3.9.1 installer'}
+$previous = 'Haoduoyu.Desktop-3.9.2-win-x64.msi'
+gh release download v3.9.2 --repo $env:GITHUB_REPOSITORY --pattern $previous --dir $env:RUNNER_TEMP
+if ($LASTEXITCODE) {throw 'Could not download the released 3.9.2 installer'}
 $previous = Join-Path $env:RUNNER_TEMP $previous
-if ((Get-FileHash $previous).Hash -ine '91198e16b635b4279d76d8e66e2f30a0e166a501e58074824670674fe1981b18') {throw 'Unexpected 3.9.1 installer'}
+if ((Get-FileHash $previous).Hash -ine '5bb009b67d87b25c0e06bd5df725a1e34ffd8b1634580a3e646f213056f85bbc') {throw 'Unexpected 3.9.2 installer'}
 $current = (Get-ChildItem -LiteralPath $Bundle -Filter 'Haoduoyu.Desktop-*.msi').FullName
 function Install($path) {
     $p=Start-Process msiexec -ArgumentList "/i `"$path`" /qn /norestart /l*v `"$env:RUNNER_TEMP/upgrade.log`"" -Wait -PassThru
@@ -24,7 +24,7 @@ $offlineDraft=@{Id=[guid]::NewGuid();Date=[DateTime]::UtcNow.AddHours(8).ToStrin
 $run='HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 New-Item -Path $run -Force | Out-Null
 Set-ItemProperty -Path $run -Name HaoduoyuDesktop.Widget -Value 'old enabled widget'
-# The installed 3.9.1 predates the updater. Load the candidate UI from its build
+# Load the candidate UI from its build
 # against the installed base, and serve the real candidate MSI via a mock release.
 Add-Content "$env:SystemRoot/System32/drivers/etc/hosts" -Encoding ascii -Value "`r`n127.0.0.1 haoduoyu.xyz generativelanguage.googleapis.com`r`n::1 haoduoyu.xyz generativelanguage.googleapis.com"
 ipconfig /flushdns | Out-Null
@@ -57,8 +57,8 @@ if (Test-Path "$cache/install.log.error"){
 }
 if (!$p) {throw 'Updater did not restart the installed application'}
 $stable=@($installer.RelatedProducts('{C5979D93-B039-5389-8F05-872676F842A3}'))
-if ($stable.Count -ne 1 -or $installer.ProductInfo($stable[0],'VersionString') -ne '3.9.2' -or @($installer.RelatedProducts($previewCode)).Count) {
-    throw 'Expected only stable 3.9.2 after the in-place upgrade'
+if ($stable.Count -ne 1 -or $installer.ProductInfo($stable[0],'VersionString') -ne '3.9.3' -or @($installer.RelatedProducts($previewCode)).Count) {
+    throw 'Expected only stable 3.9.3 after the in-place upgrade'
 }
 $programs=[Environment]::GetFolderPath('Programs')
 $link=Join-Path $programs '好多鱼工作台/好多鱼工作台.lnk'
@@ -115,4 +115,4 @@ try {
     } finally {$graphics.Dispose();$image.Dispose()}
 } finally {if (!$p.HasExited) {Stop-Process -Id $p.Id -Force}}
 Check-RecordingUpgrade 'verify-recording' $exe
-Write-Output '3.9.1 -> 3.9.2 passed: one installed product, stable title and release time, original workspace, retained draft and widget startup.'
+Write-Output '3.9.2 -> 3.9.3 passed: one installed product, stable title and release time, original workspace, retained draft and widget startup.'

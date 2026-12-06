@@ -111,7 +111,8 @@ internal sealed class RecordingGemini(HttpClient http,string key,string store,st
                 Disk.Write(ledger,JsonSerializer.Serialize(usage with {Minutes=usage.Minutes-minutes,Dollars=usage.Dollars-estimate}));
                 throw new RecordingIssue("请检查 Gemini 密钥和 API 限制",credential:"Gemini");
             }
-            throw new RecordingIssue(status switch {400=>"请核对 Gemini 地区、项目结算或请求配置",401 or 403=>"请检查 Gemini 密钥和 API 限制",_=>"Gemini 请求未获处理"});
+            // Keep the HTTP status in the message so a failed recording says what Gemini actually answered.
+            throw new RecordingIssue(status switch {400=>"请核对 Gemini 地区、项目结算或请求配置（HTTP 400）",401 or 403=>"请检查 Gemini 密钥和 API 限制",404=>"Gemini 模型暂时不可用（HTTP 404）",_=>$"Gemini 请求未获处理（HTTP {status}）"});
         }
         var reply=JsonSerializer.Deserialize<JsonElement>(await response.Content.ReadAsStringAsync(cancel));
         if(reply.TryGetProperty("usageMetadata",out var meta))

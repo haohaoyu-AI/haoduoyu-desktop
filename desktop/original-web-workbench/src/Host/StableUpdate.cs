@@ -110,6 +110,15 @@ internal sealed record StableUpdate(Version Version,string FileName,string Diges
 internal sealed partial class OriginalUiWindow
 {
     private Func<Task>? checkUpdate;
+    private Action? installUpdate;
+    /// <summary>The verified newer version waiting to be installed, shown in the sidebar and in settings.</summary>
+    private string? availableUpdate;
+    private void PublishUpdateState(){
+        try{
+            if(!surfaceClosed && websiteReady && browser.CoreWebView2!=null && IsWebsite(Core.Source))
+                Core.PostWebMessageAsJson(JsonSerializer.Serialize(new {kind="desktop-update",version=availableUpdate,current=WorkbenchCaption.ProductVersion}));
+        }catch(Exception ex) when(ex is InvalidOperationException or System.Runtime.InteropServices.COMException){}
+    }
     internal void AddUpdateMenuItem(System.Windows.Forms.ContextMenuStrip menu){
         if(checkUpdate==null)return;
         menu.Items.Insert(0,new System.Windows.Forms.ToolStripMenuItem("⟳  检查更新",null,async (_,_)=>{
@@ -164,6 +173,8 @@ internal sealed partial class OriginalUiWindow
                 }
                 pending=cached??await StableUpdate.Check(client,directory,current,deadline.Token);
                 if(lifetime.IsCancellationRequested)return;
+                availableUpdate=pending?.Version.ToString();
+                PublishUpdateState();
                 if(pending!=null){
                     if(manual || dismissed!=pending.FileName){
                         presentation++;card.Message.Text=$"{current} → {pending.Version}";
@@ -183,6 +194,7 @@ internal sealed partial class OriginalUiWindow
             if(epoch==presentation)card.Visibility=Visibility.Collapsed;
         }
         checkUpdate=()=>Check(true);
+        installUpdate=()=>{if(pending!=null)Apply();else _=Check(true);};
         async Task Monitor(){
             try{
                 await Check(false,true);

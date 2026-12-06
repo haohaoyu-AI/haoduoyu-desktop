@@ -35,12 +35,12 @@ internal static class RecordingEvidence
         var target=Directory.CreateDirectory(Path.Combine(evidence,"recordings")).FullName;
         using var release=showUpdate?new HttpClient(new UpdateReleaseFixture(
             Directory.GetFiles(Path.Combine(Environment.GetEnvironmentVariable("GITHUB_WORKSPACE")!,"release-assets"),"*.msi").Single(),
-            "3.9.2","3.9.3"){Newer=true}):null;
+            "3.9.3","3.9.4"){Newer=true}):null;
         using var menu=new System.Windows.Forms.ContextMenuStrip();
         FrameworkElement? card=null;
         if(release!=null){
             // WindowEvidence also compiles against historical installers without an updater.
-            Call("WatchUpdates",Directory.CreateTempSubdirectory().FullName,release,new Version(3,9,2),null!);
+            Call("WatchUpdates",Directory.CreateTempSubdirectory().FullName,release,new Version(3,9,3),null!);
             Call("AddUpdateMenuItem",menu);
             var surface=(Panel)typeof(OriginalUiWindow).GetField("windowSurface",flags)!.GetValue(window)!;
             card=surface.Children.OfType<FrameworkElement>().Single(c=>c.GetType().Name=="UpdateCard");
@@ -54,7 +54,7 @@ internal static class RecordingEvidence
             Call("RecordingChanged",newest,"整理好了",true);
             await Task.Delay(250);
             var caption=(Button)typeof(OriginalUiWindow).GetField("recordingsButton",flags)!.GetValue(window)!;
-            if((string)caption.Content!="录音 ▾")throw new IOException("Missing recording completion in workbench");
+            if((string)caption.Content!="\uE720")throw new IOException("Missing recording completion in workbench");
             if(mode=="light")await new LiveCapture(window,target).Still("completion-"+mode);
             if(mode=="light")await window.Core.ExecuteScriptAsync("document.querySelector('[data-desktop-recordings]').click()");
             else {
@@ -164,7 +164,7 @@ internal static class RecordingEvidence
             if(card!=null){
                 menu.Items[0].PerformClick();
                 for(int i=0;i<200 && !card.IsVisible;i++)await Task.Delay(100);
-                if(!card.IsVisible || ((TextBlock)card.FindName("Message")).Text!="3.9.2 → 3.9.3")
+                if(!card.IsVisible || ((TextBlock)card.FindName("Message")).Text!="3.9.3 → 3.9.4")
                     throw new IOException("The upgraded application did not offer the simulated next version");
                 await Task.Delay(450);
                 if((((System.Windows.Media.SolidColorBrush)((Border)card).Background).Color.R<128)!=(mode=="dark"))
