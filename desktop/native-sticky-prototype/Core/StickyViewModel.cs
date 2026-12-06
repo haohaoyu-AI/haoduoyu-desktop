@@ -60,7 +60,7 @@ public sealed class StickyViewModel(LocalTodoClient client, DateOnly date, bool 
     /// <summary>The problem the icon reports, or "" when there is none.</summary>
     public string Status => status;
     public WidgetNotice Notice => !offline && day?.NotesForReview>0 && !syntheticPreview ? WidgetNotice.Review : status.Length > 0 ? WidgetNotice.Problem : offline ? WidgetNotice.Offline
-        : !syntheticPreview && day?.NotesForReview > 0 ? WidgetNotice.Review : WidgetNotice.None;
+        : WidgetNotice.None;
     public string NoticeText => Notice switch {
         WidgetNotice.Problem => status, WidgetNotice.Offline => offlineDetail, WidgetNotice.Review => ReviewHint, _ => "" };
     public const string OfflineHint = "离线：改动先存在本机，联网后自动同步";

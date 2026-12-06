@@ -72,7 +72,8 @@ internal sealed partial class OriginalUiWindow
 
     private static string NoteText(JsonElement row)=>row.TryGetProperty("note",out var value)?value.GetString()??"":"";
 
-    private bool replayingNotes,replayRequested;
+    private TaskCompletionSource? replayCompletion;
+    private bool replayRequested;
     private readonly HashSet<Guid> failedWidgetNotes=new();
 
     private async Task<bool> FindWidgetReceipt(JsonElement row,string? alternative=null)
@@ -124,19 +125,20 @@ internal sealed partial class OriginalUiWindow
     private async Task ReplayWidgetNotes()
     {
         replayRequested=true;
-        if(replayingNotes)return;
-        replayingNotes=true;
+        if(replayCompletion is {} running){await running.Task;return;}
+        var completion=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        replayCompletion=completion;
         try{
             while(replayRequested){
                 replayRequested=false;
                 foreach(var row in WidgetDrafts().ToArray()){
-                    var id=row.GetProperty("id").GetGuid();
+                    if(!row.TryGetProperty("id",out var key) || key.ValueKind!=JsonValueKind.String || !key.TryGetGuid(out var id))continue;
                     try{await SyncWidgetNote(row,id);failedWidgetNotes.Remove(id);}
                     catch(Exception){failedWidgetNotes.Add(id);}
                 }
             }
         }catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or InvalidDataException){}
-        finally{replayingNotes=false;refreshWidget?.Invoke();}
+        finally{replayCompletion=null;completion.TrySetResult();refreshWidget?.Invoke();}
     }
     private string WidgetDraftsFolder => Path.Combine(Path.GetDirectoryName(profileDirectory)!, "挂件待确认");
     private IEnumerable<JsonElement> WidgetDrafts()
