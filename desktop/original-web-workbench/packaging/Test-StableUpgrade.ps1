@@ -30,8 +30,14 @@ if ($stable.Count -ne 1 -or $installer.ProductInfo($stable[0],'VersionString') -
 $programs=[Environment]::GetFolderPath('Programs')
 $link=Join-Path $programs '好多鱼工作台/好多鱼工作台.lnk'
 if (!(Test-Path $link) -or (Test-Path (Join-Path $programs '好多鱼工作台 体验版/好多鱼工作台 体验版.lnk'))) {throw 'Upgrade did not replace the shortcut'}
-$exe=(New-Object -ComObject WScript.Shell).CreateShortcut($link).TargetPath
-if (!(Test-Path $exe) -or (Get-Item $run).GetValue('HaoduoyuDesktop.Widget') -cne ('"'+$exe+'" --widget')) {throw 'Widget sign-in target is stale'}
+$command=(Get-Item 'HKCU:\Software\Classes\haoduoyudesktop\shell\open\command').GetValue('')
+if ($command -notmatch '^"([^"]+Haoduoyu\.OriginalUi\.exe)" "%1"$') {throw "Invalid installed activation command: $command"}
+$exe=$Matches[1]
+$widget=(Get-Item $run).GetValue('HaoduoyuDesktop.Widget')
+if (!(Test-Path $exe) -or $widget -ine ('"'+$exe+'" --widget')) {
+    Select-String -Path "$env:RUNNER_TEMP/upgrade.log" -Pattern 'PREVIEWWIDGETLOGIN|Component: WidgetLogin' | ForEach-Object Line
+    throw "Widget sign-in target differs from installed executable: '$widget' versus '$exe'"
+}
 if ([IO.File]::ReadAllText($draft) -cne 'upgrade-draft-38') {throw 'Old draft changed'}
 # The installed process uses the real startup path and an empty loopback endpoint.
 Add-Content "$env:SystemRoot/System32/drivers/etc/hosts" -Encoding ascii -Value "`r`n127.0.0.1 haoduoyu.xyz`r`n::1 haoduoyu.xyz"

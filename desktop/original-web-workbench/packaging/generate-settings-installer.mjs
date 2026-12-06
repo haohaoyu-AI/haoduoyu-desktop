@@ -128,8 +128,8 @@ export function generate({packageRoot, outputRoot}) {
     ...(production ? [`    <Property Id="EXISTINGLOGIN"><RegistrySearch Id="ReadLoginChoice" Root="HKCU" Key="${runKey}" Name="${appId}" Type="raw" Bitness="always64" /></Property>`] : []),
     ...(production ? [`    <Property Id="EXISTINGWIDGETLOGIN"><RegistrySearch Id="ReadWidgetLoginChoice" Root="HKCU" Key="${runKey}" Name="${appId}.Widget" Type="raw" Bitness="always64" /></Property>`] : []),
     ...(production && !preview ? [
-      `    <Property Id="PREVIEWLOGIN"><RegistrySearch Id="ReadPreviewLogin" Root="HKCU" Key="${runKey}" Name="HaoduoyuDesktopPreview" Type="raw" Bitness="always64" /></Property>`,
-      `    <Property Id="PREVIEWWIDGETLOGIN"><RegistrySearch Id="ReadPreviewWidgetLogin" Root="HKCU" Key="${runKey}" Name="HaoduoyuDesktopPreview.Widget" Type="raw" Bitness="always64" /></Property>`,
+      `    <Property Id="PREVIEWLOGIN" Secure="yes"><RegistrySearch Id="ReadPreviewLogin" Root="HKCU" Key="${runKey}" Name="HaoduoyuDesktopPreview" Type="raw" Bitness="always64" /></Property>`,
+      `    <Property Id="PREVIEWWIDGETLOGIN" Secure="yes"><RegistrySearch Id="ReadPreviewWidgetLogin" Root="HKCU" Key="${runKey}" Name="HaoduoyuDesktopPreview.Widget" Type="raw" Bitness="always64" /></Property>`,
     ] : []),
     '    <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />',
     '    <Property Id="REBOOT" Value="ReallySuppress" />',
