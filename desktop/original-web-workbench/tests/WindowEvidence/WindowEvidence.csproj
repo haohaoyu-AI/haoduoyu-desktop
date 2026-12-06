@@ -6,6 +6,7 @@
     <ApplicationManifest>../../src/Host/app.manifest</ApplicationManifest>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../StableUpdate/UpdateReleaseFixture.cs" Link="UpdateReleaseFixture.cs"/>
     <InstalledAssembly Include="Haoduoyu.OriginalUi;Haoduoyu.OriginalUi.Policy;Microsoft.Web.WebView2.Core;Microsoft.Web.WebView2.Wpf" />
     <Reference Include="@(InstalledAssembly)" HintPath="$(AppDir)/%(Identity).dll" Private="false"/>
   </ItemGroup>

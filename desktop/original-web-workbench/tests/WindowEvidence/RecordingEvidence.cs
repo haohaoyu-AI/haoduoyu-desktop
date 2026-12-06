@@ -1,5 +1,8 @@
 using System;
 using System.IO;
+using System.Linq;
+using System.Net.Http;
+using System.Windows;
 using System.Reflection;
 using System.Text.Json;
 using System.Threading.Tasks;
@@ -10,7 +13,7 @@ using Microsoft.Web.WebView2.Wpf;
 
 internal static class RecordingEvidence
 {
-    internal static async Task Check(OriginalUiWindow window,string root,string evidence)
+    internal static async Task Check(OriginalUiWindow window,string root,string evidence,bool showUpdate=false)
     {
         const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic;
         void Call(string name,params object[] args)=>typeof(OriginalUiWindow).GetMethod(name,flags)!.Invoke(window,args);
@@ -30,12 +33,24 @@ internal static class RecordingEvidence
         Seed("66660000000040008000000000000002","2026-12-02T09:11:00+08:00","周末展台安排","展品按颜色分组。");
         Call("StartRecorderQueue",root);
         var target=Directory.CreateDirectory(Path.Combine(evidence,"recordings")).FullName;
+        using var release=showUpdate?new HttpClient(new UpdateReleaseFixture(
+            Directory.GetFiles(Path.Combine(Environment.GetEnvironmentVariable("GITHUB_WORKSPACE")!,"release-assets"),"*.msi").Single(),
+            "3.9.2","3.9.3"){Newer=true}):null;
+        using var menu=new System.Windows.Forms.ContextMenuStrip();
+        FrameworkElement? card=null;
+        if(release!=null){
+            // WindowEvidence also compiles against historical installers without an updater.
+            Call("WatchUpdates",Directory.CreateTempSubdirectory().FullName,release,new Version(3,9,2),null!);
+            Call("AddUpdateMenuItem",menu);
+            var surface=(Panel)typeof(OriginalUiWindow).GetField("windowSurface",flags)!.GetValue(window)!;
+            card=surface.Children.OfType<FrameworkElement>().Single(c=>c.GetType().Name=="UpdateCard");
+            for(int i=0;i<200 && !card.IsVisible;i++)await Task.Delay(100);
+            if(!card.IsVisible)throw new IOException("Upcoming release was not offered");
+            ((Button)card.FindName("Dismiss")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        }
         foreach(var mode in new[]{"light","dark"})
         {
-            // The isolated website snapshot predates skins. Supply its CSS variables as a synthetic theme.
-            var colors=mode=="light"?new[]{"#eee7e2","#fffaf7","#24323f","#62646b","#dfd8d3","#a44e38","#f7e2d7"}:
-                new[]{"#242221","#302d2b","#ece6e1","#c1bab4","#514a47","#f6bfa8","#59362b"};
-            await window.Core.ExecuteScriptAsync("['background','surface','text','text-secondary','divider','primary','primary-muted'].forEach((n,i)=>document.documentElement.style.setProperty('--color-'+n,"+JsonSerializer.Serialize(colors)+"[i]))");
+            await window.Core.ExecuteScriptAsync(mode=="dark" ? "document.documentElement.dataset.skin='night'" : "delete document.documentElement.dataset.skin");
             Call("RecordingChanged",newest,"整理好了",true);
             await Task.Delay(250);
             var caption=(Button)typeof(OriginalUiWindow).GetField("recordingsButton",flags)!.GetValue(window)!;
@@ -143,6 +158,22 @@ internal static class RecordingEvidence
                 await window.Core.ExecuteScriptAsync($"document.getElementById('{id}').scrollIntoView({{block:'center'}})");
                 await Task.Delay(200);
                 await new LiveCapture(window,target).Still(prefix+"-settings-"+mode);
+            }
+            if(card!=null){
+                menu.Items[0].PerformClick();
+                for(int i=0;i<200 && !card.IsVisible;i++)await Task.Delay(100);
+                if(!card.IsVisible || ((TextBlock)card.FindName("Message")).Text!="3.9.2 → 3.9.3")
+                    throw new IOException("The upgraded application did not offer the simulated next version");
+                await Task.Delay(450);
+                var top=window.PointToScreen(new Point(0,0));
+                var end=window.PointToScreen(new Point(window.ActualWidth,window.ActualHeight));
+                var bounds=System.Drawing.Rectangle.Intersect(System.Windows.Forms.Screen.PrimaryScreen!.Bounds,
+                    System.Drawing.Rectangle.FromLTRB((int)top.X,(int)top.Y,(int)end.X,(int)end.Y));
+                using var bitmap=new System.Drawing.Bitmap(bounds.Width,bounds.Height);
+                using(var graphics=System.Drawing.Graphics.FromImage(bitmap))
+                    graphics.CopyFromScreen(bounds.Location,System.Drawing.Point.Empty,bounds.Size);
+                bitmap.Save(Path.Combine(target,"10-next-"+mode+".png"),System.Drawing.Imaging.ImageFormat.Png);
+                ((Button)card.FindName("Dismiss")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             }
         }
     }

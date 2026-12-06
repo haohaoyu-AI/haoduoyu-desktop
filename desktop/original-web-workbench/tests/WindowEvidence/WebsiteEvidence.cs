@@ -169,7 +169,7 @@ internal static class WebsiteEvidence
                     }
                     if(phase=="website-acceptance"){
                         await WidgetEvidence.Upgraded(window,evidence);
-                        await RecordingEvidence.Check(window,root,evidence);
+                        await RecordingEvidence.Check(window,root,evidence,showUpdate:true);
                     }
                     if(phase=="website-updated"){
                         if(version==File.ReadAllText(oldVersion))throw new IOException("Restart still shows the previous site");

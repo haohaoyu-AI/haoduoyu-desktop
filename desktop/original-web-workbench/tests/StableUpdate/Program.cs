@@ -3,14 +3,10 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
-using System.Net;
 using System.Net.Http;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Runtime.Loader;
-using System.Security.Cryptography;
-using System.Text.Json;
-using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -31,26 +27,6 @@ internal static class Program
         AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY",args[0]+Path.DirectorySeparatorChar);
         return Run(args[0],args[1],args[2],args[3]);
     }
-    sealed class Release(string msi):HttpMessageHandler{
-        internal bool Newer;
-        internal bool RejectDigest;
-        internal int Downloads;
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken cancel){
-            var version=Newer?"3.9.2":"3.9.1";
-            var name="Haoduoyu.Desktop-"+version+"-win-x64.msi";
-            if(request.RequestUri!.Host=="api.github.com"){
-                using var file=File.OpenRead(msi);
-                var digest="sha256:"+(RejectDigest?new string('0',64):Convert.ToHexString(SHA256.HashData(file)));
-                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent(JsonSerializer.Serialize(new{
-                    draft=false,prerelease=false,tag_name="v"+version,assets=new[]{new{name,digest}}
-                }))});
-            }
-            if(request.RequestUri.AbsoluteUri!="https://github.com/haohaoyu-AI/haoduoyu-desktop/releases/download/v"+version+"/"+name)
-                throw new InvalidDataException("Unexpected update URL");
-            Downloads++;
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK){Content=new StreamContent(File.OpenRead(msi))});
-        }
-    }
     static void Shot(string dir,string name){
         var size=Forms.Screen.PrimaryScreen!.Bounds;
         using var bmp=new Bitmap(size.Width,size.Height);
@@ -70,7 +46,7 @@ internal static class Program
         var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
         var w=new OriginalUiWindow(assets,FileSystemTrust.PrepareProfile(root),Path.Combine(root,"Recovery"),false)
             {Title="好多鱼工作台",LiveWebsite=true,IsolatedWebsiteFixture=true};
-        var handler=new Release(msi);
+        var handler=new UpdateReleaseFixture(msi,"3.9.1","3.9.2");
         using var http=new HttpClient(handler);
         int code=1;
         w.Loaded+=async (_,_)=>{
