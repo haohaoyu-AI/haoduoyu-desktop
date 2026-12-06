@@ -33,6 +33,14 @@ internal sealed class RecordingKeys(string store)
             Save(list with {Current=id,Notice="已保存 ✓"});
         }
     }
+    internal void Rename(string id,string name){
+        lock(Gate){
+            var list=List();int index=list.Keys.FindIndex(k=>k.Id==id);
+            if(index<0 || string.IsNullOrWhiteSpace(name))return;
+            list.Keys[index]=list.Keys[index] with {Name=name.Trim()};
+            Save(list with {Notice="备注名已保存 ✓"});
+        }
+    }
     internal void Select(string id){
         lock(Gate){
             var list=List();if(list.Keys.All(k=>k.Id!=id))return;
@@ -50,7 +58,8 @@ internal sealed class RecordingKeys(string store)
     internal async Task Generate(System.Net.Http.HttpClient http,RecordingJob job,string dir,CancellationToken cancel){
         var list=List();int index=list.Keys.FindIndex(k=>k.Id==list.Current);
         if(index<0)throw new RecordingIssue("请在录音设置添加 Gemini 钥匙",credential:"Gemini");
-        Exception? failure=null;
+        RecordingIssue? failure=null;
+        DateTimeOffset? reset=null;
         for(int n=0;n<list.Keys.Count;n++){
             var key=list.Keys[(index+n)%list.Keys.Count];
             string secret=Secret(key.Id);if(secret.Length==0)continue;
@@ -62,8 +71,11 @@ internal sealed class RecordingKeys(string store)
                         Save(latest with {Current=key.Id,Notice="上一把钥匙额度受限或失效，已自动切换到"+key.Name});
                 }
                 return;
-            }catch(Exception ex) when(ex is RecordingQuota or RecordingIssue{Credential:"Gemini"}){failure=ex;}
+            }catch(RecordingQuota quota){
+                if(reset==null || quota.Reset<reset)reset=quota.Reset;
+            }catch(RecordingIssue issue) when(issue.Credential=="Gemini"){failure=issue;}
         }
+        if(reset.HasValue)throw new RecordingQuota(reset.Value);
         throw failure??new RecordingIssue("请重新添加 Gemini 钥匙",credential:"Gemini");
     }
 }

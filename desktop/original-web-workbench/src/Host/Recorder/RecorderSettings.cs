@@ -66,7 +66,7 @@ internal sealed class RecorderSettings : RecordingDialog
         Label(details,$"待处理 {rows.Count(r=>!r.Archived)} 条 · {status}");
         Command(details,"打开本机录音",()=>Process.Start(new ProcessStartInfo(store){UseShellExecute=true}));
         Command(details,"重试待处理录音",()=>{
-            if(rows.Any(r=>r.Status.Contains("结果未知")) && MessageBox.Show(this,"再次提交可能重复计费，继续？","重试录音",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
+            if(rows.Any(r=>r.Status.Contains("计费")) && MessageBox.Show(this,"再次提交可能重复计费，继续？","重试录音",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
             Retry=true;Close();
         });
         Command(details,"仅录到本机",()=>{StartRequested=true;Close();});
@@ -75,6 +75,9 @@ internal sealed class RecorderSettings : RecordingDialog
             first.Text="① 录音保存到哪"+(folder==null?"":"  ✓");
             location.Text=folder??"没找到 Google 云端硬盘。请选择桌面版的同步文件夹。";
             second.Text="② Gemini 钥匙"+(hasKey?(Changed?"   已保存 ✓":"   已就绪 ✓"):"");
+            var list=keys.List();
+            if(list.Keys.FirstOrDefault(k=>k.Id==list.Current) is {} current)
+                replace.ToolTip=current.Name+" ···"+current.Suffix;
             editor.Visibility=editing?Visibility.Visible:Visibility.Collapsed;
             replace.Visibility=editing?Visibility.Collapsed:Visibility.Visible;
             start.Visibility=hasKey && folder!=null && !editing?Visibility.Visible:Visibility.Collapsed;

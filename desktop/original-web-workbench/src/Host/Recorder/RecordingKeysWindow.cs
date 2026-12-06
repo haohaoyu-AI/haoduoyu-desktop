@@ -21,7 +21,7 @@ internal sealed class RecordingKeysWindow : RecordingDialog
             button.Click+=(_,_)=>{try{click();Draw();}catch(RecordingIssue e){notice.Text=e.Message;}catch(Exception){notice.Text="更改未完成，请检查 Windows 凭据和本机存储。";}};
             target.Children.Add(button);
         }
-        string? deleting=null;
+        string? deleting=null,renaming=null;
         void Draw(){
             rows.Children.Clear();
             var list=keys.List();
@@ -30,6 +30,10 @@ internal sealed class RecordingKeysWindow : RecordingDialog
                 row.Children.Add(new TextBlock{VerticalAlignment=VerticalAlignment.Center,Text=key.Name+" ···"+key.Suffix});
                 if(list.Current==key.Id)row.Children.Add(new TextBlock{Text="   当前 ✓   ",VerticalAlignment=VerticalAlignment.Center});
                 else ActionButton(row,"使用",()=>keys.Select(key.Id));
+                if(renaming==key.Id){
+                    var text=new TextBox{Text=key.Name,MaxLength=30,MinWidth=80};row.Children.Add(text);
+                    ActionButton(row,"保存备注",()=>{keys.Rename(key.Id,text.Text);renaming=null;});
+                }else ActionButton(row,"改名",()=>renaming=key.Id);
                 if(deleting==key.Id){
                     ActionButton(row,"确认删除",()=>{keys.Delete(key.Id);deleting=null;});
                     ActionButton(row,"取消",()=>deleting=null);
@@ -38,7 +42,7 @@ internal sealed class RecordingKeysWindow : RecordingDialog
             notice.Text=list.Notice;
         }
         panel.Children.Add(new TextBlock{Text="备注名",Margin=new Thickness(0,12,0,2)});
-        var name=new TextBox();panel.Children.Add(name);
+        var name=new TextBox{MaxLength=30};panel.Children.Add(name);
         panel.Children.Add(new TextBlock{Text="Gemini 钥匙",Margin=new Thickness(0,8,0,2)});
         var secret=new PasswordBox();panel.Children.Add(secret);
         ActionButton(panel,"添加并使用",()=>{keys.Add(name.Text,secret.Password);name.Clear();secret.Clear();});

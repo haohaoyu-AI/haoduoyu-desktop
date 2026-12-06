@@ -185,6 +185,16 @@ jobs:
             ${{ runner.temp }}/window-evidence/**/focus-*-toast.xml
             !${{ runner.temp }}/window-evidence/**/frames/**
           if-no-files-found: warn
+      - name: Upload recording setup and widget recovery screenshots
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: desktop-391-walkthrough
+          path: |
+            ${{ runner.temp }}/window-evidence/recording-setup/*.png
+            ${{ runner.temp }}/window-evidence/live/recordings/delete-*.png
+            ${{ runner.temp }}/window-evidence/live/widget-recovered-notes.png
+          if-no-files-found: warn
       - name: Validate the Release assets and changelog against the built MSI
         run: ./desktop/original-web-workbench/packaging/Prepare-GitHubRelease.ps1 -BuildRoot "$env:RUNNER_TEMP/desktop-package" -Bundle "$env:RUNNER_TEMP/release-assets"
       - name: Upload the verified installer for independent integration acceptance

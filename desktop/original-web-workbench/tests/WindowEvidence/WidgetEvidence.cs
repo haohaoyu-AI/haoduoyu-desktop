@@ -170,9 +170,10 @@ internal static class WidgetEvidence
                 ("dada0000-0000-4000-8000-000000000002","【12月3日补记】合成挂件记录")})
             {
                 await Wait(()=>Item(notes,expected)!=null,"Automatically recovered old note");
-                var server=await evaluate("fetch('/api/v1/note-entries/"+legacyId+"',{cache:'no-store'}).then(r=>r.json()).then(r=>r.data)");
-                if(server.GetProperty("text").GetString()!=expected || server.GetProperty("category").GetString()!="life")
-                    throw new IOException("Historical note differs in website storage");
+                var day=await evaluate("fetch('/api/v1/note-entries?category=life&date='+new Date(Date.now()+28800000).toISOString().slice(0,10),{cache:'no-store'}).then(r=>r.json()).then(r=>r.data)");
+                var same=day.GetProperty("entries").EnumerateArray().Where(r=>r.GetProperty("text").GetString()==expected).ToArray();
+                var serverId=legacyId.EndsWith("2")?"deed0000-0000-4000-8000-000000000002":legacyId;
+                if(same.Length!=1 || same[0].GetProperty("id").GetString()!=serverId)throw new IOException("Expected one verified website copy");
                 var folder=(string)typeof(Haoduoyu.OriginalUi.OriginalUiWindow).GetProperty("WidgetDraftsFolder",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(main)!;
                 if(File.Exists(Path.Combine(folder,legacyId+".json")))throw new IOException("Confirmed note remains pending");
             }
