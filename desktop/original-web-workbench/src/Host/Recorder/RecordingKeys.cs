@@ -80,8 +80,8 @@ internal sealed class RecordingKeys(string store,HttpClient? verificationHttp=nu
             var list=List();
             if(list.Keys.Any(k=>RecorderSecrets.Read(Target(k.Id))==secret))throw new RecordingIssue("这把钥匙已经保存。");
             var id=Guid.NewGuid().ToString("N");
-            RecorderSecrets.Write(Target(id),secret);
             if(state=="今天额度用完")Disk.Write(Path.Combine(store,"quota-"+id+".json"),JsonSerializer.Serialize(RecordingGemini.NextQuotaDay(DateTimeOffset.UtcNow)));
+            RecorderSecrets.Write(Target(id),secret);
             list.Keys.Add(new(id,string.IsNullOrWhiteSpace(name)?$"钥匙 {list.Keys.Count+1}":name.Trim(),Suffix(secret),state=="今天额度用完"?"可以用":state));
             try{Save(list with {Current=id,Notice=state=="尚未检查"?"已保存 ✓ · 联网后整理时检查":state=="今天额度用完"?"已保存 ✓ · 今天额度用完，恢复后自动整理":"已保存 ✓"});}catch{if(!List().Keys.Any(k=>k.Id==id))RecorderSecrets.Delete(Target(id));throw;}
         }

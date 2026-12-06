@@ -78,6 +78,8 @@ internal sealed partial class OriginalUiWindow
     private readonly Dictionary<string,string> widgetFailures=new(StringComparer.OrdinalIgnoreCase);
     private string WidgetSyncMessage()=>widgetFailures.Values.FirstOrDefault()??"已传到网站 ✓";
 
+    private sealed class WidgetNoteConflict(string message):Exception(message) { }
+
     private async Task<bool> FindWidgetReceipt(JsonElement row,bool catchUp)
     {
         var date=row.GetProperty("date").GetString();
@@ -86,7 +88,7 @@ internal sealed partial class OriginalUiWindow
         var entries=result.GetProperty("entries").EnumerateArray().ToArray();
         var sameId=entries.FirstOrDefault(note=>note.GetProperty("id").GetGuid()==row.GetProperty("id").GetGuid());
         if(sameId.ValueKind!=JsonValueKind.Undefined){
-            if(!MatchesWidgetNote(sameId,row))throw new InvalidDataException("网站上有另一个版本，两边原文都保留了。");
+            if(!MatchesWidgetNote(sameId,row))throw new WidgetNoteConflict("网站上有另一个版本，两边原文都保留了。可在桌面设置查看未同步原文。");
             return true;
         }
         return catchUp && entries.Any(note=>MatchesWidgetContent(note,row));
@@ -144,6 +146,7 @@ internal sealed partial class OriginalUiWindow
                         await SyncWidgetNote(row,row.GetProperty("id").GetGuid());
                     }catch(Exception ex){
                         failures[path]=ex switch{
+                            WidgetNoteConflict conflict=>conflict.Message,
                             InvalidDataException or JsonException or KeyNotFoundException or FormatException =>
                                 "有一条碎碎念需要核对。打开桌面设置里的「查看未同步原文」。",
                             WebsiteRequestException {Code:"IDEMPOTENCY_CONFLICT" or "VERSION_CONFLICT"} =>
@@ -178,7 +181,7 @@ internal sealed partial class OriginalUiWindow
     }
     private static void VerifyExisting(string path,JsonElement row){
         if(File.Exists(path) && !MatchesWidgetNote(ReadWidgetDraft(path),row))
-            throw new InvalidDataException("本机已有这个编号的另一条碎碎念，原文都已保留。");
+            throw new WidgetNoteConflict("本机有两条编号相同但内容不同的碎碎念。可在桌面设置查看未同步原文。");
     }
     private void CarryLegacyWidgetDrafts()
     {
