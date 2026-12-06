@@ -27,7 +27,7 @@ internal sealed partial class OriginalUiWindow
         };
     }
 
-    private async Task<bool> NavigateLastCacheAsync()
+    private async Task<bool> NavigateLastCacheAsync(int? generation=null)
     {
         FileSystemTrust.RejectLinksInExistingPath(LastWebsiteVersion);
         if(!File.Exists(LastWebsiteVersion))return false;
@@ -43,6 +43,7 @@ internal sealed partial class OriginalUiWindow
             using var response=JsonDocument.Parse(raw);
             var index=Convert.FromBase64String(response.RootElement.GetProperty("response").GetProperty("body").GetString()!);
             if(!System.Text.Encoding.UTF8.GetString(index).Contains("name=\"haoduoyu-shell-version\" content=\""+version+"\"",StringComparison.Ordinal))return false;
+            if(surfaceClosed || websiteReady || generation.HasValue && generation!=websiteGeneration)return false;
             cachedIndex=index;
             cachedNavigation=WebsiteHome+"__desktop-cache/"+Guid.NewGuid().ToString("N");
             Core.Navigate(cachedNavigation);

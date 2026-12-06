@@ -54,6 +54,8 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
                 {
                     job.CredentialVersion=version;job.Paused=false;job.RetryAfter=default;job.Save(dir);
                 }
+                if(job.Paused && job.Attempts>=5 && job.Status is ("已存本机 · 等待网络恢复" or "其他窗口正在归档录音" or "Drive 暂不可用" or "等待核对上传结果" or "Gemini 限流或暂不可用"))
+                    job.Paused=false;
                 if(job.Blocked || job.Paused && !retry || !retry && job.RetryAfter>DateTimeOffset.UtcNow) continue;
                 if(!online()){Report(job,dir,"已存本机 · 等待联网");continue;}
                 try
@@ -102,7 +104,7 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
                     job.Blocked=issue?.Blocked??false;
                     if(issue!=null) job.Status=issue.Message;
                     else if(!job.Paused) job.Status=temporary?"已存本机 · 等待网络恢复":"原音已保留 · 请在设置核对";
-                    job.Paused=!temporary || job.Attempts>=5;
+                    job.Paused=!temporary;
                     var next=DateTimeOffset.UtcNow.AddMinutes(Math.Min(60,Math.Pow(2,Math.Min(6,job.Attempts))));
                     if(job.RetryAfter<next)job.RetryAfter=next;
                     Report(job,dir,job.Status);

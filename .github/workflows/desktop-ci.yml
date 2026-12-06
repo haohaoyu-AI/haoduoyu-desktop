@@ -140,7 +140,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: haohaoyu-AI/haoduoyu-web
-          ref: dc70ba0f44d3ba5cebdc1799689c261e7c58e962
+          ref: d5b76a8f1df9d3b6dddbb3a880806000a2f57f71 # Deployed website, PR #297
           path: live-website
           fetch-depth: 0
           persist-credentials: false
@@ -189,7 +189,7 @@ jobs:
         run: ./desktop/original-web-workbench/packaging/Prepare-GitHubRelease.ps1 -BuildRoot "$env:RUNNER_TEMP/desktop-package" -Bundle "$env:RUNNER_TEMP/release-assets"
       - name: Upload the verified installer for independent integration acceptance
         # Integration branches are accepted from a manual run of the exact commit; the trial installer comes from that run.
-        if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' && (github.head_ref == 'codex/widget-focus' || github.head_ref == 'codex/desktop-recordings' || github.head_ref == 'codex/widget-recorder' || github.head_ref == 'codex/desktop-36-batch-a' || github.head_ref == 'codex/desktop-3.3-integration' || github.head_ref == 'codex/desktop-glass-widget' || github.head_ref == 'claude/desktop-35-integration-fixes')
+        if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' && (github.head_ref == 'codex/desktop-39-feedback' || github.head_ref == 'codex/widget-focus' || github.head_ref == 'codex/desktop-recordings' || github.head_ref == 'codex/widget-recorder' || github.head_ref == 'codex/desktop-36-batch-a' || github.head_ref == 'codex/desktop-3.3-integration' || github.head_ref == 'codex/desktop-glass-widget' || github.head_ref == 'claude/desktop-35-integration-fixes')
         uses: actions/upload-artifact@v4
         with:
           name: windows-integration-installer

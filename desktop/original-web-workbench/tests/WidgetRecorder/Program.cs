@@ -94,6 +94,23 @@ try
     var held=JsonSerializer.Deserialize<RecordingJob>(File.ReadAllText(Path.Combine(limited,"job.json")))!;
     if(fake.ModelCalls!=4 || held.Paused || held.Attempts!=0 || held.ModelCalls!=0 || held.RetryAfter<=DateTimeOffset.UtcNow)
         throw new Exception("Daily quota rejection caused a retry or discarded the pending job");
+    var unstableRoot=Directory.CreateDirectory(Path.Combine(dir,"transient-fixture")).FullName;
+    var unstable=new RecordingJob{Phase="audio",Seconds=1};
+    var unstableDir=Directory.CreateDirectory(Path.Combine(unstableRoot,unstable.Id)).FullName;
+    File.Copy(Path.Combine(dir,RecordingFiles.Audio),Path.Combine(unstableDir,RecordingFiles.Audio));
+    unstable.Save(unstableDir);
+    var unstableHttp=new GoogleFixture{Unavailable=true};
+    using var retryHttp=new HttpClient(unstableHttp);
+    var unstableQueue=new RecordingQueue(unstableRoot,retryHttp,_=>Task.FromResult<string?>("test"),()=>"test",()=>true);
+    for(int n=0;n<5;n++){
+        await unstableQueue.Run(true,default);
+        var state=JsonSerializer.Deserialize<RecordingJob>(File.ReadAllText(Path.Combine(unstableDir,"job.json")))!;
+        if(state.ModelCalls!=0 || state.Paused || state.Blocked || RecordingGemini.ReadUsage(unstableRoot).Dollars!=0)
+            throw new Exception("Transient Gemini error exhausted retry budget or accrued estimated cost");
+    }
+    unstableHttp.Unavailable=false;
+    await unstableQueue.Run(true,default);
+    if(!File.Exists(Path.Combine(unstableDir,RecordingFiles.Analysis)))throw new Exception("Gemini did not recover after five 503 replies");
     string longStore=Directory.CreateDirectory(Path.Combine(dir,"long-fixture")).FullName;
     var longJob=new RecordingJob{Phase="queued",Seconds=3600,Attempts=4};
     string longDir=Directory.CreateDirectory(Path.Combine(longStore,longJob.Id)).FullName;
@@ -145,7 +162,7 @@ sealed class GoogleFixture : HttpMessageHandler
     private int nextId;
     public int Count=>objects.Count;
     public int ModelCalls;
-    public bool Block,Limited,BadGeminiKey;
+    public bool Block,Limited,BadGeminiKey,Unavailable;
     public long LargestAudio;
     private string description="";
     public JsonObject Description()=>JsonNode.Parse(description.Split("```json\n")[1].Split("\n```")[0])!.AsObject();
@@ -158,6 +175,7 @@ sealed class GoogleFixture : HttpMessageHandler
             ModelCalls++;
             if(!request.Headers.Contains("x-goog-api-key"))throw new Exception("Missing API credential header");
             if(BadGeminiKey)return new(HttpStatusCode.Forbidden);
+            if(Unavailable)return new(HttpStatusCode.ServiceUnavailable);
             if(Limited)return new(HttpStatusCode.TooManyRequests);
             if(Block)return Ok(new {promptFeedback=new {blockReason="SAFETY"}});
             return Ok(new {candidates=new[]{new {finishReason="STOP",content=new {parts=new[]{new {text="{\"transcript\":\"0:00 合成转写\",\"analysis\":\"合成整理\"}"}}}}},

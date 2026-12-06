@@ -11,7 +11,7 @@ const app = await comparisonFixture(site);
 const {buildServiceWorkerAssets,shellAssetPaths}=await import(pathToFileURL(resolve(site,'scripts/service-worker-build.mjs')));
 const fixtureAssets={};
 const names=await readdir(resolve(site,'public'));
-for(const name of names.filter(name=>name.endsWith('.css')||shellAssetPaths.includes('/'+name)))
+for(const name of names.filter(name=>name.endsWith('.css')||name==='skin-init.js'||shellAssetPaths.includes('/'+name)))
   fixtureAssets['/'+name]=await readFile(resolve(site,'public',name));
 fixtureAssets['/app.js']=Buffer.from("document.body.textContent='合成故障：网站启动未完成'");
 const broken=buildServiceWorkerAssets({indexHtml:await readFile(resolve(site,'public/index.html'),'utf8'),
@@ -24,6 +24,11 @@ const server = createServer({pfx: await readFile(resolve(temp,'website-test.pfx'
     const url = new URL(req.url, 'https://haoduoyu.xyz');
     if (req.headers.host !== 'haoduoyu.xyz') {res.writeHead(403).end();return;}
     if (url.pathname.startsWith('/api/v1/')) {
+      if(req.method==='PUT' && url.pathname.startsWith('/api/v1/todo-tags/') &&
+        await access(resolve(temp,'reject-widget-tag')).then(()=>true,()=>false)) {
+        res.writeHead(400,{'content-type':'application/json'}).end(JSON.stringify({error:{code:'VALIDATION_ERROR',message:'合成标签不可用'}}));
+        return;
+      }
       if(req.method==='PUT' && url.pathname.startsWith('/api/v1/note-entries/') &&
         await access(resolve(temp,'reject-widget-note')).then(()=>true,()=>false)) {
         res.writeHead(503,{'content-type':'application/json'}).end(JSON.stringify({error:{code:'FIXTURE_UNAVAILABLE'}}));

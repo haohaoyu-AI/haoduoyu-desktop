@@ -4,6 +4,14 @@ namespace Haoduoyu.NativeSticky;
 
 public partial class GlassTodoView
 {
+    public Action<NativeTodo>? RowFocusRequested {get;set;}
+    public void ShowWebsiteFocusTotal(int seconds,bool confirmed)
+    {
+        int minutes=seconds/60;
+        FocusToday.Text=minutes<60?$"今天 {minutes} 分":$"今天 {minutes/60} 小时 {minutes%60} 分";
+        FocusToday.ToolTip=confirmed?"网站多设备合计":"上次读取的网站合计";
+    }
+
     public void EnableFocus(Action<int> adjust, Action start, Action again, Action togglePause, Action end, Action<bool> sound)
     {
         FocusBar.Visibility = FocusSound.Visibility = Visibility.Visible;
@@ -16,8 +24,9 @@ public partial class GlassTodoView
         FocusSound.Click += (_, _) => sound(FocusSound.IsChecked == true);
     }
 
-    public void DisplayFocus(FocusSession session, DateTimeOffset now, bool finished)
+    public void DisplayFocus(FocusSession session, DateTimeOffset now, bool finished,int? elapsedSeconds=null)
     {
+        FocusProgress.Visibility=elapsedSeconds.HasValue?Visibility.Collapsed:Visibility.Visible;
         var minutes = (int)session.Today(now).TotalMinutes;
         FocusToday.Text = minutes < 60 ? $"今天 {minutes} 分" : $"今天 {minutes / 60} 小时 {minutes % 60} 分";
         FocusHeading.Text = finished ? "专注结束" : "专注";
@@ -29,12 +38,16 @@ public partial class GlassTodoView
         FocusIdle.Visibility = session.Active ? Visibility.Collapsed : Visibility.Visible;
         FocusActive.Visibility = session.Active ? Visibility.Visible : Visibility.Collapsed;
         var left = session.Left(now);
-        int seconds = (int)Math.Ceiling(left.TotalSeconds);
+        int seconds = elapsedSeconds ?? (int)Math.Ceiling(left.TotalSeconds);
         string clock = $"{seconds / 60:D2}:{seconds % 60:D2}";
-        FocusClock.Text = clock;
+        FocusClock.Text = elapsedSeconds.HasValue?"已专注 "+clock:clock;
         FocusPause.Content = session.Started.HasValue ? "暂停" : "继续";
         FocusProgress.Value = 1 - left.TotalMinutes / session.Planned;
         var label = session.Active ? (session.Started.HasValue ? "  专注 " : "  暂停 ") + clock : "";
+        SetFocusLabel(label);
+    }
+    private void SetFocusLabel(string label)
+    {
         if (CapsuleFocus.Text != label) {
             CapsuleFocus.Text = label;
             if (Window.GetWindow(this) is GlassTodoWindow window) {

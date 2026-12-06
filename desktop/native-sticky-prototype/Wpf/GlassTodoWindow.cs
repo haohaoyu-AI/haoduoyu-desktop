@@ -86,6 +86,13 @@ public sealed partial class GlassTodoWindow : Window
             ApplyBackdrop();
         };
         Closing += async (_, e) => {
+            if(view.UnsavedQuickNote){
+                e.Cancel=true;view.Feedback("草稿尚未落盘，请先复制原文或按回车保存。");return;
+            }
+            if(view.UnsavedRemark && !view.ConfirmRemarkClose(this)){
+                e.Cancel=true;
+                return;
+            }
             if (model.TryClose()) return;
             e.Cancel=true;
             if (model.Writing) {

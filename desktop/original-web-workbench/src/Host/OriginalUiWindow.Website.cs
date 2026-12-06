@@ -51,12 +51,19 @@ internal sealed partial class OriginalUiWindow
             System.Diagnostics.Trace.TraceWarning(legacyWarning);
             caption.AddDesktopCommand("旧资料待处理", ShowWebsiteSettings);
         }
+#if DESKTOP_NATIVE_STICKY_CANDIDATE
+        var noteTimer=new DispatcherTimer {Interval=TimeSpan.FromMinutes(1)};
+        noteTimer.Tick+=async (_,_)=>await ReplayWidgetNotes();
+        Closed+=(_,_)=>noteTimer.Stop();
+        noteTimer.Start();
+#endif
         InstallCachedNavigation(core, environment);
         caption.AddDesktopCommand("桌面设置", ShowWebsiteSettings);
         caption.AddDesktopCommand("Windows 听写", BeginWebsiteDictation);
         core.NavigationStarting += (_, e) => {
             if (!IsWebsite(e.Uri)) { e.Cancel = true; return; }
             websiteReady = false;
+            if(e.Uri!=cachedNavigation)cacheTried=false;
             _ = WatchWebsiteAsync(++websiteGeneration);
         };
         core.NewWindowRequested += (_, e) => { e.Handled = true; if (e.IsUserInitiated) OpenExternal(e.Uri); };
@@ -92,9 +99,9 @@ internal sealed partial class OriginalUiWindow
         };
         core.NavigationCompleted += async (_, e) => {
             if (e.WebErrorStatus == CoreWebView2WebErrorStatus.OperationCanceled) return;
-            if (!e.IsSuccess) { ShowWebsiteRecovery(); return; }
+            if (!e.IsSuccess) { await TryWebsiteRecovery(websiteGeneration); return; }
             var generation = websiteGeneration;
-            for (var n = 0; n < 50 && generation == websiteGeneration && !surfaceClosed; n++) {
+            for (var n = 0; n < 225 && generation == websiteGeneration && !surfaceClosed; n++) {
                 try {
                     if (await core.ExecuteScriptAsync("!!document.querySelector('.shell[data-user] #main') && !!document.querySelector('meta[name=haoduoyu-shell-version]')") == "true")
                     {
@@ -109,6 +116,9 @@ internal sealed partial class OriginalUiWindow
                         if (ready.TrySetResult()) _ = OpenWidgetWhenReadyAsync();
 #else
                         ready.TrySetResult();
+#endif
+                        #if DESKTOP_NATIVE_STICKY_CANDIDATE
+                        _=ReplayWidgetNotes();
 #endif
                         _ = CarryPendingTodosAsync();
                         await OfferWebsiteDraftAsync();
@@ -149,21 +159,41 @@ internal sealed partial class OriginalUiWindow
     }
     private async Task WatchWebsiteAsync(int generation)
     {
-        await Task.Delay(TimeSpan.FromSeconds(12));
-        if (!surfaceClosed && !websiteReady && generation == websiteGeneration) ShowWebsiteRecovery();
+        await Task.Delay(TimeSpan.FromSeconds(45));
+        if (!surfaceClosed && !websiteReady && generation == websiteGeneration) await TryWebsiteRecovery(generation);
     }
+    private bool cacheTried;
+    private async Task TryWebsiteRecovery(int generation)
+    {
+        if(!cacheTried && !offlineDraftUnsaved){
+            cacheTried=true;
+            try {if(await NavigateLastCacheAsync(generation))return;} catch(Exception){ }
+        }
+        if(!surfaceClosed && generation==websiteGeneration && !websiteReady)ShowWebsiteRecovery();
+    }
+    private sealed class WebsiteRequestException(int status, string? code) : InvalidOperationException("网站未确认操作，请核对原记录。")
+    {
+        public int Status { get; } = status;
+        public string? Code { get; } = code;
+    }
+
     private async Task<JsonElement> WebsiteCallAsync(string method, object? input)
     {
         if (!IsWebsite(Core.Source) || !websiteReady) throw new InvalidOperationException("网站尚未就绪");
         var generation = websiteGeneration;
-        var expression = "location.origin==='https://haoduoyu.xyz' && self===top && window.haoduoyuDesktop[" +
+        var call = "location.origin==='https://haoduoyu.xyz' && self===top && window.haoduoyuDesktop[" +
             JsonSerializer.Serialize(method) + "](" + JsonSerializer.Serialize(input) + ")";
+        // Runtime.evaluate omits custom Error fields on rejected promises. Keep the site's HTTP status and code.
+        var expression = "Promise.resolve(" + call + ").then(value=>({value}), error=>({status:error?.status??0,code:error?.code??null}))";
         var result = await Core.CallDevToolsProtocolMethodAsync("Runtime.evaluate",
             JsonSerializer.Serialize(new { expression, awaitPromise = true, returnByValue = true }));
         using var doc = JsonDocument.Parse(result);
         if (generation != websiteGeneration || doc.RootElement.TryGetProperty("exceptionDetails", out _))
             throw new InvalidOperationException("网站未确认操作，请核对原记录。");
-        return doc.RootElement.GetProperty("result").TryGetProperty("value", out var value) ? value.Clone() : default;
+        var reply = doc.RootElement.GetProperty("result").GetProperty("value");
+        if (reply.TryGetProperty("status", out var status))
+            throw new WebsiteRequestException(status.GetInt32(), reply.GetProperty("code").GetString());
+        return reply.TryGetProperty("value", out var value) ? value.Clone() : default;
     }
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
@@ -239,9 +269,15 @@ internal sealed partial class OriginalUiWindow
                 status.Text = await NavigateLastCacheAsync() ? "正在打开上次可用的网站缓存。" : "此设备还没有可用的网站缓存，可继续写草稿。";
             } catch (Exception) { status.Text = "上次缓存暂不可用，可重试联网或继续写草稿。"; }
         };
+        foreach(var button in new[]{retry,cache}){
+            button.Background=SystemParameters.HighContrast?SystemColors.HighlightBrush:new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(147,71,49));
+            button.Foreground=SystemParameters.HighContrast?SystemColors.HighlightTextBrush:System.Windows.Media.Brushes.White;
+            button.BorderThickness=new Thickness(0);button.Padding=new Thickness(18,9,18,9);
+            button.HorizontalAlignment=HorizontalAlignment.Left;
+        }
         panel.Children.Add(retry);
         panel.Children.Add(cache);
-        websiteError = new Border { Margin = new Thickness(0,WorkbenchCaption.RowHeight,0,0), Background = SystemColors.WindowBrush, Child = panel };
+        websiteError = new Border { Margin = new Thickness(0,WorkbenchCaption.RowHeight,0,0), Background = SystemParameters.HighContrast?SystemColors.WindowBrush:new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(249,246,241)), Child = panel };
         windowSurface.Children.Add(websiteError);
     }
 }

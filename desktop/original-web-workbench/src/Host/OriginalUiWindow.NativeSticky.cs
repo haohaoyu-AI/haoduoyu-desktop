@@ -144,10 +144,9 @@ internal sealed partial class OriginalUiWindow
 #endif
         RequestPolicy.IsDocumentNavigation(Core.Source);
 
-    private async Task OpenNativeStickyAsync(StickyViewModel? recovered=null)
+    private async Task OpenNativeStickyAsync(StickyViewModel? recovered=null,bool noteOnly=false)
     {
-        if (!SupportsNativeData || recoveryStaging || failed || flushingClose || !ready.Task.IsCompletedSuccessfully ||
-                !WidgetDocument()) return;
+        if (!SupportsNativeData || recoveryStaging || failed || flushingClose || !noteOnly && (!ready.Task.IsCompletedSuccessfully || !WidgetDocument())) return;
         if (stickyWindow is not null) { stickyWindow.Activate(); return; }
         bool IsCurrent() => !failed && !flushingClose && !recoveryStaging && WidgetDocument();
         ILocalTodoTransport transport =
@@ -200,6 +199,7 @@ internal sealed partial class OriginalUiWindow
 #if DESKTOP_PRODUCTION
         AttachFocus((GlassTodoView)window.Content);
         widgetRecorder?.Attach(window);
+
 #endif
         RememberWidget(window);
         stickyWindow = window;
@@ -274,6 +274,7 @@ internal sealed partial class OriginalUiWindow
         }
         UpdateWidgetButton();
 #if DESKTOP_PRODUCTION
+        if(LiveWebsite)await ConfigureWidgetEditors((GlassTodoView)window.Content);
         if (offline) NotifyWidgetConnection();
 #endif
         await model.RefreshAsync();

@@ -20,11 +20,40 @@ internal sealed partial class OriginalUiWindow
     private Key captureKey = Key.Space;
     private HwndSource? captureSource;
     private string CaptureSetting => Path.Combine(profileDirectory, "quick-capture-key.txt");
+    #if DESKTOP_NATIVE_STICKY_CANDIDATE
+    private const int NoteId=0x41d2, RecordId=0x41d3;
+    private Key recordKey=Key.R;
+    private string RecordSetting=>Path.Combine(profileDirectory,"record-key.txt");
+    private bool BindRecorder(Key key)=>RegisterHotKey(captureSource!.Handle,RecordId,0x4003,(uint)KeyInterop.VirtualKeyFromKey(key));
+    private bool SetRecordKey(Key key)
+    {
+        if(captureSource==null)return false;
+        UnregisterHotKey(captureSource.Handle,RecordId);
+        if(!BindRecorder(key)){BindRecorder(recordKey);return false;}
+        try {File.WriteAllText(RecordSetting,key.ToString());recordKey=key;return true;}
+        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){UnregisterHotKey(captureSource.Handle,RecordId);BindRecorder(recordKey);return false;}
+    }
+    private async Task FocusWidgetNote()
+    {
+        if(stickyWindow==null)await OpenNativeStickyAsync(noteOnly:LiveWebsite);
+        if(stickyWindow is not {} window)return;
+        window.Show();window.SetCollapsed(false);window.Activate();
+        ((Haoduoyu.NativeSticky.GlassTodoView)window.Content).FocusNote();
+    }
+#endif
     private void InstallCapture()
     {
         captureSource = HwndSource.FromHwnd(new WindowInteropHelper(this).Handle);
         if (captureSource is null) return;
         captureSource.AddHook(CaptureHook);
+#if DESKTOP_NATIVE_STICKY_CANDIDATE
+        try {
+            if(File.Exists(RecordSetting) && Enum.TryParse<Key>(File.ReadAllText(RecordSetting),out var saved) && saved is (Key.R or Key.M or Key.F9))recordKey=saved;
+        }catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){ }
+        if(!BindRecorder(recordKey))SetWebsiteSyncStatus("录音快捷键被占用，请在桌面设置更换。");
+        if(!RegisterHotKey(captureSource.Handle,NoteId,0x4003,0x4e))SetWebsiteSyncStatus("挂件碎碎念快捷键 Ctrl+Alt+N 被占用。");
+        Closed+=(_,_)=>{UnregisterHotKey(captureSource.Handle,NoteId);UnregisterHotKey(captureSource.Handle,RecordId);};
+#endif
         try {
             if (File.Exists(CaptureSetting) && Enum.TryParse<Key>(File.ReadAllText(CaptureSetting), out var key)
                 && QuickCaptureWindow.Keys.Contains(key)) captureKey = key;
@@ -52,6 +81,10 @@ internal sealed partial class OriginalUiWindow
     private IntPtr CaptureHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
         if (msg == 0x0312 && wParam.ToInt32() == CaptureId) { handled = true; OpenCapture(); }
+        #if DESKTOP_NATIVE_STICKY_CANDIDATE
+        if(msg==0x0312 && wParam.ToInt32()==NoteId){handled=true;_=FocusWidgetNote();}
+        if(msg==0x0312 && wParam.ToInt32()==RecordId && widgetRecorder!=null){handled=true;ShowWorkspace();_=widgetRecorder.Toggle(this);}
+#endif
         return IntPtr.Zero;
     }
     private void OpenCapture()

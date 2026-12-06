@@ -28,7 +28,8 @@ public partial class GlassTodoView : UserControl
         InitializeComponent();
         DataContext = model;
         Loaded += (_, _) => { model.PropertyChanged += ModelChanged; UpdateHints(); };
-        Unloaded += (_, _) => model.PropertyChanged -= ModelChanged;
+        feedbackTimer.Tick+=(_,_)=>Feedback("");
+        Unloaded += (_, _) => {model.PropertyChanged -= ModelChanged;feedbackTimer.Stop();};
         DraftBox.TextChanged += (_, _) => { UpdateHints(); UpdateTagSuggestions(); };
         DraftBox.SelectionChanged += (_, _) => { if (TagPopup.IsOpen) UpdateTagSuggestions(); };
         DraftBox.PreviewKeyDown += DraftKeyDown;
@@ -50,7 +51,150 @@ public partial class GlassTodoView : UserControl
         else OpenRequested?.Invoke(this, null);
     }
 
-    private void OpenClicked(object sender, RoutedEventArgs e) => OpenRequested?.Invoke(this, (sender as FrameworkElement)?.DataContext as NativeTodo);
+    private NativeTodo? editing;
+    private Func<NativeTodo,string,Task<long?>>? saveRemark;
+    private readonly SemaphoreSlim remarkGate=new(1);
+    private bool confirmingRemarkClose;
+    private readonly System.Windows.Threading.DispatcherTimer feedbackTimer=new(){Interval=TimeSpan.FromSeconds(5)};
+    public bool UnsavedRemark=>editing!=null && TodoRemark.Text!=(editing.Note??"");
+    public bool UnsavedQuickNote {get;private set;}
+
+    private void PlaceEditor(ContentControl slot)
+    {
+        if(slot.Content==InlineEditor)return;
+        if(InlineEditor.Parent is Panel panel)panel.Children.Remove(InlineEditor);
+        if(InlineEditor.Parent is ContentControl previous)previous.Content=null;
+        slot.Content=InlineEditor;
+    }
+    private void DetailLoaded(object sender,RoutedEventArgs e)
+    {
+        if(sender is ContentControl {DataContext:NativeTodo row} slot && editing?.Id==row.Id)PlaceEditor(slot);
+    }
+    internal bool ConfirmRemarkClose(Window owner)
+    {
+        if(confirmingRemarkClose)return false;
+        var panel=new StackPanel {Margin=new Thickness(18)};
+        var status=new TextBlock {Text="这条待办备注有未保存的修改。",TextWrapping=TextWrapping.Wrap};
+        panel.Children.Add(status);
+        var actions=new StackPanel {Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,12,0,0)};
+        panel.Children.Add(actions);
+        var dialog=new Window {Owner=owner,Title="待办备注尚未保存",Content=panel,Width=340,SizeToContent=SizeToContent.Height,
+            WindowStartupLocation=WindowStartupLocation.CenterOwner,ResizeMode=ResizeMode.NoResize,ShowInTaskbar=false};
+        Button Add(string label){
+            var button=new Button {Content=label,MinWidth=68,Padding=new Thickness(8,4,8,4),Margin=new Thickness(4,0,0,0)};
+            actions.Children.Add(button);
+            return button;
+        }
+        var save=Add("保存");
+        var discard=Add("放弃");
+        var cancel=Add("取消");
+        cancel.IsCancel=true;
+        dialog.ContentRendered+=(_,_)=>cancel.Focus();
+        save.Click+=async (_,_)=>{
+            actions.IsEnabled=false;
+            status.Text="正在保存备注…";
+            bool saved=await CommitRemark(fromCloseDialog:true);
+            if(!dialog.IsVisible)return;
+            if(saved && !UnsavedRemark){dialog.DialogResult=true;return;}
+            status.Text="网站未确认保存。可重试、放弃本次修改，或取消关闭以保留原文。";
+            actions.IsEnabled=true;
+            cancel.Focus();
+        };
+        discard.Click+=(_,_)=>{
+            editing=null;
+            InlineEditor.Visibility=Visibility.Collapsed;
+            dialog.DialogResult=true;
+        };
+        confirmingRemarkClose=true;
+        try {return dialog.ShowDialog()==true;}
+        finally {confirmingRemarkClose=false;}
+    }
+
+    private async Task<bool> CommitRemark(bool fromCloseDialog=false)
+    {
+        await remarkGate.WaitAsync();
+        try {
+            if(confirmingRemarkClose && !fromCloseDialog)return false;
+            if(editing==null || !UnsavedRemark || saveRemark==null)return true;
+            var row=editing;
+            var text=TodoRemark.Text;
+            var version=await saveRemark(row,text);
+            if(editing?.Id!=row.Id)return false;
+            if(version==null){RemarkStatus.Text="网站尚未确认，备注原文保留。";return false;}
+            editing=row with {Note=text,Version=version.Value};
+            RemarkStatus.Text="";
+            return true;
+        } catch(Exception){RemarkStatus.Text="网站暂不可用，备注原文保留。";return false;}
+        finally {remarkGate.Release();}
+    }
+    private async void OpenClicked(object sender,RoutedEventArgs e)
+    {
+        if((sender as FrameworkElement)?.DataContext is NativeTodo row && saveRemark!=null){
+            if(!await CommitRemark())return;
+            if(editing?.Id==row.Id && InlineEditor.IsVisible){InlineEditor.Visibility=Visibility.Collapsed;editing=null;return;}
+            if(sender is not Button {Parent:Grid grid} || grid.Children.OfType<ContentControl>().FirstOrDefault(x=>x.Name=="Details") is not {} slot)return;
+            editing=row;RemarkStatus.Text="";PlaceEditor(slot);TodoRemark.Text=row.Note??"";
+            InlineEditor.Visibility=Visibility.Visible;TodoRemark.Focus();
+        } else OpenRequested?.Invoke(this,(sender as FrameworkElement)?.DataContext as NativeTodo);
+    }
+    public void Feedback(string text,bool transient=false)
+    {
+        feedbackTimer.Stop();
+        WidgetFeedback.Text=text;
+        WidgetFeedback.Visibility=text.Length==0?Visibility.Collapsed:Visibility.Visible;
+        if(transient)feedbackTimer.Start();
+    }
+    public void FocusNote(){QuickNote.Focus();Keyboard.Focus(QuickNote);}
+    public void EnableInlineNotes(string draft,Func<string,bool> persist,Func<string,Task<bool>> submit,Func<NativeTodo,string,Task<long?>> remark)
+    {
+        saveRemark=remark;QuickNote.Text=draft;QuickNotePanel.Visibility=Visibility.Visible;
+        void Hint()=>QuickNoteHint.Visibility=QuickNote.Text.Length==0?Visibility.Visible:Visibility.Collapsed;
+        Hint();
+        QuickNote.TextChanged+=(_,_)=>{Hint();UnsavedQuickNote=!persist(QuickNote.Text) && QuickNote.Text.Length>0;};
+        QuickNote.PreviewKeyDown+=async (_,e)=>{
+            if(e.Key!=Key.Enter || e.IsRepeat || QuickNote.IsReadOnly || string.IsNullOrWhiteSpace(QuickNote.Text))return;
+            e.Handled=true;QuickNote.IsReadOnly=true;
+            try {if(await submit(QuickNote.Text))QuickNote.Clear();}
+            finally {QuickNote.IsReadOnly=false;}
+        };
+        // A website refresh can recreate a row between focus and input. Also settle a
+        // changed editor which has already lost keyboard focus during reattachment.
+        var deferredSave=new System.Windows.Threading.DispatcherTimer {Interval=TimeSpan.FromMilliseconds(350)};
+        deferredSave.Tick+=async (_,_)=>{
+            deferredSave.Stop();
+            if(!TodoRemark.IsKeyboardFocusWithin)await CommitRemark();
+        };
+        TodoRemark.TextChanged+=(_,_)=>{deferredSave.Stop();deferredSave.Start();};
+        TodoRemark.LostKeyboardFocus+=async (_,_)=>await CommitRemark();
+        RowFocus.Click+=(_,_)=>{if(FocusIdle.IsVisible && editing!=null)RowFocusRequested?.Invoke(editing);};
+    }
+    public void ConfigureTags(string[] tags,string selected,Action<string> persist)
+    {
+        TagButtons.Visibility=Visibility.Visible;
+        void Paint(){
+            TagButtons.Children.Clear();
+            double available=TagButtons.ActualWidth;
+            double used=0;
+            var menu=new ContextMenu();
+            foreach(var tag in tags){
+                void Select(){Model.SelectedTag=tag;persist(tag);Paint();}
+                var button=new Button{Content=tag,Style=(Style)FindResource("FocusButton"),Padding=new Thickness(6,1,6,1),
+                    FontWeight=tag==Model.SelectedTag?FontWeights.Bold:FontWeights.Normal};
+                button.Measure(new Size(double.PositiveInfinity,double.PositiveInfinity));
+                used+=button.DesiredSize.Width;
+                if(available>0 && used+44>available && tag!=tags[0]){
+                    var option=new MenuItem{Header=tag,IsChecked=tag==Model.SelectedTag};
+                    option.Click+=(_,_)=>Select();menu.Items.Add(option);
+                } else {button.Click+=(_,_)=>Select();TagButtons.Children.Add(button);}
+            }
+            if(menu.Items.Count>0){
+                var more=new Button{Content="更多",Style=(Style)FindResource("FocusButton"),ContextMenu=menu};
+                more.Click+=(_,_)=>{menu.PlacementTarget=more;menu.IsOpen=true;};TagButtons.Children.Add(more);
+            }
+        }
+        Model.SelectedTag=tags.Contains(selected)?selected:tags[0];
+        TagButtons.SizeChanged+=(_,_)=>Paint();Paint();
+    }
     private void CollapseClicked(object sender, RoutedEventArgs e) => CollapseRequested?.Invoke(this, EventArgs.Empty);
     private void PinClicked(object sender, RoutedEventArgs e)
     {
@@ -174,7 +318,10 @@ public partial class GlassTodoView : UserControl
         var today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(8));
         if (Model.Date != today && !await Model.ChangeDateAsync(today)) return;
         if (Model.NotesTab) await Model.AddNoteAsync();
-        else await Model.AddAsync();
+        else {
+            await Model.AddAsync();
+            if (Model.Status == StickyViewModel.TagNotSavedHint) Feedback(Model.Status,transient:true);
+        }
     }
     private async void DraftKeyDown(object sender, KeyEventArgs e)
     {

@@ -37,6 +37,17 @@ internal static class WebsiteEvidence
             backupTest ? "backup-retry-profile" : fresh ? "fresh-install-profile" : "live-website-profile");
         if (fresh && Directory.Exists(root)) throw new IOException("Fresh-install scenario requires a new user profile");
         var profile = FileSystemTrust.PrepareProfile(root);
+        var focusFile=Path.Combine(Path.GetDirectoryName(profile)!,"System","focus-workspace.json");
+        var focusStart=new DateTimeOffset(DateTime.UtcNow.Date.AddDays(-1).AddHours(2),TimeSpan.Zero);
+        var overlapId=Guid.NewGuid();
+        if(phase=="website-replay"){
+            // Reopen with the format written before overlap handling was introduced.
+            object Record(Guid id,DateTimeOffset start)=>new {id,startedAt=start,endedAt=start.AddMinutes(1),
+                focusedSeconds=60,label="合成离线补交"};
+            var pending=new[]{Record(Guid.NewGuid(),focusStart),Record(overlapId,focusStart),Record(Guid.NewGuid(),focusStart.AddMinutes(2))};
+            Directory.CreateDirectory(Path.GetDirectoryName(focusFile)!);
+            File.WriteAllText(focusFile,JsonSerializer.Serialize(new {timer=new {minutes=30},pending}));
+        }
         var backupFolder = Path.Combine(Path.GetDirectoryName(profile)!, "3.5-3.6 本机旧记录");
         if (phase == "website-backup-failure") File.WriteAllText(backupFolder,"保留合成原文");
         var window = new OriginalUiWindow(assets, profile, Path.Combine(profile,"Recovery"),false);
@@ -93,16 +104,7 @@ internal static class WebsiteEvidence
                     // Keep the upgrade fixture draft aside while independently measuring the real service worker.
                     if(!fresh)File.Move(draft,syntheticFile,true);
                 } else {
-                    if(phase=="website-cached-recovery"){
-                        Button? cache=null;
-                        for(int n=0;n<150 && cache==null;n++){
-                            await Task.Delay(200);
-                            cache=Find<Button>(window,b=>b.Content as string=="用上次缓存");
-                        }
-                        if(cache==null || window.Ready.IsCompleted)throw new IOException("Bad shell did not offer manual cache recovery");
-                        cache.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                    }
-                    await window.Ready.WaitAsync(TimeSpan.FromSeconds(45));
+                    await window.Ready.WaitAsync(TimeSpan.FromSeconds(95));
                     if (new Uri(window.Core.Source).Host!="haoduoyu.xyz") throw new IOException("Wrong top-level origin");
                     async Task<JsonElement> Evaluate(string expression) {
                         var raw=await window.Core.CallDevToolsProtocolMethodAsync("Runtime.evaluate",
@@ -147,7 +149,7 @@ internal static class WebsiteEvidence
                         await Evaluate("(async()=>{const r=await navigator.serviceWorker.ready;await r.update();for(let n=0;n<100&&r.installing;n++)await new Promise(f=>setTimeout(f,100));return true})()");
                     }
                     if(phase=="website-cached-recovery" && version!=File.ReadAllText(Path.Combine(evidence,"website-B.txt")))
-                        throw new IOException("Manual cache recovery did not open the last ready shell");
+                        throw new IOException("Automatic cache recovery did not open the last ready shell");
                     if(submitDraft){
                         for(int i=0;i<100&&File.Exists(draftFile);i++)await Task.Delay(200);
                         if(File.Exists(draftFile))throw new IOException("The website did not acknowledge the offline draft");
@@ -181,6 +183,24 @@ internal static class WebsiteEvidence
                         await WidgetEvidence.LiveWebsite(window,Evaluate,evidence);
                         await WebsiteMigrationEvidence.Verify(window,Evaluate);
                         await RecordingEvidence.Check(window,root,evidence);
+                    }
+                    if(phase=="website-replay"){
+                        for(int n=0;;n++){
+                            using var local=JsonDocument.Parse(File.ReadAllBytes(focusFile));
+                            if(local.RootElement.GetProperty("pending").GetArrayLength()==0){
+                                var skipped=local.RootElement.GetProperty("skipped").EnumerateArray().Single();
+                                if(skipped.GetProperty("id").GetGuid()!=overlapId || skipped.GetProperty("code").GetString()!="FOCUS_OVERLAP")
+                                    throw new IOException("Unexpected offline focus rejection log");
+                                break;
+                            }
+                            if(n>=120)throw new IOException("Offline focus queue did not drain: "+local.RootElement);
+                            await Task.Delay(250);
+                        }
+                        var filter=JsonSerializer.Serialize(new {period="day",date=focusStart.ToString("yyyy-MM-dd"),label="合成离线补交"});
+                        var summary=await Evaluate("haoduoyuDesktop.focusSummary("+filter+")");
+                        if(summary.GetProperty("total_seconds").GetInt32()!=120 || summary.GetProperty("session_count").GetInt32()!=2)
+                            throw new IOException("Expected exactly two non-overlapping minutes");
+                        File.WriteAllText(Path.Combine(evidence,"widget-focus-overlap.txt"),"三条离线专注重启后补交，重叠一条已记日志并出队，网站共计两条、120 秒。");
                     }
                     await using var image=File.Create(Path.Combine(evidence,phase+".png"));
                     await window.Core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,image);
