@@ -1,11 +1,12 @@
 using System.IO;
+using System.Net.Http;
 using System.Text.Json;
 
 namespace Haoduoyu.OriginalUi.Recorder;
 
-internal sealed record RecordingKey(string Id,string Name,string Suffix);
+internal sealed record RecordingKey(string Id,string Name,string Suffix,string State="尚未检查");
 internal sealed record RecordingKeyList(List<RecordingKey> Keys,string Current,string Notice);
-internal sealed class RecordingKeys(string store)
+internal sealed class RecordingKeys(string store,HttpClient? verificationHttp=null)
 {
     private static readonly object Gate=new();
     private string Index=>Path.Combine(store,"recording-keys.json");
@@ -18,19 +19,37 @@ internal sealed class RecordingKeys(string store)
         }
     }
     private static string Suffix(string value)=>value.Length>4?value[^4..]:"••••";
-    private void Save(RecordingKeyList value){
+    private void Save(RecordingKeyList value,bool credentialsChanged=true){
         Disk.Write(Index,JsonSerializer.Serialize(value));
-        RecordingQueue.CredentialsChanged(store,"Gemini");
+        if(credentialsChanged)RecordingQueue.CredentialsChanged(store,"Gemini");
     }
-    internal void Add(string name,string secret){
+    internal event Action<string>? Alert;
+    internal string Status(RecordingKey key)=>RecordingGemini.QuotaUntil(store,key.Id=="legacy"?null:key.Id)>DateTimeOffset.UtcNow?"今天额度用完":key.State;
+    internal async Task AddChecked(string name,string secret,CancellationToken cancel){
+        secret=secret.Trim();
+        if(secret.Length==0)throw new RecordingIssue("请粘贴钥匙。");
+        var state="可以用";
+        using var deadline=CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        deadline.CancelAfter(TimeSpan.FromSeconds(8));
+        using var request=new HttpRequestMessage(HttpMethod.Get,"https://generativelanguage.googleapis.com/v1beta/models?pageSize=1");
+        request.Headers.Add("x-goog-api-key",secret);
+        try{
+            using var response=await (verificationHttp??throw new InvalidOperationException()).SendAsync(request,deadline.Token);
+            if((int)response.StatusCode is 400 or 401 or 403)throw new RecordingIssue("这把钥匙用不了，请检查有没有复制完整，或换一把。");
+            if(!response.IsSuccessStatusCode)state="尚未检查";
+        }catch(HttpRequestException){state="尚未检查";}
+        catch(OperationCanceledException) when(!cancel.IsCancellationRequested){state="尚未检查";}
+        cancel.ThrowIfCancellationRequested();Add(name,secret,state);
+    }
+    internal void Add(string name,string secret,string state="尚未检查"){
         secret=secret.Trim();if(secret.Length==0)throw new RecordingIssue("请先粘贴钥匙。");
         lock(Gate){
             var list=List();
             if(list.Keys.Any(k=>RecorderSecrets.Read(Target(k.Id))==secret))throw new RecordingIssue("这把钥匙已经保存。");
             var id=Guid.NewGuid().ToString("N");
             RecorderSecrets.Write(Target(id),secret);
-            list.Keys.Add(new(id,string.IsNullOrWhiteSpace(name)?$"钥匙 {list.Keys.Count+1}":name.Trim(),Suffix(secret)));
-            Save(list with {Current=id,Notice="已保存 ✓"});
+            list.Keys.Add(new(id,string.IsNullOrWhiteSpace(name)?$"钥匙 {list.Keys.Count+1}":name.Trim(),Suffix(secret),state));
+            Save(list with {Current=id,Notice=state=="尚未检查"?"已保存 ✓ · 联网后整理时检查":"已保存 ✓"});
         }
     }
     internal void Rename(string id,string name){
@@ -38,7 +57,7 @@ internal sealed class RecordingKeys(string store)
             var list=List();int index=list.Keys.FindIndex(k=>k.Id==id);
             if(index<0 || string.IsNullOrWhiteSpace(name))return;
             list.Keys[index]=list.Keys[index] with {Name=name.Trim()};
-            Save(list with {Notice="备注名已保存 ✓"});
+            Save(list with {Notice="备注名已保存 ✓"},false);
         }
     }
     internal void Select(string id){
@@ -54,26 +73,46 @@ internal sealed class RecordingKeys(string store)
             RecorderSecrets.Delete(Target(id));
         }
     }
+    private void SetState(string id,string state){
+        lock(Gate){
+            var latest=List();
+            var at=latest.Keys.FindIndex(k=>k.Id==id);
+            if(at<0 || latest.Keys[at].State==state)return;
+            latest.Keys[at]=latest.Keys[at] with {State=state};Save(latest,false);
+        }
+    }
+    private void Announce(RecordingKeyList latest,string message,string? selected=null){
+        if(latest.Notice==message && selected==null)return;
+        Save(latest with {Current=selected??latest.Current,Notice=message},false);
+        Alert?.Invoke(message);
+    }
     internal string Secret(string id)=>RecorderSecrets.Read(Target(id));
     internal async Task Generate(System.Net.Http.HttpClient http,RecordingJob job,string dir,CancellationToken cancel){
         var list=List();int index=list.Keys.FindIndex(k=>k.Id==list.Current);
         if(index<0)throw new RecordingIssue("请在录音设置添加 Gemini 钥匙",credential:"Gemini");
         RecordingIssue? failure=null;
         DateTimeOffset? reset=null;
+        string reason="用不了了";
         for(int n=0;n<list.Keys.Count;n++){
             var key=list.Keys[(index+n)%list.Keys.Count];
             string secret=Secret(key.Id);if(secret.Length==0)continue;
             try{
                 await new RecordingGemini(http,secret,store,key.Id=="legacy"?null:key.Id).Generate(job,dir,cancel);
+                SetState(key.Id,"可以用");
                 if(n>0)lock(Gate){
                     var latest=List();
                     if(latest.Current==list.Current && latest.Keys.Any(k=>k.Id==key.Id))
-                        Save(latest with {Current=key.Id,Notice="上一把钥匙额度受限或失效，已自动切换到"+key.Name});
+                        Announce(latest,$"「{list.Keys[index].Name}」{reason}，已自动换成「{key.Name}」。",key.Id);
                 }
                 return;
             }catch(RecordingQuota quota){
+                if(n==0)reason="今天的额度用完了";
                 if(reset==null || quota.Reset<reset)reset=quota.Reset;
-            }catch(RecordingIssue issue) when(issue.Credential=="Gemini"){failure=issue;}
+            }catch(RecordingIssue issue) when(issue.Credential=="Gemini"){SetState(key.Id,"用不了");failure=issue;}
+        }
+        lock(Gate){
+            var latest=List();
+            if(latest.Current==list.Current)Announce(latest,reset.HasValue && failure==null?"所有钥匙今天的额度都用完了。录音已存在电脑上，额度恢复后会自动整理。":"暂时没有能用的钥匙。录音已存在电脑上，请到录音 API 检查。");
         }
         if(reset.HasValue)throw new RecordingQuota(reset.Value);
         throw failure??new RecordingIssue("请重新添加 Gemini 钥匙",credential:"Gemini");

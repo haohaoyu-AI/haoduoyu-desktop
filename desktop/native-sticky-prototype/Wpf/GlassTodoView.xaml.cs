@@ -144,10 +144,10 @@ public partial class GlassTodoView : UserControl
         WidgetFeedback.Visibility=text.Length==0?Visibility.Collapsed:Visibility.Visible;
         if(transient)feedbackTimer.Start();
     }
-    public void FocusNote(){QuickNote.Focus();Keyboard.Focus(QuickNote);}
+    public void FocusNote(){var box=Model.NotesTab?DraftBox:QuickNote;box.Focus();Keyboard.Focus(box);}
     public void EnableInlineNotes(string draft,Func<string,bool> persist,Func<string,Task<bool>> submit,Func<NativeTodo,string,Task<long?>> remark)
     {
-        saveRemark=remark;QuickNote.Text=draft;QuickNotePanel.Visibility=Visibility.Visible;
+        saveRemark=remark;QuickNote.Text=draft;UpdateMode();
         void Hint()=>QuickNoteHint.Visibility=QuickNote.Text.Length==0?Visibility.Visible:Visibility.Collapsed;
         Hint();
         QuickNote.TextChanged+=(_,_)=>{Hint();UnsavedQuickNote=!persist(QuickNote.Text) && QuickNote.Text.Length>0;};
@@ -301,6 +301,7 @@ public partial class GlassTodoView : UserControl
     {
         if (NoteScroll is null) return;
         var notes = Model.NotesTab;
+        QuickNotePanel.Visibility = !notes && saveRemark!=null ? Visibility.Visible : Visibility.Collapsed;
         TodoScroll.Visibility = notes ? Visibility.Collapsed : Visibility.Visible;
         NoteScroll.Visibility = notes ? Visibility.Visible : Visibility.Collapsed;
         CategoryChip.Visibility = notes ? Visibility.Visible : Visibility.Collapsed;

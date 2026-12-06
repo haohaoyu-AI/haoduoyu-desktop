@@ -193,6 +193,8 @@ jobs:
           path: |
             ${{ runner.temp }}/window-evidence/recording-setup/*.png
             ${{ runner.temp }}/window-evidence/live/recordings/delete-*.png
+            ${{ runner.temp }}/window-evidence/live/recordings/retry-*.png
+            ${{ runner.temp }}/window-evidence/live/widget-note-*.png
             ${{ runner.temp }}/window-evidence/live/widget-recovered-notes.png
           if-no-files-found: warn
       - name: Validate the Release assets and changelog against the built MSI

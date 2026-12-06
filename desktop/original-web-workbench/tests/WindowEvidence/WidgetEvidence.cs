@@ -197,7 +197,14 @@ internal static class WidgetEvidence
                 using var pending=JsonDocument.Parse(File.ReadAllBytes(Path.Combine(folder,pendingId+".json")));
                 if(File.Exists(Path.Combine(folder,id+".json")) || pending.RootElement.GetProperty("text").GetString()!="网站无法确认时保留的原文")
                     throw new IOException("Successful and unconfirmed notes were not distinguished");
+                await Wait(()=>((Button)view.FindName("NoticeIcon")).IsVisible && Descendants<TextBlock>(view).Any(t=>t.IsVisible && t.Text=="未同步"),"failed row and retry icon");
+                Shot(Path.Combine(directory,"widget-note-unsynced.png"));
             } finally {File.Delete(flag);}
+            Click((Button)view.FindName("NoticeIcon"));
+            await Wait(()=>((TextBlock)view.FindName("WidgetFeedback")).Text.Contains("已传到网站"),"retry confirmed");
+            Shot(Path.Combine(directory,"widget-note-retried.png"));
+            if(((TextBox)view.FindName("QuickNote")).IsVisible)throw new IOException("Duplicate editor on notes tab");
+            Click((RadioButton)view.FindName("TodoTab"));
             var quick=(TextBox)view.FindName("QuickNote");
             var tags=(StackPanel)view.FindName("TagButtons");
             if(!quick.IsVisible || !tags.Children.OfType<Button>().Select(b=>b.Content).SequenceEqual(new[]{"全部","工作","生活"}))

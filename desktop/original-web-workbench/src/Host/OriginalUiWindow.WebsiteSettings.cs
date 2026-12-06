@@ -44,7 +44,7 @@ internal sealed partial class OriginalUiWindow
         };
         panel.Children.Add(keys);
         var api=new Button{Content="录音 API"};
-        api.Click+=(_,_)=>{if(widgetRecorder!=null)new Recorder.RecordingKeysWindow(new Recorder.RecordingKeys(widgetRecorder.Store)){Owner=Window.GetWindow(api)}.ShowDialog();};
+        api.Click+=(_,_)=>{if(widgetRecorder!=null)new Recorder.RecordingKeysWindow(widgetRecorder.Keys){Owner=Window.GetWindow(api)}.ShowDialog();};
         panel.Children.Add(api);
 #endif
         var folder = new Button {Content="打开迁移前的本机备份", IsEnabled = legacyWarning == null};

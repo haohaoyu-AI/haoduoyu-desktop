@@ -221,7 +221,10 @@ internal sealed partial class OriginalUiWindow
             var rows = projection["entries"]!.AsArray();
             var ids = rows.Select(node=>node?["id"]?.GetValue<string>()).ToHashSet();
             foreach (var row in WidgetDrafts().Where(row=>row.GetProperty("date").ToString()==date && row.GetProperty("category").ToString()==category)) {
-                if(ids.Add(row.GetProperty("id").ToString())) rows.Add(JsonNode.Parse(row.GetRawText()));
+                if(ids.Add(row.GetProperty("id").ToString())){
+                    var local=JsonNode.Parse(row.GetRawText())!.AsObject();
+                    local["pendingWebsite"]=true;rows.Add(local);
+                }
             }
         }
         return JsonSerializer.SerializeToElement(projection);

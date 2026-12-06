@@ -62,30 +62,37 @@ internal static class Program
         using var http=new HttpClient(model);
         var recorder=new WidgetRecorder(root,_=>new Tone(tone),http);
         var library=new RecordingLibrary(recorder.Store);
-        var keys=new RecordingKeys(recorder.Store);
+        var keys=recorder.Keys;
         owner.AttachRecorder(recorder);
         var code=1;
         owner.Loaded+=async (_,_)=>{
             try{
-                await Wait(()=>Children<Button>(owner).Any(b=>Equals(b.Content,"开始录音")));
-                var label=Children<Button>(owner).First(b=>Equals(b.Content,"开始录音"));
+                await Wait(()=>Children<Button>(owner).Any(b=>Equals(b.Content,"录音 ▾")));
+                var label=Children<Button>(owner).First(b=>Equals(b.Content,"录音 ▾"));
                 Shot(owner,evidence,"00-first-launch");
-                var setup=owner.Dispatcher.InvokeAsync(()=>label.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)));
+                label.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));var menu=label.ContextMenu!;
+                var start=(MenuItem)menu.Items[0];menu.IsOpen=false;
+                var setup=owner.Dispatcher.InvokeAsync(()=>start.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)));
                 await Wait(()=>app.Windows.OfType<RecorderSettings>().Any());
                 var w=app.Windows.OfType<RecorderSettings>().Single();
                 Shot(w,evidence,"01-folder");
+                Children<PasswordBox>(w).Single().Password="synthetic-invalid";
+                Click(w,"保存");Shot(w,evidence,"01b-key-checking");
+                await Wait(()=>Children<TextBlock>(w).Any(t=>t.Text.Contains("这把钥匙用不了")));
+                Shot(w,evidence,"01c-key-invalid");
+                if(keys.List().Keys.Count!=0)throw new IOException("Rejected key was saved");
                 Children<PasswordBox>(w).Single().Password="synthetic-first-a1b2";
-                Click(w,"保存密钥");Shot(w,evidence,"02-key-saved");
+                Click(w,"保存");await Wait(()=>!Children<PasswordBox>(w).Any());Shot(w,evidence,"02-key-saved");
                 if(Children<PasswordBox>(w).Any() || !Children<TextBlock>(w).Any(t=>t.Text.Contains("已保存")))throw new IOException("Missing key receipt");
                 Click(w,"开始录音");await setup;
-                await Wait(()=>Equals(label.Content,"停止录音"));Shot(owner,evidence,"03-recording");
+                await Wait(()=>label.Content?.ToString()?.Contains("00:01")==true);Shot(owner,evidence,"03-recording");
                 label.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await Wait(()=>library.List().Count(r=>r.Archived)==1);
                 Shot(owner,evidence,"04-finished");
                 var manager=new RecordingKeysWindow(keys){Owner=owner};manager.Show();
                 Children<TextBox>(manager).Single().Text="备用号";
                 Children<PasswordBox>(manager).Single().Password="synthetic-second-c3d4";
-                Click(manager,"添加并使用");Shot(manager,evidence,"05-two-keys");
+                Click(manager,"添加并使用");await Wait(()=>keys.List().Keys.Count==2);Shot(manager,evidence,"05-two-keys");
                 Click(manager,"使用");Shot(manager,evidence,"06-switched");
                 manager.Close();
                 model.RejectFirst=true;
@@ -99,7 +106,7 @@ internal static class Program
                 recorder=new WidgetRecorder(root,_=>new Tone(tone),http);
                 await Wait(()=>library.List().Count(r=>r.Archived)==3);
                 var current=keys.List();
-                if(current.Keys.Single(k=>k.Id==current.Current).Name!="备用号" || !current.Notice.Contains("自动切换"))throw new IOException("Quota did not switch keys");
+                if(current.Keys.Single(k=>k.Id==current.Current).Name!="备用号" || !current.Notice.Contains("已自动换成「备用号」"))throw new IOException("Quota did not switch keys");
                 foreach(var row in library.List()){
                     var job=library.Read(row.Id);
                     var files=Directory.GetFiles(RecordingFolder.DirectoryFor(job.SyncRoot,job));
@@ -107,9 +114,32 @@ internal static class Program
                 }
                 manager=new RecordingKeysWindow(keys){Owner=owner};manager.Show();
                 Shot(manager,evidence,"07-auto-switch");
-                Click(manager,"删除");Click(manager,"确认删除");Shot(manager,evidence,"08-key-deleted");
+                model.RejectAll=true;
+                var extra=new RecordingJob{Phase="queued",Seconds=1};
+                var extraDir=Directory.CreateDirectory(library.DirectoryFor(extra.Id)).FullName;
+                File.Copy(tone,Path.Combine(extraDir,RecordingFiles.Audio));extra.Save(extraDir);
+                await recorder.Retry(extra.Id);
+                manager.Close();manager=new RecordingKeysWindow(keys){Owner=owner};manager.Show();
+                if(!keys.List().Notice.Contains("所有钥匙"))throw new IOException("Missing exhausted key notice");
+                Shot(manager,evidence,"07b-all-keys-exhausted");
+                var toast=Windows.UI.Notifications.ToastNotificationManager.History.GetHistory("HaoduoyuDesktopPreview")
+                    .FirstOrDefault(t=>t.Tag=="recorder-keys" && t.Content.GetXml().Contains("所有钥匙"));
+                if(toast==null)throw new IOException("No quota notification in Windows history");
+                File.WriteAllText(Path.Combine(evidence,"quota-toast.xml"),toast.Content.GetXml());
+                Click(manager,"删除");Shot(manager,evidence,"08a-confirm-key-deletion");Click(manager,"确认删除");Shot(manager,evidence,"08-key-deleted");
                 if(keys.List().Keys.Count!=1)throw new IOException("Key not deleted");
                 manager.Close();
+                using(var theme=Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")){
+                    var old=theme.GetValue("AppsUseLightTheme");
+                    try{
+                        theme.SetValue("AppsUseLightTheme",0);
+                        File.WriteAllText(Path.Combine(recorder.Store,"sync-folder.txt"),Path.Combine(root,"unmounted-drive"));
+                        var missing=new RecorderSettings(recorder.Store,"",()=>{},keys){Owner=owner};missing.Show();
+                        Shot(missing,evidence,"09-dark-folder-missing");missing.Close();
+                        var darkKeys=new RecordingKeysWindow(keys){Owner=owner};darkKeys.Show();Shot(darkKeys,evidence,"10-dark-key-manager");
+                        Click(darkKeys,"删除");Shot(darkKeys,evidence,"11-last-key-confirm");Click(darkKeys,"取消");darkKeys.Close();
+                    }finally{if(old==null)theme.DeleteValue("AppsUseLightTheme");else theme.SetValue("AppsUseLightTheme",old);}
+                }
                 await recorder.Shutdown();code=0;
             }catch(Exception e){Console.Error.WriteLine(e);File.WriteAllText(Path.Combine(evidence,"error.txt"),e.ToString());}
             finally{app.Shutdown(code);}
@@ -122,13 +152,17 @@ internal static class Program
         public void Dispose(){}
     }
     sealed class Model:HttpMessageHandler{
-        public bool RejectFirst;
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken cancel){
-            if(RejectFirst && request.Headers.GetValues("x-goog-api-key").Single().EndsWith("a1b2"))
-                return Task.FromResult(new HttpResponseMessage((HttpStatusCode)429));
+        public bool RejectFirst,RejectAll;
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken cancel){
+            if(request.Method==HttpMethod.Get){
+                await Task.Delay(300,cancel);
+                return new HttpResponseMessage(request.Headers.GetValues("x-goog-api-key").Single().Contains("invalid")?HttpStatusCode.BadRequest:HttpStatusCode.OK);
+            }
+            if(RejectAll || RejectFirst && request.Headers.GetValues("x-goog-api-key").Single().EndsWith("a1b2"))
+                return new HttpResponseMessage((HttpStatusCode)429);
             var text=JsonSerializer.Serialize(new {transcript="0:00 合成音轨",analysis="合成录音验收"});
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent(JsonSerializer.Serialize(new {
-                candidates=new[]{new {finishReason="STOP",content=new {parts=new[]{new {text}}}}}}))});
+            return new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent(JsonSerializer.Serialize(new {
+                candidates=new[]{new {finishReason="STOP",content=new {parts=new[]{new {text}}}}}}))};
         }
     }
 }

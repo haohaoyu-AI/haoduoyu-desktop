@@ -11,7 +11,7 @@ namespace Haoduoyu.OriginalUi.Recorder;
 internal sealed class RecorderSettings : RecordingDialog
 {
     internal bool Retry,Changed,StartRequested;
-    internal RecorderSettings(string store,string status,Action ready)
+    internal RecorderSettings(string store,string status,Action ready,RecordingKeys keys)
     {
         Title="录音设置";Width=440;SizeToContent=SizeToContent.Height;
         WindowStartupLocation=WindowStartupLocation.CenterOwner;
@@ -31,7 +31,7 @@ internal sealed class RecorderSettings : RecordingDialog
             parent.Children.Add(button);return button;
         }
         string? folder=RecordingFolder.Find(store);
-        var keys=new RecordingKeys(store);
+
         bool hasKey=keys.List().Current.Length>0,editing=!hasKey;
         TextBlock second=null!; StackPanel editor=null!; Button replace=null!,start=null!;
         var first=Label(panel,"",19);
@@ -44,18 +44,33 @@ internal sealed class RecorderSettings : RecordingDialog
         });
         second=Label(panel,"",19);
         editor=new StackPanel();panel.Children.Add(editor);
-        Label(editor,"粘贴 Gemini 钥匙，用来把录音转成文字。");
-        var key=new PasswordBox{Padding=new Thickness(8)};editor.Children.Add(key);
-        var saveKey=Command(editor,"保存密钥",()=>{
-            if(string.IsNullOrWhiteSpace(key.Password)){notice.Text="请先粘贴 Gemini 密钥。";return;}
-            keys.Add("",key.Password);key.Clear();
-            hasKey=true;editing=false;Changed=true;Draw();if(folder!=null)ready();
-        });
-        saveKey.IsEnabled=false;
-        key.PasswordChanged+=(_,_)=>saveKey.IsEnabled=!string.IsNullOrWhiteSpace(key.Password);
+        var instructions=Label(editor,"粘贴 Gemini 钥匙，用来把录音转成文字。没有的话 ");
+        var link=new System.Windows.Documents.Hyperlink(new System.Windows.Documents.Run("免费领一把 ↗")){Foreground=accent};
+        link.Click+=(_,_)=>Process.Start(new ProcessStartInfo("https://aistudio.google.com/apikey"){UseShellExecute=true});
+        instructions.Inlines.Add(link);
+        var field=new Grid();editor.Children.Add(field);
+        var key=new PasswordBox();field.Children.Add(key);
+        var placeholder=new TextBlock{Text="粘贴钥匙",Margin=new Thickness(9,6,0,0),Opacity=.65,IsHitTestVisible=false};
+        field.Children.Add(placeholder);
+        System.Windows.Automation.AutomationProperties.SetName(key,"粘贴 Gemini 钥匙");
+        var saveKey=new Button{Content="保存",IsEnabled=false,HorizontalAlignment=HorizontalAlignment.Left};
+        editor.Children.Add(saveKey);
+        key.PasswordChanged+=(_,_)=>{
+            saveKey.IsEnabled=!string.IsNullOrWhiteSpace(key.Password);
+            placeholder.Visibility=key.Password.Length==0?Visibility.Visible:Visibility.Collapsed;
+        };
+        saveKey.Click+=async (_,_)=>{
+            saveKey.IsEnabled=false;key.IsEnabled=false;saveKey.Content="检查中…";notice.Text="";
+            try{
+                await keys.AddChecked("",key.Password,DialogLifetime.Token);
+                key.Clear();hasKey=true;editing=false;Changed=true;Draw();if(folder!=null)ready();
+            }catch(OperationCanceledException) when(DialogLifetime.IsCancellationRequested){}
+            catch(RecordingIssue issue){notice.Text=issue.Message;}
+            catch(Exception){notice.Text="钥匙没能保存，请再试一次。";}
+            finally{key.IsEnabled=true;saveKey.Content="保存";saveKey.IsEnabled=!string.IsNullOrWhiteSpace(key.Password);}
+        };
         key.KeyDown+=(_,e)=>{if(e.Key==System.Windows.Input.Key.Enter && saveKey.IsEnabled)saveKey.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));};
-        Command(editor,"领取 Gemini 钥匙 ↗",()=>Process.Start(new ProcessStartInfo("https://aistudio.google.com/apikey"){UseShellExecute=true}));
-        replace=Command(panel,"更换",()=>{new RecordingKeysWindow(keys){Owner=this}.ShowDialog();hasKey=keys.List().Current.Length>0;editing=!hasKey;Draw();if(hasKey)ready();});
+        replace=Command(panel,"管理钥匙",()=>{new RecordingKeysWindow(keys){Owner=this}.ShowDialog();hasKey=keys.List().Current.Length>0;editing=!hasKey;Draw();if(hasKey)ready();});
         start=Command(panel,"开始录音",()=>{StartRequested=true;Close();},true);
         panel.Children.Add(notice);
         var details=new StackPanel();
@@ -77,7 +92,7 @@ internal sealed class RecorderSettings : RecordingDialog
             second.Text="② Gemini 钥匙"+(hasKey?(Changed?"   已保存 ✓":"   已就绪 ✓"):"");
             var list=keys.List();
             if(list.Keys.FirstOrDefault(k=>k.Id==list.Current) is {} current)
-                replace.ToolTip=current.Name+" ···"+current.Suffix;
+                second.Text+="\n"+current.Name+" · 尾号 "+current.Suffix;
             editor.Visibility=editing?Visibility.Visible:Visibility.Collapsed;
             replace.Visibility=editing?Visibility.Collapsed:Visibility.Visible;
             start.Visibility=hasKey && folder!=null && !editing?Visibility.Visible:Visibility.Collapsed;

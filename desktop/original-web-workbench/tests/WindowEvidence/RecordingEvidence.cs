@@ -90,14 +90,44 @@ internal static class RecordingEvidence
             Call("ShowRecordings",broken);
             for(int i=0;i<80 && await core.ExecuteScriptAsync("!document.querySelector('#retry').hidden")!="true";i++)await Task.Delay(100);
             await Check("!document.querySelector('#retry').hidden && document.querySelector('#status').classList.contains('failed')");
+            await Check("document.querySelector('.tabs').hidden && document.querySelector('#body').textContent.includes('没整理成功')");
             await Shot("delete-1-failed");
+            var recorder=typeof(OriginalUiWindow).GetField("widgetRecorder",flags)!.GetValue(window)!;
+            var queue=recorder.GetType().GetField("queue",flags)!.GetValue(recorder)!;
+            var gate=(System.Threading.SemaphoreSlim)queue.GetType().GetField("gate",flags)!.GetValue(queue)!;
+            await gate.WaitAsync();
+            try{
+                await core.ExecuteScriptAsync("document.querySelector('#retry').click()");
+                for(int i=0;i<50 && await core.ExecuteScriptAsync("document.querySelector('#status').textContent.includes('重新整理')")!="true";i++)await Task.Delay(100);
+                await Check("document.querySelector('#status').textContent.includes('重新整理')");
+                await Shot("retry-processing");
+            }finally{gate.Release();}
+            await Task.Delay(500);
             await core.ExecuteScriptAsync("document.querySelector('#delete').click()");
             await Check("document.querySelector('#confirmDelete').open && !document.querySelector('#deleteDrive').checked");
-            await Shot("delete-2-confirm");
-            await core.ExecuteScriptAsync("document.querySelector('#confirmButton').click()");
-            for(int i=0;i<80 && Directory.Exists(failedDir);i++)await Task.Delay(100);
+            await Shot(mode=="dark"?"delete-2-confirm-with-cloud":"delete-2-confirm-local-only");
+            await gate.WaitAsync();
+            try{
+                await core.ExecuteScriptAsync("document.querySelector('#confirmButton').click()");
+                await Check("document.querySelector('#confirmButton').disabled");
+                await Shot("delete-3-busy");
+            }finally{gate.Release();}
+            for(int i=0;i<80 && await core.ExecuteScriptAsync("document.querySelector('#listNotice').textContent.includes('已删除')")!="true";i++)await Task.Delay(100);
             if(Directory.Exists(failedDir))throw new IOException("Failed recording still in queue after deletion");
-            await Shot("delete-3-removed");
+            await Check("document.querySelector('#listNotice').textContent.includes('12-03 15:00')");
+            await Shot("delete-4-removed");
+            await core.ExecuteScriptAsync("document.querySelector('#back').click()");
+            await Task.Delay(150);
+            Call("ShowRecordings",newest);
+            CoreWebView2? reopened=null;
+            for(int i=0;i<100;i++){
+                reopened=((WebView2CompositionControl?)typeof(OriginalUiWindow).GetField("recordingPage",flags)!.GetValue(window))?.CoreWebView2;
+                if(reopened!=null && await reopened.ExecuteScriptAsync("document.querySelectorAll('#list button').length===2")=="true")break;
+                await Task.Delay(100);
+            }
+            core=reopened??throw new IOException("Recording list did not reopen");
+            await Check("document.querySelectorAll('#list button').length===2 && !document.querySelector('#list').textContent.includes('12-03 15:00')");
+            await Shot("delete-5-reopened");
             await core.ExecuteScriptAsync("document.querySelector('#back').click()");
             await Task.Delay(150);
         }

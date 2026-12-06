@@ -21,19 +21,7 @@ function render() {
       button.append(label);
     }
     button.onclick = () => { selected=r.id; el('notice').textContent=''; render(); };
-    if (!r.failed) return button;
-    const group=document.createElement('div');
-    group.className='failed-row';
-    group.append(button);
-    const action=(title,click)=>{
-      const control=document.createElement('button');
-      control.className='row-action';control.textContent=title;
-      control.onclick=()=>{selected=r.id;render();click();};
-      group.append(control);
-    };
-    if(r.canRetry)action('重试',()=>send('retry',r.id));
-    action('删除',()=>el('delete').click());
-    return group;
+    return button;
   }));
   const next = row?.hasAudio ? 'https://audio.recordings.invalid/'+row.id+'/'+encodeURIComponent('音频.mp3') : '';
   if (source !== next) {
@@ -50,7 +38,7 @@ function render() {
   el('meta').textContent=row.date+' · '+row.duration;
   el('status').textContent=row.status;
   el('status').classList.toggle('failed',row.failed);
-  el('drive').disabled=!row.hasFolder;
+  el('drive').hidden=!row.hasFolder;
   el('retry').hidden=!row.canRetry || ['上传中','转写中','正在保存整理结果'].includes(row.status);
   el('player').hidden=!row.hasAudio;
   el('download').hidden=row.hasAudio || !row.hasFolder;
@@ -61,34 +49,51 @@ function render() {
   el('restore').hidden=!row.archived || !!row[tab];
   el('summary').setAttribute('aria-pressed',String(tab==='analysis'));
   el('full').setAttribute('aria-pressed',String(tab==='transcript'));
-  el('body').innerHTML=renderSafeMarkdown(row[tab] || (row.archived?'本机尚未缓存这份文字。':'处理完成后，文字会显示在这里。'));
+  document.querySelector('.tabs').hidden=row.failed;
+  if(row.failed)el('body').textContent='这条没整理成功。可以'+(row.canRetry?'点「重试」再试一次，或':'在保留原音后')+'删除它。';
+  else el('body').innerHTML=renderSafeMarkdown(row[tab] || (row.archived?'本机尚未缓存这份文字。':'处理完成后，文字会显示在这里。'));
   el('copy').disabled=!row[tab];
 }
-let deleteId='';
+let deleteId='',deleteTitle='',noticeTimer,busyDelete=false;
 el('delete').onclick=()=>{
   const row=rows.find(r=>r.id===selected);
   if(!row)return;
   deleteId=row.id;
-  el('deleteTitle').textContent=row.title;
+  el('deleteTitle').textContent=deleteTitle=row.title;
+  el('deleteError').textContent='';
   el('driveChoice').hidden=!row.hasFolder;
   el('deleteDrive').checked=false;
   el('confirmDelete').showModal();
 };
 el('cancelDelete').onclick=()=>el('confirmDelete').close();
 el('confirmButton').onclick=()=>{
-  el('confirmDelete').close();
+  setDeleting(true);
   el('player').pause();
   el('player').removeAttribute('src');
   el('player').load();
   source='';
   send(el('deleteDrive').checked?'deleteIncludingDrive':'delete',deleteId);
 };
+function setDeleting(value){
+  busyDelete=value;
+  for(const id of ['confirmButton','cancelDelete','deleteDrive'])el(id).disabled=value;
+  el('confirmButton').textContent=value?'删除中…':'删除录音';
+}
+el('confirmDelete').oncancel=e=>{if(busyDelete)e.preventDefault();};
 el('search').oninput=render;
 el('summary').onclick=()=>{tab='analysis';render()};
 el('full').onclick=()=>{tab='transcript';render()};
 for(const action of ['drive','retry','download','restore','settings','back']) el(action).onclick=()=>send(action);
 el('copy').onclick=()=>send(tab==='analysis'?'copyAnalysis':'copyTranscript');
 chrome.webview.addEventListener('message',({data})=>{
+  if(data.deletedId===deleteId){
+    setDeleting(false);el('confirmDelete').close();
+    el('listNotice').textContent='✓ 已删除「'+deleteTitle+'」';
+    clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>el('listNotice').textContent='',3000);
+  }
+  if(data.deleteFailed===deleteId){
+    setDeleting(false);el('deleteError').textContent=data.notice;return;
+  }
   if(data.theme) {
     for(const [name,value] of Object.entries(data.theme))
       if(value && CSS.supports('color',value)) document.documentElement.style.setProperty('--'+name,value);

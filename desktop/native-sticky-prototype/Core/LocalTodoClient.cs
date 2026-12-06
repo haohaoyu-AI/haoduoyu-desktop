@@ -165,7 +165,7 @@ public sealed class LocalTodoClient(ILocalTodoTransport transport)
             throw new InvalidDataException("Unexpected local note.");
         DateTimeOffset? created = row.TryGetProperty("created_at", out var stamp) && stamp.ValueKind == JsonValueKind.String &&
             DateTimeOffset.TryParse(stamp.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var at) ? at : fallbackTime;
-        return new NativeNote(id.ToLowerInvariant(), category, row.GetProperty("text").GetString() ?? "", created);
+        return new NativeNote(id.ToLowerInvariant(), category, row.GetProperty("text").GetString() ?? "", created){PendingWebsite=row.TryGetProperty("pendingWebsite",out var pending) && pending.ValueKind==JsonValueKind.True};
     }
     private Task<NativeTodo> WriteAsync(string path, string method, JsonElement body,
         Func<NativeTodo, bool> matches, CancellationToken cancellation) =>

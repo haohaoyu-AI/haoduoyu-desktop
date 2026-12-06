@@ -1,5 +1,5 @@
 # Capture the installed product's notification in the actual interactive Windows shell.
-param([Parameter(Mandatory)][string]$Evidence, [Parameter(Mandatory)][string]$WidgetEvidence)
+param([Parameter(Mandatory)][string]$Evidence, [Parameter(Mandatory)][string]$WidgetEvidence,[switch]$RecorderQuota)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Windows.Forms,System.Drawing,UIAutomationClient,UIAutomationTypes
 Add-Type @'
@@ -25,12 +25,14 @@ function Screenshot($file, $rect) {
 $null=[Windows.UI.Notifications.ToastNotificationManager,Windows.UI.Notifications,ContentType=WindowsRuntime]
 $null=[Windows.UI.Notifications.ToastNotification,Windows.UI.Notifications,ContentType=WindowsRuntime]
 $null=[Windows.Data.Xml.Dom.XmlDocument,Windows.Data.Xml.Dom.XmlDocument,ContentType=WindowsRuntime]
-$raw=[IO.File]::ReadAllText((Join-Path $WidgetEvidence 'focus-dark-toast.xml'))
+$prefix=if($RecorderQuota){'quota'}else{'focus'}
+$source=if($RecorderQuota){'quota-toast.xml'}else{'focus-dark-toast.xml'}
+$raw=[IO.File]::ReadAllText((Join-Path $WidgetEvidence $source))
 $xml=New-Object Windows.Data.Xml.Dom.XmlDocument
 $xml.LoadXml($raw)
 $title=[string]([xml]$raw).toast.visual.binding.text[0]
 $toast=[Windows.UI.Notifications.ToastNotification]::new($xml)
-$toast.Tag='widget-focus'
+$toast.Tag=if($RecorderQuota){'recorder-keys'}else{'widget-focus'}
 [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('HaoduoyuDesktopPreview').Show($toast)
 function Capture-VisibleCard {
     $root=[Windows.Automation.AutomationElement]::RootElement
@@ -42,7 +44,7 @@ function Capture-VisibleCard {
         while($node){
             $rect=$node.Current.BoundingRectangle
             if(!$node.Current.IsOffscreen -and $rect.Width -ge 280 -and $rect.Width -le 610 -and $rect.Height -ge 84 -and $rect.Height -lt 420){
-                Screenshot 'focus-shell-notification.png' $rect
+                Screenshot "$prefix-shell-notification.png" $rect
                 return $true
             }
             $node=[Windows.Automation.TreeWalker]::RawViewWalker.GetParent($node)
@@ -59,6 +61,6 @@ if(!(Capture-VisibleCard)){
     # Some shell versions expose the notification as a single accessible node.
     # Save just the notification-center side of the screen for visual inspection.
     $panel=New-Object Drawing.Rectangle(($screen.Right-400),0,400,($screen.Height-48))
-    Screenshot 'focus-shell-inspect.png' $panel
+    Screenshot "$prefix-shell-inspect.png" $panel
 }
 [Windows.Forms.SendKeys]::SendWait('{ESC}')

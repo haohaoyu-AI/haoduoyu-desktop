@@ -113,6 +113,9 @@ if ($LASTEXITCODE) {throw 'Could not mount synthetic Drive'}
 try {
     dotnet run --project (Join-Path $PSScriptRoot '../tests/RecordingSetup/RecordingSetup.csproj') -c Release "-p:AppDir=$freshApp" -- $freshApp "$env:RUNNER_TEMP/window-evidence/recording-setup"
     if ($LASTEXITCODE) {throw 'Recording walkthrough failed'}
+    $shots="$env:RUNNER_TEMP/window-evidence/recording-setup"
+    & powershell.exe -NoProfile -File (Join-Path $PSScriptRoot 'Capture-FocusNotification.ps1') -Evidence $shots -WidgetEvidence $shots -RecorderQuota
+    if ($LASTEXITCODE) {throw 'Recording quota notification capture failed'}
 } finally {subst R: /D}
 $freshCommand=(Get-Item -LiteralPath $handler).GetValue('') -replace ' "%1"$',' --widget'
 Set-ItemProperty -LiteralPath $runPath -Name 'HaoduoyuDesktopPreview.Widget' -Value $freshCommand

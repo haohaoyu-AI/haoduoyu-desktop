@@ -246,6 +246,7 @@
      <TextBlock Text="{Binding Text}" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="60"
       LineHeight="20" LineStackingStrategy="BlockLineHeight" Margin="0,6"/>
     </Button>
+    <TextBlock Grid.Row="1" Grid.Column="1" Text="未同步" FontSize="11" Foreground="{DynamicResource MutedBrush}" Visibility="{Binding PendingWebsite, Converter={StaticResource Shown}}"/>
    </Grid>
    <DataTemplate.Triggers>
     <DataTrigger Binding="{Binding Work}" Value="True"><Setter TargetName="Dot" Property="Fill" Value="{DynamicResource AccentBrush}"/></DataTrigger>
@@ -285,7 +286,7 @@
           </DataTrigger>
           <!-- Older widget notes wait for review in the main window: a hollow dot. -->
           <DataTrigger Binding="{Binding Notice}" Value="Review">
-           <Setter Property="Data" Value="M2,1.5 H10 V12 H2 Z M4,5 H8 M4,8 H7"/>
+           <Setter Property="Data" Value="M3.5,11 A3,3 0 0 1 3.5,5 A3.5,3.5 0 0 1 10.4,4.7 A3.2,3.2 0 0 1 11,11 Z M7,5 V7.5 M7,9 V9.2"/>
            <Setter Property="Stroke" Value="{DynamicResource MutedBrush}"/>
           </DataTrigger>
          </Style.Triggers>

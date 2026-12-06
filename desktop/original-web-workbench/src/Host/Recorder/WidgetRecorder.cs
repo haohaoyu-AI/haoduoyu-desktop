@@ -23,6 +23,9 @@ internal sealed class WidgetRecorder
     private DateTimeOffset nextWork;
     private string message="";
     internal event Action<string,string,bool>? Changed;
+    internal TimeSpan Elapsed=>elapsed.Elapsed;
+    internal bool IsRecording=>elapsed.IsRunning;
+    internal RecordingKeys Keys {get;}
     internal string Store => store;
     internal Task Delete(string id,bool includeDrive)=>queue.Delete(id,includeDrive,lifetime.Token);
     internal Task Retry(string id) => Sync(true,id);
@@ -31,9 +34,22 @@ internal sealed class WidgetRecorder
         makeCapture=captureFactory??(interrupted=>new MicrophoneCapture(interrupted));
         store=Path.Combine(root,"WidgetRecordings");
         Directory.CreateDirectory(store);
+        Keys=new RecordingKeys(store,modelHttp??RecorderOAuth.Http);
+        Keys.Alert+=text=>timer.Dispatcher.InvokeAsync(()=>{
+            if(closing)return;
+            view?.Feedback(text,transient:true);
+            try{
+                var xml=new System.Xml.Linq.XElement("toast",new System.Xml.Linq.XElement("visual",
+                    new System.Xml.Linq.XElement("binding",new System.Xml.Linq.XAttribute("template","ToastGeneric"),
+                        new System.Xml.Linq.XElement("text","录音 API"),new System.Xml.Linq.XElement("text",text))));
+                var doc=new Windows.Data.Xml.Dom.XmlDocument();doc.LoadXml(xml.ToString());
+                Windows.UI.Notifications.ToastNotificationManager.CreateToastNotifier(App.ProductionWorkspaceName)
+                    .Show(new Windows.UI.Notifications.ToastNotification(doc){Tag="recorder-keys"});
+            }catch(Exception){/* The same message is retained in the key manager. */}
+        });
         queue=new(store,modelHttp??RecorderOAuth.Http,async cancel=>RecorderOAuth.Grant() is {} grant ?
             await RecorderOAuth.Access(grant,cancel) : null,()=>RecorderSecrets.Read("Gemini"),
-            System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable,RecorderOAuth.UploadHttp,()=>RecordingFolder.Find(store),new RecordingKeys(store));
+            System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable,RecorderOAuth.UploadHttp,()=>RecordingFolder.Find(store),Keys);
         queue.Changed+=(id,status,done)=>timer.Dispatcher.InvokeAsync(()=>{
             if(closing)return;
             if(!changing && capture==null){message=status;Paint();}
@@ -72,7 +88,7 @@ internal sealed class WidgetRecorder
         if(changing || closing || settingsOpen)return;
         if(capture!=null){await Stop();return;}
         try {
-            if((RecordingFolder.Find(store)==null || new RecordingKeys(store).List().Current.Length==0) && !Settings(owner,true))return;
+            if((RecordingFolder.Find(store)==null || Keys.List().Current.Length==0) && !Settings(owner,true))return;
         } catch(Exception ex) when(ex is RecordingIssue or JsonException){message="录音设置未能读取，请检查保存文件夹和 Gemini 钥匙。";Paint();return;}
         if(!closing)await Start();
     }
@@ -146,7 +162,7 @@ internal sealed class WidgetRecorder
         settingsOpen=true;
         try
         {
-            var dialog=new RecorderSettings(store,queue.Notice,()=>_=Sync(false));
+            var dialog=new RecorderSettings(store,queue.Notice,()=>_=Sync(false),Keys);
             if(owner.IsVisible)dialog.Owner=owner;else dialog.WindowStartupLocation=WindowStartupLocation.CenterScreen;
             dialog.ShowDialog();
             if(dialog.Retry || dialog.Changed)_=Sync(dialog.Retry);

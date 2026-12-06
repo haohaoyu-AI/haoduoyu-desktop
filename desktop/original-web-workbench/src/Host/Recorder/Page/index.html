@@ -2,11 +2,11 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; media-src https://audio.recordings.invalid; base-uri 'none'; form-action 'none'">
 <title>录音 · 好多鱼</title><link rel="stylesheet" href="page.css"><script type="module" src="page.js"></script></head>
 <body><header><h1>录音</h1><button id="settings">录音设置</button><button id="back">返回工作台</button></header>
-<main><aside><input id="search" type="search" placeholder="搜索标题和文字" aria-label="搜索录音标题和文字"><div id="list"></div></aside>
+<main><aside><input id="search" type="search" placeholder="搜索标题和文字" aria-label="搜索录音标题和文字"><p id="listNotice" role="status"></p><div id="list"></div></aside>
 <section><p id="empty">还没有录音。点主窗口「开始录音」或挂件麦克风即可开始。</p><div id="detail" hidden>
-<div class="topline"><small id="meta"></small><button id="drive">在 Drive 中打开 ↗</button></div>
+<div class="topline"><small id="meta"></small><button id="drive">在云端硬盘打开 ↗</button></div>
 <h2 id="title"></h2><p id="status" role="status"></p><button id="retry" hidden>重试</button> <button id="delete">删除</button>
 <audio id="player" controls preload="metadata" aria-label="录音播放进度"></audio><button id="download" hidden>从 Drive 取回原音</button>
 <div class="tabs"><button id="summary" aria-pressed="true">AI 整理</button><button id="full" aria-pressed="false">转写全文</button><button id="copy">复制</button></div>
 <article id="body"></article><button id="restore" hidden>从 Drive 取回文字</button></div>
-<p id="notice" role="status"></p></section></main><dialog id="confirmDelete"><h2>删除这条录音？</h2><p id="deleteTitle"></p><p>本机原音和整理文件将被删除，并移出待处理队列。</p><label id="driveChoice"><input type="checkbox" id="deleteDrive"> 同时删除 Drive 中的归档</label><footer><button id="cancelDelete" autofocus>取消</button> <button id="confirmButton">删除录音</button></footer></dialog></body></html>
+<p id="notice" role="status"></p></section></main><dialog id="confirmDelete"><h2>删除这条录音？</h2><p id="deleteTitle"></p><p>会删除这台电脑上的原音和整理文件。删了就找不回来了，以后也不会再自动整理它。</p><label id="driveChoice"><input type="checkbox" id="deleteDrive"> 同时删掉 Google 云端硬盘里的这条录音</label><p id="deleteError" role="status"></p><footer><button id="cancelDelete" autofocus>取消</button> <button id="confirmButton">删除录音</button></footer></dialog></body></html>

@@ -9,7 +9,9 @@ namespace Haoduoyu.OriginalUi.Recorder;
 
 internal class RecordingDialog : Window
 {
+    protected readonly CancellationTokenSource DialogLifetime=new();
     protected RecordingDialog(){
+        Closed+=(_,_)=>DialogLifetime.Cancel();
         var widget=Application.Current.Windows.OfType<GlassTodoWindow>().FirstOrDefault()?.Content as GlassTodoView;
         var dark=Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize","AppsUseLightTheme",1) is 0;
         Brush ColorOf(string resource,string light,string night)=>widget?.TryFindResource(resource) as Brush ??
@@ -35,8 +37,17 @@ internal class RecordingDialog : Window
         hover.Setters.Add(new Setter(Control.BackgroundProperty,ColorOf("TrackBrush","#20514944","#30FFFFFF")));
         style.Triggers.Add(hover);
         var disabled=new Trigger{Property=IsEnabledProperty,Value=false};
-        disabled.Setters.Add(new Setter(OpacityProperty,.55));style.Triggers.Add(disabled);
+        disabled.Setters.Add(new Setter(Control.ForegroundProperty,ColorOf("MutedBrush","#716F70","#A5A5A5")));
+        disabled.Setters.Add(new Setter(Control.BackgroundProperty,ColorOf("TrackBrush","#16514944","#18FFFFFF")));style.Triggers.Add(disabled);
         Resources[typeof(Button)]=style;
+        foreach(var type in new[]{typeof(PasswordBox),typeof(TextBox)}){
+            var field=new Style(type);
+            field.Setters.Add(new Setter(Control.BackgroundProperty,ColorOf("FieldBrush","#FFFFFF","#32383B")));
+            field.Setters.Add(new Setter(Control.ForegroundProperty,Foreground));
+            field.Setters.Add(new Setter(Control.BorderBrushProperty,ColorOf("FieldStrokeBrush","#C8BEBA","#66716D")));
+            field.Setters.Add(new Setter(Control.PaddingProperty,new Thickness(8,5,8,5)));
+            Resources[type]=field;
+        }
     }
 }
 #endif
