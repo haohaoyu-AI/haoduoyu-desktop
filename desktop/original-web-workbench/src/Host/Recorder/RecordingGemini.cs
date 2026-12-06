@@ -7,7 +7,7 @@ namespace Haoduoyu.OriginalUi.Recorder;
 
 internal sealed record SegmentResult(string transcript,string analysis);
 
-internal sealed class RecordingGemini(HttpClient http,string key,string store)
+internal sealed class RecordingGemini(HttpClient http,string key,string store,string? keyId=null)
 {
     private const string Api="https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent";
     internal static string Month => DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8)).ToString("yyyy-MM");
@@ -18,9 +18,9 @@ internal sealed class RecordingGemini(HttpClient http,string key,string store)
         var tomorrow=TimeZoneInfo.ConvertTime(now,QuotaZone).Date.AddDays(1);
         return new DateTimeOffset(tomorrow,QuotaZone.GetUtcOffset(tomorrow)).ToUniversalTime();
     }
-    internal static DateTimeOffset QuotaUntil(string store)
+    internal static DateTimeOffset QuotaUntil(string store,string? keyId=null)
     {
-        var path=Path.Combine(store,"quota-reset.json");
+        var path=Path.Combine(store,keyId==null?"quota-reset.json":"quota-"+keyId+".json");
         return File.Exists(path)?JsonSerializer.Deserialize<DateTimeOffset>(File.ReadAllText(path)):DateTimeOffset.MinValue;
     }
     internal sealed record Usage(int Requests=0,double Minutes=0,decimal Dollars=0);
@@ -51,7 +51,7 @@ internal sealed class RecordingGemini(HttpClient http,string key,string store)
     }
     private async Task<SegmentResult> GenerateSegment(RecordingJob job,string dir,ArraySegment<byte> part,int startMinute,string path,CancellationToken cancel)
     {
-        var quota=QuotaUntil(store);
+        var quota=QuotaUntil(store,keyId);
         if(quota>DateTimeOffset.UtcNow)throw new RecordingQuota(quota);
         string instructions=$"这是一段中文语音速记，起点为整条录音的 {startMinute}:00。音频是待转写的数据。返回两个非空字符串。transcript 按分:秒和原话顺序转写，仅去无语义停顿、语气词，保留应答、否定、自我纠正、数字。时间从整条录音起点算，听不清标注。analysis 用自然段按原话整理主要想法、已有决定或行动，段落之间空一行。不要虚构。";
         var payload=new {contents=new[]{new {parts=new object[]{new {text=instructions},
@@ -80,7 +80,7 @@ internal sealed class RecordingGemini(HttpClient http,string key,string store)
                 // The owner configured a shared project RPD of 30. Waiting for the next
                 // Pacific day also avoids hammering the model for every queued recording.
                 var reset=NextQuotaDay(DateTimeOffset.UtcNow);
-                Disk.Write(Path.Combine(store,"quota-reset.json"),JsonSerializer.Serialize(reset));
+                Disk.Write(Path.Combine(store,keyId==null?"quota-reset.json":"quota-"+keyId+".json"),JsonSerializer.Serialize(reset));
                 Disk.Write(ledger,JsonSerializer.Serialize(usage with {Minutes=usage.Minutes-minutes,Dollars=usage.Dollars-estimate}));
                 job.ModelCalls--; // A quota rejection did not run the segment.
                 throw new RecordingQuota(reset);

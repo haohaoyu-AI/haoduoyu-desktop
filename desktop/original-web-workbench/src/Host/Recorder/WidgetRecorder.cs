@@ -33,7 +33,7 @@ internal sealed class WidgetRecorder
         Directory.CreateDirectory(store);
         queue=new(store,RecorderOAuth.Http,async cancel=>RecorderOAuth.Grant() is {} grant ?
             await RecorderOAuth.Access(grant,cancel) : null,()=>RecorderSecrets.Read("Gemini"),
-            System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable,RecorderOAuth.UploadHttp);
+            System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable,RecorderOAuth.UploadHttp,()=>RecordingFolder.Find(store),new RecordingKeys(store));
         queue.Changed+=(id,status,done)=>timer.Dispatcher.InvokeAsync(()=>{
             if(closing)return;
             if(!changing && capture==null){message=status;Paint();}
@@ -72,7 +72,7 @@ internal sealed class WidgetRecorder
         if(changing || closing || settingsOpen)return;
         if(capture!=null){await Stop();return;}
         try {
-            if((RecorderOAuth.Grant()==null || RecorderSecrets.Read("Gemini").Length==0) && !Settings(owner,true))return;
+            if((RecordingFolder.Find(store)==null || new RecordingKeys(store).List().Current.Length==0) && !Settings(owner,true))return;
         } catch(Exception ex) when(ex is RecordingIssue or JsonException){message="录音设置未能读取，请重新连接 Drive 并检查 Gemini 密钥。";Paint();return;}
         if(!closing)await Start();
     }
@@ -154,10 +154,11 @@ internal sealed class WidgetRecorder
         settingsOpen=true;
         try
         {
-            var dialog=new RecorderSettings(store,queue.Notice,onboarding);
+            var dialog=new RecorderSettings(store,queue.Notice,()=>_=Sync(false));
             if(owner.IsVisible)dialog.Owner=owner;else dialog.WindowStartupLocation=WindowStartupLocation.CenterScreen;
             dialog.ShowDialog();
             if(dialog.Retry || dialog.Changed)_=Sync(dialog.Retry);
+            if(dialog.StartRequested && !onboarding && capture==null && !changing)_=Start();
             return dialog.StartRequested;
         }
         catch(Exception){message="暂时无法打开录音设置";Paint();return false;}

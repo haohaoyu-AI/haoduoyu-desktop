@@ -5,7 +5,7 @@ using System.Text.Json;
 namespace Haoduoyu.OriginalUi.Recorder;
 
 internal sealed class RecordingQueue(string store,HttpClient http,Func<CancellationToken,Task<string?>> accessToken,
-    Func<string> geminiKey,Func<bool> online,HttpClient? uploadHttp=null)
+    Func<string> geminiKey,Func<bool> online,HttpClient? uploadHttp=null, Func<string?>? syncFolder=null,RecordingKeys? keys=null)
 {
     private readonly SemaphoreSlim gate=new(1);
     internal string Notice { get; private set; }="可以录音";
@@ -50,23 +50,34 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
                     "请检查 Gemini 密钥和 API 限制"=>"Gemini",
                     _=>""};
                 string version=credential=="Drive"?driveVersion:geminiVersion;
-                if(job.Paused && !job.Blocked && credential!="" && version!=job.CredentialVersion)
+                if(job.Paused && !job.Blocked && credential!="" && (version!=job.CredentialVersion || credential=="Drive" && syncFolder?.Invoke()!=null))
                 {
                     job.CredentialVersion=version;job.Paused=false;job.RetryAfter=default;job.Save(dir);
                 }
                 if(job.Paused && job.Attempts>=5 && job.Status is ("已存本机 · 等待网络恢复" or "其他窗口正在归档录音" or "Drive 暂不可用" or "等待核对上传结果" or "Gemini 限流或暂不可用"))
                     job.Paused=false;
+                if(job.Status.StartsWith("Gemini 配额受限") && job.CredentialVersion!=geminiVersion)job.RetryAfter=default;
                 if(job.Blocked || job.Paused && !retry || !retry && job.RetryAfter>DateTimeOffset.UtcNow) continue;
                 if(!online()){Report(job,dir,"已存本机 · 等待联网");continue;}
                 try
                 {
+                    var folder=syncFolder?.Invoke();
+                    RecordingDrive? drive=null;
+                    if(syncFolder!=null && folder==null){Report(job,dir,"已存本机 · 请选择录音保存文件夹");continue;}
+                    if(folder==null){
                     var token=await accessToken(cancel);
                     if(token==null){Report(job,dir,"已存本机 · 请在录音设置连接 Drive");continue;}
-                    var drive=new RecordingDrive(http,token,store,uploadHttp);
+                    drive=new RecordingDrive(http,token,store,uploadHttp);
+                    }
+                    async Task<bool> Archive(bool complete){
+                        if(folder==null)return await drive!.Archive(job,dir,complete,cancel);
+                        await RecordingFolder.Archive(folder,job,dir,complete,cancel);
+                        return false;
+                    }
                     if(job.Phase=="queued")
                     {
                         Report(job,dir,"上传中");
-                        if(await drive.Archive(job,dir,false,cancel))
+                        if(await Archive(false))
                         {
                             job.Progress();job.Phase="done";Report(job,dir,"整理好了",true);
                             continue;
@@ -75,21 +86,22 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
                     }
                     if(job.Phase=="audio")
                     {
-                        string key=geminiKey();
+                        string key=keys==null?geminiKey():keys.List().Current;
                         if(key.Length==0){Report(job,dir,"原音已存 Drive · 请设置 Gemini");continue;}
                         Report(job,dir,"转写中");
-                        await new RecordingGemini(http,key,store).Generate(job,dir,cancel);
+                        if(keys!=null)await keys.Generate(http,job,dir,cancel);
+                        else await new RecordingGemini(http,key,store).Generate(job,dir,cancel);
                         job.Progress();job.Phase="text";job.Save(dir);
                     }
                     Report(job,dir,"正在保存整理结果");
-                    await drive.Archive(job,dir,true,cancel);
+                    await Archive(true);
                     job.Progress();job.Phase="done";Report(job,dir,"整理好了",true);
                     foreach(var file in Directory.EnumerateFiles(dir,"segment-*.json")) File.Delete(file);
 
                 }
                 catch(RecordingQuota quota)
                 {
-                    job.Paused=false;job.RetryAfter=quota.Reset;
+                    job.Paused=false;job.CredentialVersion=geminiVersion;job.RetryAfter=quota.Reset;
                     job.Status="Gemini 配额受限 · 太平洋时间次日零点后继续";
                     Report(job,dir,job.Status);
                 }

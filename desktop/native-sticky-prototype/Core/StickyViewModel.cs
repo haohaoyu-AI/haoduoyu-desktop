@@ -64,7 +64,7 @@ public sealed class StickyViewModel(LocalTodoClient client, DateOnly date, bool 
     public string NoticeText => Notice switch {
         WidgetNotice.Problem => status, WidgetNotice.Offline => offlineDetail, WidgetNotice.Review => ReviewHint, _ => "" };
     public const string OfflineHint = "离线：改动先存在本机，联网后自动同步";
-    public const string ReviewHint = "有挂件碎碎念待确认。点击查看原文，当天可提交，往日记录留在本机。";
+    public const string ReviewHint = "碎碎念同步失败，原文已保留。点击重试。";
     public const string UnknownHint = "保存结果尚未确认，请在主窗口核对。输入仍保留。";
     public const string TagNotSavedHint = "待办已保存，标签未保存。可在「全部」查看这条待办。";
 
@@ -127,7 +127,7 @@ public sealed class StickyViewModel(LocalTodoClient client, DateOnly date, bool 
             if (draft == original) ClearDraft();
             notes = notes.Where(note => note.Id != saved.Id).Append(saved)
                 .OrderBy(note => note.CreatedAt ?? DateTimeOffset.MaxValue).ThenBy(note => note.Id, StringComparer.Ordinal).ToArray();
-            status = saved.PendingWebsite ? "已存本机，网站尚未确认。请在桌面设置查看待确认的挂件碎碎念。" : "";
+            status = saved.PendingWebsite ? "已存本机，网站尚未确认。将自动重试。" : "";
         }, queue: true);
     }
     public Task IncrementAsync(NativeTodo row) => RunAsync(async () => {

@@ -29,7 +29,7 @@ internal sealed partial class OriginalUiWindow
         Choice("登录 Windows 时只显示挂件", "widgetStartup", preferences.WidgetStartup);
         Choice("关闭主窗口时保留挂件", "keepWidget", preferences.KeepWidget);
         panel.Children.Add(new TextBlock { Margin = new Thickness(0,12,0,4), TextWrapping = TextWrapping.Wrap,
-            Text = "旧记录按原日期保存在本机。往日碎碎念无法提交给网站；结果未确认的写入保留原文与队列。" });
+            Text = "旧记录按原日期保存在本机。挂件跨天碎碎念会自动补记；结果未确认的写入保留原文与队列。" });
         if (legacyWarning != null) panel.Children.Add(new TextBlock {Text = legacyWarning, TextWrapping = TextWrapping.Wrap});
         var backup = new Button {Content = "查看 3.5 / 3.6 本机旧记录", IsEnabled = legacyWarning == null};
         backup.Click += (_, _) => ShowLegacyReview();
@@ -43,9 +43,9 @@ internal sealed partial class OriginalUiWindow
             }
         };
         panel.Children.Add(keys);
-        var review = new Button {Content="查看待确认的挂件碎碎念"};
-        review.Click += (_, _) => ReviewWidgetDrafts();
-        panel.Children.Add(review);
+        var api=new Button{Content="录音 API"};
+        api.Click+=(_,_)=>{if(widgetRecorder!=null)new Recorder.RecordingKeysWindow(new Recorder.RecordingKeys(widgetRecorder.Store)){Owner=Window.GetWindow(api)}.ShowDialog();};
+        panel.Children.Add(api);
 #endif
         var folder = new Button {Content="打开迁移前的本机备份", IsEnabled = legacyWarning == null};
         folder.Click += (_, _) => Process.Start(new ProcessStartInfo(LegacyFolder) { UseShellExecute = true });

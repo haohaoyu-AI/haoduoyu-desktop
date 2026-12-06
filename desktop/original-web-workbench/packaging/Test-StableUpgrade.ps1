@@ -2,11 +2,11 @@
 $ErrorActionPreference='Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows') {throw 'Ephemeral Windows runner required'}
 $installer = New-Object -ComObject WindowsInstaller.Installer
-$previous = 'Haoduoyu.DesktopPreview-3.8.0-preview-win-x64.msi'
-gh release download v3.8.0-preview --repo $env:GITHUB_REPOSITORY --pattern $previous --dir $env:RUNNER_TEMP
-if ($LASTEXITCODE) {throw 'Could not download the released 3.8 installer'}
+$previous = 'Haoduoyu.Desktop-3.9.0-win-x64.msi'
+gh release download v3.9.0 --repo $env:GITHUB_REPOSITORY --pattern $previous --dir $env:RUNNER_TEMP
+if ($LASTEXITCODE) {throw 'Could not download the released 3.9.0 installer'}
 $previous = Join-Path $env:RUNNER_TEMP $previous
-if ((Get-FileHash $previous).Hash -ine '9af42ddcb68c701cf54732ffe7acb0fc1c6eac5ff1787a1f3895e6d279071805') {throw 'Unexpected 3.8 installer'}
+if ((Get-FileHash $previous).Hash -ine 'cf600c4d243d5b4bd5799ed7c626a7c93dd7e8ce10eeed71ac2b10629d4e9db7') {throw 'Unexpected 3.9.0 installer'}
 $current = (Get-ChildItem -LiteralPath $Bundle -Filter 'Haoduoyu.Desktop-*.msi').FullName
 function Install($path) {
     $p=Start-Process msiexec -ArgumentList "/i `"$path`" /qn /norestart /l*v `"$env:RUNNER_TEMP/upgrade.log`"" -Wait -PassThru
@@ -14,8 +14,8 @@ function Install($path) {
 }
 Install $previous
 $previewCode='{83ED3759-2397-5AC6-8A0F-8AE30817D7BF}'
-if (@($installer.RelatedProducts($previewCode)).Count -ne 1) {throw 'Released preview not installed'}
-$oldWorkspace=Join-Path $env:LOCALAPPDATA 'HaoduoyuDesktopPreview/v1/Haoduoyu/OriginalWebWorkbench/v1'
+if (@($installer.RelatedProducts('{C5979D93-B039-5389-8F05-872676F842A3}')).Count -ne 1) {throw 'Released preview not installed'}
+$oldWorkspace=Join-Path $env:LOCALAPPDATA 'HaoduoyuDesktop/v1/Haoduoyu/OriginalWebWorkbench/v1'
 New-Item -ItemType Directory -Path $oldWorkspace -Force | Out-Null
 $draft=Join-Path $oldWorkspace 'widget-note-draft.txt'
 [IO.File]::WriteAllText($draft,'upgrade-draft-38')
@@ -23,11 +23,11 @@ $offlineDraft=@{Id=[guid]::NewGuid();Date=[DateTime]::UtcNow.AddHours(8).ToStrin
 [IO.File]::WriteAllText((Join-Path $oldWorkspace '断网草稿.json'),($offlineDraft | ConvertTo-Json))
 $run='HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 New-Item -Path $run -Force | Out-Null
-Set-ItemProperty -Path $run -Name HaoduoyuDesktopPreview.Widget -Value 'old enabled widget'
+Set-ItemProperty -Path $run -Name HaoduoyuDesktop.Widget -Value 'old enabled widget'
 Install $current
 $stable=@($installer.RelatedProducts('{C5979D93-B039-5389-8F05-872676F842A3}'))
-if ($stable.Count -ne 1 -or $installer.ProductInfo($stable[0],'VersionString') -ne '3.9.0' -or @($installer.RelatedProducts($previewCode)).Count) {
-    throw 'Expected only stable 3.9.0 after the in-place upgrade'
+if ($stable.Count -ne 1 -or $installer.ProductInfo($stable[0],'VersionString') -ne '3.9.1' -or @($installer.RelatedProducts($previewCode)).Count) {
+    throw 'Expected only stable 3.9.1 after the in-place upgrade'
 }
 $programs=[Environment]::GetFolderPath('Programs')
 $link=Join-Path $programs '好多鱼工作台/好多鱼工作台.lnk'
@@ -71,7 +71,7 @@ try {
                 $pattern=$null
                 $_.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern,[ref]$pattern) -and $pattern.Current.Value -ceq 'retained-offline-draft-38'
             }
-            $caption=$names | Where-Object {$_ -match '3\.9\.0 · \d{4}-\d{2}-\d{2} \d{2}:\d{2} 北京时间'}
+            $caption=$names | Where-Object {$_ -match '3\.9\.1 · \d{4}-\d{2}-\d{2} \d{2}:\d{2} 北京时间'}
             if ($oldDraftShown -and $caption -and (!$env:HAODUOYU_RELEASE_MINUTE -or $caption -like "*$env:HAODUOYU_RELEASE_MINUTE 北京时间*") -and $window.Current.Name -ceq '好多鱼工作台') {Write-Output $caption; exit 0}
         } while ([DateTime]::UtcNow -lt $deadline)
         throw "Expected formal release caption and retained offline draft, visible controls: $names"
@@ -80,4 +80,4 @@ try {
     powershell.exe -NoProfile -EncodedCommand $encoded
     if ($LASTEXITCODE) {throw 'Installed window title check failed'}
 } finally {if (!$p.HasExited) {Stop-Process -Id $p.Id -Force}}
-Write-Output '3.8 -> 3.9.0 passed: one installed product, stable title and release time, original workspace, retained draft and widget startup.'
+Write-Output '3.9.0 -> 3.9.1 passed: one installed product, stable title and release time, original workspace, retained draft and widget startup.'
