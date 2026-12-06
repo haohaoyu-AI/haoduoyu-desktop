@@ -150,6 +150,37 @@ try
         archived["size"]!.GetValue<long>()!=length || archived["sha256"]!.GetValue<string>()!=audioHash ||
         !JsonSerializer.Deserialize<RecordingJob>(File.ReadAllText(Path.Combine(unknownDir,"job.json")))!.Paused)
         throw new Exception("Long recording credential recovery, segment count or archive checksum failed");
+    var localStore=Directory.CreateDirectory(Path.Combine(dir,"folder-fixture")).FullName;
+    var mount=Path.Combine(localStore,"mount","好多鱼录音");
+    var localJob=new RecordingJob{Phase="queued",SyncRoot=mount,Seconds=1};
+    var localDir=Directory.CreateDirectory(Path.Combine(localStore,localJob.Id)).FullName;
+    File.Copy(wav,Path.Combine(localDir,"unrelated.txt"));
+    File.Copy(Path.Combine(dir,RecordingFiles.Audio),Path.Combine(localDir,RecordingFiles.Audio));localJob.Save(localDir);
+    var localQueue=new RecordingQueue(localStore,http,_=>Task.FromResult<string?>(null),()=>"test",()=>true,syncFolder:()=>mount);
+    var localIndex=new RecordingLibrary(localStore);
+    await localQueue.Run(false,default);
+    if(localIndex.Read(localJob.Id).Paused || localIndex.Read(localJob.Id).Status!=RecordingFolder.Waiting || Directory.Exists(mount))
+        throw new Exception("An unmounted folder must be retained for automatic retry");
+    RecordingFolder.Select(localStore,mount+Path.DirectorySeparatorChar);
+    if(RecordingFolder.Find(localStore)!=mount)throw new Exception("Nested archive root");
+    await localQueue.Run(false,default);
+    if(localIndex.Read(localJob.Id).Phase!="done")throw new Exception("Mount did not resume job");
+    var remote=RecordingFolder.DirectoryFor(mount,localJob);
+    using(var locked=File.Open(Path.Combine(localDir,RecordingFiles.Audio),FileMode.Open,FileAccess.Read,FileShare.None)){
+        try{await localQueue.Delete(localJob.Id,true,default);throw new Exception("Locked deletion succeeded");}
+        catch(IOException){}
+        if(Directory.GetFiles(remote).Length!=4 || !Directory.Exists(localDir))throw new Exception("Locked delete damaged recording");
+    }
+    var manifest=Path.Combine(remote,RecordingFiles.Info);
+    var originalInfo=File.ReadAllText(manifest);
+    File.WriteAllText(manifest,originalInfo.Replace(localJob.NoteId,"999"));
+    if(await localQueue.Delete(localJob.Id,true,default)==null || Directory.Exists(localDir) || Directory.GetFiles(remote).Length!=4)
+        throw new Exception("Foreign archive ownership or local-first ordering failed");
+    File.WriteAllText(manifest,originalInfo);
+    File.WriteAllText(Path.Combine(remote,"主人加的文件.txt"),"保留");
+    RecordingFolder.Delete(localJob);
+    if(Directory.GetFiles(remote).Length!=1 || !File.Exists(Path.Combine(remote,"主人加的文件.txt")))
+        throw new Exception("Unrelated cloud file lost");
     Console.WriteLine($"Verified {length} bytes of synthetic MP3, eight segments and credential-specific automatic recovery.");
     Console.WriteLine("Windows synthetic MP3, early diary metadata, four archive files, restart deduplication, usage, and safety refusal verified.");
 }

@@ -76,12 +76,12 @@ internal static class Program
                 await Wait(()=>app.Windows.OfType<RecorderSettings>().Any());
                 var w=app.Windows.OfType<RecorderSettings>().Single();
                 Shot(w,evidence,"01-folder");
-                Children<PasswordBox>(w).Single().Password="synthetic-invalid";
+                Children<PasswordBox>(w).Single().Password="AIza00000000000000000000000000invalid";
                 Click(w,"保存");Shot(w,evidence,"01b-key-checking");
                 await Wait(()=>Children<TextBlock>(w).Any(t=>t.Text.Contains("这把钥匙用不了")));
                 Shot(w,evidence,"01c-key-invalid");
                 if(keys.List().Keys.Count!=0)throw new IOException("Rejected key was saved");
-                Children<PasswordBox>(w).Single().Password="synthetic-first-a1b2";
+                Children<PasswordBox>(w).Single().Password="AIza00000000000000000000000000first-a1b2";
                 Click(w,"保存");await Wait(()=>!Children<PasswordBox>(w).Any());Shot(w,evidence,"02-key-saved");
                 if(Children<PasswordBox>(w).Any() || !Children<TextBlock>(w).Any(t=>t.Text.Contains("已保存")))throw new IOException("Missing key receipt");
                 Click(w,"开始录音");await setup;
@@ -91,7 +91,7 @@ internal static class Program
                 Shot(owner,evidence,"04-finished");
                 var manager=new RecordingKeysWindow(keys){Owner=owner};manager.Show();
                 Children<TextBox>(manager).Single().Text="备用号";
-                Children<PasswordBox>(manager).Single().Password="synthetic-second-c3d4";
+                Children<PasswordBox>(manager).Single().Password="AIza00000000000000000000000000second-c3d4";
                 Click(manager,"添加并使用");await Wait(()=>keys.List().Keys.Count==2);Shot(manager,evidence,"05-two-keys");
                 Click(manager,"使用");Shot(manager,evidence,"06-switched");
                 manager.Close();

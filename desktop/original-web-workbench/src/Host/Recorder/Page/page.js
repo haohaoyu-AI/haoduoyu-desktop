@@ -88,8 +88,8 @@ el('copy').onclick=()=>send(tab==='analysis'?'copyAnalysis':'copyTranscript');
 chrome.webview.addEventListener('message',({data})=>{
   if(data.deletedId===deleteId){
     setDeleting(false);el('confirmDelete').close();
-    el('listNotice').textContent='✓ 已删除「'+deleteTitle+'」';
-    clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>el('listNotice').textContent='',3000);
+    el('listNotice').textContent=data.deletionWarning || '✓ 已删除「'+deleteTitle+'」';
+    clearTimeout(noticeTimer);if(!data.deletionWarning)noticeTimer=setTimeout(()=>el('listNotice').textContent='',3000);
   }
   if(data.deleteFailed===deleteId){
     setDeleting(false);el('deleteError').textContent=data.notice;return;

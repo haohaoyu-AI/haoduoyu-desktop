@@ -185,6 +185,9 @@ internal static class WidgetEvidence
             var saved=await evaluate("fetch('/api/v1/note-entries/"+id+"',{cache:'no-store'}).then(r=>r.json()).then(r=>r.data)");
             if (saved.GetProperty("text").GetString()!="当天挂件直接传网站" || saved.GetProperty("id").GetString()!=id)
                 throw new IOException("An independent website request did not find the new widget note");
+            input.Text="当天挂件直接传网站";
+            Press((Button)view.FindName("SaveDraft"));
+            await Wait(()=>input.Text=="" && notes.Items.Cast<object>().Count(n=>Equals(Prop(n,"Text"),"当天挂件直接传网站"))==2,"two distinct same-day entries with identical text");
             var flag=Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"reject-widget-note");
             File.WriteAllText(flag,"fail one synthetic note write");
             try {
@@ -197,7 +200,7 @@ internal static class WidgetEvidence
                 using var pending=JsonDocument.Parse(File.ReadAllBytes(Path.Combine(folder,pendingId+".json")));
                 if(File.Exists(Path.Combine(folder,id+".json")) || pending.RootElement.GetProperty("text").GetString()!="网站无法确认时保留的原文")
                     throw new IOException("Successful and unconfirmed notes were not distinguished");
-                await Wait(()=>((Button)view.FindName("NoticeIcon")).IsVisible && Descendants<TextBlock>(view).Any(t=>t.IsVisible && t.Text=="未同步"),"failed row and retry icon");
+                await Wait(()=>((Button)view.FindName("NoticeIcon")).ToolTip?.ToString()?.Contains("重试")==true && Descendants<TextBlock>(view).Any(t=>t.IsVisible && t.Text=="未同步"),"failed row and retry icon");
                 Shot(Path.Combine(directory,"widget-note-unsynced.png"));
             } finally {File.Delete(flag);}
             Click((Button)view.FindName("NoticeIcon"));

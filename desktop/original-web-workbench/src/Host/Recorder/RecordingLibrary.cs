@@ -60,7 +60,7 @@ internal sealed class RecordingLibrary(string store)
                 items.Add((time,new(id,Title(job,summary),time.ToString("yyyy-MM-dd HH:mm"),
                     $"{(int)duration.TotalMinutes}:{duration.Seconds:00}",Status(job),
                     summary,Text(RecordingFiles.Transcript),File.Exists(Path.Combine(dir,RecordingFiles.Audio)),
-                    job.SyncRoot.Length>0 || job.DriveIds.ContainsKey(id),job.Phase!="done" && (job.Paused || job.RetryAfter>DateTimeOffset.UtcNow) && !job.Blocked,job.Phase=="done",job.Phase!="done" && (job.Attempts>0 || job.Paused || job.Blocked))));
+                    job.SyncRoot.Length>0 || job.DriveIds.ContainsKey(id),job.Phase!="done" && (job.Paused || job.RetryAfter>DateTimeOffset.UtcNow) && !job.Blocked,job.Phase=="done",job.Phase!="done" && job.Status!=RecordingFolder.Waiting && !job.Status.StartsWith("Gemini 配额受限") && (job.Attempts>0 || job.Paused || job.Blocked))));
             }
             catch(Exception ex) when(ex is JsonException or IOException or RecordingIssue or UnauthorizedAccessException)
             { /* One unreadable receipt should not hide other recordings. */ }

@@ -59,7 +59,7 @@ public sealed class StickyViewModel(LocalTodoClient client, DateOnly date, bool 
 
     /// <summary>The problem the icon reports, or "" when there is none.</summary>
     public string Status => status;
-    public WidgetNotice Notice => !offline && day?.NotesForReview>0 && !syntheticPreview ? WidgetNotice.Review : status.Length > 0 ? WidgetNotice.Problem : offline ? WidgetNotice.Offline
+    public WidgetNotice Notice => !offline && (day?.NotesForReview>0 || notes.Any(note=>note.PendingWebsite)) && !syntheticPreview ? WidgetNotice.Review : status.Length > 0 ? WidgetNotice.Problem : offline ? WidgetNotice.Offline
         : WidgetNotice.None;
     public string NoticeText => Notice switch {
         WidgetNotice.Problem => status, WidgetNotice.Offline => offlineDetail, WidgetNotice.Review => ReviewHint, _ => "" };

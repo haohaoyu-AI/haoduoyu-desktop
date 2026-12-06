@@ -10,12 +10,38 @@ internal sealed class RecordingKeys(string store,HttpClient? verificationHttp=nu
 {
     private static readonly object Gate=new();
     private string Index=>Path.Combine(store,"recording-keys.json");
-    private static string Target(string id)=>id=="legacy"?"Gemini":"Gemini-"+id;
+    private static string OldTarget(string id)=>id=="legacy"?"Gemini":"Gemini-"+id;
+    private static string Target(string id){
+#if DESKTOP_PREVIEW
+        return "Preview/"+OldTarget(id);
+#else
+        return OldTarget(id);
+#endif
+    }
     internal RecordingKeyList List(){
         lock(Gate){
-            if(File.Exists(Index))return JsonSerializer.Deserialize<RecordingKeyList>(File.ReadAllText(Index))!;
-            var old=RecorderSecrets.Read("Gemini");
-            return old.Length==0?new([], "", ""):new([new("legacy","原有钥匙",Suffix(old))],"legacy","");
+            RecordingKeyList list;
+            if(File.Exists(Index)){
+                try{
+                    list=JsonSerializer.Deserialize<RecordingKeyList>(File.ReadAllText(Index))??throw new JsonException();
+                    if(list.Keys==null || list.Current==null || list.Keys.Any(k=>k==null || k.Id!="legacy" && !Guid.TryParseExact(k.Id,"N",out _)))throw new JsonException();
+                }catch(JsonException){throw new RecordingIssue("钥匙名单读不出来，原文件已保留。请检查录音文件夹里的 recording-keys.json。");}
+            }else{
+                var old=RecorderSecrets.Read("Gemini");
+                list=old.Length==0?new([], "", ""):new([new("legacy","原有钥匙",Suffix(old))],"legacy","");
+            }
+#if DESKTOP_PREVIEW
+            var migrated=Path.Combine(store,"preview-key-migration.v1");
+            if(!File.Exists(migrated)){
+                foreach(var key in list.Keys){
+                    var secret=RecorderSecrets.Read(OldTarget(key.Id));
+                    if(secret.Length>0 && RecorderSecrets.Read(Target(key.Id)).Length==0)RecorderSecrets.Write(Target(key.Id),secret);
+                }
+                Save(list,false);
+                Disk.Write(migrated,"1");
+            }
+#endif
+            return list;
         }
     }
     private static string Suffix(string value)=>value.Length>4?value[^4..]:"••••";
@@ -25,9 +51,15 @@ internal sealed class RecordingKeys(string store,HttpClient? verificationHttp=nu
     }
     internal event Action<string>? Alert;
     internal string Status(RecordingKey key)=>RecordingGemini.QuotaUntil(store,key.Id=="legacy"?null:key.Id)>DateTimeOffset.UtcNow?"今天额度用完":key.State;
-    internal async Task AddChecked(string name,string secret,CancellationToken cancel){
+    private static string CleanKey(string secret){
         secret=secret.Trim();
-        if(secret.Length==0)throw new RecordingIssue("请粘贴钥匙。");
+        if(secret.Length is <30 or >128 || !secret.StartsWith("AIza",StringComparison.Ordinal) ||
+            secret.Any(c=>!char.IsAsciiLetterOrDigit(c) && c is not ('-' or '_')))
+            throw new RecordingIssue("这看起来不像完整的钥匙。请粘贴以 AIza 开头的一整串字符。");
+        return secret;
+    }
+    internal async Task AddChecked(string name,string secret,CancellationToken cancel){
+        secret=CleanKey(secret);
         var state="可以用";
         using var deadline=CancellationTokenSource.CreateLinkedTokenSource(cancel);
         deadline.CancelAfter(TimeSpan.FromSeconds(8));
@@ -42,14 +74,14 @@ internal sealed class RecordingKeys(string store,HttpClient? verificationHttp=nu
         cancel.ThrowIfCancellationRequested();Add(name,secret,state);
     }
     internal void Add(string name,string secret,string state="尚未检查"){
-        secret=secret.Trim();if(secret.Length==0)throw new RecordingIssue("请先粘贴钥匙。");
+        secret=CleanKey(secret);
         lock(Gate){
             var list=List();
             if(list.Keys.Any(k=>RecorderSecrets.Read(Target(k.Id))==secret))throw new RecordingIssue("这把钥匙已经保存。");
             var id=Guid.NewGuid().ToString("N");
             RecorderSecrets.Write(Target(id),secret);
             list.Keys.Add(new(id,string.IsNullOrWhiteSpace(name)?$"钥匙 {list.Keys.Count+1}":name.Trim(),Suffix(secret),state));
-            Save(list with {Current=id,Notice=state=="尚未检查"?"已保存 ✓ · 联网后整理时检查":"已保存 ✓"});
+            try{Save(list with {Current=id,Notice=state=="尚未检查"?"已保存 ✓ · 联网后整理时检查":"已保存 ✓"});}catch{if(!List().Keys.Any(k=>k.Id==id))RecorderSecrets.Delete(Target(id));throw;}
         }
     }
     internal void Rename(string id,string name){
@@ -69,8 +101,9 @@ internal sealed class RecordingKeys(string store,HttpClient? verificationHttp=nu
     internal void Delete(string id){
         lock(Gate){
             var list=List();if(list.Keys.RemoveAll(k=>k.Id==id)==0)return;
-            Save(list with {Current=list.Current==id?list.Keys.FirstOrDefault()?.Id??"":list.Current,Notice="已删除"});
             RecorderSecrets.Delete(Target(id));
+            File.Delete(Path.Combine(store,id=="legacy"?"quota-reset.json":"quota-"+id+".json"));
+            Save(list with {Current=list.Current==id?list.Keys.FirstOrDefault()?.Id??"":list.Current,Notice="已删除"});
         }
     }
     private void SetState(string id,string state){

@@ -191,7 +191,7 @@ internal sealed partial class OriginalUiWindow
                 var view=(GlassTodoView)window.Content;
                 view.Feedback("正在重试…");
                 await ReplayWidgetNotes();
-                view.Feedback(failedWidgetNotes.Count==0?"已传到网站 ✓":"还没传上去，原文已保存在这台电脑上。",transient:true);
+                view.Feedback(WidgetSyncMessage(),transient:widgetFailures.Count==0);
                 return;
             }
             ShowWorkspace();

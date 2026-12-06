@@ -1,4 +1,5 @@
 using System.IO;
+using Haoduoyu.OriginalUi.Policy;
 using System.Net.Http;
 using System.Text.Json;
 
@@ -20,30 +21,38 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
     internal static void CredentialsChanged(string store,string provider) =>
         Disk.Write(Path.Combine(store,provider+".version"),Guid.NewGuid().ToString("N"));
 
-    internal async Task Delete(string id,bool includeDrive,CancellationToken cancel)
+    internal async Task<string?> Delete(string id,bool includeDrive,CancellationToken cancel)
     {
         await gate.WaitAsync(cancel);
         try{
             var library=new RecordingLibrary(store);
+            var local=library.DirectoryFor(id);
+            FileSystemTrust.RejectLinksInExistingPath(local);
             var job=library.Read(id);
             if(job.Phase=="capturing")throw new RecordingIssue("请先停止录音");
-            if(includeDrive && job.SyncRoot.Length>0){
-                var folder=RecordingFolder.DirectoryFor(job.SyncRoot,job);
-                if(!Directory.Exists(job.SyncRoot))throw new RecordingIssue("Drive 文件夹未连接，请连接后重试或只删本机");
-                if(Directory.Exists(folder)){
-                    foreach(var name in new[]{RecordingFiles.Audio,RecordingFiles.Transcript,RecordingFiles.Analysis,RecordingFiles.Info})
-                        File.Delete(Path.Combine(folder,name));
-                    if(!Directory.EnumerateFileSystemEntries(folder).Any())Directory.Delete(folder);
+            var tombstone=Path.Combine(store,"removed",id);
+            FileSystemTrust.RejectLinksInExistingPath(tombstone);
+            Directory.CreateDirectory(Path.GetDirectoryName(tombstone)!);
+            // All recorder cache files are direct children of the job folder.
+            foreach(var entry in Directory.EnumerateFileSystemEntries(local)){
+                FileSystemTrust.RejectLinksInExistingPath(entry);
+                if((File.GetAttributes(entry)&(FileAttributes.Directory|FileAttributes.ReadOnly))!=0)
+                    throw new RecordingIssue("本机录音文件夹里有额外目录或只读文件，请先检查。");
+                using var probe=File.Open(entry,FileMode.Open,FileAccess.Read,FileShare.None);
+            }
+            Directory.Move(local,tombstone);
+            try{Directory.Delete(tombstone,true);}
+            catch{if(Directory.Exists(tombstone))Directory.Move(tombstone,local);throw;}
+            Notice=library.List().FirstOrDefault(r=>r.Failed)?.Status??"可以录音";
+            if(!includeDrive)return null;
+            try{
+                if(job.SyncRoot.Length>0)RecordingFolder.Delete(job);
+                else if(job.DriveIds.ContainsKey(id)){
+                    var token=await accessToken(cancel)??throw new RecordingIssue("无法连接原先的云端硬盘账号");
+                    await new RecordingDrive(http,token,store).Trash(job,cancel);
                 }
-            }
-            if(includeDrive && job.DriveIds.ContainsKey(id)){
-                var token=await accessToken(cancel)??throw new RecordingIssue("无法连接原先的 Drive 账号，可以选择只删本机");
-                await new RecordingDrive(http,token,store).Trash(job,cancel);
-            }
-            var removed=Directory.CreateDirectory(Path.Combine(store,"removed")).FullName;
-            var tombstone=Path.Combine(removed,id);
-            Directory.Move(library.DirectoryFor(id),tombstone);
-            Directory.Delete(tombstone,true);
+                return null;
+            }catch(Exception){return "电脑上的已删除。云端硬盘里那份没删成，请到云端硬盘核对。";}
         }finally{gate.Release();}
     }
 
@@ -54,7 +63,7 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
     }
     internal async Task Run(bool retry,CancellationToken cancel,string? onlyId=null)
     {
-        if(onlyId!=null) await gate.WaitAsync(cancel);
+        if(retry || onlyId!=null) await gate.WaitAsync(cancel);
         else if(!await gate.WaitAsync(0,cancel)) return;
         try
         {
@@ -84,16 +93,20 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
                 if(job.Paused && job.Attempts>=5 && job.Status is ("已存本机 · 等待网络恢复" or "其他窗口正在归档录音" or "Drive 暂不可用" or "等待核对上传结果" or "Gemini 限流或暂不可用"))
                     job.Paused=false;
                 if(job.Status.StartsWith("Gemini 配额受限") && job.CredentialVersion!=geminiVersion)job.RetryAfter=default;
+                if(job.Status==RecordingFolder.Waiting && job.SyncRoot.Length>0 && Directory.Exists(job.SyncRoot))job.RetryAfter=default;
                 if(job.Blocked || job.Paused && !retry || !retry && job.RetryAfter>DateTimeOffset.UtcNow) continue;
                 if(!online() && syncFolder==null){Report(job,dir,"已存本机 · 等待联网");continue;}
                 try
                 {
-                    var folder=job.SyncRoot.Length==0?syncFolder?.Invoke():job.SyncRoot;
+                    bool oldUpload=job.DriveIds.Count>0 && job.SyncRoot.Length==0;
+                    var folder=oldUpload?null:job.SyncRoot.Length==0?syncFolder?.Invoke():job.SyncRoot;
+                    if(folder!=null)RecordingFolder.CheckMount(folder);
                     RecordingDrive? drive=null;
-                    if(syncFolder!=null && folder==null){Report(job,dir,"已存本机 · 请选择录音保存文件夹");continue;}
                     if(folder==null){
                         var token=await accessToken(cancel);
-                        if(token==null){Report(job,dir,"已存本机 · 请在录音设置连接 Drive");continue;}
+                        if(token==null){
+                            Report(job,dir,oldUpload?"已存本机 · 等待连接原来的云端硬盘":File.Exists(Path.Combine(store,"sync-folder.txt"))?RecordingFolder.Waiting:"已存本机 · 请选择录音保存文件夹");continue;
+                        }
                         drive=new RecordingDrive(http,token,store,uploadHttp);
                     }
                     async Task<bool> Archive(bool complete){

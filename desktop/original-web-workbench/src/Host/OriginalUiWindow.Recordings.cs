@@ -206,9 +206,10 @@ internal sealed partial class OriginalUiWindow
             case "delete": case "deleteIncludingDrive":
                 try{
                 await restoreGate.WaitAsync(libraryLifetime.Token);
-                try{await widgetRecorder!.Delete(id,action=="deleteIncludingDrive");}
+                string? deletionWarning;
+                try{deletionWarning=await widgetRecorder!.Delete(id,action=="deleteIncludingDrive");}
                 finally{restoreGate.Release();}
-                await RefreshRecordingIndex();PostRecording(new {deletedId=id});
+                await RefreshRecordingIndex();PostRecording(new {deletedId=id,deletionWarning});
                 }catch(Exception ex){PostRecording(new {deleteFailed=id,notice=ex is RecordingIssue?ex.Message:"文件正在使用或无法访问，请稍后重试。"});}
                 break;
             case "drive":
@@ -241,7 +242,12 @@ internal sealed partial class OriginalUiWindow
             if(missing.Length==0)return;
             if(job.SyncRoot.Length>0){
                 var folder=RecordingFolder.DirectoryFor(job.SyncRoot,job);
-                foreach(var name in missing)File.Copy(Path.Combine(folder,name),Path.Combine(dir,name));
+                foreach(var name in missing){
+                    var source=Path.Combine(folder,name);
+                    Haoduoyu.OriginalUi.Policy.FileSystemTrust.RejectLinksInExistingPath(source);
+                    string temp=Path.Combine(dir,Guid.NewGuid().ToString("N")+".tmp");
+                    try{File.Copy(source,temp);File.Move(temp,Path.Combine(dir,name));}finally{File.Delete(temp);}
+                }
                 return;
             }
             var grant=RecorderOAuth.Grant() ?? throw new RecordingIssue("请在录音设置连接原先的 Drive 账号");

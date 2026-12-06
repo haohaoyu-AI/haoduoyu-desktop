@@ -44,8 +44,18 @@ internal sealed partial class OriginalUiWindow
         };
         panel.Children.Add(keys);
         var api=new Button{Content="录音 API"};
-        api.Click+=(_,_)=>{if(widgetRecorder!=null)new Recorder.RecordingKeysWindow(widgetRecorder.Keys){Owner=Window.GetWindow(api)}.ShowDialog();};
+        var keyError=new TextBlock{TextWrapping=TextWrapping.Wrap};
+        api.Click+=(_,_)=>{
+            try{if(widgetRecorder!=null){new Recorder.RecordingKeysWindow(widgetRecorder.Keys){Owner=Window.GetWindow(api)}.ShowDialog();widgetRecorder.Resume();}keyError.Text="";}
+            catch(Exception ex){keyError.Text=ex is Recorder.RecordingIssue?ex.Message:"钥匙设置暂时读不出来，原文件已保留。";}
+        };
+        panel.Children.Add(keyError);
         panel.Children.Add(api);
+        if(widgetFailures.Count>0 && Directory.Exists(WidgetDraftsFolder)){
+            var drafts=new Button{Content="查看未同步原文"};
+            drafts.Click+=(_,_)=>{Haoduoyu.OriginalUi.Policy.FileSystemTrust.RejectLinksInExistingPath(WidgetDraftsFolder);Process.Start(new ProcessStartInfo(WidgetDraftsFolder){UseShellExecute=true});};
+            panel.Children.Add(drafts);
+        }
 #endif
         var folder = new Button {Content="打开迁移前的本机备份", IsEnabled = legacyWarning == null};
         folder.Click += (_, _) => Process.Start(new ProcessStartInfo(LegacyFolder) { UseShellExecute = true });

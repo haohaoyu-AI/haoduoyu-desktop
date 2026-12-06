@@ -27,7 +27,12 @@ internal sealed class WidgetRecorder
     internal bool IsRecording=>elapsed.IsRunning;
     internal RecordingKeys Keys {get;}
     internal string Store => store;
-    internal Task Delete(string id,bool includeDrive)=>queue.Delete(id,includeDrive,lifetime.Token);
+    internal async Task<string?> Delete(string id,bool includeDrive){
+        var warning=await queue.Delete(id,includeDrive,lifetime.Token);
+        if(!changing && capture==null){message=queue.Notice;Paint();}
+        return warning;
+    }
+    internal void Resume()=>_=Sync(false);
     internal Task Retry(string id) => Sync(true,id);
     internal WidgetRecorder(string root, Func<Action,IRecordingCapture>? captureFactory=null,System.Net.Http.HttpClient? modelHttp=null)
     {
@@ -88,7 +93,7 @@ internal sealed class WidgetRecorder
         if(changing || closing || settingsOpen)return;
         if(capture!=null){await Stop();return;}
         try {
-            if((RecordingFolder.Find(store)==null || Keys.List().Current.Length==0) && !Settings(owner,true))return;
+            if(((RecordingFolder.Find(store)==null && RecorderOAuth.Grant()==null) || Keys.List().Current.Length==0) && !Settings(owner,true))return;
         } catch(Exception ex) when(ex is RecordingIssue or JsonException){message="录音设置未能读取，请检查保存文件夹和 Gemini 钥匙。";Paint();return;}
         if(!closing)await Start();
     }
@@ -113,7 +118,8 @@ internal sealed class WidgetRecorder
         changing=true;message="正在打开麦克风";Paint();
         try
         {
-            var current=makeCapture(()=>Application.Current.Dispatcher.InvokeAsync(async ()=>{if(!closing)await Stop();}));
+            IRecordingCapture? current=null;
+            current=makeCapture(()=>Application.Current.Dispatcher.InvokeAsync(async ()=>{if(!closing && ReferenceEquals(current,capture))await Stop();}));
             capture=current;
             job=new RecordingJob();Directory.CreateDirectory(Dir);
             job.Started=DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8));job.Save(Dir);
@@ -123,7 +129,12 @@ internal sealed class WidgetRecorder
         }
         catch(Exception)
         {
-            capture?.Dispose();capture=null;job=null;elapsed.Reset();
+            capture?.Dispose();capture=null;
+            if(job!=null && !File.Exists(Path.Combine(Dir,RecordingFiles.Audio))){
+                File.Delete(Path.Combine(Dir,"job.json"));File.Delete(Path.Combine(Dir,"capture.json"));
+                if(!Directory.EnumerateFileSystemEntries(Dir).Any())Directory.Delete(Dir);
+            }
+            job=null;elapsed.Reset();
             message="无法录音，请检查默认麦克风、隐私权限及媒体功能包";
         }
         finally {changing=false;Paint();}
