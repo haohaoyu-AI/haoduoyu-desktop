@@ -333,25 +333,29 @@ internal static class WidgetEvidence
         var corner=widget.PointToScreen(new Point(widget.ActualWidth,widget.ActualHeight));
         area=System.Drawing.Rectangle.Intersect(System.Windows.Forms.Screen.FromHandle(new WindowInteropHelper(widget).Handle).Bounds,
             System.Drawing.Rectangle.FromLTRB((int)origin.X-12,(int)origin.Y-12,(int)corner.X+12,(int)corner.Y+12));
-            foreach(var mode in new[]{"Light","Dark"}){
-                var set=widget.GetType().GetMethod("SetAppearance")!;
-                set.Invoke(widget,[Enum.Parse(set.GetParameters()[0].ParameterType,mode)]);
-                Click((RadioButton)view.FindName("TodoTab"));input.Text="待办草稿";
-                await Task.Delay(250);Shot(Path.Combine(directory,"08-todo-"+mode+".png"));
-                SendMessage(new WindowInteropHelper(main).Handle,0x0312,(IntPtr)0x41d2,IntPtr.Zero);
-                await Wait(()=>input.IsKeyboardFocusWithin && ((RadioButton)view.FindName("NoteTab")).IsChecked==true,"note shortcut");
-                if(input.Text.Length!=0)throw new IOException("Todo draft leaked into notes");
-                Shot(Path.Combine(directory,"08-shortcut-"+mode+".png"));
-                input.Text="想到一半";
-                Click((RadioButton)view.FindName("TodoTab"));
-                if(input.Text!="待办草稿")throw new IOException("Todo draft lost");
-                input.Clear();Click((RadioButton)view.FindName("NoteTab"));
-                if(input.Text!="想到一半")throw new IOException("Note draft lost");
-                await Task.Delay(160);Shot(Path.Combine(directory,"08-note-draft-"+mode+".png"));
-                Click((Button)view.FindName("CategoryChip"));await Task.Delay(150);
-                Shot(Path.Combine(directory,"09-category-"+mode+".png"));Click((Button)view.FindName("CategoryChip"));
-                input.Clear();
-            }
+        foreach(var mode in new[]{"Light","Dark"}){
+            var set=widget.GetType().GetMethod("SetAppearance")!;
+            set.Invoke(widget,[Enum.Parse(set.GetParameters()[0].ParameterType,mode)]);
+            Click((RadioButton)view.FindName("TodoTab"));input.Text="待办草稿";
+            await Task.Delay(400);Shot(Path.Combine(directory,"08-todo-"+mode+".png"));
+
+            widget.Hide();
+            main.Activate();
+            System.Windows.Forms.SendKeys.SendWait("^%n");
+            await Wait(()=>widget.IsVisible && input.IsKeyboardFocusWithin && ((RadioButton)view.FindName("NoteTab")).IsChecked==true,"global note shortcut");
+            if(input.Text.Length!=0)throw new IOException("Todo draft leaked into notes");
+            // CopyFromScreen reads a composed frame, after the WPF focus and appearance transitions.
+            await Task.Delay(400);Shot(Path.Combine(directory,"08-shortcut-"+mode+".png"));
+            input.Text="想到一半";
+            Click((RadioButton)view.FindName("TodoTab"));
+            if(input.Text!="待办草稿")throw new IOException("Todo draft lost");
+            input.Clear();Click((RadioButton)view.FindName("NoteTab"));
+            if(input.Text!="想到一半")throw new IOException("Note draft lost");
+            await Task.Delay(400);Shot(Path.Combine(directory,"08-note-draft-"+mode+".png"));
+            Click((Button)view.FindName("CategoryChip"));await Task.Delay(400);
+            Shot(Path.Combine(directory,"09-category-"+mode+".png"));Click((Button)view.FindName("CategoryChip"));
+            input.Clear();
+        }
     }
     internal static async Task Upgraded(Haoduoyu.OriginalUi.OriginalUiWindow main,string directory){
         main.Caption.Widget.IsChecked=true;await Wait(()=>Widget!=null,"upgraded widget");
@@ -361,24 +365,24 @@ internal static class WidgetEvidence
             await Wait(()=>Find<ItemsControl>("TodoRows").Items.Count>0,"upgraded tasks");
             await SplitEditors(main,widget,view,Find<TextBox>("DraftBox"),directory);
             Click(Find<RadioButton>("TodoTab"));
-            void Capture(string state){
+            async Task Capture(string state){
                 var method=widget.GetType().GetMethod("SetAppearance")!;
                 foreach(var mode in new[]{"Light","Dark"}){
                     method.Invoke(widget,[Enum.Parse(method.GetParameters()[0].ParameterType,mode)]);
                     widget.UpdateLayout();
-                    widget.Dispatcher.Invoke(()=>{},DispatcherPriority.Render);
+                    await Task.Delay(450);
                     Shot(Path.Combine(directory,$"11-{state}-{mode}.png"));
                 }
             }
-            Capture("timed");
-            Click(Find<Button>("FocusUnlimited"));Capture("selected");
+            await Capture("timed");
+            Click(Find<Button>("FocusUnlimited"));await Capture("selected");
             var today=Find<TextBlock>("FocusToday").Text;
             Click(Find<Button>("FocusStart"));
             await Wait(()=>Find<TextBlock>("FocusClock").IsVisible && Find<TextBlock>("FocusClock").Text.StartsWith("已专注 00:"),"website count up");
-            await Task.Delay(TimeSpan.FromSeconds(62));Capture("running");
+            await Task.Delay(TimeSpan.FromSeconds(62));await Capture("running");
             Click(Find<Button>("FocusEnd"));
             await Wait(()=>Find<Button>("FocusStart").IsVisible && Find<TextBlock>("FocusToday").Text!=today,"website total increased");
-            Capture("stopped");
+            await Capture("stopped");
         }finally{widget.Close();}
     }
 

@@ -86,7 +86,7 @@ internal static class Program
                 w.AddUpdateMenuItem(menu);await Task.Delay(600);
                 menu.Show(Forms.Cursor.Position=new System.Drawing.Point(380,260));
                 await Task.Delay(250);Shot(evidence,"10-check-menu");menu.Close();menu.Items[0].PerformClick();
-                await Wait(()=>card.IsVisible && card.Message.Text=="已是最新版");Shot(evidence,"10-current");
+                await Wait(()=>card.IsVisible && card.Message.Text=="已是最新版");await Task.Delay(300);Shot(evidence,"10-current");
                 handler.Newer=handler.RejectDigest=true;menu.Items[0].PerformClick();
                 await Wait(()=>card.Message.Text.StartsWith("检查更新失败"));
                 handler.RejectDigest=false;menu.Items[0].PerformClick();
