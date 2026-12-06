@@ -155,6 +155,8 @@ internal static class RecordingEvidence
                     if(n>70)throw new IOException("Missing desktop settings: "+tab+" "+await window.Core.ExecuteScriptAsync("document.querySelector('[data-action=settings-tab][aria-pressed=true]')?.outerHTML"));
                     await Task.Delay(120);
                 }
+                for(int n=0;n<40 && await window.Core.ExecuteScriptAsync("!!document.querySelector('#page-content .skeleton')")=="true";n++)
+                    await Task.Delay(150);
                 await window.Core.ExecuteScriptAsync($"document.getElementById('{id}').scrollIntoView({{block:'center'}})");
                 await Task.Delay(200);
                 await new LiveCapture(window,target).Still(prefix+"-settings-"+mode);
@@ -165,6 +167,8 @@ internal static class RecordingEvidence
                 if(!card.IsVisible || ((TextBlock)card.FindName("Message")).Text!="3.9.2 → 3.9.3")
                     throw new IOException("The upgraded application did not offer the simulated next version");
                 await Task.Delay(450);
+                if((((System.Windows.Media.SolidColorBrush)((Border)card).Background).Color.R<128)!=(mode=="dark"))
+                    throw new IOException("Update card did not follow the website skin");
                 var top=window.PointToScreen(new Point(0,0));
                 var end=window.PointToScreen(new Point(window.ActualWidth,window.ActualHeight));
                 var bounds=System.Drawing.Rectangle.Intersect(System.Windows.Forms.Screen.PrimaryScreen!.Bounds,

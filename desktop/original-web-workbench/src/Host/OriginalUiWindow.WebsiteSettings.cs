@@ -22,29 +22,31 @@ internal sealed partial class OriginalUiWindow
               const anchor=document.querySelector('#page-content');
               if(!anchor || existing)continue;
               const section=document.createElement('section');
-              section.className='settings-block';section.id='desktop-'+id;
+              section.className='card panel';section.id='desktop-'+id;
               const heading=document.createElement('h2');heading.textContent=title;section.append(heading);
+              const actions=document.createElement('div');actions.className='head-actions';
               function button(label,command){
                 const b=document.createElement('button');b.className='btn small';b.textContent=label;
-                b.onclick=e=>{if(e.isTrusted)send(command)};section.append(b);
+                b.onclick=e=>{if(e.isTrusted)send(command)};actions.append(b);return b;
               }
               if(id==='ai-settings'){
                 button('管理这台电脑的 Gemini 钥匙','keys');
-                button('⟳ 检查更新','check-update');section.lastElementChild.id='desktop-update';section.lastElementChild.style.display='none';
+                const update=button('⟳ 检查更新','check-update');update.id='desktop-update';update.style.display='none';
+                section.append(actions);
               }else{
                 for(const [key,title] of Object.entries({startup:'登录 Windows 时启动主窗口',alerts:'北京时间 09:00 后提醒今日工作和待办',resident:'关闭主窗口时保留托盘',widgetStartup:'登录 Windows 时只显示挂件',keepWidget:'关闭主窗口时保留挂件'})){
                   const line=document.createElement('div'),label=document.createElement('label'),box=document.createElement('input');
                   box.type='checkbox';box.dataset.desktopChoice=key;box.onchange=e=>{if(e.isTrusted)send(key+'/'+box.checked)};
-                  label.append(box,title);line.append(label);section.append(line);
+                  label.className='check-option';label.append(box,' '+title);line.append(label);section.append(line);
                 }
                 const label=document.createElement('label'),select=document.createElement('select');
-                select.id='desktop-record-key';
+                select.id='desktop-record-key';select.className='input';label.className='form-field field-spaced';
                 for(const key of ['R','M','F9'])select.add(new Option('Ctrl+Alt+'+key,key));
                 select.onchange=e=>{if(e.isTrusted)send('shortcut/'+select.value)};
-                label.append('录音快捷键 ',select);section.append(label,document.createElement('br'));
+                label.append('录音快捷键 ',select);section.append(label);
                 button('查看本机旧记录','legacy');button('打开本机备份','backup');button('打开关窗草稿','drafts');
                 button('查看未同步原文','pending');
-                const info=document.createElement('p');info.id='desktop-settings-info';section.append(info);
+                const info=document.createElement('p');info.id='desktop-settings-info';info.className='hint';section.append(actions,info);
               }
               anchor.before(section);send('read');
             }
@@ -56,11 +58,26 @@ internal sealed partial class OriginalUiWindow
             const key=document.querySelector('#desktop-record-key');if(key)key.value=data.recordKey;
             const info=document.querySelector('#desktop-settings-info');if(info)info.textContent=data.info;
           });
-          document.addEventListener('DOMContentLoaded',()=>{attach();new MutationObserver(attach).observe(document.body,{childList:true,subtree:true})});
+          document.addEventListener('DOMContentLoaded',()=>{
+            attach();new MutationObserver(attach).observe(document.body,{childList:true,subtree:true});
+            const root=document.documentElement;
+            function palette(){
+              const color=getComputedStyle(root).getPropertyValue('--color-background').trim();
+              if(/^#[0-9a-f]{6}$/i.test(color))send('palette/'+color.slice(1));
+            }
+            palette();new MutationObserver(palette).observe(root,{attributes:true,attributeFilter:['data-skin']});
+          });
         }
         """;
     private void DesktopSetting(string command)
     {
+        if(command.StartsWith("palette/",StringComparison.Ordinal)){
+            if(command.Length==14 && int.TryParse(command.AsSpan(8),System.Globalization.NumberStyles.AllowHexSpecifier,
+                System.Globalization.CultureInfo.InvariantCulture,out var color) && pageRgb!=color){
+                pageRgb=color;ApplyCaptionMaterial();
+            }
+            return;
+        }
         string? error=null;
         try{
             void OpenFolder(string path){
