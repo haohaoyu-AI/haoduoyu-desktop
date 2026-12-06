@@ -60,8 +60,6 @@ internal sealed partial class OriginalUiWindow
         if(recordingsButton==null || surfaceClosed)return;
         if(status is "上传中" or "转写中" or "正在保存整理结果")processing[id]=status;
         else processing.Remove(id);
-        if(widgetRecorder?.IsRecording!=true)recordingsButton.Content=status.Length<=8 ? "录音 · "+status : "录音 · 查看状态";
-        recordingsButton.ToolTip=status;
         _=RefreshRecordingIndex();
         if(!complete)return;
         try
@@ -154,7 +152,7 @@ internal sealed partial class OriginalUiWindow
         {
             var rows=await Task.Run(recordingLibrary.List);
             if(revision!=indexRevision || !recordingPageReady)return;
-            PostRecording(new {rows=rows.Select(r=>processing.TryGetValue(r.Id,out var status)?r with {Status=status,CanRetry=false,Failed=false,SetupHint=null}:r),select=requestedRecording});
+            PostRecording(new {rows=rows.Select(r=>processing.TryGetValue(r.Id,out var status)?r with {Status="转写中",CanRetry=false,Failed=false,SetupHint=null}:r),select=requestedRecording});
             requestedRecording=null;
         }
         catch(IOException){PostRecording(new {notice="本机录音索引暂时无法读取，请重新打开录音页。"});}

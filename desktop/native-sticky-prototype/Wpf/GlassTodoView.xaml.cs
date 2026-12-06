@@ -144,18 +144,14 @@ public partial class GlassTodoView : UserControl
         WidgetFeedback.Visibility=text.Length==0?Visibility.Collapsed:Visibility.Visible;
         if(transient)feedbackTimer.Start();
     }
-    public void FocusNote(){var box=Model.NotesTab?DraftBox:QuickNote;box.Focus();Keyboard.Focus(box);}
+    public void FocusNote(){ShowNotes(true);DraftBox.Focus();Keyboard.Focus(DraftBox);}
+    private Func<string,Task<bool>>? offlineNote;
     public void EnableInlineNotes(string draft,Func<string,bool> persist,Func<string,Task<bool>> submit,Func<NativeTodo,string,Task<long?>> remark)
     {
-        saveRemark=remark;QuickNote.Text=draft;UpdateMode();
-        void Hint()=>QuickNoteHint.Visibility=QuickNote.Text.Length==0?Visibility.Visible:Visibility.Collapsed;
-        Hint();
-        QuickNote.TextChanged+=(_,_)=>{Hint();UnsavedQuickNote=!persist(QuickNote.Text) && QuickNote.Text.Length>0;};
-        QuickNote.PreviewKeyDown+=async (_,e)=>{
-            if(e.Key!=Key.Enter || e.IsRepeat || QuickNote.IsReadOnly || string.IsNullOrWhiteSpace(QuickNote.Text))return;
-            e.Handled=true;QuickNote.IsReadOnly=true;
-            try {if(await submit(QuickNote.Text))QuickNote.Clear();}
-            finally {QuickNote.IsReadOnly=false;}
+        saveRemark=remark;offlineNote=submit;
+        Model.RestoreNote(draft);
+        Model.PersistNote=text=>{
+            bool saved=persist(text);UnsavedQuickNote=!saved;return saved;
         };
         // A website refresh can recreate a row between focus and input. Also settle a
         // changed editor which has already lost keyboard focus during reattachment.
@@ -168,32 +164,13 @@ public partial class GlassTodoView : UserControl
         TodoRemark.LostKeyboardFocus+=async (_,_)=>await CommitRemark();
         RowFocus.Click+=(_,_)=>{if(FocusIdle.IsVisible && editing!=null)RowFocusRequested?.Invoke(editing);};
     }
+    private string[] categories=["生活","工作"];
+    private Action<string>? saveCategory;
     public void ConfigureTags(string[] tags,string selected,Action<string> persist)
     {
-        TagButtons.Visibility=Visibility.Visible;
-        void Paint(){
-            TagButtons.Children.Clear();
-            double available=TagButtons.ActualWidth;
-            double used=0;
-            var menu=new ContextMenu();
-            foreach(var tag in tags){
-                void Select(){Model.SelectedTag=tag;persist(tag);Paint();}
-                var button=new Button{Content=tag,Style=(Style)FindResource("FocusButton"),Padding=new Thickness(6,1,6,1),
-                    FontWeight=tag==Model.SelectedTag?FontWeights.Bold:FontWeights.Normal};
-                button.Measure(new Size(double.PositiveInfinity,double.PositiveInfinity));
-                used+=button.DesiredSize.Width;
-                if(available>0 && used+44>available && tag!=tags[0]){
-                    var option=new MenuItem{Header=tag,IsChecked=tag==Model.SelectedTag};
-                    option.Click+=(_,_)=>Select();menu.Items.Add(option);
-                } else {button.Click+=(_,_)=>Select();TagButtons.Children.Add(button);}
-            }
-            if(menu.Items.Count>0){
-                var more=new Button{Content="更多",Style=(Style)FindResource("FocusButton"),ContextMenu=menu};
-                more.Click+=(_,_)=>{menu.PlacementTarget=more;menu.IsOpen=true;};TagButtons.Children.Add(more);
-            }
-        }
-        Model.SelectedTag=tags.Contains(selected)?selected:tags[0];
-        TagButtons.SizeChanged+=(_,_)=>Paint();Paint();
+        categories=new[]{"生活"}.Concat(tags.Where(t=>t!="全部")).Distinct().ToArray();
+        Model.CategoryLabel=categories.Contains(selected)?selected:"生活";
+        saveCategory=persist;
     }
     private void CollapseClicked(object sender, RoutedEventArgs e) => CollapseRequested?.Invoke(this, EventArgs.Empty);
     private void PinClicked(object sender, RoutedEventArgs e)
@@ -301,19 +278,29 @@ public partial class GlassTodoView : UserControl
     {
         if (NoteScroll is null) return;
         var notes = Model.NotesTab;
-        QuickNotePanel.Visibility = !notes && saveRemark!=null ? Visibility.Visible : Visibility.Collapsed;
+
         TodoScroll.Visibility = notes ? Visibility.Collapsed : Visibility.Visible;
         NoteScroll.Visibility = notes ? Visibility.Visible : Visibility.Collapsed;
         CategoryChip.Visibility = notes ? Visibility.Visible : Visibility.Collapsed;
         if (!notes) TagPopup.IsOpen = false;
     }
     private void CompletedToggleClicked(object sender, RoutedEventArgs e) => Model.CompletedExpanded = !Model.CompletedExpanded;
-    private void CategoryClicked(object sender, RoutedEventArgs e) => Model.NoteWork = !Model.NoteWork;
+    private void CategoryClicked(object sender, RoutedEventArgs e) {
+        Model.CategoryLabel=categories[(Array.IndexOf(categories,Model.CategoryLabel)+1)%categories.Length];
+        saveCategory?.Invoke(Model.CategoryLabel);
+    }
 
     // The box
     private async void AddClicked(object sender, RoutedEventArgs e) => await SaveDraftAsync();
     private async Task SaveDraftAsync()
     {
+        if(!Model.CanInteract && Model.NotesTab && offlineNote!=null && !DraftBox.IsReadOnly && !string.IsNullOrWhiteSpace(Model.Draft)){
+            string text=Model.Draft;
+            DraftBox.IsReadOnly=true;
+            try{if(await offlineNote(text) && Model.NotesTab && Model.Draft==text)Model.Draft="";}
+            finally{DraftBox.IsReadOnly=false;}
+            return;
+        }
         if (!Model.CanInteract || string.IsNullOrWhiteSpace(Model.Draft)) return; // an empty Enter does nothing
         TagPopup.IsOpen = false;
         var today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(8));

@@ -12,6 +12,7 @@ internal sealed class WidgetRecorder
 {
     private readonly string store;
     private readonly RecordingQueue queue;
+    private readonly SemaphoreSlim recheckGate=new(1);
     private readonly DispatcherTimer timer=new(){Interval=TimeSpan.FromSeconds(1)};
     private readonly CancellationTokenSource lifetime=new();
     private readonly Stopwatch elapsed=new();
@@ -162,7 +163,7 @@ internal sealed class WidgetRecorder
     }
     private async Task Sync(bool retry,string? id=null)
     {
-        try {await Task.Run(()=>queue.Run(retry,lifetime.Token,id));if(!changing && capture==null)message=queue.Notice;}
+        try {await Task.Run(async ()=>{await recheckGate.WaitAsync(lifetime.Token);try{await Keys.RecheckSaved(lifetime.Token);}finally{recheckGate.Release();}await queue.Run(retry,lifetime.Token,id);});if(!changing && capture==null)message=queue.Notice;}
         catch(OperationCanceledException) when(lifetime.IsCancellationRequested){}
         catch(Exception){message="本机队列需核对";}
         Paint();

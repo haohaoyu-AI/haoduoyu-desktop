@@ -244,20 +244,34 @@ internal static class WidgetEvidence
                 !Descendants<TextBlock>(notes).Any(t=>t.IsVisible && t.Text=="未同步"),"retry confirmed and pending badge cleared");
             ((ScrollViewer)view.FindName("NoteScroll")).ScrollToEnd();await Task.Delay(150);
             Shot(Path.Combine(directory,"widget-note-retried.png"));
-            if(((TextBox)view.FindName("QuickNote")).IsVisible)throw new IOException("Duplicate editor on notes tab");
-            Click((RadioButton)view.FindName("TodoTab"));
-            var quick=(TextBox)view.FindName("QuickNote");
-            var tags=(StackPanel)view.FindName("TagButtons");
-            if(!quick.IsVisible || !tags.Children.OfType<Button>().Select(b=>b.Content).SequenceEqual(new[]{"全部","工作","生活"}))
-                throw new IOException("Missing always-visible note editor or default tag filters");
-            quick.Text="重开挂件后继续写";
+            foreach(var mode in new[]{"Light","Dark"}){
+                var set=widget.GetType().GetMethod("SetAppearance")!;
+                set.Invoke(widget,[Enum.Parse(set.GetParameters()[0].ParameterType,mode)]);
+                Click((RadioButton)view.FindName("TodoTab"));input.Text="待办草稿";
+                await Task.Delay(250);Shot(Path.Combine(directory,"08-todo-"+mode+".png"));
+                SendMessage(new WindowInteropHelper(main).Handle,0x0312,(IntPtr)0x41d2,IntPtr.Zero);
+                await Wait(()=>input.IsKeyboardFocusWithin && ((RadioButton)view.FindName("NoteTab")).IsChecked==true,"note shortcut");
+                if(input.Text.Length!=0)throw new IOException("Todo draft leaked into notes");
+                Shot(Path.Combine(directory,"08-shortcut-"+mode+".png"));
+                input.Text="想到一半";
+                Click((RadioButton)view.FindName("TodoTab"));
+                if(input.Text!="待办草稿")throw new IOException("Todo draft lost");
+                input.Clear();Click((RadioButton)view.FindName("NoteTab"));
+                if(input.Text!="想到一半")throw new IOException("Note draft lost");
+                await Task.Delay(160);Shot(Path.Combine(directory,"08-note-draft-"+mode+".png"));
+                Click((Button)view.FindName("CategoryChip"));await Task.Delay(150);
+                Shot(Path.Combine(directory,"09-category-"+mode+".png"));Click((Button)view.FindName("CategoryChip"));
+                input.Clear();
+            }
+            input.Text="重开挂件后继续写";
             widget.Close();
             main.Caption.Widget.IsChecked=true;
             await Wait(()=>Widget!=null && Widget!=widget,"reopened widget");
             widget=Widget!;
             view=(FrameworkElement)widget.Content;
-            quick=(TextBox)view.FindName("QuickNote");
-            await Wait(()=>quick.IsVisible && quick.Text=="重开挂件后继续写","persistent quick note draft");
+            Click((RadioButton)view.FindName("NoteTab"));
+            var quick=(TextBox)view.FindName("DraftBox");
+            await Wait(()=>quick.IsVisible && quick.Text=="重开挂件后继续写","persistent note draft");
             var source=PresentationSource.FromVisual(quick)!;
             quick.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,source,0,System.Windows.Input.Key.Return)
                 {RoutedEvent=System.Windows.Input.Keyboard.PreviewKeyDownEvent});
@@ -271,37 +285,12 @@ internal static class WidgetEvidence
             }
             rows=(ItemsControl)view.FindName("TodoRows");
             await Wait(()=>rows.Items.Count>0,"reopened todo list");
-            tags=(StackPanel)view.FindName("TagButtons");
-            Click(tags.Children.OfType<Button>().Single(b=>Equals(b.Content,"工作")));
-            input=(TextBox)view.FindName("DraftBox");
-            var rejectTag=Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"reject-widget-tag");
-            File.WriteAllText(rejectTag,"reject only the tag write");
-            try {
-                input.Text="合成标签失败待办";
-                Press((Button)view.FindName("SaveDraft"));
-                await Wait(()=>input.Text=="" && ((TextBlock)view.FindName("WidgetFeedback")).Text.Contains("待办已保存，标签未保存"),
-                    "saved todo with tag warning");
-                // The website may acknowledge its local outbox before the independent server read sees the row.
-                for(int n=0;;n++){
-                    var day=await evaluate("fetch('/api/v1/todos?date='+new Date(Date.now()+28800000).toISOString().slice(0,10),{cache:'no-store'}).then(r=>r.json()).then(r=>r.data)");
-                    var matches=day.GetProperty("items").EnumerateArray().Where(row=>row.GetProperty("text").GetString()=="合成标签失败待办").ToArray();
-                    if(matches.Length==1){
-                        var idValue=matches[0].GetProperty("id");
-                        var untagged=await evaluate("haoduoyuDesktop.todoTags({ids:["+idValue.GetRawText()+"]})");
-                        if(untagged.GetProperty("tags").TryGetProperty(idValue.GetString()!,out var tag) && tag.ValueKind!=JsonValueKind.Null)
-                            throw new IOException("Rejected tag was reported as saved");
-                        break;
-                    }
-                    if(matches.Length>1 || n>=120)throw new IOException($"Expected one saved todo after tag rejection, found {matches.Length}");
-                    await Task.Delay(200);
-                }
-            } finally {File.Delete(rejectTag);}
+            Click((RadioButton)view.FindName("TodoTab"));
+            input=quick;
             input.Text="合成带标签待办";
             Press((Button)view.FindName("SaveDraft"));
             await Wait(()=>Item(rows,"合成带标签待办")!=null && input.Text=="","tagged todo saved");
             var taggedId=(string)Prop(Item(rows,"合成带标签待办"),"Id")!;
-            var savedTags=await evaluate("haoduoyuDesktop.todoTags({ids:['"+taggedId+"']})");
-            if(savedTags.GetProperty("tags").GetProperty(taggedId).GetString()!="工作")throw new IOException("Website missed selected tag");
             var label=Descendants<Button>(RowView(rows,"合成带标签待办")).Single(b=>b.Name=="Label");
             Click(label);
             var remark=(TextBox)view.FindName("TodoRemark");

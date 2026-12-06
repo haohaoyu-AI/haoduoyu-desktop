@@ -16,7 +16,7 @@ if ($preview) {
     $family = 'DesktopPreview'
     $title = '好多鱼工作台 体验版'
     if ($candidateInput.data_directory -cne '%LOCALAPPDATA%\HaoduoyuDesktopPreview\v1' -or
-        $candidateInput.version -ne '3.9.1') { throw 'Unexpected preview identity.' }
+        $candidateInput.version -ne '3.9.2') { throw 'Unexpected preview identity.' }
 } elseif ($production) {
     $family = 'Desktop'
     $title = '好多鱼工作台'
@@ -53,7 +53,7 @@ if ($package.GetAttribute('Scope') -ne 'perUser' -or
     $package.GetAttribute('Name') -ne "$title $($candidateInput.identity)") {
     throw 'Compiled installer identity or scope differs.'
 }
-if ($preview -and ($package.GetAttribute('Version') -ne '3.9.1' -or $candidateInput.upgrade_code -ieq 'c5979d93-b039-5389-8f05-872676f842a3')) {
+if ($preview -and ($package.GetAttribute('Version') -ne '3.9.2' -or $candidateInput.upgrade_code -ieq 'c5979d93-b039-5389-8f05-872676f842a3')) {
     throw 'Preview MSI must be isolated from the 3.0.5 upgrade family.'
 }
 if ($xml.SelectNodes('//w:CustomAction|//w:RemoveFile|//w:Environment|//w:ServiceInstall',$ns).Count -ne 0) {

@@ -21,15 +21,23 @@ function render() {
       button.append(label);
     }
     button.onclick = () => { selected=r.id; el('notice').textContent=''; render(); };
-    if (!r.setupHint) return button;
+    if (!r.canRetry && !r.setupHint) return button;
     const item = document.createElement('div');
     item.className='needs-setup';
+    item.append(button);
+    if(r.canRetry){
+      const retry=document.createElement('button');
+      retry.textContent='重试';
+      retry.onclick=()=>send('retry',r.id);
+      item.append(retry);
+    }
+    if(!r.setupHint)return item;
     const setup = document.createElement('a');
     setup.href='#settings';
     setup.textContent='去设置';
     setup.setAttribute('aria-label',r.title+'：去设置');
     setup.onclick=event=>{event.preventDefault();send('settings',r.id);};
-    item.append(button,setup);
+    item.append(setup);
     return item;
   }));
   const next = row?.hasAudio ? 'https://audio.recordings.invalid/'+row.id+'/'+encodeURIComponent('音频.mp3') : '';

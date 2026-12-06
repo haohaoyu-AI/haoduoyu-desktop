@@ -114,7 +114,7 @@ var lateNote = new ScriptedTransport((path, method, _) => method == "GET" ? Json
     date = path[^10..], today = path[^10..], items = new[] { Row(rowDate: path[^10..]) } })
     : throw new LocalTodoApiException("NOTES_TODAY_ONLY", true));
 var lateModel = new StickyViewModel(new LocalTodoClient(lateNote), date);
-await lateModel.RefreshAsync(); lateModel.Draft = "零点刚过"; lateModel.NotesTab = true;
+await lateModel.RefreshAsync(); lateModel.NotesTab = true; lateModel.Draft = "零点刚过";
 await lateModel.AddNoteAsync();
 Check(lateModel.Draft == "零点刚过" && lateModel.CanInteract && lateModel.Status.Contains("日期刚变", StringComparison.Ordinal),
     "a note refused for a past day keeps its draft, says why and keeps the widget writable");
@@ -198,7 +198,7 @@ Check((await new LocalTodoClient(labelling).AvailableLabelsAsync()).SequenceEqua
 var noteModel = new StickyViewModel(new LocalTodoClient(new ScriptedTransport((path, method, body) => method == "GET" ? Day(Row()) :
     JsonSerializer.SerializeToElement(new { id = path["/note-entries/".Length..], version = 1,
         text = body!.Value.GetProperty("text").GetString(), category = "life" }))), date);
-await noteModel.RefreshAsync(); noteModel.Draft = "散步时想到的"; noteModel.NotesTab = true;
+await noteModel.RefreshAsync(); noteModel.NotesTab = true; noteModel.Draft = "散步时想到的";
 await noteModel.AddNoteAsync();
 Check(noteModel.Draft.Length == 0 && noteModel.PendingCount == 1 && noteModel.Status.Length == 0 && noteModel.Notice == WidgetNotice.None &&
     noteModel.Notes.Single().Text == "散步时想到的" && noteModel.NoteCount == 1,

@@ -94,6 +94,10 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
                     job.Paused=false;
                 if(job.Status.StartsWith("Gemini 配额受限") && job.CredentialVersion!=geminiVersion)job.RetryAfter=default;
                 if(job.Status==RecordingFolder.Waiting && job.SyncRoot.Length>0 && Directory.Exists(job.SyncRoot))job.RetryAfter=default;
+                if(retry && onlyId==job.Id && job.Blocked){
+                    job.Blocked=false;
+                    job.ModelCalls=0;
+                }
                 if(job.Blocked || job.Paused && !retry || !retry && job.RetryAfter>DateTimeOffset.UtcNow) continue;
                 if(!online() && syncFolder==null){Report(job,dir,"已存本机 · 等待联网");continue;}
                 try

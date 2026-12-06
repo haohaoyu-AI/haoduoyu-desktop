@@ -324,7 +324,7 @@
     <!-- Row 3: the list. 8px extra on each side keeps the row highlight inside the scroll viewport. -->
     <Grid Grid.Row="4" Margin="-8,0">
      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-     <StackPanel x:Name="TagButtons" Orientation="Horizontal" Margin="8,0" Visibility="Collapsed"/>
+
      <ScrollViewer Grid.Row="1" x:Name="TodoScroll" Style="{StaticResource OverlayScroll}">
       <StackPanel Margin="8,0">
        <ItemsControl x:Name="TodoRows" ItemsSource="{Binding PendingItems}" ItemTemplate="{StaticResource TodoRow}" Focusable="False"/>
@@ -368,7 +368,7 @@
      <Grid Margin="11,0,3,0">
       <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="28"/></Grid.ColumnDefinitions>
       <Button x:Name="CategoryChip" Style="{StaticResource PlainButton}" Height="24" Padding="7,0" Margin="-7,0,8,0" Background="{DynamicResource TrackBrush}"
-       Foreground="{DynamicResource InkBrush}" Visibility="Collapsed" Click="CategoryClicked" ToolTip="切换生活 / 工作"
+       Foreground="{DynamicResource InkBrush}" Visibility="Collapsed" Click="CategoryClicked" ToolTip="切换碎碎念分类"
        AutomationProperties.Name="{Binding CategoryLabel, StringFormat='分类：{0}'}">
        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
         <Ellipse Width="6" Height="6" VerticalAlignment="Center">
@@ -395,10 +395,6 @@
       </Button>
      </Grid>
     </Border>
-    <Grid Grid.Row="7" x:Name="QuickNotePanel" Visibility="Collapsed" Margin="0,5,0,0">
-     <TextBox x:Name="QuickNote" MaxLength="500" Padding="7,4" Background="{DynamicResource FieldBrush}" Foreground="{DynamicResource InkBrush}" BorderBrush="{DynamicResource FieldStrokeBrush}" ToolTip="碎碎念 · 回车保存" AutomationProperties.Name="记碎碎念"/>
-     <TextBlock x:Name="QuickNoteHint" Text="记一句碎碎念，回车保存" Margin="8,4" IsHitTestVisible="False" Foreground="{DynamicResource PlaceholderBrush}"/>
-    </Grid>
     <StackPanel Grid.Row="5" x:Name="WidgetFeedbackPanel"><TextBlock x:Name="WidgetFeedback" Visibility="Collapsed" Foreground="{DynamicResource AccentBrush}" TextWrapping="Wrap"/></StackPanel>
     <StackPanel Grid.Row="5" x:Name="InlineEditor" Visibility="Collapsed">
      <TextBox MaxLength="4000" TextWrapping="Wrap" x:Name="TodoRemark" Foreground="{DynamicResource InkBrush}" Background="{DynamicResource FieldBrush}" Padding="5" ToolTip="待办备注 · 移开焦点自动保存" AutomationProperties.Name="待办备注"/>

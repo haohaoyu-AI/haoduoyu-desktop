@@ -59,9 +59,8 @@ internal sealed class RecordingGemini(HttpClient http,string key,string store,st
             generationConfig=new {maxOutputTokens=8192,responseMimeType="application/json",
                 responseSchema=new {type="OBJECT",properties=new {transcript=new {type="STRING"},analysis=new {type="STRING"}},required=new[]{"transcript","analysis"}}}};
         using var request=new HttpRequestMessage(HttpMethod.Post,Api){Content=JsonContent.Create(payload)};
-        if(key.Length==0 || key.Any(c=>!char.IsAsciiLetterOrDigit(c) && c is not ('-' or '_')))
-            throw new RecordingIssue("这把钥匙含有无效字符，请重新添加。",credential:"Gemini");
-        request.Headers.Add("x-goog-api-key",key);
+        try { request.Headers.Add("x-goog-api-key",key.Trim()); }
+        catch(FormatException){throw new RecordingIssue("钥匙无法随请求发送，请重新粘贴完整钥匙。",credential:"Gemini");}
         double minutes=part.Count/480000.0;
         var usage=ReadUsage(store);
         decimal estimate=(decimal)minutes*(1920*0.50m+300*1.50m)/1000000m+425m/1000000m;

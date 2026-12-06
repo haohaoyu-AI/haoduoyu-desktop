@@ -39,7 +39,7 @@ internal static class RecordingEvidence
             Call("RecordingChanged",newest,"整理好了",true);
             await Task.Delay(250);
             var caption=(Button)typeof(OriginalUiWindow).GetField("recordingsButton",flags)!.GetValue(window)!;
-            if((string)caption.Content!="录音 · 整理好了")throw new IOException("Missing recording completion in workbench");
+            if((string)caption.Content!="录音 ▾")throw new IOException("Missing recording completion in workbench");
             if(mode=="light")await new LiveCapture(window,target).Still("completion-"+mode);
             if(mode=="light")await window.Core.ExecuteScriptAsync("document.querySelector('[data-desktop-recordings]').click()");
             else {
@@ -98,11 +98,11 @@ internal static class RecordingEvidence
             await gate.WaitAsync();
             try{
                 await core.ExecuteScriptAsync("document.querySelector('#retry').click()");
-                for(int i=0;i<50 && await core.ExecuteScriptAsync("document.querySelector('#status').textContent.includes('重新整理')")!="true";i++)await Task.Delay(100);
-                await Check("document.querySelector('#status').textContent.includes('重新整理')");
+                for(int i=0;i<50 && await core.ExecuteScriptAsync("document.querySelector('#status').textContent.includes('转写中')")!="true";i++)await Task.Delay(100);
+                await Check("document.querySelector('#status').textContent.includes('转写中')");
                 await Shot("retry-processing");
             }finally{gate.Release();}
-            const string setupState="document.querySelector('#list .needs-setup a')?.textContent==='去设置' && document.querySelector('#status').textContent==='设置还没完成' && !document.querySelector('#status').classList.contains('failed') && document.querySelector('#retry').hidden";
+            const string setupState="document.querySelector('#list .needs-setup a')?.textContent==='去设置' && document.querySelector('#status').textContent.startsWith('失败') && document.querySelector('#status').classList.contains('failed') && !document.querySelector('#retry').hidden";
             for(int i=0;i<80 && await core.ExecuteScriptAsync(setupState)!="true";i++)await Task.Delay(100);
             await Check(setupState);
             await core.ExecuteScriptAsync("document.querySelector('#delete').click()");

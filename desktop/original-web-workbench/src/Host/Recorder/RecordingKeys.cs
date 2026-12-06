@@ -53,26 +53,50 @@ internal sealed class RecordingKeys(string store,HttpClient? verificationHttp=nu
     internal string Status(RecordingKey key)=>RecordingGemini.QuotaUntil(store,key.Id=="legacy"?null:key.Id)>DateTimeOffset.UtcNow?"今天额度用完":key.State;
     private static string CleanKey(string secret){
         secret=secret.Trim();
-        if(secret.Length is <30 or >128 || !secret.StartsWith("AIza",StringComparison.Ordinal) ||
-            secret.Any(c=>!char.IsAsciiLetterOrDigit(c) && c is not ('-' or '_')))
-            throw new RecordingIssue("这看起来不像完整的钥匙。请粘贴以 AIza 开头的一整串字符。");
+        if(secret.Length==0)throw new RecordingIssue("请先粘贴钥匙。");
         return secret;
     }
     internal async Task AddChecked(string name,string secret,CancellationToken cancel){
         secret=CleanKey(secret);
+        var state=await Verify(secret,cancel);
+        if(state=="用不了")throw new RecordingIssue("这把钥匙用不了，请检查有没有复制完整，或换一把。");
+        Add(name,secret,state);
+    }
+    private async Task<string> Verify(string secret,CancellationToken cancel){
         var state="可以用";
         using var deadline=CancellationTokenSource.CreateLinkedTokenSource(cancel);
         deadline.CancelAfter(TimeSpan.FromSeconds(8));
         using var request=new HttpRequestMessage(HttpMethod.Get,"https://generativelanguage.googleapis.com/v1beta/models?pageSize=1");
-        request.Headers.Add("x-goog-api-key",secret);
         try{
+            request.Headers.Add("x-goog-api-key",secret);
             using var response=await (verificationHttp??throw new InvalidOperationException()).SendAsync(request,deadline.Token);
-            if((int)response.StatusCode is 400 or 401 or 403)throw new RecordingIssue("这把钥匙用不了，请检查有没有复制完整，或换一把。");
+            if((int)response.StatusCode is 400 or 401 or 403)return "用不了";
             if((int)response.StatusCode==429)state="今天额度用完";
             else if(!response.IsSuccessStatusCode)state="尚未检查";
         }catch(HttpRequestException){state="尚未检查";}
         catch(OperationCanceledException) when(!cancel.IsCancellationRequested){state="尚未检查";}
-        cancel.ThrowIfCancellationRequested();Add(name,secret,state);
+        catch(FormatException){return "用不了";}
+        cancel.ThrowIfCancellationRequested();return state;
+    }
+    internal async Task RecheckSaved(CancellationToken cancel){
+        string marker=Path.Combine(store,"key-check-392");
+        if(File.Exists(marker))return;
+        var before=List();
+        string? usable=null;
+        bool finished=true;
+        foreach(var key in before.Keys.OrderByDescending(k=>k.Id==before.Current)){
+            string value=Secret(key.Id);
+            string state=value.Length==0?"用不了":await Verify(value,cancel);
+            if(state=="尚未检查"){finished=false;continue;}
+            SetState(key.Id,state);
+            if(state=="可以用")usable??=key.Id;
+        }
+        lock(Gate){
+            var latest=List();
+            if(usable!=null && latest.Current==before.Current && latest.Keys.Any(k=>k.Id==usable))
+                Save(latest with {Current=usable,Notice="已重新检查，当前钥匙可以用"});
+            if(finished)Disk.Write(marker,"1");
+        }
     }
     internal void Add(string name,string secret,string state="尚未检查"){
         secret=CleanKey(secret);
@@ -121,7 +145,7 @@ internal sealed class RecordingKeys(string store,HttpClient? verificationHttp=nu
         Save(latest with {Current=selected??latest.Current,Notice=message},false);
         Alert?.Invoke(message);
     }
-    internal string Secret(string id)=>RecorderSecrets.Read(Target(id));
+    internal string Secret(string id)=>RecorderSecrets.Read(Target(id)).Trim();
     internal async Task Generate(System.Net.Http.HttpClient http,RecordingJob job,string dir,CancellationToken cancel){
         var list=List();int index=list.Keys.FindIndex(k=>k.Id==list.Current);
         if(index<0)throw new RecordingIssue("请在录音设置添加 Gemini 钥匙",credential:"Gemini");

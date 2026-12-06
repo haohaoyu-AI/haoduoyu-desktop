@@ -81,7 +81,7 @@ internal static class Program
                 await Wait(()=>Children<TextBlock>(w).Any(t=>t.Text.Contains("这把钥匙用不了")));
                 Shot(w,evidence,"01c-key-invalid");
                 if(keys.List().Keys.Count!=0)throw new IOException("Rejected key was saved");
-                Children<PasswordBox>(w).Single().Password="AIza00000000000000000000000000first-a1b2";
+                Children<PasswordBox>(w).Single().Password="synthetic:key+first-a1b2";
                 Click(w,"保存");await Wait(()=>!Children<PasswordBox>(w).Any());Shot(w,evidence,"02-key-saved");
                 if(Children<PasswordBox>(w).Any() || !Children<TextBlock>(w).Any(t=>t.Text.Contains("已保存")))throw new IOException("Missing key receipt");
                 Click(w,"开始录音");await setup;

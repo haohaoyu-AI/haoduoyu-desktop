@@ -184,11 +184,7 @@ try
         throw new Exception("Unrelated cloud file lost");
     // A malformed old credential must fall through without charging or pausing the recording.
     var keys=new RecordingKeys(localStore,mountHttp);
-    foreach(var malformed in new[]{"AIza"+new string('A',31)+"\nX","AIza"+new string('A',31)+"中","short"}){
-        try{keys.Add("合成",malformed);throw new Exception("Malformed key was accepted");}
-        catch(RecordingIssue){}
-    }
-    keys.Add("第一把"," AIza"+new string('A',33)+" ");
+    keys.Add("第一把"," synthetic:first+a1b2 ");
     var firstId=keys.List().Current;
     keys.Add("第二把","AIza"+new string('B',33));
     var secondId=keys.List().Current;
