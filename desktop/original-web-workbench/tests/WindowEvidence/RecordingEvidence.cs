@@ -31,7 +31,7 @@ internal static class RecordingEvidence
         }
         Seed(newest,"2026-12-03T16:20:00+08:00","植物观察册的第一页","周末在温室采风。\n\n- 记录叶脉的形状\n- 用铅笔补一张侧面图");
         Seed("66660000000040008000000000000002","2026-12-02T09:11:00+08:00","周末展台安排","展品按颜色分组。");
-        Call("StartRecorderQueue",root);
+        if (!showUpdate) Call("StartRecorderQueue",root);
         var target=Directory.CreateDirectory(Path.Combine(evidence,"recordings")).FullName;
         using var release=showUpdate?new HttpClient(new UpdateReleaseFixture(
             Directory.GetFiles(Path.Combine(Environment.GetEnvironmentVariable("GITHUB_WORKSPACE")!,"release-assets"),"*.msi").Single(),

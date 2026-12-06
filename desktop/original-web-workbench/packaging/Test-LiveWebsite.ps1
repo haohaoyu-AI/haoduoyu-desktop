@@ -6,7 +6,7 @@ $temp=$env:RUNNER_TEMP
 $site=Join-Path $root 'live-website'
 $project=Join-Path $PSScriptRoot '../tests/WindowEvidence/WindowEvidence.csproj'
 function Capture($phase) {
-    dotnet run --project $project -c Release "-p:AppDir=$AppDir" -- $AppDir "website-$phase" $Evidence "$temp/window-seed.js"
+    dotnet run --project $project -c Release "-p:WidgetAcceptance=$($AcceptanceOnly.IsPresent)" "-p:AppDir=$AppDir" -- $AppDir "website-$phase" $Evidence "$temp/window-seed.js"
     if($LASTEXITCODE){throw "Installed live website scenario failed: $phase"}
 }
 function Start-Fixture {

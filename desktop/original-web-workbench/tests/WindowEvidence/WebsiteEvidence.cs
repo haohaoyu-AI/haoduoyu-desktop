@@ -28,6 +28,26 @@ internal static class WebsiteEvidence
         return null;
     }
 
+#if WIDGET_ACCEPTANCE
+    private sealed class AcceptanceTone : Haoduoyu.OriginalUi.Recorder.IRecordingCapture
+    {
+        public Task Start(string directory)
+        {
+            var tone = Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!, "recording-tone.mp3");
+            File.Copy(tone, Path.Combine(directory, Haoduoyu.OriginalUi.Recorder.RecordingFiles.Audio));
+            return Task.CompletedTask;
+        }
+        public Task Stop() => Task.CompletedTask;
+        public void Dispose() { }
+    }
+
+    private sealed class IsolatedRecordingTransport : System.Net.Http.HttpMessageHandler
+    {
+        protected override Task<System.Net.Http.HttpResponseMessage> SendAsync(System.Net.Http.HttpRequestMessage request,
+            System.Threading.CancellationToken cancel) => Task.FromResult(new System.Net.Http.HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+    }
+#endif
+
     internal static int Run(Application app, AssetCatalog assets, string phase, string evidence)
     {
         if (Dns.GetHostAddresses("haoduoyu.xyz").Any(ip => !IPAddress.IsLoopback(ip))) throw new IOException("Live site is not isolated");
@@ -168,8 +188,26 @@ internal static class WebsiteEvidence
                             throw new IOException("Expected exactly one matching draft and its original text");
                     }
                     if(phase=="website-acceptance"){
-                        await WidgetEvidence.Upgraded(window,evidence);
+#if WIDGET_ACCEPTANCE
+                        using var transport = new System.Net.Http.HttpClient(new IsolatedRecordingTransport());
+                        var recorder = new Haoduoyu.OriginalUi.Recorder.WidgetRecorder(root, _ => new AcceptanceTone(), transport);
+                        window.AttachRecorder(recorder);
+                        recorder.Keys.Add("验收音轨", "synthetic:widget-test", "可以用");
+                        var key = recorder.Keys.List().Current;
+                        var selection = Path.Combine(recorder.Store,"sync-folder.txt");
+                        File.WriteAllText(selection, Path.Combine(root,"unmounted-fixture"));
+                        try {
+                            await WidgetEvidence.Upgraded(window,evidence);
+                            var saved = new Haoduoyu.OriginalUi.Recorder.RecordingLibrary(recorder.Store).List().Single();
+                            await recorder.Delete(saved.Id,false);
+                        } finally {
+                            recorder.Keys.Delete(key);
+                            File.Delete(selection);
+                        }
                         await RecordingEvidence.Check(window,root,evidence,showUpdate:true);
+#else
+                        throw new InvalidOperationException("Acceptance requires the current installed recorder.");
+#endif
                     }
                     if(phase=="website-updated"){
                         if(version==File.ReadAllText(oldVersion))throw new IOException("Restart still shows the previous site");

@@ -37,6 +37,13 @@ public partial class GlassTodoView
         FocusDuration.Text = session.Unlimited?"不限时":$"{session.Minutes} 分钟";
         FocusLess.IsEnabled = !session.Unlimited && session.Minutes > 5;
         FocusMore.IsEnabled = !session.Unlimited && session.Minutes < 240;
+        if (session.Unlimited) {
+            FocusUnlimited.SetResourceReference(BackgroundProperty, "AccentBrush");
+            FocusUnlimited.SetResourceReference(ForegroundProperty, "SelectedFocusTextBrush");
+        } else {
+            FocusUnlimited.ClearValue(BackgroundProperty);
+            FocusUnlimited.ClearValue(ForegroundProperty);
+        }
         FocusIdle.Visibility = session.Active ? Visibility.Collapsed : Visibility.Visible;
         FocusActive.Visibility = session.Active ? Visibility.Visible : Visibility.Collapsed;
         var left = session.Left(now);

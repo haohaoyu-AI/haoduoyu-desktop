@@ -374,6 +374,27 @@ internal static class WidgetEvidence
                     Shot(Path.Combine(directory,$"11-{state}-{mode}.png"));
                 }
             }
+            var record = Find<Button>("RecordButton");
+            var timer = Find<TextBlock>("RecordingClock");
+            async Task RecordShots(string state) {
+                var appearance = widget.GetType().GetMethod("SetAppearance")!;
+                foreach (var mode in new[]{"Light","Dark"}) {
+                    appearance.Invoke(widget,[Enum.Parse(appearance.GetParameters()[0].ParameterType,mode)]);
+                    widget.UpdateLayout();
+                    if (!record.IsVisible || !record.IsEnabled) throw new IOException("Missing widget recording control");
+                    await Task.Delay(450);
+                    Shot(Path.Combine(directory,$"12-{state}-{mode}.png"));
+                }
+            }
+            await RecordShots("todo");
+            Click(Find<RadioButton>("NoteTab"));
+            await RecordShots("note");
+            Click(record);
+            await Wait(()=>timer.IsVisible && timer.Text.StartsWith("● 00:") && timer.Text!="● 00:00","widget recording timer");
+            await RecordShots("recording");
+            Click(record);
+            await Wait(()=>System.Windows.Automation.AutomationProperties.GetName(record)=="开始录音" && record.IsEnabled,"widget recording saved");
+            Click(Find<RadioButton>("TodoTab"));
             await Capture("timed");
             Click(Find<Button>("FocusUnlimited"));await Capture("selected");
             var today=Find<TextBlock>("FocusToday").Text;

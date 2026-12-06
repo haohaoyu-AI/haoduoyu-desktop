@@ -51,6 +51,7 @@ internal sealed partial class OriginalUiWindow
             recordingsButton.ToolTip=active?"点击停止并保存录音":notice;
         };
         widgetRecorder.Changed+=RecordingChanged;
+        if (stickyWindow is not null) recorder.Attach(stickyWindow);
         Loaded+=(_,_)=>OpenRecordingActions();
         Closed+=(_,_)=>{ libraryLifetime.Cancel();CloseRecordings(); };
     }

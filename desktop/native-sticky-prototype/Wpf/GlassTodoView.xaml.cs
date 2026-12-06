@@ -407,7 +407,7 @@ public partial class GlassTodoView : UserControl
             Set("SurfaceBrush", SystemColors.WindowBrush); Set("EdgeBrush", SystemColors.WindowTextBrush);
             Set("InkBrush", SystemColors.WindowTextBrush); Set("MutedBrush", SystemColors.WindowTextBrush);
             Set("PlaceholderBrush", SystemColors.GrayTextBrush); Set("IconBrush", SystemColors.WindowTextBrush);
-            Set("AccentBrush", SystemColors.HighlightBrush); Set("AccentSoftBrush", SystemColors.WindowBrush);
+            Set("SelectedFocusTextBrush", SystemColors.HighlightTextBrush); Set("AccentBrush", SystemColors.HighlightBrush); Set("AccentSoftBrush", SystemColors.WindowBrush);
             Set("TrackBrush", SystemColors.WindowBrush); Set("SegmentBrush", SystemColors.HighlightBrush);
             Set("FieldBrush", SystemColors.WindowBrush); Set("FieldStrokeBrush", SystemColors.WindowTextBrush);
             Set("FocusStrokeBrush", SystemColors.HighlightBrush); Set("DividerBrush", SystemColors.WindowTextBrush);
@@ -425,7 +425,7 @@ public partial class GlassTodoView : UserControl
     private static readonly (string Key, string Value)[] Light =
     [
         ("EdgeBrush", "#8CFFFFFF"), ("InkBrush", "#24323F"), ("MutedBrush", "#6F6D75"), ("PlaceholderBrush", "#8E8B93"),
-        ("IconBrush", "#4E5860"), ("AccentBrush", "#A44E38"), ("AccentSoftBrush", "#17A44E38"), ("TrackBrush", "#12514944"),
+        ("IconBrush", "#4E5860"), ("SelectedFocusTextBrush", "#FFFFFF"), ("AccentBrush", "#A44E38"), ("AccentSoftBrush", "#17A44E38"), ("TrackBrush", "#12514944"),
         ("SegmentBrush", "#E6FFFFFF"), ("FieldBrush", "#80FFFFFF"), ("FieldStrokeBrush", "#17514944"), ("FocusStrokeBrush", "#8CA44E38"),
         ("DividerBrush", "#1C514944"), ("BoxStrokeBrush", "#8A8C92"), ("CheckBrush", "#A44E38"), ("CheckMarkBrush", "#FFFFFF"),
         ("HoverBrush", "#99FFFFFF"), ("LifeBrush", "#6E9A80"), ("MenuBrush", "#F7FBF9F7"), ("TipBrush", "#FBFAF9"), ("TipEdgeBrush", "#1F514944"),
@@ -433,7 +433,7 @@ public partial class GlassTodoView : UserControl
     private static readonly (string Key, string Value)[] Dark =
     [
         ("EdgeBrush", "#24FFFFFF"), ("InkBrush", "#FAFCFB"), ("MutedBrush", "#CCD5D0"), ("PlaceholderBrush", "#808A85"),
-        ("IconBrush", "#C6CDC9"), ("AccentBrush", "#E8A08A"), ("AccentSoftBrush", "#24E8A08A"), ("TrackBrush", "#14FFFFFF"),
+        ("IconBrush", "#C6CDC9"), ("SelectedFocusTextBrush", "#30221E"), ("AccentBrush", "#E8A08A"), ("AccentSoftBrush", "#24E8A08A"), ("TrackBrush", "#14FFFFFF"),
         ("SegmentBrush", "#2BFFFFFF"), ("FieldBrush", "#10FFFFFF"), ("FieldStrokeBrush", "#1AFFFFFF"), ("FocusStrokeBrush", "#8CE8A08A"),
         ("DividerBrush", "#17FFFFFF"), ("BoxStrokeBrush", "#94A09A"), ("CheckBrush", "#D98B73"), ("CheckMarkBrush", "#1B2124"),
         ("HoverBrush", "#14FFFFFF"), ("LifeBrush", "#8DBA9F"), ("MenuBrush", "#F724292C"), ("TipBrush", "#2B3033"), ("TipEdgeBrush", "#24FFFFFF"),
