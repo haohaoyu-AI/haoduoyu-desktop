@@ -1,5 +1,6 @@
 using System.IO;
 using System.Net.Http;
+using System.Net.Http.Json;
 using System.Text.Json;
 
 namespace Haoduoyu.OriginalUi.Recorder;
@@ -66,7 +67,10 @@ internal sealed class RecordingKeys(string store,HttpClient? verificationHttp=nu
         var state="可以用";
         using var deadline=CancellationTokenSource.CreateLinkedTokenSource(cancel);
         deadline.CancelAfter(TimeSpan.FromSeconds(8));
-        using var request=new HttpRequestMessage(HttpMethod.Get,"https://generativelanguage.googleapis.com/v1beta/models?pageSize=1");
+        using var request=new HttpRequestMessage(HttpMethod.Post,RecordingGemini.Api){
+            Content=JsonContent.Create(new {contents=new[]{new {parts=new[]{new {text="回答 OK"}}}},
+                generationConfig=new {maxOutputTokens=8}})
+        };
         try{
             request.Headers.Add("x-goog-api-key",secret);
             using var response=await (verificationHttp??throw new InvalidOperationException()).SendAsync(request,deadline.Token);

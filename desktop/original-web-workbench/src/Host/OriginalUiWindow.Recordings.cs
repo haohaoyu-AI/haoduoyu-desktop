@@ -21,7 +21,7 @@ internal sealed partial class OriginalUiWindow
     private string? requestedRecording;
     private bool recordingPageReady;
     private int indexRevision;
-    private readonly Dictionary<string,string> processing=new();
+    private readonly HashSet<string> processing=new();
     private readonly SemaphoreSlim restoreGate=new(1);
     private readonly CancellationTokenSource libraryLifetime=new();
 
@@ -58,7 +58,7 @@ internal sealed partial class OriginalUiWindow
     private void RecordingChanged(string id,string status,bool complete)
     {
         if(recordingsButton==null || surfaceClosed)return;
-        if(status is "上传中" or "转写中" or "正在保存整理结果")processing[id]=status;
+        if(status is "上传中" or "转写中" or "正在保存整理结果")processing.Add(id);
         else processing.Remove(id);
         _=RefreshRecordingIndex();
         if(!complete)return;
@@ -152,7 +152,7 @@ internal sealed partial class OriginalUiWindow
         {
             var rows=await Task.Run(recordingLibrary.List);
             if(revision!=indexRevision || !recordingPageReady)return;
-            PostRecording(new {rows=rows.Select(r=>processing.TryGetValue(r.Id,out var status)?r with {Status="转写中",CanRetry=false,Failed=false,SetupHint=null}:r),select=requestedRecording});
+            PostRecording(new {rows=rows.Select(r=>processing.Contains(r.Id)?r with {Status="转写中",CanRetry=false,Failed=false,SetupHint=null}:r),select=requestedRecording});
             requestedRecording=null;
         }
         catch(IOException){PostRecording(new {notice="本机录音索引暂时无法读取，请重新打开录音页。"});}
@@ -196,7 +196,7 @@ internal sealed partial class OriginalUiWindow
             case "retry":
                 if(job.Paused && job.Status.Contains("计费") &&
                     MessageBox.Show(this,job.Status+"。再次提交？","重试这一条录音",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
-                processing[id]="正在重新整理…";
+                processing.Add(id);
                 await RefreshRecordingIndex();
                 try{await widgetRecorder!.Retry(id);}
                 finally{processing.Remove(id);await RefreshRecordingIndex();}

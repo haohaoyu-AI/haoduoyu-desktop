@@ -9,7 +9,7 @@ internal sealed record SegmentResult(string transcript,string analysis);
 
 internal sealed class RecordingGemini(HttpClient http,string key,string store,string? keyId=null)
 {
-    private const string Api="https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent";
+    internal const string Api="https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent";
     internal static string Month => DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8)).ToString("yyyy-MM");
     private static string Ledger(string store)=>Path.Combine(store,"usage-"+Month+".json");
     private static readonly TimeZoneInfo QuotaZone=TimeZoneInfo.FindSystemTimeZoneById("Pacific Standard Time");

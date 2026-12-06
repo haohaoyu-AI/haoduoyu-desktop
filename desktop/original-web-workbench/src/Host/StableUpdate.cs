@@ -11,7 +11,7 @@ using Haoduoyu.OriginalUi.Policy;
 
 namespace Haoduoyu.OriginalUi;
 
-internal sealed record StableUpdate(Version Version,string FileName,string Digest,bool PreviouslyReady)
+internal sealed record StableUpdate(Version Version,string FileName,string Digest)
 {
     private const string Repository="haohaoyu-AI/haoduoyu-desktop";
     private const string Receipt="pending.bin";
@@ -27,7 +27,7 @@ internal sealed record StableUpdate(Version Version,string FileName,string Diges
         if(!File.Exists(path))return null;
         using var file=File.OpenRead(path);
         return Convert.ToHexString(await SHA256.HashDataAsync(file,cancel)).Equals(parts[1],StringComparison.OrdinalIgnoreCase)
-            ?new(version,path,parts[1],true):null;
+            ?new(version,path,parts[1]):null;
     }
     internal static async Task<StableUpdate?> Check(HttpClient http,string directory,Version installed,CancellationToken cancel){
         using var request=new HttpRequestMessage(HttpMethod.Get,$"https://api.github.com/repos/{Repository}/releases/latest");
@@ -51,21 +51,23 @@ internal sealed record StableUpdate(Version Version,string FileName,string Diges
             using var stream=File.OpenRead(file);
             return Convert.ToHexString(await SHA256.HashDataAsync(stream,cancel)).Equals(digest[7..],StringComparison.OrdinalIgnoreCase);
         }
-        if(File.Exists(path) && await Matches(path))return new(version,path,digest[7..],true);
+        bool verified=File.Exists(path) && await Matches(path);
         var temp=Path.Combine(directory,Guid.NewGuid()+".partial");
         try{
-            using var download=await http.GetAsync($"https://github.com/{Repository}/releases/download/{tag}/{name}",HttpCompletionOption.ResponseHeadersRead,cancel);
-            download.EnsureSuccessStatusCode();
-            using(var file=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None))
-                await download.Content.CopyToAsync(file,cancel);
-            if(!await Matches(temp))throw new InvalidDataException("安装包摘要不符");
-            File.Move(temp,path,true);
+            if(!verified){
+                using var download=await http.GetAsync($"https://github.com/{Repository}/releases/download/{tag}/{name}",HttpCompletionOption.ResponseHeadersRead,cancel);
+                download.EnsureSuccessStatusCode();
+                using(var file=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+                    await download.Content.CopyToAsync(file,cancel);
+                if(!await Matches(temp))throw new InvalidDataException("安装包摘要不符");
+                File.Move(temp,path,true);
+            }
             var receipt=Path.Combine(directory,Receipt);
             FileSystemTrust.RejectLinksInExistingPath(receipt);
             var data=System.Text.Encoding.ASCII.GetBytes(version+" "+digest[7..]);
             await File.WriteAllBytesAsync(temp,ProtectedData.Protect(data,null,DataProtectionScope.CurrentUser),cancel);
             File.Move(temp,receipt,true);
-            return new(version,path,digest[7..],false);
+            return new(version,path,digest[7..]);
         }finally{File.Delete(temp);}
     }
 
@@ -166,7 +168,7 @@ internal sealed partial class OriginalUiWindow
                         presentation++;card.Message.Text=$"{current} → {pending.Version}";
                         card.Install.Visibility=card.Visibility=Visibility.Visible;
                     }
-                    if(first && pending.PreviouslyReady)Apply();
+                    if(first && cached!=null)Apply();
                 }else if(manual)Brief("已是最新版");
                 else card.Visibility=Visibility.Collapsed;
             }catch(Exception ex) when(ex is HttpRequestException or IOException or InvalidDataException or CryptographicException or JsonException or OperationCanceledException or InvalidOperationException or UnauthorizedAccessException or KeyNotFoundException){

@@ -4,6 +4,8 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.Wpf;
 using System.Reflection;
 using System.Runtime.Loader;
 using System.Text.Json;
@@ -98,8 +100,29 @@ internal static class Program
                 KeyShots("01-added");
                 Click(w,"开始录音");await setup;
                 await Wait(()=>label.Content?.ToString()?.Contains("00:01")==true);Shot(owner,evidence,"03-recording");
+                model.Hold=new(TaskCreationOptions.RunContinuationsAsynchronously);
                 label.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Wait(()=>model.Processing);
+                ((MenuItem)menu.Items[1]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                await Wait(()=>Children<WebView2CompositionControl>(owner).Any(b=>b.CoreWebView2?.Source?.Contains("library.recordings.invalid")==true));
+                var reader=Children<WebView2CompositionControl>(owner).Single(b=>b.CoreWebView2?.Source?.Contains("library.recordings.invalid")==true).CoreWebView2;
+                async Task StatusShots(string status,string label){
+                    for(int n=0;;n++){
+                        if(await reader.ExecuteScriptAsync("document.getElementById('status')?.textContent==="+JsonSerializer.Serialize(status))=="true")break;
+                        if(n==100)throw new IOException("Recording reader did not reach "+status);
+                        await Task.Delay(100);
+                    }
+                    foreach(var mode in new[]{"light","dark"}){
+                        await reader.ExecuteScriptAsync("document.documentElement.style.colorScheme='"+mode+"'");
+                        await Task.Delay(150);
+                        using var file=File.Create(Path.Combine(evidence,label+"-"+mode+".png"));
+                        await reader.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,file);
+                    }
+                }
+                try{await StatusShots("转写中","02-transcribing");}finally{model.Hold.TrySetResult();}
                 await Wait(()=>library.List().Count(r=>r.Archived)==1);
+                await StatusShots("整理好了","02-completed");
+                await reader.ExecuteScriptAsync("document.getElementById('back').click()");
                 Shot(owner,evidence,"04-finished");
                 var manager=new RecordingKeysWindow(keys){Owner=owner};manager.Show();
                 Children<TextBox>(manager).Single().Text="备用号";
@@ -173,11 +196,16 @@ internal static class Program
     }
     sealed class Model:HttpMessageHandler{
         public bool RejectFirst,RejectAll;
+        internal TaskCompletionSource? Hold;
+        internal volatile bool Processing;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken cancel){
-            if(request.Method==HttpMethod.Get){
+            using var body=JsonDocument.Parse(await request.Content!.ReadAsStreamAsync(cancel));
+            if(!body.RootElement.GetProperty("contents")[0].GetProperty("parts").EnumerateArray().Any(part=>part.TryGetProperty("inline_data",out _))){
                 await Task.Delay(300,cancel);
                 return new HttpResponseMessage(request.Headers.GetValues("x-goog-api-key").Single().Contains("invalid")?HttpStatusCode.BadRequest:HttpStatusCode.OK);
             }
+            Processing=true;
+            if(Hold!=null)await Hold.Task.WaitAsync(cancel);
             if(RejectAll || RejectFirst && request.Headers.GetValues("x-goog-api-key").Single().EndsWith("a1b2"))
                 return new HttpResponseMessage((HttpStatusCode)429);
             var text=JsonSerializer.Serialize(new {transcript="0:00 合成音轨",analysis="合成录音验收"});
