@@ -10,6 +10,8 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
 {
     private readonly SemaphoreSlim gate=new(1);
     internal string Notice { get; private set; }="可以录音";
+    /// <summary>Set by the main window: hands one MP3 piece to haoduoyu.xyz when 「OpenAI」 is chosen.</summary>
+    internal Func<byte[],CancellationToken,Task<SegmentResult>>? Website { get; set; }
     internal event Action<string,string,bool>? Changed;
     private void Report(RecordingJob job,string dir,string status,bool complete=false)
     {
@@ -132,11 +134,17 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
                     if(job.Phase=="audio")
                     {
                         if(!online()){Report(job,dir,"原音已保存，联网后自动整理");continue;}
-                        string key=keys==null?geminiKey():keys.List().Current;
-                        if(key.Length==0){Report(job,dir,"原音已存 Drive · 请设置 Gemini");continue;}
-                        Report(job,dir,"转写中");
-                        if(keys!=null)await keys.Generate(http,job,dir,cancel);
-                        else await new RecordingGemini(http,key,store).Generate(job,dir,cancel);
+                        if(RecordingProvider.Read(store)==RecordingProvider.OpenAi){
+                            if(Website==null){Report(job,dir,"原音已保存 · 打开工作台主窗口后用 OpenAI 整理");continue;}
+                            Report(job,dir,"转写中");
+                            await new RecordingWebsite(Website).Generate(job,dir,cancel);
+                        }else{
+                            string key=keys==null?geminiKey():keys.List().Current;
+                            if(key.Length==0){Report(job,dir,"原音已存 Drive · 请设置 Gemini");continue;}
+                            Report(job,dir,"转写中");
+                            if(keys!=null)await keys.Generate(http,job,dir,cancel);
+                            else await new RecordingGemini(http,key,store).Generate(job,dir,cancel);
+                        }
                         job.Progress();job.Phase="text";job.Save(dir);
                     }
                     Report(job,dir,"正在保存整理结果");

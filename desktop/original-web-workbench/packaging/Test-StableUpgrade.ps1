@@ -57,8 +57,8 @@ if (Test-Path "$cache/install.log.error"){
 }
 if (!$p) {throw 'Updater did not restart the installed application'}
 $stable=@($installer.RelatedProducts('{C5979D93-B039-5389-8F05-872676F842A3}'))
-if ($stable.Count -ne 1 -or $installer.ProductInfo($stable[0],'VersionString') -ne '3.9.3' -or @($installer.RelatedProducts($previewCode)).Count) {
-    throw 'Expected only stable 3.9.3 after the in-place upgrade'
+if ($stable.Count -ne 1 -or $installer.ProductInfo($stable[0],'VersionString') -ne '3.9.4' -or @($installer.RelatedProducts($previewCode)).Count) {
+    throw 'Expected only stable 3.9.4 after the in-place upgrade'
 }
 $programs=[Environment]::GetFolderPath('Programs')
 $link=Join-Path $programs '好多鱼工作台/好多鱼工作台.lnk'
@@ -115,4 +115,4 @@ try {
     } finally {$graphics.Dispose();$image.Dispose()}
 } finally {if (!$p.HasExited) {Stop-Process -Id $p.Id -Force}}
 Check-RecordingUpgrade 'verify-recording' $exe
-Write-Output '3.9.2 -> 3.9.3 passed: one installed product, stable title and release time, original workspace, retained draft and widget startup.'
+Write-Output '3.9.2 -> 3.9.4 passed: one installed product, stable title and release time, original workspace, retained draft and widget startup.'

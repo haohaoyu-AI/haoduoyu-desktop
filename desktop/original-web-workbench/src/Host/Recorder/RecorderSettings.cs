@@ -38,7 +38,8 @@ internal sealed class RecorderSettings : RecordingDialog
             catch(Exception){notice.Text="钥匙名单暂时读不出来，原文件已保留。";}
             return new([], "", "");
         }
-        bool hasKey=ReadKeys().Current.Length>0,editing=!hasKey;
+        bool useOpenAi=RecordingProvider.Read(store)==RecordingProvider.OpenAi;
+        bool hasKey=useOpenAi || ReadKeys().Current.Length>0,editing=!hasKey;
         TextBlock second=null!; StackPanel editor=null!; Button replace=null!,start=null!;
         var first=Label(panel,"",19);
         var location=Label(panel,"");
@@ -96,12 +97,16 @@ internal sealed class RecorderSettings : RecordingDialog
         void Draw(){
             first.Text="① 录音保存到哪"+(folder==null?"":"  ✓");
             location.Text=folder??"没找到 Google 云端硬盘。点击「选择文件夹」，选电脑上的「我的云端硬盘」。没安装的话，也可以选其他文件夹。";
-            second.Text="② Gemini 钥匙"+(hasKey?(Changed?"   已保存 ✓":"   已就绪 ✓"):"");
-            var list=ReadKeys();
-            if(list.Keys.FirstOrDefault(k=>k.Id==list.Current) is {} current)
-                second.Text+="\n"+current.Name+" · 尾号 "+current.Suffix;
+            if(useOpenAi){
+                second.Text="② 用 OpenAI 整理   已就绪 ✓\n用网站服务器上的钥匙，可在设置「AI 与授权」里换回 Gemini";
+            }else{
+                second.Text="② Gemini 钥匙"+(hasKey?(Changed?"   已保存 ✓":"   已就绪 ✓"):"");
+                var list=ReadKeys();
+                if(list.Keys.FirstOrDefault(k=>k.Id==list.Current) is {} current)
+                    second.Text+="\n"+current.Name+" · 尾号 "+current.Suffix;
+            }
             editor.Visibility=editing?Visibility.Visible:Visibility.Collapsed;
-            replace.Visibility=editing?Visibility.Collapsed:Visibility.Visible;
+            replace.Visibility=editing || useOpenAi?Visibility.Collapsed:Visibility.Visible;
             start.Visibility=hasKey && folder!=null && !editing?Visibility.Visible:Visibility.Collapsed;
         }
     }

@@ -54,10 +54,32 @@ internal sealed partial class OriginalUiWindow
             System.Windows.Automation.AutomationProperties.SetName(recordingsButton,active?"停止录音":"开始录音");
         };
         widgetRecorder.Changed+=RecordingChanged;
+        recorder.Website=(audio,cancel)=>Dispatcher.InvokeAsync(()=>ProcessOnWebsite(audio)).Task.Unwrap().WaitAsync(cancel);
         if (stickyWindow is not null) recorder.Attach(stickyWindow);
         Loaded+=(_,_)=>OpenRecordingActions();
         Closed+=(_,_)=>{ libraryLifetime.Cancel();CloseRecordings(); };
         SizeChanged+=(_,_)=>FitRecordingPage();
+    }
+
+    /// <summary>
+    /// 「OpenAI」 recordings: the logged-in website page sends the MP3 piece to haoduoyu.xyz, which transcribes it with the
+    /// server's OpenAI key and summarises it with the model chosen for 「录音整理」. Failures keep the audio and say why.
+    /// </summary>
+    private async Task<SegmentResult> ProcessOnWebsite(byte[] audio)
+    {
+        JsonElement reply;
+        try{reply=await WebsiteCallAsync("processRecording",new {audio=Convert.ToBase64String(audio)});}
+        catch(WebsiteRequestException){throw new RecordingIssue("网站没能整理这段录音，稍后自动重试",true);}
+        catch(InvalidOperationException){throw new RecordingIssue("工作台网站还没打开或还没更新，稍后自动重试",true);}
+        if(reply.ValueKind!=JsonValueKind.Object)throw new RecordingIssue("网站没有返回整理结果，稍后自动重试",true);
+        if(reply.TryGetProperty("error",out var error)){
+            int status=reply.TryGetProperty("status",out var code) && code.TryGetInt32(out var n)?n:0;
+            string message=error.GetString()??"网站没有完成录音整理";
+            bool transient=status is 0 or 408 or 429 or >=500 and not 503;
+            throw new RecordingIssue("OpenAI 整理："+message,transient,blocked:status==422);
+        }
+        string Text(string name)=>reply.TryGetProperty(name,out var value) && value.ValueKind==JsonValueKind.String?value.GetString()!:"";
+        return new SegmentResult(Text("transcript"),Text("analysis"));
     }
 
     private void RecordingChanged(string id,string status,bool complete)
