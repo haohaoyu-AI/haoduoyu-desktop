@@ -169,14 +169,7 @@ internal static class RecordingEvidence
                 await Task.Delay(450);
                 if((((System.Windows.Media.SolidColorBrush)((Border)card).Background).Color.R<128)!=(mode=="dark"))
                     throw new IOException("Update card did not follow the website skin");
-                var top=window.PointToScreen(new Point(0,0));
-                var end=window.PointToScreen(new Point(window.ActualWidth,window.ActualHeight));
-                var bounds=System.Drawing.Rectangle.Intersect(System.Windows.Forms.Screen.PrimaryScreen!.Bounds,
-                    System.Drawing.Rectangle.FromLTRB((int)top.X,(int)top.Y,(int)end.X,(int)end.Y));
-                using var bitmap=new System.Drawing.Bitmap(bounds.Width,bounds.Height);
-                using(var graphics=System.Drawing.Graphics.FromImage(bitmap))
-                    graphics.CopyFromScreen(bounds.Location,System.Drawing.Point.Empty,bounds.Size);
-                bitmap.Save(Path.Combine(target,"10-next-"+mode+".png"),System.Drawing.Imaging.ImageFormat.Png);
+                await new LiveCapture(window,target).Still("10-next-"+mode,foreground:card);
                 ((Button)card.FindName("Dismiss")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             }
         }
