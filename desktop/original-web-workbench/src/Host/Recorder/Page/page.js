@@ -68,7 +68,7 @@ function render() {
   el('summary').setAttribute('aria-pressed',String(tab==='analysis'));
   el('full').setAttribute('aria-pressed',String(tab==='transcript'));
   document.querySelector('.tabs').hidden=row.failed || !!row.setupHint;
-  if(row.failed)el('body').textContent='这条没整理成功。可以'+(row.canRetry?'点「重试」再试一次，或':'在保留原音后')+'删除它。';
+  if(row.failed)el('body').textContent='这条没整理成功：'+row.status.replace(/^失败 · /,'')+' 可以'+(row.canRetry?'点「重试」再试一次，或':'在保留原音后')+'删除它。';
   else if(row.setupHint)el('body').textContent=row.setupHint;
   else el('body').innerHTML=renderSafeMarkdown(row[tab] || (row.archived?'本机尚未缓存这份文字。':'处理完成后，文字会显示在这里。'));
   el('copy').disabled=!row[tab];
@@ -102,7 +102,7 @@ el('confirmDelete').oncancel=e=>{if(busyDelete)e.preventDefault();};
 el('search').oninput=render;
 el('summary').onclick=()=>{tab='analysis';render()};
 el('full').onclick=()=>{tab='transcript';render()};
-for(const action of ['drive','retry','download','restore','settings','back']) el(action).onclick=()=>send(action);
+for(const action of ['drive','retry','download','restore','settings','back','record']) el(action).onclick=()=>send(action);
 el('copy').onclick=()=>send(tab==='analysis'?'copyAnalysis':'copyTranscript');
 chrome.webview.addEventListener('message',({data})=>{
   if(data.deletedId===deleteId){
@@ -118,6 +118,11 @@ chrome.webview.addEventListener('message',({data})=>{
       if(value && CSS.supports('color',value)) document.documentElement.style.setProperty('--'+name,value);
     if(data.scheme) document.documentElement.style.colorScheme=data.scheme;
   }
+  if(data.recording!==undefined){
+    el('record').textContent=data.recording?'■ 停止录音'+(data.elapsed?' '+data.elapsed:''):'● 开始录音';
+    el('record').disabled=!!data.busy;
+  }
+  if(data.sidebar!==undefined) el('back').hidden=!!data.sidebar;
   if(data.rows) rows=data.rows;
   if(data.select){el('search').value='';selected=data.select;}
   if(data.notice!==undefined && (!data.forId || data.forId===selected)) el('notice').textContent=data.notice;

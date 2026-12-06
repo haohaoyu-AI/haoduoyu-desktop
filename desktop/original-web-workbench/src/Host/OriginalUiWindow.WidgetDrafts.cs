@@ -65,8 +65,14 @@ internal sealed partial class OriginalUiWindow
         string[] tags=["全部","工作","生活"];
         try {
             var settings=await WebsiteCallAsync("widgetTags",null);
-            var configured=settings.GetProperty("tags").EnumerateArray().Select(x=>x.GetString()!).Where(x=>!string.IsNullOrWhiteSpace(x)).Distinct().ToArray();
-            if(configured.Length>0)tags=configured;
+            // The 碎碎念 chip cycles through every label the owner keeps on the website (大小便, AI, 写作…),
+            // not only the widget's to-do tabs.
+            string[] Names(string property)=>settings.TryGetProperty(property,out var list) && list.ValueKind==JsonValueKind.Array
+                ?list.EnumerateArray().Select(x=>x.GetString()!).Where(x=>!string.IsNullOrWhiteSpace(x)).Distinct().ToArray():[];
+            var available=Names("available");
+            var configured=Names("tags");
+            if(available.Length>0)tags=available;
+            else if(configured.Length>0)tags=configured;
         } catch(Exception){ }
         view.ConfigureTags(tags,Read("widget-selected-tag.txt"),tag=>Save("widget-selected-tag.txt",tag));
     }

@@ -32,28 +32,32 @@ internal sealed partial class OriginalUiWindow
     {
         widgetRecorder=recorder;
         recordingLibrary=new(widgetRecorder.Store);
-        var menu=new ContextMenu();
-        var start=new MenuItem{Header="开始录音"};
-        var history=new MenuItem{Header="录音记录"};
-        start.Click+=async (_,_)=>await recorder.Toggle(this);
-        history.Click+=(_,_)=>ShowRecordings(null);
-        menu.Items.Add(start);menu.Items.Add(history);
-        recordingsButton=caption.AddDesktopCommand("录音 ▾",async ()=>{
-            if(recorder.IsRecording)await recorder.Toggle(this);
-            else menu.IsOpen=true;
-        });
-        recordingsButton.ContextMenu=menu;
-        menu.PlacementTarget=recordingsButton;
-        menu.Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom;
+        // One tap on the microphone starts recording; tap again to stop. Past recordings live in the
+        // sidebar's 「录音」 page, so the caption no longer needs a menu.
+        const string MicGlyph="";
+        var iconFont=new System.Windows.Media.FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets");
+        var textFont=new System.Windows.Media.FontFamily("Segoe UI, Microsoft YaHei UI");
+        recordingsButton=caption.AddDesktopCommand(MicGlyph,async ()=>await recorder.Toggle(this));
+        recordingsButton.FontFamily=iconFont;recordingsButton.FontSize=15;
+        recordingsButton.ToolTip="开始录音";
+        System.Windows.Automation.AutomationProperties.SetName(recordingsButton,"开始录音");
         widgetRecorder.StateChanged+=(active,notice)=>{
-            if(active)recordingsButton.Content=$"● {recorder.Elapsed:mm\\:ss} 停止录音";
-            else if(recordingsButton.Content is string prior && prior.StartsWith("●"))recordingsButton.Content="录音 ▾";
-            recordingsButton.ToolTip=active?"点击停止并保存录音":notice;
+            if(active){
+                recordingsButton.FontFamily=textFont;recordingsButton.FontSize=12;
+                recordingsButton.Content=$"● {recorder.Elapsed:mm\\:ss} 停止";
+            }else if(!Equals(recordingsButton.Content,MicGlyph)){
+                recordingsButton.FontFamily=iconFont;recordingsButton.FontSize=15;
+                recordingsButton.Content=MicGlyph;
+            }
+            recordingsButton.ToolTip=active?"点击停止并保存录音":string.IsNullOrEmpty(notice)||notice=="可以录音"?"开始录音":"开始录音 · "+notice;
+            PostRecording(new {recording=active,elapsed=active?recorder.Elapsed.ToString(@"mm\:ss"):""});
+            System.Windows.Automation.AutomationProperties.SetName(recordingsButton,active?"停止录音":"开始录音");
         };
         widgetRecorder.Changed+=RecordingChanged;
         if (stickyWindow is not null) recorder.Attach(stickyWindow);
         Loaded+=(_,_)=>OpenRecordingActions();
         Closed+=(_,_)=>{ libraryLifetime.Cancel();CloseRecordings(); };
+        SizeChanged+=(_,_)=>FitRecordingPage();
     }
 
     private void RecordingChanged(string id,string status,bool complete)
@@ -94,8 +98,10 @@ internal sealed partial class OriginalUiWindow
         if(widgetRecorder==null)return;
         requestedRecording=id;
         if(recordingPage!=null){await RefreshRecordingIndex();return;}
-        var page=new WebView2CompositionControl{Margin=new Thickness(0,WorkbenchCaption.RowHeight,0,0),AllowExternalDrop=false};
+        var page=new WebView2CompositionControl{Margin=new Thickness(await SidebarWidth(),WorkbenchCaption.RowHeight,0,0),AllowExternalDrop=false};
+        if(recordingPage!=null){page.Dispose();await RefreshRecordingIndex();return;}
         recordingPage=page;
+        _=MarkRecordingsNav(true);
         Panel.SetZIndex(page,100);
         windowSurface.Children.Add(page);
         try
@@ -136,7 +142,43 @@ internal sealed partial class OriginalUiWindow
         var page=recordingPage;
         recordingPage=null;recordingPageReady=false;
         windowSurface.Children.Remove(page);page.Dispose();
+        _=MarkRecordingsNav(false);
         if(!surfaceClosed)ApplyCaptionMaterial();
+    }
+
+    /// <summary>
+    /// The recordings page sits to the right of the website's sidebar, like the other modules,
+    /// so 想法、AI 日报 and the rest stay one click away. Narrow windows hide the sidebar; then it covers the page.
+    /// </summary>
+    private async Task<double> SidebarWidth()
+    {
+        try{
+            if(browser.CoreWebView2==null || !websiteReady)return 0;
+            var json=await Core.ExecuteScriptAsync("""
+                (()=>{const n=document.querySelector('#site-nav');if(!n)return 0;
+                const s=getComputedStyle(n),r=n.getBoundingClientRect();
+                if(s.display==='none'||s.visibility==='hidden'||r.width<120||r.left<0||r.width>innerWidth*0.5)return 0;
+                return Math.round(r.right)})()
+                """);
+            return double.TryParse(json,System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out var css)
+                ?Math.Max(0,css*browser.ZoomFactor):0;
+        }catch(Exception ex) when(ex is InvalidOperationException or System.Runtime.InteropServices.COMException){return 0;}
+    }
+
+    private async Task MarkRecordingsNav(bool open)
+    {
+        try{
+            if(browser.CoreWebView2==null || !websiteReady)return;
+            await Core.ExecuteScriptAsync("document.documentElement.toggleAttribute('data-desktop-recordings-open',"+(open?"true":"false")+")");
+        }catch(Exception ex) when(ex is InvalidOperationException or System.Runtime.InteropServices.COMException){}
+    }
+
+    private async void FitRecordingPage()
+    {
+        if(recordingPage is not {} page)return;
+        double left=await SidebarWidth();
+        if(recordingPage==page && Math.Abs(page.Margin.Left-left)>0.5)
+            page.Margin=new Thickness(left,WorkbenchCaption.RowHeight,0,0);
     }
 
     private void PostRecording(object value)
@@ -164,7 +206,7 @@ internal sealed partial class OriginalUiWindow
         if(browser.CoreWebView2==null || !websiteReady)return;
         var json=await Core.ExecuteScriptAsync("""
             (()=>{const s=getComputedStyle(document.documentElement),theme={};
-            for(const n of ['background','surface','text','text-secondary','divider','primary','primary-muted'])
+            for(const n of ['background','surface','surface-muted','text','text-secondary','divider','primary','primary-muted','danger'])
                 theme[n]=s.getPropertyValue('--color-'+n).trim();
             const probe=document.createElement('span');probe.style.color=theme.text;document.body.append(probe);
             const rgb=getComputedStyle(probe).color.match(/[\d.]+/g);
@@ -181,9 +223,11 @@ internal sealed partial class OriginalUiWindow
     private async Task RecordingAction(string? action,string id)
     {
         if(action=="settings"){widgetRecorder!.Settings(this);return;}
+        if(action=="record"){await widgetRecorder!.Toggle(this);return;}
         if(action=="back"){CloseRecordings();return;}
         if(action=="ready"){
             recordingPageReady=true;
+            PostRecording(new {recording=widgetRecorder!.IsRecording,elapsed="",sidebar=recordingPage?.Margin.Left>0});
             await RefreshRecordingIndex();
             await ApplyRecordingTheme();
             await CacheHistoricalText();

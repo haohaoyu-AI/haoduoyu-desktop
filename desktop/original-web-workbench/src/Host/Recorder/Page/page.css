@@ -1,25 +1,65 @@
-:root{color-scheme:light dark;--background:light-dark(#eee7e2,#242221);--surface:light-dark(#fffaf7,#302d2b);--text:light-dark(#24323f,#ece6e1);--text-secondary:light-dark(#62646b,#c1bab4);--divider:light-dark(#dfd8d3,#514a47);--primary:light-dark(#a44e38,#f6bfa8);--primary-muted:light-dark(#f7e2d7,#59362b);font:15px/1.6 "Segoe UI","Microsoft YaHei UI",sans-serif;color:var(--text);background:var(--background)}
-*{box-sizing:border-box}body{margin:0;padding:clamp(16px,3vw,42px);height:100vh;display:flex;flex-direction:column}
-header,.topline,.tabs{display:flex;align-items:center;justify-content:space-between;gap:12px}header{margin-bottom:20px}h1,h2{margin:0;line-height:1.4}h1{font-size:28px}h2{font-size:24px;margin:16px 0 4px;overflow-wrap:anywhere}
-button,input{font:inherit;color:inherit}button{cursor:pointer;background:transparent;border:1px solid var(--divider);padding:5px 12px;border-radius:8px}button:hover{background:var(--primary-muted)}button:disabled{opacity:.55;cursor:default}
-main{display:grid;grid-template-columns:minmax(190px,30%) 1fr;min-height:0;flex:1;border-radius:14px;border:1px solid var(--divider);background:var(--surface);overflow:hidden}
-aside{border-right:1px solid var(--divider);padding:16px;display:flex;flex-direction:column;min-height:0}
-input{width:100%;padding:8px 12px;border-radius:8px;border:1px solid var(--divider);background:var(--surface)}
-#list{overflow-y:auto;margin-top:12px}#list button{display:block;width:100%;text-align:left;padding:12px;margin:3px 0;border-color:transparent}
+/* 录音页：沿用网站的颜色、圆角卡片和按钮样式，看起来和想法、AI 日报等模块是一家。
+   颜色由主窗口按网站当前皮肤传进来（--background、--surface 等），这里只给默认值。 */
+:root{color-scheme:light dark;--background:light-dark(#eee7e2,#242221);--surface:light-dark(#fffaf7,#302d2b);--surface-muted:light-dark(#f3efec,#3a3634);--text:light-dark(#24323f,#ece6e1);--text-secondary:light-dark(#62646b,#c1bab4);--divider:light-dark(rgba(81,73,68,.14),#514a47);--primary:light-dark(#a44e38,#f6bfa8);--primary-muted:light-dark(#f7e2d7,#59362b);--danger:light-dark(#a7322e,#ffa79f);
+  --r-sm:12px;--r-md:20px;font:14px/1.6 "Segoe UI","Microsoft YaHei UI",sans-serif;color:var(--text);background:var(--background)}
+*{box-sizing:border-box}
+body{margin:0;padding:28px clamp(16px,3vw,40px) 24px;height:100vh;display:flex;flex-direction:column;background:var(--background)}
+h1,h2{margin:0;line-height:1.35;font-weight:600}
+h1{font-size:26px}
+h2{font-size:22px;margin:14px 0 6px;overflow-wrap:anywhere}
+header{display:flex;align-items:center;gap:12px;margin-bottom:22px;min-height:48px}
+header .lead{flex:1;min-width:0}
+header .lead p{margin:2px 0 0;color:var(--text-secondary);font-size:13px}
+.head-actions,.topline,.tabs,.row-actions{display:flex;align-items:center;gap:10px}
+.topline{justify-content:space-between}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:32px;padding:4px 12px;border:1px solid var(--divider);border-radius:var(--r-sm);background:var(--surface);font-size:13px;font-weight:500;white-space:nowrap}
+button:hover{background:var(--surface-muted)}
+button:disabled{opacity:.55;cursor:default}
+button.primary{background:var(--primary);border-color:var(--primary);color:var(--surface)}
+button.primary:hover{filter:brightness(1.06);background:var(--primary)}
+button.text{background:transparent;border-color:transparent;color:var(--text-secondary)}
+button.text:hover{background:var(--surface-muted);color:var(--text)}
+button.danger{color:var(--danger)}
+main{display:grid;grid-template-columns:minmax(220px,32%) 1fr;gap:16px;min-height:0;flex:1}
+.card{background:var(--surface);border:1px solid var(--divider);border-radius:var(--r-md);min-height:0}
+aside{padding:16px;display:flex;flex-direction:column}
+input{width:100%;min-height:36px;padding:6px 12px;border-radius:var(--r-sm);border:1px solid var(--divider);background:var(--surface-muted)}
+input:focus{outline:2px solid var(--primary-muted);border-color:var(--primary)}
+#list{overflow-y:auto;margin-top:12px;display:flex;flex-direction:column;gap:4px}
+#list button{display:block;width:100%;text-align:left;padding:10px 12px;border-color:transparent;background:transparent;border-radius:var(--r-sm);min-height:0;white-space:normal}
+#list button:hover{background:var(--surface-muted)}
 #list strong,#list small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-button[aria-current=true],.tabs [aria-pressed=true]{background:var(--primary-muted);color:var(--primary)}
-small,#status,#notice{font-size:13px;color:var(--text-secondary)}section{padding:clamp(16px,3vw,40px);overflow:auto}
-audio{display:block;width:100%;margin:20px 0 26px}.tabs{justify-content:flex-start;border-bottom:1px solid var(--divider);padding-bottom:10px}.tabs button{border:0}.tabs #copy{margin-left:auto}
-article{overflow-wrap:anywhere;line-height:1.85}article p{margin:14px 0}article a{color:var(--primary)}pre{white-space:pre-wrap}[hidden]{display:none!important}
-@media(max-width:620px){body{padding:10px}main{grid-template-columns:1fr;grid-template-rows:minmax(110px,32%) 1fr}aside{border-right:0;border-bottom:1px solid var(--divider);padding:8px}header{margin-bottom:8px}h1{font-size:21px}}
-#list .failed small:last-child,#status.failed{color:light-dark(#ac302a,#ffa79f)}
-dialog{max-width:400px;border:1px solid var(--divider);border-radius:14px;padding:22px;background:var(--surface);color:var(--text)}
-dialog::backdrop{background:#0006}dialog input{width:auto}dialog footer{text-align:right;margin-top:20px}#confirmButton{color:light-dark(#ac302a,#ffa79f)}
-
-#list button.failed{border-inline-start:3px solid light-dark(#ac302a,#ffa79f)}
+#list strong{font-weight:600;font-size:14px}
+#list button[aria-current=true]{background:var(--primary-muted)}
+#list button[aria-current=true] strong{color:var(--primary)}
+.tabs [aria-pressed=true]{background:var(--primary-muted);color:var(--primary);border-color:transparent}
+small,#status,#notice{font-size:12px;color:var(--text-secondary)}
+section.card{padding:clamp(18px,2.6vw,32px);overflow:auto}
+.status-chip{display:inline-block;margin:2px 0 0;padding:2px 10px;border-radius:999px;background:var(--surface-muted)}
+#status.failed,#list .failed small:last-child{color:var(--danger)}
+#status.failed{background:light-dark(#fdecec,#4a2b29)}
+.row-actions{margin:12px 0 0;flex-wrap:wrap}
+audio{display:block;width:100%;margin:18px 0 22px}
+.tabs{border-bottom:1px solid var(--divider);padding-bottom:10px;gap:6px}
+.tabs button{border-color:transparent;background:transparent}
+.tabs #copy{margin-left:auto}
+article{overflow-wrap:anywhere;line-height:1.85;font-size:15px}
+article p{margin:14px 0}
+article a{color:var(--primary)}
+pre{white-space:pre-wrap}
+#empty{color:var(--text-secondary);text-align:center;margin-top:18vh}
+[hidden]{display:none!important}
 #list .failed small:last-child{white-space:normal}
-#listNotice{color:var(--primary);margin:6px 0}#listNotice:empty{display:none}
-
-#list .needs-setup{position:relative}
-#list .needs-setup .list-retry{width:auto;padding:3px 10px;margin:0 0 8px 12px;color:var(--primary);border-color:var(--divider)}
-#list .needs-setup a{position:absolute;right:12px;bottom:12px;color:var(--primary);font-size:13px}
+#listNotice{color:var(--primary);margin:8px 2px 0;font-size:13px}
+#listNotice:empty{display:none}
+#list .needs-setup{display:flex;flex-direction:column;align-items:flex-start;padding-bottom:4px}
+#list .needs-setup .list-retry,#list .needs-setup a{margin:0 0 4px 12px}
+#list .needs-setup .list-retry{width:auto;padding:2px 10px;min-height:26px;color:var(--primary);border-color:var(--divider);background:var(--surface)}
+#list .needs-setup a{color:var(--primary);font-size:12px}
+dialog{max-width:420px;border:1px solid var(--divider);border-radius:var(--r-md);padding:24px;background:var(--surface);color:var(--text);box-shadow:0 18px 48px rgba(0,0,0,.18)}
+dialog::backdrop{background:#0005}
+dialog input{width:auto;min-height:0}
+dialog footer{display:flex;justify-content:flex-end;gap:10px;margin-top:20px}
+#confirmButton{background:var(--danger);border-color:var(--danger);color:var(--surface)}
+@media(max-width:680px){body{padding:12px}main{grid-template-columns:1fr;grid-template-rows:minmax(120px,34%) 1fr;gap:10px}header{margin-bottom:10px}h1{font-size:21px}header .lead p{display:none}}

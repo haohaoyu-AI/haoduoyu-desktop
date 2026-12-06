@@ -135,7 +135,7 @@ internal sealed class WorkbenchCaption : Grid
         {
             var stamp = typeof(WorkbenchCaption).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
                 .FirstOrDefault(item => item.Key == "BeijingBuildMinute")?.Value;
-            return stamp?.Length == 12 ? $"{ProductVersion} · {stamp[..4]}-{stamp[4..6]}-{stamp[6..8]} {stamp[8..10]}:{stamp[10..]} 北京时间" : ProductVersion;
+            return stamp?.Length == 12 ? $"{ProductVersion} · {stamp[..4]}-{stamp[4..6]}-{stamp[6..8]} {stamp[8..10]}:{stamp[10..]}" : ProductVersion;
         }
     }
 

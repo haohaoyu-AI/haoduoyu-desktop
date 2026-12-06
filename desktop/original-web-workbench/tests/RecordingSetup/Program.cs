@@ -80,12 +80,11 @@ internal static class Program
         var code=1;
         owner.Loaded+=async (_,_)=>{
             try{
-                await Wait(()=>Children<Button>(owner).Any(b=>Equals(b.Content,"录音 ▾")));
-                var label=Children<Button>(owner).First(b=>Equals(b.Content,"录音 ▾"));
+                await Wait(()=>Children<Button>(owner).Any(b=>Equals(b.Content,"\uE720")));
+                var label=Children<Button>(owner).First(b=>Equals(b.Content,"\uE720"));
                 Shot(owner,evidence,"00-first-launch");
-                label.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));var menu=label.ContextMenu!;
-                var start=(MenuItem)menu.Items[0];menu.IsOpen=false;
-                var setup=owner.Dispatcher.InvokeAsync(()=>start.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)));
+                // The caption microphone starts recording in one tap; without a key it opens the settings first.
+                var setup=owner.Dispatcher.InvokeAsync(()=>label.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)));
                 await Wait(()=>app.Windows.OfType<RecorderSettings>().Any());
                 var w=app.Windows.OfType<RecorderSettings>().Single();
                 Shot(w,evidence,"01-folder");
@@ -103,7 +102,7 @@ internal static class Program
                 model.Hold=new(TaskCreationOptions.RunContinuationsAsynchronously);
                 label.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await Wait(()=>model.Processing);
-                ((MenuItem)menu.Items[1]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                typeof(OriginalUiWindow).GetMethod("ShowRecordings",BindingFlags.NonPublic|BindingFlags.Instance)!.Invoke(owner,[null]);
                 await Wait(()=>Children<WebView2CompositionControl>(owner).Any(b=>b.CoreWebView2?.Source?.Contains("library.recordings.invalid")==true));
                 var reader=Children<WebView2CompositionControl>(owner).Single(b=>b.CoreWebView2?.Source?.Contains("library.recordings.invalid")==true).CoreWebView2;
                 async Task StatusShots(string status,string label){

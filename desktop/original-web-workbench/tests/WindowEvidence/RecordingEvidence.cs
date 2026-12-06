@@ -54,7 +54,7 @@ internal static class RecordingEvidence
             Call("RecordingChanged",newest,"整理好了",true);
             await Task.Delay(250);
             var caption=(Button)typeof(OriginalUiWindow).GetField("recordingsButton",flags)!.GetValue(window)!;
-            if((string)caption.Content!="录音 ▾")throw new IOException("Missing recording completion in workbench");
+            if((string)caption.Content!="\uE720")throw new IOException("Missing recording completion in workbench");
             if(mode=="light")await new LiveCapture(window,target).Still("completion-"+mode);
             if(mode=="light")await window.Core.ExecuteScriptAsync("document.querySelector('[data-desktop-recordings]').click()");
             else {

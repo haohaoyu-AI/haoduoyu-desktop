@@ -91,6 +91,7 @@ internal sealed partial class OriginalUiWindow
                 DesktopSetting(JsonSerializer.Deserialize<string>(raw)!["desktop-settings/".Length..]);return;
             }
             if (raw == "\"open-recordings\"") { ShowRecordings(null); return; }
+            if (raw == "\"close-recordings\"") { CloseRecordings(); return; }
             if (raw == "\"widget-changed\"") { refreshWidget?.Invoke(); return; }
 #endif
             if (raw.Length > 1024 * 1024 || !raw.StartsWith("[\"app-edit-state\",", StringComparison.Ordinal)) return;
@@ -114,6 +115,7 @@ internal sealed partial class OriginalUiWindow
                         if (websiteError != null) windowSurface.Children.Remove(websiteError);
                         websiteError = null;
                         RevealContent();
+                        PublishUpdateState();
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
                         if (ready.TrySetResult()) _ = OpenWidgetWhenReadyAsync();
 #else
@@ -148,10 +150,44 @@ internal sealed partial class OriginalUiWindow
                 link.dataset.desktopRecordings='';link.href='#recordings';link.title='录音';link.setAttribute('aria-label','录音');
                 link.innerHTML='<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5m-4 0h8"/></svg><span class="nav-label">录音</span>';
                 link.onclick=e=>{e.preventDefault();e.stopPropagation();chrome.webview.postMessage('open-recordings')};
+                link.classList.toggle('active',document.documentElement.hasAttribute('data-desktop-recordings-open'));
                 nav.append(link);
+                // 有新版时，录音下面多出一个「有可用更新」，点一下就关窗安装、装好自动重开。
+                const update=document.createElement('a');
+                update.className='nav-item';update.dataset.desktopUpdate='';update.href='#update';
+                update.innerHTML='<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M5 21h14"/></svg><span class="nav-label"></span>';
+                update.onclick=e=>{e.preventDefault();e.stopPropagation();chrome.webview.postMessage('desktop-settings/update-install')};
+                nav.append(update);paintUpdate();
               };
+              let updateVersion=null;
+              const paintUpdate=()=>{
+                const update=document.querySelector('[data-desktop-update]');if(!update)return;
+                update.hidden=!updateVersion;update.style.display=updateVersion?'':'none';
+                const text='有可用更新'+(updateVersion?' '+updateVersion:'');
+                update.title=text;update.setAttribute('aria-label',text);
+                update.querySelector('.nav-label').textContent=text;
+                update.style.color='var(--accent, var(--color-primary))';
+              };
+              chrome.webview.addEventListener('message',({data})=>{
+                if(data?.kind!=='desktop-update')return;
+                updateVersion=typeof data.version==='string' && data.version?data.version:null;paintUpdate();
+              });
+              // 录音页打开时，侧栏只高亮「录音」；点侧栏其他模块就收起录音页。
+              new MutationObserver(()=>{
+                const open=document.documentElement.hasAttribute('data-desktop-recordings-open');
+                document.querySelector('[data-desktop-recordings]')?.classList.toggle('active',open);
+              }).observe(document.documentElement,{attributes:true,attributeFilter:['data-desktop-recordings-open']});
+              document.addEventListener('click',e=>{
+                const item=e.target.closest?.('#site-nav .nav-item, #site-nav .brand');
+                if(!item || item.matches('[data-desktop-recordings],[data-desktop-update]'))return;
+                if(document.documentElement.hasAttribute('data-desktop-recordings-open'))chrome.webview.postMessage('close-recordings');
+              },true);
               document.addEventListener('DOMContentLoaded',()=>{
+                const style=document.createElement('style');
+                style.textContent='html[data-desktop-recordings-open] #site-nav .nav-item.active:not([data-desktop-recordings]){background:transparent;color:var(--ink-2)}html[data-desktop-recordings-open] #site-nav .nav-item.active:not([data-desktop-recordings])>svg{color:inherit}';
+                document.head.append(style);
                 attach();new MutationObserver(attach).observe(document.querySelector('#app') || document.body,{childList:true,subtree:true});
+                chrome.webview.postMessage('desktop-settings/update-read');
               },{once:true});
             }
             """);
