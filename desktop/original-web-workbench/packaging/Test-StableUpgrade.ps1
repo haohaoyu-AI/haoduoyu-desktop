@@ -1,0 +1,73 @@
+[CmdletBinding()]param([Parameter(Mandatory)][string]$Bundle)
+$ErrorActionPreference='Stop'
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows') {throw 'Ephemeral Windows runner required'}
+$installer = New-Object -ComObject WindowsInstaller.Installer
+$previous = 'Haoduoyu.DesktopPreview-3.8.0-preview-win-x64.msi'
+gh release download v3.8.0-preview --repo $env:GITHUB_REPOSITORY --pattern $previous --dir $env:RUNNER_TEMP
+if ($LASTEXITCODE) {throw 'Could not download the released 3.8 installer'}
+$previous = Join-Path $env:RUNNER_TEMP $previous
+if ((Get-FileHash $previous).Hash -ine '9af42ddcb68c701cf54732ffe7acb0fc1c6eac5ff1787a1f3895e6d279071805') {throw 'Unexpected 3.8 installer'}
+$current = (Get-ChildItem -LiteralPath $Bundle -Filter 'Haoduoyu.Desktop-*.msi').FullName
+function Install($path) {
+    $p=Start-Process msiexec -ArgumentList "/i `"$path`" /qn /norestart /l*v `"$env:RUNNER_TEMP/upgrade.log`"" -Wait -PassThru
+    if ($p.ExitCode) {Get-Content "$env:RUNNER_TEMP/upgrade.log" -Tail 50; throw "msiexec failed: $($p.ExitCode)"}
+}
+Install $previous
+$previewCode='{83ED3759-2397-5AC6-8A0F-8AE30817D7BF}'
+if (@($installer.RelatedProducts($previewCode)).Count -ne 1) {throw 'Released preview not installed'}
+$oldWorkspace=Join-Path $env:LOCALAPPDATA 'HaoduoyuDesktopPreview/v1/Haoduoyu/OriginalWebWorkbench/v1'
+New-Item -ItemType Directory -Path $oldWorkspace -Force | Out-Null
+$draft=Join-Path $oldWorkspace 'widget-note-draft.txt'
+[IO.File]::WriteAllText($draft,'upgrade-draft-38')
+$run='HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+New-Item -Path $run -Force | Out-Null
+Set-ItemProperty -Path $run -Name HaoduoyuDesktopPreview.Widget -Value 'old enabled widget'
+Install $current
+$stable=@($installer.RelatedProducts('{C5979D93-B039-5389-8F05-872676F842A3}'))
+if ($stable.Count -ne 1 -or $installer.ProductInfo($stable[0],'VersionString') -ne '3.9.0' -or @($installer.RelatedProducts($previewCode)).Count) {
+    throw 'Expected only stable 3.9.0 after the in-place upgrade'
+}
+$programs=[Environment]::GetFolderPath('Programs')
+$link=Join-Path $programs '好多鱼工作台/好多鱼工作台.lnk'
+if (!(Test-Path $link) -or (Test-Path (Join-Path $programs '好多鱼工作台 体验版/好多鱼工作台 体验版.lnk'))) {throw 'Upgrade did not replace the shortcut'}
+$exe=(New-Object -ComObject WScript.Shell).CreateShortcut($link).TargetPath
+if (!(Test-Path $exe) -or (Get-Item $run).GetValue('HaoduoyuDesktop.Widget') -cne ('"'+$exe+'" --widget')) {throw 'Widget sign-in target is stale'}
+if ([IO.File]::ReadAllText($draft) -cne 'upgrade-draft-38') {throw 'Old draft changed'}
+# The installed process uses the real startup path and an empty loopback endpoint.
+Add-Content "$env:SystemRoot/System32/drivers/etc/hosts" -Encoding ascii -Value "`r`n127.0.0.1 haoduoyu.xyz`r`n::1 haoduoyu.xyz"
+ipconfig /flushdns | Out-Null
+if (@([Net.Dns]::GetHostAddresses('haoduoyu.xyz') | Where-Object {!([Net.IPAddress]::IsLoopback($_))}).Count) {throw 'Test domain not isolated'}
+$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--no-proxy-server --host-resolver-rules="MAP haoduoyu.xyz 127.0.0.1, MAP * ~NOTFOUND"'
+$p=Start-Process $exe -PassThru
+try {
+    # UIAutomationClient uses the Windows Desktop framework in Windows PowerShell.
+    if ($env:GITHUB_REF_TYPE -eq 'tag') {
+        $epoch=git for-each-ref --format='%(creatordate:unix)' "refs/tags/$env:GITHUB_REF_NAME"
+        $env:HAODUOYU_RELEASE_MINUTE=[DateTimeOffset]::FromUnixTimeSeconds([long]$epoch).ToOffset([TimeSpan]::FromHours(8)).ToString('yyyy-MM-dd HH:mm')
+    }
+    $env:HAODUOYU_TEST_PID=[string]$p.Id
+    $verify = {
+        $ErrorActionPreference='Stop'
+        Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+        $process=Get-Process -Id $env:HAODUOYU_TEST_PID
+        $deadline=[DateTime]::UtcNow.AddSeconds(75)
+        do {
+            Start-Sleep -Milliseconds 500
+            $process.Refresh()
+            if ($process.HasExited) {throw 'Installed application exited'}
+            if (!$process.MainWindowHandle.ToInt64()) {continue}
+            $window=[Windows.Automation.AutomationElement]::FromHandle($process.MainWindowHandle)
+            $names=$window.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition) | ForEach-Object {$_.Current.Name}
+            $caption=$names | Where-Object {$_ -match '3\.9\.0 · \d{4}-\d{2}-\d{2} \d{2}:\d{2} 北京时间'}
+            if ($caption -and (!$env:HAODUOYU_RELEASE_MINUTE -or $caption -like "*$env:HAODUOYU_RELEASE_MINUTE 北京时间*") -and $window.Current.Name -ceq '好多鱼工作台') {Write-Output $caption; exit 0}
+        } while ([DateTime]::UtcNow -lt $deadline)
+        throw "Stable release caption missing: $names"
+    }
+    $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($verify.ToString()))
+    powershell.exe -NoProfile -EncodedCommand $encoded
+    if ($LASTEXITCODE) {throw 'Installed window title check failed'}
+    $deadline=[DateTime]::UtcNow.AddSeconds(45)
+    while (!(Test-Path (Join-Path $oldWorkspace 'WebView2/EBWebView')) -and [DateTime]::UtcNow -lt $deadline) {Start-Sleep -Milliseconds 300}
+    if (!(Test-Path (Join-Path $oldWorkspace 'WebView2/EBWebView'))) {throw 'Installed application did not open the 3.8 workspace'}
+} finally {if (!$p.HasExited) {Stop-Process -Id $p.Id -Force}}
+Write-Output '3.8 -> 3.9.0 passed: one installed product, stable title and release time, original workspace, retained draft and widget startup.'

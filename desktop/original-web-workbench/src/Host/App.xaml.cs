@@ -15,7 +15,25 @@ public partial class App : Application
     internal const string ProductionWorkspaceName = "HaoduoyuDesktop";
     internal const string ProductTitle = "好多鱼工作台";
 #endif
-    internal static string ActivationDirectory => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),ProductionWorkspaceName,"v1","NotificationActions");
+    private static string WorkspaceRoot(string localAppData)
+    {
+        var root = Path.Combine(localAppData, ProductionWorkspaceName, "v1");
+#if !DESKTOP_PREVIEW
+        // A direct upgrade reuses the entire 3.8 workspace, including WebView2 and pending recordings.
+        // A fresh stable installation stays in its own workspace if a preview is installed later.
+        var stableChoice = Path.Combine(root, "use-stable-workspace");
+        FileSystemTrust.RejectLinksInExistingPath(stableChoice);
+        var previous = Path.Combine(localAppData, "HaoduoyuDesktopPreview", "v1");
+        if (!File.Exists(stableChoice) && Directory.Exists(previous)) return previous;
+        Directory.CreateDirectory(root);
+        if (!File.Exists(stableChoice)) {
+            using var marker = new FileStream(stableChoice, FileMode.OpenOrCreate, FileAccess.Write, FileShare.ReadWrite);
+        }
+#endif
+        return root;
+    }
+    private static readonly Lazy<string> UserWorkspace = new(() => WorkspaceRoot(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)));
+    internal static string ActivationDirectory => Path.Combine(UserWorkspace.Value,"NotificationActions");
     // A single owner opens the profile and runs its sync loop.
     private Mutex? productionInstance;
     private EventWaitHandle? showRequested;
@@ -37,7 +55,7 @@ public partial class App : Application
             var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             OriginalUiWindow window;
 #if DESKTOP_PRODUCTION
-            var root = Path.Combine(localAppData, ProductionWorkspaceName, "v1");
+            var root = UserWorkspace.Value;
             var rootKey = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(root.ToUpperInvariant()));
             var sessionName = @"Local\HaoduoyuDesktop." + Convert.ToHexString(rootKey) + ".";
             showRequested = new EventWaitHandle(false, EventResetMode.AutoReset, sessionName + "Show");
@@ -62,11 +80,7 @@ public partial class App : Application
             }
             FileSystemTrust.RejectLinksInExistingPath(root);
             window = new OriginalUiWindow(assets, FileSystemTrust.PrepareProfile(root), Path.Combine(root, "Recovery"))
-                { Title = ProductTitle
-#if DESKTOP_PREVIEW
-                    , LiveWebsite = true
-#endif
-                };
+                { Title = ProductTitle, LiveWebsite = true };
             void ShowWindow() => window.ShowWorkspace();
             showListener = ThreadPool.RegisterWaitForSingleObject(showRequested,
                 (_, _) => Dispatcher.InvokeAsync(ShowWindow), null, Timeout.Infinite, false);
