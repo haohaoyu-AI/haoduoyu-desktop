@@ -48,7 +48,8 @@ internal sealed partial class OriginalUiWindow
             () => _=FocusAction("again",view),
             () => _=FocusAction("pause",view),
             () => _=FocusAction("end",view),
-            sound => ChangeFocus((state, _) => state with { Sound = sound }));
+            sound => ChangeFocus((state, _) => state with { Sound = sound }),
+            () => ChangeFocus((state, _) => state.Active?state:state with {Unlimited=!state.Unlimited}));
         var now = FocusClock.GetUtcNow();
         view.RowFocusRequested=row=>_=FocusAction("start",view,row);
         PaintFocus(view,now);

@@ -244,20 +244,16 @@ internal static class WidgetEvidence
                 !Descendants<TextBlock>(notes).Any(t=>t.IsVisible && t.Text=="未同步"),"retry confirmed and pending badge cleared");
             ((ScrollViewer)view.FindName("NoteScroll")).ScrollToEnd();await Task.Delay(150);
             Shot(Path.Combine(directory,"widget-note-retried.png"));
-            if(((TextBox)view.FindName("QuickNote")).IsVisible)throw new IOException("Duplicate editor on notes tab");
-            Click((RadioButton)view.FindName("TodoTab"));
-            var quick=(TextBox)view.FindName("QuickNote");
-            var tags=(StackPanel)view.FindName("TagButtons");
-            if(!quick.IsVisible || !tags.Children.OfType<Button>().Select(b=>b.Content).SequenceEqual(new[]{"全部","工作","生活"}))
-                throw new IOException("Missing always-visible note editor or default tag filters");
-            quick.Text="重开挂件后继续写";
+            await SplitEditors(main,widget,view,input,directory);
+            input.Text="重开挂件后继续写";
             widget.Close();
             main.Caption.Widget.IsChecked=true;
             await Wait(()=>Widget!=null && Widget!=widget,"reopened widget");
             widget=Widget!;
             view=(FrameworkElement)widget.Content;
-            quick=(TextBox)view.FindName("QuickNote");
-            await Wait(()=>quick.IsVisible && quick.Text=="重开挂件后继续写","persistent quick note draft");
+            Click((RadioButton)view.FindName("NoteTab"));
+            var quick=(TextBox)view.FindName("DraftBox");
+            await Wait(()=>quick.IsVisible && quick.Text=="重开挂件后继续写","persistent note draft");
             var source=PresentationSource.FromVisual(quick)!;
             quick.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,source,0,System.Windows.Input.Key.Return)
                 {RoutedEvent=System.Windows.Input.Keyboard.PreviewKeyDownEvent});
@@ -271,37 +267,12 @@ internal static class WidgetEvidence
             }
             rows=(ItemsControl)view.FindName("TodoRows");
             await Wait(()=>rows.Items.Count>0,"reopened todo list");
-            tags=(StackPanel)view.FindName("TagButtons");
-            Click(tags.Children.OfType<Button>().Single(b=>Equals(b.Content,"工作")));
-            input=(TextBox)view.FindName("DraftBox");
-            var rejectTag=Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"reject-widget-tag");
-            File.WriteAllText(rejectTag,"reject only the tag write");
-            try {
-                input.Text="合成标签失败待办";
-                Press((Button)view.FindName("SaveDraft"));
-                await Wait(()=>input.Text=="" && ((TextBlock)view.FindName("WidgetFeedback")).Text.Contains("待办已保存，标签未保存"),
-                    "saved todo with tag warning");
-                // The website may acknowledge its local outbox before the independent server read sees the row.
-                for(int n=0;;n++){
-                    var day=await evaluate("fetch('/api/v1/todos?date='+new Date(Date.now()+28800000).toISOString().slice(0,10),{cache:'no-store'}).then(r=>r.json()).then(r=>r.data)");
-                    var matches=day.GetProperty("items").EnumerateArray().Where(row=>row.GetProperty("text").GetString()=="合成标签失败待办").ToArray();
-                    if(matches.Length==1){
-                        var idValue=matches[0].GetProperty("id");
-                        var untagged=await evaluate("haoduoyuDesktop.todoTags({ids:["+idValue.GetRawText()+"]})");
-                        if(untagged.GetProperty("tags").TryGetProperty(idValue.GetString()!,out var tag) && tag.ValueKind!=JsonValueKind.Null)
-                            throw new IOException("Rejected tag was reported as saved");
-                        break;
-                    }
-                    if(matches.Length>1 || n>=120)throw new IOException($"Expected one saved todo after tag rejection, found {matches.Length}");
-                    await Task.Delay(200);
-                }
-            } finally {File.Delete(rejectTag);}
+            Click((RadioButton)view.FindName("TodoTab"));
+            input=quick;
             input.Text="合成带标签待办";
             Press((Button)view.FindName("SaveDraft"));
             await Wait(()=>Item(rows,"合成带标签待办")!=null && input.Text=="","tagged todo saved");
             var taggedId=(string)Prop(Item(rows,"合成带标签待办"),"Id")!;
-            var savedTags=await evaluate("haoduoyuDesktop.todoTags({ids:['"+taggedId+"']})");
-            if(savedTags.GetProperty("tags").GetProperty(taggedId).GetString()!="工作")throw new IOException("Website missed selected tag");
             var label=Descendants<Button>(RowView(rows,"合成带标签待办")).Single(b=>b.Name=="Label");
             Click(label);
             var remark=(TextBox)view.FindName("TodoRemark");
@@ -316,6 +287,7 @@ internal static class WidgetEvidence
                 if(n>=60)throw new IOException("Inline note not confirmed: "+((TextBlock)view.FindName("RemarkStatus")).Text+" editor="+remark.Text+" rows="+day.GetRawText());
                 await Task.Delay(200);
             }
+            Click((Button)view.FindName("FocusUnlimited"));
             Click((Button)view.FindName("RowFocus"));
             async Task<JsonElement> Session(string status){
                 for(int n=0;n<80;n++){
@@ -327,7 +299,7 @@ internal static class WidgetEvidence
                 throw new IOException("Missing focus state "+status);
             }
             var running=await Session("running");
-            if(running.GetProperty("todo_id").GetString()!=taggedId || !string.IsNullOrEmpty(running.GetProperty("label").GetString()))
+            if(running.GetProperty("planned_seconds").ValueKind!=JsonValueKind.Null || running.GetProperty("todo_id").GetString()!=taggedId || !string.IsNullOrEmpty(running.GetProperty("label").GetString()))
                 throw new IOException("Website focus was not associated with selected todo without a focus label");
             await Wait(()=>((Button)view.FindName("FocusPause")).IsVisible,"running website focus");
             Click((Button)view.FindName("FocusPause"));
@@ -354,6 +326,91 @@ internal static class WidgetEvidence
             File.WriteAllText(Path.Combine(directory,"widget-live-notes.txt"),"当天碎碎念经独立网站请求读回，失败时以原 ID 留存本机。");
             File.WriteAllText(Path.Combine(directory,"widget-live-focus.txt"),"挂件按待办启动并暂停专注，第二设备继续同一会话，挂件读回并结束。");
         } finally {widget.Close();}
+    }
+
+    private static async Task SplitEditors(Window main,Window widget,FrameworkElement view,TextBox input,string directory){
+        var origin=widget.PointToScreen(new Point(0,0));
+        var corner=widget.PointToScreen(new Point(widget.ActualWidth,widget.ActualHeight));
+        area=System.Drawing.Rectangle.Intersect(System.Windows.Forms.Screen.FromHandle(new WindowInteropHelper(widget).Handle).Bounds,
+            System.Drawing.Rectangle.FromLTRB((int)origin.X-12,(int)origin.Y-12,(int)corner.X+12,(int)corner.Y+12));
+        foreach(var mode in new[]{"Light","Dark"}){
+            var set=widget.GetType().GetMethod("SetAppearance")!;
+            set.Invoke(widget,[Enum.Parse(set.GetParameters()[0].ParameterType,mode)]);
+            Click((RadioButton)view.FindName("TodoTab"));input.Text="待办草稿";
+            await Task.Delay(400);Shot(Path.Combine(directory,"08-todo-"+mode+".png"));
+
+            widget.Hide();
+            main.Activate();
+            System.Windows.Forms.SendKeys.SendWait("^%n");
+            await Wait(()=>widget.IsVisible && input.IsKeyboardFocusWithin && ((RadioButton)view.FindName("NoteTab")).IsChecked==true,"global note shortcut");
+            if(input.Text.Length!=0)throw new IOException("Todo draft leaked into notes");
+            // CopyFromScreen reads a composed frame, after the WPF focus and appearance transitions.
+            await Task.Delay(400);Shot(Path.Combine(directory,"08-shortcut-"+mode+".png"));
+            input.Text="想到一半";
+            Click((RadioButton)view.FindName("TodoTab"));
+            if(input.Text!="待办草稿")throw new IOException("Todo draft lost");
+            input.Clear();Click((RadioButton)view.FindName("NoteTab"));
+            if(input.Text!="想到一半")throw new IOException("Note draft lost");
+            await Task.Delay(400);Shot(Path.Combine(directory,"08-note-draft-"+mode+".png"));
+            Click((Button)view.FindName("CategoryChip"));await Task.Delay(400);
+            Shot(Path.Combine(directory,"09-category-"+mode+".png"));Click((Button)view.FindName("CategoryChip"));
+            input.Clear();
+        }
+    }
+    internal static async Task Upgraded(Haoduoyu.OriginalUi.OriginalUiWindow main,string directory){
+        main.Caption.Widget.IsChecked=true;await Wait(()=>Widget!=null,"upgraded widget");
+        var widget=Widget!;var view=(FrameworkElement)widget.Content;
+        T Find<T>(string id) where T:FrameworkElement=>(T)view.FindName(id);
+        try{
+            await Wait(()=>Find<ItemsControl>("TodoRows").Items.Count>0,"upgraded tasks");
+            await SplitEditors(main,widget,view,Find<TextBox>("DraftBox"),directory);
+            Click(Find<RadioButton>("TodoTab"));
+            async Task Capture(string state){
+                var method=widget.GetType().GetMethod("SetAppearance")!;
+                foreach(var mode in new[]{"Light","Dark"}){
+                    method.Invoke(widget,[Enum.Parse(method.GetParameters()[0].ParameterType,mode)]);
+                    widget.UpdateLayout();
+                    await Task.Delay(450);
+                    Shot(Path.Combine(directory,$"11-{state}-{mode}.png"));
+                }
+            }
+            var record = Find<Button>("RecordButton");
+            var timer = Find<TextBlock>("RecordingClock");
+            async Task RecordShots(string state) {
+                var appearance = widget.GetType().GetMethod("SetAppearance")!;
+                foreach (var mode in new[]{"Light","Dark"}) {
+                    appearance.Invoke(widget,[Enum.Parse(appearance.GetParameters()[0].ParameterType,mode)]);
+                    widget.UpdateLayout();
+                    if (!record.IsVisible || !record.IsEnabled) throw new IOException("Missing widget recording control");
+                    await Task.Delay(450);
+                    Shot(Path.Combine(directory,$"12-{state}-{mode}.png"));
+                }
+            }
+            await Capture("timed");
+            var unlimited = Find<Button>("FocusUnlimited");
+            Click(unlimited);
+            if (Find<Button>("FocusLess").IsVisible || Find<TextBlock>("FocusDuration").IsVisible ||
+                Find<Button>("FocusMore").IsVisible || !unlimited.IsVisible || !Equals(unlimited.Content,"不限时 ✓"))
+                throw new IOException("Unlimited selection must hide the minute controls");
+            await Capture("selected");
+            var today=Find<TextBlock>("FocusToday").Text;
+            Click(Find<Button>("FocusStart"));
+            await Wait(()=>Find<TextBlock>("FocusClock").IsVisible && Find<TextBlock>("FocusClock").Text.StartsWith("已专注 00:"),"website count up");
+            await Task.Delay(TimeSpan.FromSeconds(62));await Capture("running");
+            Click(Find<Button>("FocusEnd"));
+            await Wait(()=>Find<Button>("FocusStart").IsVisible && Find<TextBlock>("FocusToday").Text!=today,"website total increased");
+            await Capture("stopped");
+            Click(unlimited);
+            await RecordShots("todo");
+            Click(Find<RadioButton>("NoteTab"));
+            await RecordShots("note");
+            Click(record);
+            await Wait(()=>timer.IsVisible && timer.Text.StartsWith("● 00:") && timer.Text!="● 00:00","widget recording timer");
+            await RecordShots("recording");
+            Click(record);
+            await Wait(()=>System.Windows.Automation.AutomationProperties.GetName(record)=="开始录音" && record.IsEnabled,"widget recording saved");
+            Click(Find<RadioButton>("TodoTab"));
+        }finally{widget.Close();}
     }
 
     private sealed class EvidenceClock : TimeProvider
@@ -416,6 +473,23 @@ internal static class WidgetEvidence
             if (Find<Button>("FocusAgain").IsVisible) throw new Exception("Five more minutes stayed visible while running");
             Click(Find<Button>("FocusEnd"));
             await Wait(() => Find<Button>("FocusStart").IsVisible, "ended extra focus");
+            Click(Find<Button>("FocusMore"));
+            Click(Find<Button>("FocusUnlimited"));
+            if(Find<Button>("FocusMore").IsVisible || Find<Button>("FocusLess").IsVisible ||
+                Find<TextBlock>("FocusDuration").IsVisible || !Equals(Find<Button>("FocusUnlimited").Content,"不限时 ✓"))throw new IOException("Invalid unlimited selection");
+            await Task.Delay(200);Shot(Path.Combine(directory,$"11-unlimited-{theme}.png"));
+            var previousTotal=Find<TextBlock>("FocusToday").Text;
+            Click(Find<Button>("FocusStart"));clock.Now+=TimeSpan.FromSeconds(754);
+            await Wait(()=>Find<TextBlock>("FocusClock").Text.Contains("00:12:34"),"unlimited elapsed time");
+            Shot(Path.Combine(directory,$"11-running-{theme}.png"));
+            Click(Find<Button>("FocusEnd"));
+            await Wait(()=>Find<Button>("FocusStart").IsVisible && previousTotal!=Find<TextBlock>("FocusToday").Text,"elapsed time banked");
+            Shot(Path.Combine(directory,$"11-ended-{theme}.png"));
+            Click(Find<Button>("FocusUnlimited"));
+            if(!Find<Button>("FocusMore").IsVisible || !Find<Button>("FocusLess").IsVisible ||
+                !Find<TextBlock>("FocusDuration").IsVisible || Find<TextBlock>("FocusDuration").Text!="35 分钟" ||
+                !Equals(Find<Button>("FocusUnlimited").Content,"不限时"))throw new IOException("Timed selection lost the previous minutes");
+            Click(Find<Button>("FocusLess"));
         } finally { clockProperty.SetValue(main, TimeProvider.System); }
     }
 

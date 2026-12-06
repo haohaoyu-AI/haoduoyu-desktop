@@ -35,8 +35,8 @@ internal sealed partial class OriginalUiWindow
         view.EnableInlineNotes(Read("widget-note-draft.txt"),text=>Save("widget-note-draft.txt",text),async text=>{
             try {
                 var day=DateTime.UtcNow.AddHours(8).ToString("yyyy-MM-dd");
-                bool work=view.Model.SelectedTag=="工作";
-                string[] labels=view.Model.SelectedTag is "全部" or "生活" or "工作"?[work?"工作":"生活"]:["生活",view.Model.SelectedTag];
+                bool work=view.Model.CategoryLabel=="工作";
+                string[] labels=view.Model.CategoryLabel is "全部" or "生活" or "工作"?[work?"工作":"生活"]:["生活",view.Model.CategoryLabel];
                 var input=JsonSerializer.SerializeToElement(new {date=day,category=work?"work":"life",text,labels});
                 var saved=await SubmitWidgetNoteAsync(Guid.NewGuid(),input);
                 if(saved.TryGetProperty("pendingWebsite",out _))view.Feedback(WidgetSyncMessage());

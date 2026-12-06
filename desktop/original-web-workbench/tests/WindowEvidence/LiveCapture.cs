@@ -114,7 +114,7 @@ internal sealed class LiveCapture(OriginalUiWindow window,string directory)
     }
     // PrintWindow supplies the real nonclient surface. WebView2 supplies its composited pixels.
     // GDI desktop grabbing alone is unreliable on a hosted runner without a visible desktop.
-    private async Task<Bitmap> Capture(WebView2CompositionControl? overlay=null){
+    private async Task<Bitmap> Capture(WebView2CompositionControl? overlay=null,FrameworkElement? foreground=null){
         GetWindowRect(Handle,out var r);int w=Math.Max(1,r.Right-r.Left),h=Math.Max(1,r.Bottom-r.Top);
         var result=new Bitmap(w,h,PixelFormat.Format32bppRgb);
         using var g=Graphics.FromImage(result);
@@ -127,17 +127,25 @@ internal sealed class LiveCapture(OriginalUiWindow window,string directory)
             var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(paint));using var stream=new MemoryStream();encoder.Save(stream);stream.Position=0;
             using var native=new Bitmap(stream);g.DrawImageUnscaled(native,(int)location.X-r.Left,(int)location.Y-r.Top);
         }
-        if(window.Ready.IsCompletedSuccessfully && !(window.Content is System.Windows.Controls.Grid layers && layers.Children.Count>1 && layers.Children[^1] is System.Windows.Controls.Border)){
+        if(window.Ready.IsCompletedSuccessfully && (foreground!=null || !(window.Content is System.Windows.Controls.Grid layers && layers.Children.Count>1 && layers.Children[^1] is System.Windows.Controls.Border))){
             using var stream=new MemoryStream();
             await (overlay?.CoreWebView2??window.Core).CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,stream);stream.Position=0;
             using var web=new Bitmap(stream);
             var browser=overlay??Browser;var start=browser.PointToScreen(new WpfPoint());var end=browser.PointToScreen(new WpfPoint(browser.ActualWidth,browser.ActualHeight));
+            // Preserve the live WPF card already painted above the browser surface.
+            var clip=g.Save();
+            if(foreground!=null){
+                var top=foreground.PointToScreen(new WpfPoint());
+                var bottom=foreground.PointToScreen(new WpfPoint(foreground.ActualWidth,foreground.ActualHeight));
+                g.ExcludeClip(Drawing.Rectangle.FromLTRB((int)top.X-r.Left,(int)top.Y-r.Top,(int)bottom.X-r.Left,(int)bottom.Y-r.Top));
+            }
             g.DrawImage(web,new Drawing.Rectangle((int)start.X-r.Left,(int)start.Y-r.Top,(int)Math.Round(end.X-start.X),(int)Math.Round(end.Y-start.Y)));
+            g.Restore(clip);
         }
         if(pointer is {} p)Cursors.Default.Draw(g,new Drawing.Rectangle((int)p.X-r.Left,(int)p.Y-r.Top,24,24));
         return result;
     }
-    internal async Task Still(string name,WebView2CompositionControl? overlay=null){using var image=await Capture(overlay);image.Save(Path.Combine(directory,name+".png"),ImageFormat.Png);}
+    internal async Task Still(string name,WebView2CompositionControl? overlay=null,FrameworkElement? foreground=null){using var image=await Capture(overlay,foreground);image.Save(Path.Combine(directory,name+".png"),ImageFormat.Png);}
     internal async Task Record(){
         var frameDir=Path.Combine(directory,"frames");Directory.CreateDirectory(frameDir);
         while(!stop){

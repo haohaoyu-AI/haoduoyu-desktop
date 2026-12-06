@@ -109,17 +109,19 @@ internal sealed partial class OriginalUiWindow
                 if(args.Button!=Forms.MouseButtons.Right)return;
                 try{
                     var data=(await EvaluateSystem("snapshot",null)).Deserialize<TraySnapshot>(SystemJson);
-                    if(data is null)return;
+                    if(data is null)throw new InvalidOperationException();
                     trayMenu?.Dispose();
                     trayMenu=TrayMenu.Build(data,row=>_ = RunTrayAction("toggle",row),ShowWorkspace,()=>{exiting=true;Close();});
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
                     trayMenu.Items.Insert(0,new Forms.ToolStripMenuItem(WidgetOpen ? "关闭桌面挂件" : "打开桌面挂件", null, async (_,_)=>await ToggleWidgetAsync()));
 #endif
+                    AddUpdateMenuItem(trayMenu);
                     trayMenu.Show(Forms.Cursor.Position);
                 }catch{
                     trayMenu?.Dispose(); trayMenu=new Forms.ContextMenuStrip();
                     trayMenu.Items.Add("打开工作台", null, (_,_)=>ShowWorkspace());
                     trayMenu.Items.Add("退出", null, (_,_)=>{exiting=true;Close();});
+                    AddUpdateMenuItem(trayMenu);
                     trayMenu.Show(Forms.Cursor.Position);
                 }
             };
@@ -224,7 +226,7 @@ internal sealed partial class OriginalUiWindow
             }
             if(!preferences.Alerts||DateTime.UtcNow.AddHours(8).Hour<9)return;
             var data=(await EvaluateSystem("alerts",null)).Deserialize<TraySnapshot>(SystemJson);
-            if(data is null)return;
+            if(data is null)throw new InvalidOperationException();
             foreach(var old in notices.Where(p=>p.Value.Row.Date!=data.Day).Select(p=>p.Key).ToArray())notices.Remove(old);
             foreach(var row in data.Alerts){
                 var key=row.Date+"|"+row.Kind+"|"+row.Id;

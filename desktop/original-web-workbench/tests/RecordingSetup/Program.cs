@@ -4,6 +4,8 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.Wpf;
 using System.Reflection;
 using System.Runtime.Loader;
 using System.Text.Json;
@@ -64,6 +66,17 @@ internal static class Program
         var library=new RecordingLibrary(recorder.Store);
         var keys=recorder.Keys;
         owner.AttachRecorder(recorder);
+        void KeyShots(string label){
+            using var theme=Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+            var old=theme.GetValue("AppsUseLightTheme");
+            try{
+                foreach(var mode in new[]{"Light","Dark"}){
+                    theme.SetValue("AppsUseLightTheme",mode=="Light"?1:0);
+                    var dialog=new RecordingKeysWindow(keys){Owner=owner};dialog.Show();
+                    Shot(dialog,evidence,label+"-"+mode);dialog.Close();
+                }
+            }finally{if(old==null)theme.DeleteValue("AppsUseLightTheme");else theme.SetValue("AppsUseLightTheme",old);}
+        }
         var code=1;
         owner.Loaded+=async (_,_)=>{
             try{
@@ -81,13 +94,35 @@ internal static class Program
                 await Wait(()=>Children<TextBlock>(w).Any(t=>t.Text.Contains("这把钥匙用不了")));
                 Shot(w,evidence,"01c-key-invalid");
                 if(keys.List().Keys.Count!=0)throw new IOException("Rejected key was saved");
-                Children<PasswordBox>(w).Single().Password="AIza00000000000000000000000000first-a1b2";
+                Children<PasswordBox>(w).Single().Password="synthetic:key+first-a1b2";
                 Click(w,"保存");await Wait(()=>!Children<PasswordBox>(w).Any());Shot(w,evidence,"02-key-saved");
                 if(Children<PasswordBox>(w).Any() || !Children<TextBlock>(w).Any(t=>t.Text.Contains("已保存")))throw new IOException("Missing key receipt");
+                KeyShots("01-added");
                 Click(w,"开始录音");await setup;
                 await Wait(()=>label.Content?.ToString()?.Contains("00:01")==true);Shot(owner,evidence,"03-recording");
+                model.Hold=new(TaskCreationOptions.RunContinuationsAsynchronously);
                 label.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Wait(()=>model.Processing);
+                ((MenuItem)menu.Items[1]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                await Wait(()=>Children<WebView2CompositionControl>(owner).Any(b=>b.CoreWebView2?.Source?.Contains("library.recordings.invalid")==true));
+                var reader=Children<WebView2CompositionControl>(owner).Single(b=>b.CoreWebView2?.Source?.Contains("library.recordings.invalid")==true).CoreWebView2;
+                async Task StatusShots(string status,string label){
+                    for(int n=0;;n++){
+                        if(await reader.ExecuteScriptAsync("document.getElementById('status')?.textContent==="+JsonSerializer.Serialize(status))=="true")break;
+                        if(n==100)throw new IOException("Recording reader did not reach "+status);
+                        await Task.Delay(100);
+                    }
+                    foreach(var mode in new[]{"light","dark"}){
+                        await reader.ExecuteScriptAsync("document.documentElement.style.colorScheme='"+mode+"'");
+                        await Task.Delay(150);
+                        using var file=File.Create(Path.Combine(evidence,label+"-"+mode+".png"));
+                        await reader.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,file);
+                    }
+                }
+                try{await StatusShots("转写中","02-transcribing");}finally{model.Hold.TrySetResult();}
                 await Wait(()=>library.List().Count(r=>r.Archived)==1);
+                await StatusShots("整理好了","02-completed");
+                await reader.ExecuteScriptAsync("document.getElementById('back').click()");
                 Shot(owner,evidence,"04-finished");
                 var manager=new RecordingKeysWindow(keys){Owner=owner};manager.Show();
                 Children<TextBox>(manager).Single().Text="备用号";
@@ -122,7 +157,7 @@ internal static class Program
                 manager.Close();manager=new RecordingKeysWindow(keys){Owner=owner};manager.Show();
                 if(!keys.List().Notice.Contains("所有钥匙"))throw new IOException("Missing exhausted key notice");
                 Shot(manager,evidence,"07b-all-keys-exhausted");
-                var toast=Windows.UI.Notifications.ToastNotificationManager.History.GetHistory("HaoduoyuDesktopPreview")
+                var toast=Windows.UI.Notifications.ToastNotificationManager.History.GetHistory(App.ProductionWorkspaceName)
                     .FirstOrDefault(t=>t.Tag=="recorder-keys" && t.Content.GetXml().Contains("所有钥匙"));
                 if(toast==null)throw new IOException("No quota notification in Windows history");
                 File.WriteAllText(Path.Combine(evidence,"quota-toast.xml"),toast.Content.GetXml());
@@ -140,6 +175,14 @@ internal static class Program
                         Click(darkKeys,"删除");Shot(darkKeys,evidence,"11-last-key-confirm");Click(darkKeys,"取消");darkKeys.Close();
                     }finally{if(old==null)theme.DeleteValue("AppsUseLightTheme");else theme.SetValue("AppsUseLightTheme",old);}
                 }
+                // Model a 3.9.1 credential previously rejected by the client-side format check.
+                foreach(var entry in keys.List().Keys.ToArray())keys.Delete(entry.Id);
+                keys.Add("原有钥匙","synthetic:legacy+restored","用不了");
+                File.Delete(Path.Combine(recorder.Store,"key-check-392"));
+                await recorder.Shutdown();
+                recorder=new WidgetRecorder(root,_=>new Tone(tone),http);
+                await Wait(()=>keys.List().Keys.Single().State=="可以用" && keys.List().Notice.Contains("重新检查"));
+                KeyShots("01-restored");
                 await recorder.Shutdown();code=0;
             }catch(Exception e){Console.Error.WriteLine(e);File.WriteAllText(Path.Combine(evidence,"error.txt"),e.ToString());}
             finally{app.Shutdown(code);}
@@ -153,11 +196,16 @@ internal static class Program
     }
     sealed class Model:HttpMessageHandler{
         public bool RejectFirst,RejectAll;
+        internal TaskCompletionSource? Hold;
+        internal volatile bool Processing;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken cancel){
-            if(request.Method==HttpMethod.Get){
+            using var body=JsonDocument.Parse(await request.Content!.ReadAsStreamAsync(cancel));
+            if(!body.RootElement.GetProperty("contents")[0].GetProperty("parts").EnumerateArray().Any(part=>part.TryGetProperty("inline_data",out _))){
                 await Task.Delay(300,cancel);
                 return new HttpResponseMessage(request.Headers.GetValues("x-goog-api-key").Single().Contains("invalid")?HttpStatusCode.BadRequest:HttpStatusCode.OK);
             }
+            Processing=true;
+            if(Hold!=null)await Hold.Task.WaitAsync(cancel);
             if(RejectAll || RejectFirst && request.Headers.GetValues("x-goog-api-key").Single().EndsWith("a1b2"))
                 return new HttpResponseMessage((HttpStatusCode)429);
             var text=JsonSerializer.Serialize(new {transcript="0:00 合成音轨",analysis="合成录音验收"});

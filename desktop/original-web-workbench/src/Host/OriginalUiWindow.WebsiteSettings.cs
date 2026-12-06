@@ -1,75 +1,111 @@
-#if DESKTOP_PRODUCTION
+#if DESKTOP_PRODUCTION && DESKTOP_NATIVE_STICKY_CANDIDATE
 using System.Diagnostics;
 using System.IO;
+using System.Text.Json;
 using System.Windows;
-using System.Windows.Controls;
+using System.Windows.Input;
+using Haoduoyu.OriginalUi.Policy;
 
 namespace Haoduoyu.OriginalUi;
 
 internal sealed partial class OriginalUiWindow
 {
-    private async void ShowWebsiteSettings()
-    {
-        string version="未读取";
-        if(websiteReady && IsWebsite(Core.Source)) {
-            try { version=await Core.ExecuteScriptAsync("document.querySelector('meta[name=haoduoyu-shell-version]')?.content"); }
-            catch(Exception) { version="页面暂不可用"; }
-        }
-        var panel = new StackPanel { Margin = new Thickness(22), MaxWidth = 480 };
-        panel.Children.Add(new TextBlock { Text = "安装包 " + WorkbenchCaption.VersionLabel });
-        panel.Children.Add(new TextBlock { Text = "当前网站版本 " + version.Trim('"'), TextWrapping = TextWrapping.Wrap });
-        void Choice(string label, string setting, bool enabled) {
-            var option = new CheckBox { Content = label, IsChecked = enabled, Margin = new Thickness(0,8,0,2) };
-            option.Click += (_, _) => SystemSetting("haoduoyu:system:" + setting + ":" + (option.IsChecked == true));
-            panel.Children.Add(option);
-        }
-        Choice("登录 Windows 时启动主窗口", "startup", AutoStarts());
-        Choice("北京时间 09:00 后提醒今日工作和待办", "alerts", preferences.Alerts);
-        Choice("关闭主窗口时保留托盘", "resident", preferences.Resident);
-        Choice("登录 Windows 时只显示挂件", "widgetStartup", preferences.WidgetStartup);
-        Choice("关闭主窗口时保留挂件", "keepWidget", preferences.KeepWidget);
-        panel.Children.Add(new TextBlock { Margin = new Thickness(0,12,0,4), TextWrapping = TextWrapping.Wrap,
-            Text = "旧记录按原日期保存在本机。挂件跨天碎碎念会自动补记；结果未确认的写入保留原文与队列。" });
-        if (legacyWarning != null) panel.Children.Add(new TextBlock {Text = legacyWarning, TextWrapping = TextWrapping.Wrap});
-        var backup = new Button {Content = "查看 3.5 / 3.6 本机旧记录", IsEnabled = legacyWarning == null};
-        backup.Click += (_, _) => ShowLegacyReview();
-        panel.Children.Add(backup);
-#if DESKTOP_NATIVE_STICKY_CANDIDATE
-        panel.Children.Add(new TextBlock {Text="录音快捷键 · Ctrl+Alt 加以下按键"});
-        var keys=new ComboBox {ItemsSource=new[]{System.Windows.Input.Key.R,System.Windows.Input.Key.M,System.Windows.Input.Key.F9},SelectedItem=recordKey};
-        keys.SelectionChanged+=(_,_)=>{
-            if(keys.SelectedItem is System.Windows.Input.Key key && key!=recordKey && !SetRecordKey(key)){
-                keys.SelectedItem=recordKey;MessageBox.Show(this,"快捷键不可用，请换一个。");
+    private const string SettingsScript="""
+        if(self===top && location.origin==='https://haoduoyu.xyz'){
+          const send=command=>chrome.webview.postMessage('desktop-settings/'+command);
+          function attach(){
+            for(const [id,title] of [['ai-settings','录音 API'],['widget-tags-settings','Windows 桌面']]){
+              const tab=id==='ai-settings'?'ai':'todo';
+              const selected=document.querySelector('[data-action=settings-tab][aria-pressed=true]')?.dataset.tab;
+              const existing=document.getElementById('desktop-'+id);
+              if(selected!==tab){existing?.remove();continue;}
+              const anchor=document.querySelector('#page-content');
+              if(!anchor || existing)continue;
+              const section=document.createElement('section');
+              section.className='card panel';section.id='desktop-'+id;
+              const heading=document.createElement('h2');heading.textContent=title;section.append(heading);
+              const actions=document.createElement('div');actions.className='head-actions';
+              function button(label,command){
+                const b=document.createElement('button');b.className='btn small';b.textContent=label;
+                b.onclick=e=>{if(e.isTrusted)send(command)};actions.append(b);return b;
+              }
+              if(id==='ai-settings'){
+                button('管理这台电脑的 Gemini 钥匙','keys');
+                const update=button('⟳ 检查更新','check-update');update.id='desktop-update';update.style.display='none';
+                section.append(actions);
+              }else{
+                for(const [key,title] of Object.entries({startup:'登录 Windows 时启动主窗口',alerts:'北京时间 09:00 后提醒今日工作和待办',resident:'关闭主窗口时保留托盘',widgetStartup:'登录 Windows 时只显示挂件',keepWidget:'关闭主窗口时保留挂件'})){
+                  const line=document.createElement('div'),label=document.createElement('label'),box=document.createElement('input');
+                  box.type='checkbox';box.dataset.desktopChoice=key;box.onchange=e=>{if(e.isTrusted)send(key+'/'+box.checked)};
+                  label.className='check-option';label.append(box,' '+title);line.append(label);section.append(line);
+                }
+                const label=document.createElement('label'),select=document.createElement('select');
+                select.id='desktop-record-key';select.className='input';label.className='form-field field-spaced';
+                for(const key of ['R','M','F9'])select.add(new Option('Ctrl+Alt+'+key,key));
+                select.onchange=e=>{if(e.isTrusted)send('shortcut/'+select.value)};
+                label.append('录音快捷键 ',select);section.append(label);
+                button('查看本机旧记录','legacy');button('打开本机备份','backup');button('打开关窗草稿','drafts');
+                button('查看未同步原文','pending');
+                const info=document.createElement('p');info.id='desktop-settings-info';info.className='hint';section.append(actions,info);
+              }
+              anchor.before(section);send('read');
             }
-        };
-        panel.Children.Add(keys);
-        var api=new Button{Content="录音 API"};
-        var keyError=new TextBlock{TextWrapping=TextWrapping.Wrap};
-        api.Click+=(_,_)=>{
-            try{if(widgetRecorder!=null){new Recorder.RecordingKeysWindow(widgetRecorder.Keys){Owner=Window.GetWindow(api)}.ShowDialog();widgetRecorder.Resume();}keyError.Text="";}
-            catch(Exception ex){keyError.Text=ex is Recorder.RecordingIssue?ex.Message:"钥匙设置暂时读不出来，原文件已保留。";}
-        };
-        panel.Children.Add(keyError);
-        panel.Children.Add(api);
-        if(widgetFailures.Count>0 && Directory.Exists(WidgetDraftsFolder)){
-            var drafts=new Button{Content="查看未同步原文"};
-            drafts.Click+=(_,_)=>{Haoduoyu.OriginalUi.Policy.FileSystemTrust.RejectLinksInExistingPath(WidgetDraftsFolder);Process.Start(new ProcessStartInfo(WidgetDraftsFolder){UseShellExecute=true});};
-            panel.Children.Add(drafts);
+          }
+          chrome.webview.addEventListener('message',({data})=>{
+            if(data.kind!=='desktop-options')return;
+            document.querySelectorAll('[data-desktop-choice]').forEach(box=>box.checked=data[box.dataset.desktopChoice]);
+            const update=document.querySelector('#desktop-update');if(update)update.style.display=data.updateFallback?'':'none';
+            const key=document.querySelector('#desktop-record-key');if(key)key.value=data.recordKey;
+            const info=document.querySelector('#desktop-settings-info');if(info)info.textContent=data.info;
+          });
+          document.addEventListener('DOMContentLoaded',()=>{
+            attach();new MutationObserver(attach).observe(document.body,{childList:true,subtree:true});
+            const root=document.documentElement;
+            function palette(){
+              const color=getComputedStyle(root).getPropertyValue('--color-background').trim();
+              if(/^#[0-9a-f]{6}$/i.test(color))send('palette/'+color.slice(1));
+            }
+            palette();new MutationObserver(palette).observe(root,{attributes:true,attributeFilter:['data-skin']});
+          });
         }
-#endif
-        var folder = new Button {Content="打开迁移前的本机备份", IsEnabled = legacyWarning == null};
-        folder.Click += (_, _) => Process.Start(new ProcessStartInfo(LegacyFolder) { UseShellExecute = true });
-        panel.Children.Add(folder);
-        var closeDrafts = new Button {Content="打开关窗草稿"};
-        closeDrafts.Click += (_, _) => {
-            Haoduoyu.OriginalUi.Policy.FileSystemTrust.RejectLinksInExistingPath(DraftFolder);
-            Directory.CreateDirectory(DraftFolder);
-            Process.Start(new ProcessStartInfo(DraftFolder) {UseShellExecute=true});
-        };
-        panel.Children.Add(closeDrafts);
-        var dialog = new Window { Owner = this, Content = panel, Title = "桌面设置", SizeToContent = SizeToContent.WidthAndHeight,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner };
-        dialog.ShowDialog();
+        """;
+    private void DesktopSetting(string command)
+    {
+        if(command.StartsWith("palette/",StringComparison.Ordinal)){
+            if(command.Length==14 && int.TryParse(command.AsSpan(8),System.Globalization.NumberStyles.AllowHexSpecifier,
+                System.Globalization.CultureInfo.InvariantCulture,out var color) && pageRgb!=color){
+                pageRgb=color;ApplyCaptionMaterial();
+            }
+            return;
+        }
+        string? error=null;
+        try{
+            void OpenFolder(string path){
+                FileSystemTrust.RejectLinksInExistingPath(path);Directory.CreateDirectory(path);
+                Process.Start(new ProcessStartInfo(path){UseShellExecute=true});
+            }
+            switch(command){
+                case "read":break;
+                case "check-update":if(checkUpdate!=null)_=checkUpdate();break;
+                case "keys":if(widgetRecorder!=null){new Recorder.RecordingKeysWindow(widgetRecorder.Keys){Owner=this}.ShowDialog();widgetRecorder.Resume();}break;
+                case "legacy" when legacyWarning==null:ShowLegacyReview();break;
+                case "backup" when legacyWarning==null:OpenFolder(LegacyFolder);break;
+                case "drafts":OpenFolder(DraftFolder);break;
+                case "pending":OpenFolder(WidgetDraftsFolder);break;
+                default:
+                    var parts=command.Split('/');
+                    if(parts.Length!=2)break;
+                    if(parts[0]=="shortcut" && parts[1] is ("R" or "M" or "F9")){
+                        if(!SetRecordKey(Enum.Parse<Key>(parts[1])))error="快捷键已被占用，请换一个。";
+                    }else if(parts[0] is "startup" or "alerts" or "resident" or "widgetStartup" or "keepWidget"){
+                        SystemSetting("haoduoyu:system:"+parts[0]+":"+parts[1]);
+                    }
+                    break;
+            }
+        }catch(Exception){error="操作未完成，请检查本机设置。";}
+        Core.PostWebMessageAsJson(JsonSerializer.Serialize(new {kind="desktop-options",recordKey=recordKey.ToString(),
+            updateFallback=checkUpdate!=null && tray?.Visible!=true,startup=AutoStarts(),alerts=preferences.Alerts,resident=preferences.Resident,widgetStartup=preferences.WidgetStartup,
+            keepWidget=preferences.KeepWidget,info=error??legacyWarning??("安装包 "+WorkbenchCaption.VersionLabel)}));
     }
 }
 #endif

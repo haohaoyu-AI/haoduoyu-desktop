@@ -21,5 +21,5 @@ dialog::backdrop{background:#0006}dialog input{width:auto}dialog footer{text-ali
 #listNotice{color:var(--primary);margin:6px 0}#listNotice:empty{display:none}
 
 #list .needs-setup{position:relative}
-#list .needs-setup button{padding-right:4.5em}
+#list .needs-setup .list-retry{width:auto;padding:3px 10px;margin:0 0 8px 12px;color:var(--primary);border-color:var(--divider)}
 #list .needs-setup a{position:absolute;right:12px;bottom:12px;color:var(--primary);font-size:13px}

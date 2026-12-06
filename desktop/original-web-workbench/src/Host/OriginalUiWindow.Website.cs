@@ -49,7 +49,7 @@ internal sealed partial class OriginalUiWindow
         } catch (Exception ex) {
             legacyWarning = "旧资料备份或交接未完成，原库已保留，下次启动会重试。\n" + ex.Message;
             System.Diagnostics.Trace.TraceWarning(legacyWarning);
-            caption.AddDesktopCommand("旧资料待处理", ShowWebsiteSettings);
+
         }
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
         var noteTimer=new DispatcherTimer {Interval=TimeSpan.FromMinutes(1)};
@@ -58,8 +58,7 @@ internal sealed partial class OriginalUiWindow
         noteTimer.Start();
 #endif
         InstallCachedNavigation(core, environment);
-        caption.AddDesktopCommand("桌面设置", ShowWebsiteSettings);
-        caption.AddDesktopCommand("Windows 听写", BeginWebsiteDictation);
+
         core.NavigationStarting += (_, e) => {
             if (!IsWebsite(e.Uri)) { e.Cancel = true; return; }
             websiteReady = false;
@@ -88,6 +87,9 @@ internal sealed partial class OriginalUiWindow
             if (!IsWebsite(e.Source) || core.Source != e.Source) return;
             var raw = e.WebMessageAsJson;
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
+            if(raw.Length<120 && raw.StartsWith("\"desktop-settings/",StringComparison.Ordinal)){
+                DesktopSetting(JsonSerializer.Deserialize<string>(raw)!["desktop-settings/".Length..]);return;
+            }
             if (raw == "\"open-recordings\"") { ShowRecordings(null); return; }
             if (raw == "\"widget-changed\"") { refreshWidget?.Invoke(); return; }
 #endif
@@ -153,6 +155,7 @@ internal sealed partial class OriginalUiWindow
               },{once:true});
             }
             """);
+        await core.AddScriptToExecuteOnDocumentCreatedAsync(SettingsScript);
         EnableNativeStickyEntry(core);
 #endif
         core.Navigate(WebsiteHome);
@@ -200,19 +203,6 @@ internal sealed partial class OriginalUiWindow
             throw new WebsiteRequestException(status.GetInt32(), reply.GetProperty("code").GetString());
         return reply.TryGetProperty("value", out var value) ? value.Clone() : default;
     }
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    private static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
-    private void BeginWebsiteDictation()
-    {
-        if (!IsActive || !websiteReady || !IsWebsite(Core.Source)) return;
-        browser.Focus();
-        // The Windows voice typing panel targets the editor that already owns the caret.
-        keybd_event(0x5B, 0, 0, UIntPtr.Zero);
-        keybd_event(0x48, 0, 0, UIntPtr.Zero);
-        keybd_event(0x48, 0, 2, UIntPtr.Zero);
-        keybd_event(0x5B, 0, 2, UIntPtr.Zero);
-    }
-
     private OfflineDraft? ReadOfflineDraft()
     {
         FileSystemTrust.RejectLinksInExistingPath(WebsiteDraft);

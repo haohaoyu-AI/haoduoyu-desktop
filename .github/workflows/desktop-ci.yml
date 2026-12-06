@@ -189,11 +189,12 @@ jobs:
         uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: desktop-391-walkthrough
+          name: desktop-392-walkthrough
           path: |
             ${{ runner.temp }}/window-evidence/recording-setup/*.png
             ${{ runner.temp }}/window-evidence/live/recordings/delete-*.png
             ${{ runner.temp }}/window-evidence/live/recordings/retry-*.png
+            ${{ runner.temp }}/window-evidence/live/0*.png
             ${{ runner.temp }}/window-evidence/live/widget-note-*.png
             ${{ runner.temp }}/window-evidence/live/widget-recovered-notes.png
           if-no-files-found: warn

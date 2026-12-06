@@ -15,7 +15,9 @@ public sealed class StickyViewModel(LocalTodoClient client, DateOnly date, bool 
     private IReadOnlyList<NativeNote> notes = [];
     private string[] labels = [];
     private bool busy, writing, notesTab, completedExpanded, noteWork, offline;
-    private string draft = "", status = "", offlineDetail = OfflineHint;
+    private string todoDraft="", noteDraft="";
+    private string draft {get=>notesTab?noteDraft:todoDraft;set{if(notesTab)noteDraft=value;else todoDraft=value;}}
+    private string status = "", offlineDetail = OfflineHint;
     /// <summary>A hint for a click that gave up waiting; the running operation shows it again when it ends.</summary>
     private string? deferredNotice;
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -26,16 +28,20 @@ public sealed class StickyViewModel(LocalTodoClient client, DateOnly date, bool 
     public bool CanWrite => day is not null && !busy && !client.WriteOutcomeUnknown;
     /// <summary>Controls stay usable during a background refresh; user actions queue behind it.</summary>
     public bool CanInteract => day is not null && !client.WriteOutcomeUnknown;
-    public bool HasDraft => draft.Length != 0;
-    public string Draft { get => draft; set { draft = value; Changed(); Changed(nameof(HasDraft)); } }
+    public Func<string,bool>? PersistNote {private get;set;}
+    public bool SavedNoteDraft {get;private set;}
+    public void RestoreNote(string text){noteDraft=text;SavedNoteDraft=true;if(notesTab)Changed(nameof(Draft));}
+    public bool HasDraft => todoDraft.Length!=0 || noteDraft.Length!=0 && !SavedNoteDraft;
+    public string Draft { get => draft; set { draft = value; if(notesTab)SavedNoteDraft=PersistNote?.Invoke(value)==true; Changed(); Changed(nameof(HasDraft)); } }
 
     /// <summary>The 待办 | 碎碎念 tabs: the list and the box below follow the tab.</summary>
-    public bool NotesTab { get => notesTab; set { if (notesTab == value) return; notesTab = value; NotifyAll(); } }
+    public bool NotesTab { get => notesTab; set { if (notesTab == value) return; notesTab = value; Changed(nameof(Draft)); NotifyAll(); } }
     /// <summary>Completed todos fold into one quiet line at the end of the list.</summary>
     public bool CompletedExpanded { get => completedExpanded; set { completedExpanded = value; Changed(); } }
     /// <summary>The 生活 / 工作 switch inside the note box.</summary>
-    public bool NoteWork { get => noteWork; set { noteWork = value; Changed(); Changed(nameof(CategoryLabel)); } }
-    public string CategoryLabel => noteWork ? "工作" : "生活";
+    public bool NoteWork { get => noteWork; set { CategoryLabel=value?"工作":"生活"; } }
+    private string category="生活";
+    public string CategoryLabel {get=>category;set{category=value;noteWork=value=="工作";Changed();Changed(nameof(NoteWork));}}
     public string Placeholder => notesTab ? "记一句…" : "待办…";
 
     private string selectedTag="全部";
@@ -108,9 +114,9 @@ public sealed class StickyViewModel(LocalTodoClient client, DateOnly date, bool 
     }
     public Task AddAsync() => day is null ? Task.CompletedTask : RunAsync(async () =>
     {
-        var originalDraft = draft;
+        var originalDraft = todoDraft;
         var saved = await client.CreateAsync(Date, originalDraft,tag:selectedTag=="全部"?null:selectedTag);
-        if (draft == originalDraft) ClearDraft();
+        if (todoDraft == originalDraft){todoDraft="";Changed(nameof(Draft));Changed(nameof(HasDraft));}
         Merge(saved);
         status = saved.Original.TryGetProperty("tag_error", out var error) && error.ValueKind == JsonValueKind.String
             ? TagNotSavedHint : "";
@@ -119,12 +125,14 @@ public sealed class StickyViewModel(LocalTodoClient client, DateOnly date, bool 
     public async Task AddNoteAsync()
     {
         if (!CanInteract) return;
-        if (labels.Length == 0 && draft.IndexOfAny(['#', '＃']) >= 0) await LoadLabelsAsync();
+        var original=noteDraft;
+        var selectedCategory=category;
+        if (labels.Length == 0 && original.IndexOfAny(['#', '＃']) >= 0) await LoadLabelsAsync();
         await RunAsync(async () => {
-            var original = draft;
             var (text, tags) = NoteTags.Extract(original, labels);
-            var saved = await client.CreateNoteAsync(Date, text, noteWork ? "work" : "life", tags);
-            if (draft == original) ClearDraft();
+            if(selectedCategory is not ("工作" or "生活"))tags=tags.Append(selectedCategory).Distinct().ToArray();
+            var saved = await client.CreateNoteAsync(Date, text, selectedCategory=="工作" ? "work" : "life", tags);
+            if (noteDraft == original){noteDraft="";SavedNoteDraft=PersistNote?.Invoke("")==true;Changed(nameof(Draft));Changed(nameof(HasDraft));}
             notes = notes.Where(note => note.Id != saved.Id).Append(saved)
                 .OrderBy(note => note.CreatedAt ?? DateTimeOffset.MaxValue).ThenBy(note => note.Id, StringComparer.Ordinal).ToArray();
             status = saved.PendingWebsite ? "已存本机，网站尚未确认。将自动重试。" : "";
@@ -147,7 +155,6 @@ public sealed class StickyViewModel(LocalTodoClient client, DateOnly date, bool 
     public static TimeSpan CompletionPause { get; set; } = TimeSpan.FromMilliseconds(180);
     private NativeTodo Current(NativeTodo row) => day?.Items.FirstOrDefault(item => item.Id == row.Id) ?? row;
     private string Settled() => client.WriteOutcomeUnknown ? UnknownHint : "";
-    private void ClearDraft() { draft = ""; Changed(nameof(Draft)); Changed(nameof(HasDraft)); }
 
     private async Task ReadNotesQuietly(DateOnly target)
     {

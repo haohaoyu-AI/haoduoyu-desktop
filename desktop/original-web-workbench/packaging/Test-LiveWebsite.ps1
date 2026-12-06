@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$AppDir,[Parameter(Mandatory)][string]$Evidence)
+param([Parameter(Mandatory)][string]$AppDir,[Parameter(Mandatory)][string]$Evidence,[switch]$AcceptanceOnly)
 $ErrorActionPreference='Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows') {throw 'Temporary Windows runner required'}
 $root=$env:GITHUB_WORKSPACE
@@ -6,7 +6,7 @@ $temp=$env:RUNNER_TEMP
 $site=Join-Path $root 'live-website'
 $project=Join-Path $PSScriptRoot '../tests/WindowEvidence/WindowEvidence.csproj'
 function Capture($phase) {
-    dotnet run --project $project -c Release "-p:AppDir=$AppDir" -- $AppDir "website-$phase" $Evidence "$temp/window-seed.js"
+    dotnet run --project $project -c Release "-p:WidgetAcceptance=$($AcceptanceOnly.IsPresent)" "-p:AppDir=$AppDir" -- $AppDir "website-$phase" $Evidence "$temp/window-seed.js"
     if($LASTEXITCODE){throw "Installed live website scenario failed: $phase"}
 }
 function Start-Fixture {
@@ -22,6 +22,13 @@ function Start-Fixture {
     $errors=Get-Content "$temp/fixture-errors.txt" -Raw
     Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
     throw "Synthetic HTTPS server did not become ready within two minutes: $errors"
+}
+if($AcceptanceOnly){
+    New-Item -ItemType Directory -Force $Evidence | Out-Null
+    Set-Content "$temp/website-version.txt" 'B'
+    $p=Start-Fixture
+    try{Capture 'acceptance'}finally{Stop-Process -Id $p.Id -Force}
+    return
 }
 git -C $site archive -o "$temp/website-A.zip" 03495dd public
 if($LASTEXITCODE){throw 'Cannot prepare previous website'}

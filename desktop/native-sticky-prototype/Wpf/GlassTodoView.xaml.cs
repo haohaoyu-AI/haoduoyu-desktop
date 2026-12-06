@@ -144,18 +144,14 @@ public partial class GlassTodoView : UserControl
         WidgetFeedback.Visibility=text.Length==0?Visibility.Collapsed:Visibility.Visible;
         if(transient)feedbackTimer.Start();
     }
-    public void FocusNote(){var box=Model.NotesTab?DraftBox:QuickNote;box.Focus();Keyboard.Focus(box);}
+    public void FocusNote(){ShowNotes(true);DraftBox.Focus();Keyboard.Focus(DraftBox);}
+    private Func<string,Task<bool>>? offlineNote;
     public void EnableInlineNotes(string draft,Func<string,bool> persist,Func<string,Task<bool>> submit,Func<NativeTodo,string,Task<long?>> remark)
     {
-        saveRemark=remark;QuickNote.Text=draft;UpdateMode();
-        void Hint()=>QuickNoteHint.Visibility=QuickNote.Text.Length==0?Visibility.Visible:Visibility.Collapsed;
-        Hint();
-        QuickNote.TextChanged+=(_,_)=>{Hint();UnsavedQuickNote=!persist(QuickNote.Text) && QuickNote.Text.Length>0;};
-        QuickNote.PreviewKeyDown+=async (_,e)=>{
-            if(e.Key!=Key.Enter || e.IsRepeat || QuickNote.IsReadOnly || string.IsNullOrWhiteSpace(QuickNote.Text))return;
-            e.Handled=true;QuickNote.IsReadOnly=true;
-            try {if(await submit(QuickNote.Text))QuickNote.Clear();}
-            finally {QuickNote.IsReadOnly=false;}
+        saveRemark=remark;offlineNote=submit;
+        Model.RestoreNote(draft);
+        Model.PersistNote=text=>{
+            bool saved=persist(text);UnsavedQuickNote=!saved;return saved;
         };
         // A website refresh can recreate a row between focus and input. Also settle a
         // changed editor which has already lost keyboard focus during reattachment.
@@ -168,32 +164,13 @@ public partial class GlassTodoView : UserControl
         TodoRemark.LostKeyboardFocus+=async (_,_)=>await CommitRemark();
         RowFocus.Click+=(_,_)=>{if(FocusIdle.IsVisible && editing!=null)RowFocusRequested?.Invoke(editing);};
     }
+    private string[] categories=["生活","工作"];
+    private Action<string>? saveCategory;
     public void ConfigureTags(string[] tags,string selected,Action<string> persist)
     {
-        TagButtons.Visibility=Visibility.Visible;
-        void Paint(){
-            TagButtons.Children.Clear();
-            double available=TagButtons.ActualWidth;
-            double used=0;
-            var menu=new ContextMenu();
-            foreach(var tag in tags){
-                void Select(){Model.SelectedTag=tag;persist(tag);Paint();}
-                var button=new Button{Content=tag,Style=(Style)FindResource("FocusButton"),Padding=new Thickness(6,1,6,1),
-                    FontWeight=tag==Model.SelectedTag?FontWeights.Bold:FontWeights.Normal};
-                button.Measure(new Size(double.PositiveInfinity,double.PositiveInfinity));
-                used+=button.DesiredSize.Width;
-                if(available>0 && used+44>available && tag!=tags[0]){
-                    var option=new MenuItem{Header=tag,IsChecked=tag==Model.SelectedTag};
-                    option.Click+=(_,_)=>Select();menu.Items.Add(option);
-                } else {button.Click+=(_,_)=>Select();TagButtons.Children.Add(button);}
-            }
-            if(menu.Items.Count>0){
-                var more=new Button{Content="更多",Style=(Style)FindResource("FocusButton"),ContextMenu=menu};
-                more.Click+=(_,_)=>{menu.PlacementTarget=more;menu.IsOpen=true;};TagButtons.Children.Add(more);
-            }
-        }
-        Model.SelectedTag=tags.Contains(selected)?selected:tags[0];
-        TagButtons.SizeChanged+=(_,_)=>Paint();Paint();
+        categories=new[]{"生活"}.Concat(tags.Where(t=>t!="全部")).Distinct().ToArray();
+        Model.CategoryLabel=categories.Contains(selected)?selected:"生活";
+        saveCategory=persist;
     }
     private void CollapseClicked(object sender, RoutedEventArgs e) => CollapseRequested?.Invoke(this, EventArgs.Empty);
     private void PinClicked(object sender, RoutedEventArgs e)
@@ -301,19 +278,29 @@ public partial class GlassTodoView : UserControl
     {
         if (NoteScroll is null) return;
         var notes = Model.NotesTab;
-        QuickNotePanel.Visibility = !notes && saveRemark!=null ? Visibility.Visible : Visibility.Collapsed;
+
         TodoScroll.Visibility = notes ? Visibility.Collapsed : Visibility.Visible;
         NoteScroll.Visibility = notes ? Visibility.Visible : Visibility.Collapsed;
         CategoryChip.Visibility = notes ? Visibility.Visible : Visibility.Collapsed;
         if (!notes) TagPopup.IsOpen = false;
     }
     private void CompletedToggleClicked(object sender, RoutedEventArgs e) => Model.CompletedExpanded = !Model.CompletedExpanded;
-    private void CategoryClicked(object sender, RoutedEventArgs e) => Model.NoteWork = !Model.NoteWork;
+    private void CategoryClicked(object sender, RoutedEventArgs e) {
+        Model.CategoryLabel=categories[(Array.IndexOf(categories,Model.CategoryLabel)+1)%categories.Length];
+        saveCategory?.Invoke(Model.CategoryLabel);
+    }
 
     // The box
     private async void AddClicked(object sender, RoutedEventArgs e) => await SaveDraftAsync();
     private async Task SaveDraftAsync()
     {
+        if(!Model.CanInteract && Model.NotesTab && offlineNote!=null && !DraftBox.IsReadOnly && !string.IsNullOrWhiteSpace(Model.Draft)){
+            string text=Model.Draft;
+            DraftBox.IsReadOnly=true;
+            try{if(await offlineNote(text) && Model.NotesTab && Model.Draft==text)Model.Draft="";}
+            finally{DraftBox.IsReadOnly=false;}
+            return;
+        }
         if (!Model.CanInteract || string.IsNullOrWhiteSpace(Model.Draft)) return; // an empty Enter does nothing
         TagPopup.IsOpen = false;
         var today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(8));
@@ -420,7 +407,7 @@ public partial class GlassTodoView : UserControl
             Set("SurfaceBrush", SystemColors.WindowBrush); Set("EdgeBrush", SystemColors.WindowTextBrush);
             Set("InkBrush", SystemColors.WindowTextBrush); Set("MutedBrush", SystemColors.WindowTextBrush);
             Set("PlaceholderBrush", SystemColors.GrayTextBrush); Set("IconBrush", SystemColors.WindowTextBrush);
-            Set("AccentBrush", SystemColors.HighlightBrush); Set("AccentSoftBrush", SystemColors.WindowBrush);
+            Set("SelectedFocusTextBrush", SystemColors.HighlightTextBrush); Set("AccentBrush", SystemColors.HighlightBrush); Set("AccentSoftBrush", SystemColors.WindowBrush);
             Set("TrackBrush", SystemColors.WindowBrush); Set("SegmentBrush", SystemColors.HighlightBrush);
             Set("FieldBrush", SystemColors.WindowBrush); Set("FieldStrokeBrush", SystemColors.WindowTextBrush);
             Set("FocusStrokeBrush", SystemColors.HighlightBrush); Set("DividerBrush", SystemColors.WindowTextBrush);
@@ -438,7 +425,7 @@ public partial class GlassTodoView : UserControl
     private static readonly (string Key, string Value)[] Light =
     [
         ("EdgeBrush", "#8CFFFFFF"), ("InkBrush", "#24323F"), ("MutedBrush", "#6F6D75"), ("PlaceholderBrush", "#8E8B93"),
-        ("IconBrush", "#4E5860"), ("AccentBrush", "#A44E38"), ("AccentSoftBrush", "#17A44E38"), ("TrackBrush", "#12514944"),
+        ("IconBrush", "#4E5860"), ("SelectedFocusTextBrush", "#FFFFFF"), ("AccentBrush", "#A44E38"), ("AccentSoftBrush", "#17A44E38"), ("TrackBrush", "#12514944"),
         ("SegmentBrush", "#E6FFFFFF"), ("FieldBrush", "#80FFFFFF"), ("FieldStrokeBrush", "#17514944"), ("FocusStrokeBrush", "#8CA44E38"),
         ("DividerBrush", "#1C514944"), ("BoxStrokeBrush", "#8A8C92"), ("CheckBrush", "#A44E38"), ("CheckMarkBrush", "#FFFFFF"),
         ("HoverBrush", "#99FFFFFF"), ("LifeBrush", "#6E9A80"), ("MenuBrush", "#F7FBF9F7"), ("TipBrush", "#FBFAF9"), ("TipEdgeBrush", "#1F514944"),
@@ -446,7 +433,7 @@ public partial class GlassTodoView : UserControl
     private static readonly (string Key, string Value)[] Dark =
     [
         ("EdgeBrush", "#24FFFFFF"), ("InkBrush", "#FAFCFB"), ("MutedBrush", "#CCD5D0"), ("PlaceholderBrush", "#808A85"),
-        ("IconBrush", "#C6CDC9"), ("AccentBrush", "#E8A08A"), ("AccentSoftBrush", "#24E8A08A"), ("TrackBrush", "#14FFFFFF"),
+        ("IconBrush", "#C6CDC9"), ("SelectedFocusTextBrush", "#30221E"), ("AccentBrush", "#E8A08A"), ("AccentSoftBrush", "#24E8A08A"), ("TrackBrush", "#14FFFFFF"),
         ("SegmentBrush", "#2BFFFFFF"), ("FieldBrush", "#10FFFFFF"), ("FieldStrokeBrush", "#1AFFFFFF"), ("FocusStrokeBrush", "#8CE8A08A"),
         ("DividerBrush", "#17FFFFFF"), ("BoxStrokeBrush", "#94A09A"), ("CheckBrush", "#D98B73"), ("CheckMarkBrush", "#1B2124"),
         ("HoverBrush", "#14FFFFFF"), ("LifeBrush", "#8DBA9F"), ("MenuBrush", "#F724292C"), ("TipBrush", "#2B3033"), ("TipEdgeBrush", "#24FFFFFF"),

@@ -62,13 +62,15 @@ internal sealed class RecordingLibrary(string store)
                     "原音已存 Drive · 请设置 Gemini"=>"先保存一把 Gemini 钥匙，之前的录音就会自动整理。",
                     _=>null
                 };
-                bool canRetry=setupHint==null && job.Phase!="done" && (job.Paused || job.RetryAfter>DateTimeOffset.UtcNow) && !job.Blocked;
-                bool failed=setupHint==null && job.Phase!="done" && job.Status!=RecordingFolder.Waiting &&
-                    !job.Status.StartsWith("Gemini 配额受限") && (job.Attempts>0 || job.Paused || job.Blocked);
+                bool done=job.Phase=="done";
+                bool pending=job.Status is "上传中" or "转写中" or "正在保存整理结果" or "已存本机 · 等待同步" or "已恢复中断的录音";
+                bool failed=!done && (!pending || job.Blocked || job.Paused || job.Attempts>0);
+                string reason=pending?"上次整理中断，请重试。":setupHint??Status(job);
+                string status=done?"整理好了":failed?"失败 · "+reason:"转写中";
                 items.Add((time,new(id,Title(job,summary),time.ToString("yyyy-MM-dd HH:mm"),
-                    $"{(int)duration.TotalMinutes}:{duration.Seconds:00}",setupHint==null?Status(job):"设置还没完成",
+                    $"{(int)duration.TotalMinutes}:{duration.Seconds:00}",status,
                     summary,Text(RecordingFiles.Transcript),File.Exists(Path.Combine(dir,RecordingFiles.Audio)),
-                    job.SyncRoot.Length>0 || job.DriveIds.ContainsKey(id),canRetry,job.Phase=="done",failed,setupHint)));
+                    job.SyncRoot.Length>0 || job.DriveIds.ContainsKey(id),failed,done,failed,setupHint)));
             }
             catch(Exception ex) when(ex is JsonException or IOException or RecordingIssue or UnauthorizedAccessException)
             { /* One unreadable receipt should not hide other recordings. */ }

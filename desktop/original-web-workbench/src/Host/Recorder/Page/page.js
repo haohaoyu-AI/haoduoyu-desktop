@@ -21,15 +21,24 @@ function render() {
       button.append(label);
     }
     button.onclick = () => { selected=r.id; el('notice').textContent=''; render(); };
-    if (!r.setupHint) return button;
+    if (!r.canRetry && !r.setupHint) return button;
     const item = document.createElement('div');
     item.className='needs-setup';
+    item.append(button);
+    if(r.canRetry){
+      const retry=document.createElement('button');
+      retry.className='list-retry';
+      retry.textContent='重试';
+      retry.onclick=()=>send('retry',r.id);
+      item.append(retry);
+    }
+    if(!r.setupHint)return item;
     const setup = document.createElement('a');
     setup.href='#settings';
     setup.textContent='去设置';
     setup.setAttribute('aria-label',r.title+'：去设置');
     setup.onclick=event=>{event.preventDefault();send('settings',r.id);};
-    item.append(button,setup);
+    item.append(setup);
     return item;
   }));
   const next = row?.hasAudio ? 'https://audio.recordings.invalid/'+row.id+'/'+encodeURIComponent('音频.mp3') : '';
@@ -48,7 +57,7 @@ function render() {
   el('status').textContent=row.status;
   el('status').classList.toggle('failed',row.failed);
   el('drive').hidden=!row.hasFolder;
-  el('retry').hidden=!row.canRetry || ['上传中','转写中','正在保存整理结果'].includes(row.status);
+  el('retry').hidden=!row.canRetry;
   el('player').hidden=!row.hasAudio;
   el('download').hidden=row.hasAudio || !row.hasFolder;
   if (row.archived && row.hasFolder && !row.hasAudio && !requestedAudio.has(row.id)) {

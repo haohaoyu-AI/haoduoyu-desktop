@@ -1,5 +1,8 @@
 using System;
 using System.IO;
+using System.Linq;
+using System.Net.Http;
+using System.Windows;
 using System.Reflection;
 using System.Text.Json;
 using System.Threading.Tasks;
@@ -10,7 +13,7 @@ using Microsoft.Web.WebView2.Wpf;
 
 internal static class RecordingEvidence
 {
-    internal static async Task Check(OriginalUiWindow window,string root,string evidence)
+    internal static async Task Check(OriginalUiWindow window,string root,string evidence,bool showUpdate=false)
     {
         const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic;
         void Call(string name,params object[] args)=>typeof(OriginalUiWindow).GetMethod(name,flags)!.Invoke(window,args);
@@ -28,18 +31,30 @@ internal static class RecordingEvidence
         }
         Seed(newest,"2026-12-03T16:20:00+08:00","植物观察册的第一页","周末在温室采风。\n\n- 记录叶脉的形状\n- 用铅笔补一张侧面图");
         Seed("66660000000040008000000000000002","2026-12-02T09:11:00+08:00","周末展台安排","展品按颜色分组。");
-        Call("StartRecorderQueue",root);
+        if (!showUpdate) Call("StartRecorderQueue",root);
         var target=Directory.CreateDirectory(Path.Combine(evidence,"recordings")).FullName;
+        using var release=showUpdate?new HttpClient(new UpdateReleaseFixture(
+            Directory.GetFiles(Path.Combine(Environment.GetEnvironmentVariable("GITHUB_WORKSPACE")!,"release-assets"),"*.msi").Single(),
+            "3.9.2","3.9.3"){Newer=true}):null;
+        using var menu=new System.Windows.Forms.ContextMenuStrip();
+        FrameworkElement? card=null;
+        if(release!=null){
+            // WindowEvidence also compiles against historical installers without an updater.
+            Call("WatchUpdates",Directory.CreateTempSubdirectory().FullName,release,new Version(3,9,2),null!);
+            Call("AddUpdateMenuItem",menu);
+            var surface=(Panel)typeof(OriginalUiWindow).GetField("windowSurface",flags)!.GetValue(window)!;
+            card=surface.Children.OfType<FrameworkElement>().Single(c=>c.GetType().Name=="UpdateCard");
+            for(int i=0;i<200 && !card.IsVisible;i++)await Task.Delay(100);
+            if(!card.IsVisible)throw new IOException("Upcoming release was not offered");
+            ((Button)card.FindName("Dismiss")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        }
         foreach(var mode in new[]{"light","dark"})
         {
-            // The isolated website snapshot predates skins. Supply its CSS variables as a synthetic theme.
-            var colors=mode=="light"?new[]{"#eee7e2","#fffaf7","#24323f","#62646b","#dfd8d3","#a44e38","#f7e2d7"}:
-                new[]{"#242221","#302d2b","#ece6e1","#c1bab4","#514a47","#f6bfa8","#59362b"};
-            await window.Core.ExecuteScriptAsync("['background','surface','text','text-secondary','divider','primary','primary-muted'].forEach((n,i)=>document.documentElement.style.setProperty('--color-'+n,"+JsonSerializer.Serialize(colors)+"[i]))");
+            await window.Core.ExecuteScriptAsync(mode=="dark" ? "document.documentElement.dataset.skin='night'" : "delete document.documentElement.dataset.skin");
             Call("RecordingChanged",newest,"整理好了",true);
             await Task.Delay(250);
             var caption=(Button)typeof(OriginalUiWindow).GetField("recordingsButton",flags)!.GetValue(window)!;
-            if((string)caption.Content!="录音 · 整理好了")throw new IOException("Missing recording completion in workbench");
+            if((string)caption.Content!="录音 ▾")throw new IOException("Missing recording completion in workbench");
             if(mode=="light")await new LiveCapture(window,target).Still("completion-"+mode);
             if(mode=="light")await window.Core.ExecuteScriptAsync("document.querySelector('[data-desktop-recordings]').click()");
             else {
@@ -89,7 +104,7 @@ internal static class RecordingEvidence
                 Status="录音文件不完整，没法转成文字。",SyncRoot=mode=="dark"?syncRoot:""}));
             Call("ShowRecordings",broken);
             for(int i=0;i<80 && await core.ExecuteScriptAsync("!document.querySelector('#retry').hidden")!="true";i++)await Task.Delay(100);
-            await Check("!document.querySelector('#retry').hidden && document.querySelector('#status').classList.contains('failed')");
+            await Check("!!document.querySelector('#list .list-retry') && !document.querySelector('#retry').hidden && document.querySelector('#status').classList.contains('failed')");
             await Check("document.querySelector('.tabs').hidden && document.querySelector('#body').textContent.includes('没整理成功')");
             await Shot("delete-1-failed");
             var recorder=typeof(OriginalUiWindow).GetField("widgetRecorder",flags)!.GetValue(window)!;
@@ -98,11 +113,11 @@ internal static class RecordingEvidence
             await gate.WaitAsync();
             try{
                 await core.ExecuteScriptAsync("document.querySelector('#retry').click()");
-                for(int i=0;i<50 && await core.ExecuteScriptAsync("document.querySelector('#status').textContent.includes('重新整理')")!="true";i++)await Task.Delay(100);
-                await Check("document.querySelector('#status').textContent.includes('重新整理')");
+                for(int i=0;i<50 && await core.ExecuteScriptAsync("document.querySelector('#status').textContent.includes('转写中')")!="true";i++)await Task.Delay(100);
+                await Check("document.querySelector('#status').textContent.includes('转写中')");
                 await Shot("retry-processing");
             }finally{gate.Release();}
-            const string setupState="document.querySelector('#list .needs-setup a')?.textContent==='去设置' && document.querySelector('#status').textContent==='设置还没完成' && !document.querySelector('#status').classList.contains('failed') && document.querySelector('#retry').hidden";
+            const string setupState="document.querySelector('#list .needs-setup a')?.textContent==='去设置' && document.querySelector('#status').textContent.startsWith('失败') && document.querySelector('#status').classList.contains('failed') && !document.querySelector('#retry').hidden";
             for(int i=0;i<80 && await core.ExecuteScriptAsync(setupState)!="true";i++)await Task.Delay(100);
             await Check(setupState);
             await core.ExecuteScriptAsync("document.querySelector('#delete').click()");
@@ -132,6 +147,31 @@ internal static class RecordingEvidence
             await Shot("delete-5-reopened");
             await core.ExecuteScriptAsync("document.querySelector('#back').click()");
             await Task.Delay(150);
+            await window.Core.ExecuteScriptAsync("document.querySelector('[data-nav=settings]').click()");
+            foreach(var (tab,id,prefix) in new[]{("ai","desktop-ai-settings","04"),("todo","desktop-widget-tags-settings","05")}){
+                for(int n=0;;n++){
+                    if(await window.Core.ExecuteScriptAsync($"!!document.getElementById('{id}')")=="true")break;
+                    await window.Core.ExecuteScriptAsync($"document.querySelector('[data-action=settings-tab][data-tab={tab}]:not([aria-pressed=true])')?.click()");
+                    if(n>70)throw new IOException("Missing desktop settings: "+tab+" "+await window.Core.ExecuteScriptAsync("document.querySelector('[data-action=settings-tab][aria-pressed=true]')?.outerHTML"));
+                    await Task.Delay(120);
+                }
+                for(int n=0;n<40 && await window.Core.ExecuteScriptAsync("!!document.querySelector('#page-content .skeleton')")=="true";n++)
+                    await Task.Delay(150);
+                await window.Core.ExecuteScriptAsync($"document.getElementById('{id}').scrollIntoView({{block:'center'}})");
+                await Task.Delay(200);
+                await new LiveCapture(window,target).Still(prefix+"-settings-"+mode);
+            }
+            if(card!=null){
+                menu.Items[0].PerformClick();
+                for(int i=0;i<200 && !card.IsVisible;i++)await Task.Delay(100);
+                if(!card.IsVisible || ((TextBlock)card.FindName("Message")).Text!="3.9.2 → 3.9.3")
+                    throw new IOException("The upgraded application did not offer the simulated next version");
+                await Task.Delay(450);
+                if((((System.Windows.Media.SolidColorBrush)((Border)card).Background).Color.R<128)!=(mode=="dark"))
+                    throw new IOException("Update card did not follow the website skin");
+                await new LiveCapture(window,target).Still("10-next-"+mode,foreground:card);
+                ((Button)card.FindName("Dismiss")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            }
         }
     }
 }

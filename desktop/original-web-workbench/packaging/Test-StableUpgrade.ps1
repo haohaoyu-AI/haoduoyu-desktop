@@ -2,11 +2,11 @@
 $ErrorActionPreference='Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows') {throw 'Ephemeral Windows runner required'}
 $installer = New-Object -ComObject WindowsInstaller.Installer
-$previous = 'Haoduoyu.Desktop-3.9.0-win-x64.msi'
-gh release download v3.9.0 --repo $env:GITHUB_REPOSITORY --pattern $previous --dir $env:RUNNER_TEMP
-if ($LASTEXITCODE) {throw 'Could not download the released 3.9.0 installer'}
+$previous = 'Haoduoyu.Desktop-3.9.1-win-x64.msi'
+gh release download v3.9.1 --repo $env:GITHUB_REPOSITORY --pattern $previous --dir $env:RUNNER_TEMP
+if ($LASTEXITCODE) {throw 'Could not download the released 3.9.1 installer'}
 $previous = Join-Path $env:RUNNER_TEMP $previous
-if ((Get-FileHash $previous).Hash -ine 'cf600c4d243d5b4bd5799ed7c626a7c93dd7e8ce10eeed71ac2b10629d4e9db7') {throw 'Unexpected 3.9.0 installer'}
+if ((Get-FileHash $previous).Hash -ine '91198e16b635b4279d76d8e66e2f30a0e166a501e58074824670674fe1981b18') {throw 'Unexpected 3.9.1 installer'}
 $current = (Get-ChildItem -LiteralPath $Bundle -Filter 'Haoduoyu.Desktop-*.msi').FullName
 function Install($path) {
     $p=Start-Process msiexec -ArgumentList "/i `"$path`" /qn /norestart /l*v `"$env:RUNNER_TEMP/upgrade.log`"" -Wait -PassThru
@@ -24,10 +24,41 @@ $offlineDraft=@{Id=[guid]::NewGuid();Date=[DateTime]::UtcNow.AddHours(8).ToStrin
 $run='HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 New-Item -Path $run -Force | Out-Null
 Set-ItemProperty -Path $run -Name HaoduoyuDesktop.Widget -Value 'old enabled widget'
-Install $current
+# The installed 3.9.1 predates the updater. Load the candidate UI from its build
+# against the installed base, and serve the real candidate MSI via a mock release.
+Add-Content "$env:SystemRoot/System32/drivers/etc/hosts" -Encoding ascii -Value "`r`n127.0.0.1 haoduoyu.xyz generativelanguage.googleapis.com`r`n::1 haoduoyu.xyz generativelanguage.googleapis.com"
+ipconfig /flushdns | Out-Null
+if (@([Net.Dns]::GetHostAddresses('haoduoyu.xyz') | Where-Object {!([Net.IPAddress]::IsLoopback($_))}).Count) {throw 'Test domain not isolated'}
+$appDir="$env:RUNNER_TEMP/desktop-package/package/App"
+$activation=(Get-Item 'HKCU:\Software\Classes\haoduoyudesktop\shell\open\command').GetValue('')
+if ($activation -notmatch '^"([^"]+Haoduoyu\.OriginalUi\.exe)"') {throw 'No stable executable'}
+$installedExe=$Matches[1]
+dotnet run --project "$PSScriptRoot/../tests/WidgetRecorder" -c Release
+if ($LASTEXITCODE) {throw 'Synthetic audio fixture failed'}
+function Check-RecordingUpgrade($phase,$installed) {
+    $workspace=Join-Path $env:LOCALAPPDATA 'HaoduoyuDesktop/v1'
+    dotnet run --project "$PSScriptRoot/../tests/StableUpdate" -c Release "-p:AppDir=$appDir" -- (Split-Path -Parent $installed) $phase $workspace "$env:RUNNER_TEMP/recording-tone.mp3"
+    if ($LASTEXITCODE) {throw "Installed recording retention check failed: $phase"}
+}
+Check-RecordingUpgrade 'seed-recording' $installedExe
+$evidence="$env:RUNNER_TEMP/update-evidence"
+dotnet run --project "$PSScriptRoot/../tests/StableUpdate" -c Release "-p:AppDir=$appDir" -- $appDir $current $installedExe $evidence
+if ($LASTEXITCODE) {throw 'Update card walkthrough failed'}
+$deadline=[DateTime]::UtcNow.AddMinutes(3)
+do {
+    Start-Sleep -Milliseconds 400
+    $p=Get-Process -Name 'Haoduoyu.OriginalUi' -ErrorAction SilentlyContinue | Select-Object -First 1
+} until ($p -or [DateTime]::UtcNow -ge $deadline)
+$cache=[IO.File]::ReadAllText("$evidence/update-directory.txt")
+Remove-Item "$evidence/update-directory.txt"
+if (Test-Path "$cache/install.log.error"){
+    if(Test-Path "$cache/install.log"){Select-String -Path "$cache/install.log" -Pattern 'Return value 3' -Context 12,2}
+    throw (Get-Content "$cache/install.log.error" -Raw)
+}
+if (!$p) {throw 'Updater did not restart the installed application'}
 $stable=@($installer.RelatedProducts('{C5979D93-B039-5389-8F05-872676F842A3}'))
-if ($stable.Count -ne 1 -or $installer.ProductInfo($stable[0],'VersionString') -ne '3.9.1' -or @($installer.RelatedProducts($previewCode)).Count) {
-    throw 'Expected only stable 3.9.1 after the in-place upgrade'
+if ($stable.Count -ne 1 -or $installer.ProductInfo($stable[0],'VersionString') -ne '3.9.2' -or @($installer.RelatedProducts($previewCode)).Count) {
+    throw 'Expected only stable 3.9.2 after the in-place upgrade'
 }
 $programs=[Environment]::GetFolderPath('Programs')
 $link=Join-Path $programs '好多鱼工作台/好多鱼工作台.lnk'
@@ -41,11 +72,6 @@ if (!(Test-Path $exe) -or $widget -ine ('"'+$exe+'" --widget')) {
     throw "Widget sign-in target differs from installed executable: '$widget' versus '$exe'"
 }
 if ([IO.File]::ReadAllText($draft) -cne 'upgrade-draft-38') {throw 'Old draft changed'}
-# The installed process uses the real startup path and an empty loopback endpoint.
-Add-Content "$env:SystemRoot/System32/drivers/etc/hosts" -Encoding ascii -Value "`r`n127.0.0.1 haoduoyu.xyz`r`n::1 haoduoyu.xyz"
-ipconfig /flushdns | Out-Null
-if (@([Net.Dns]::GetHostAddresses('haoduoyu.xyz') | Where-Object {!([Net.IPAddress]::IsLoopback($_))}).Count) {throw 'Test domain not isolated'}
-$p=Start-Process $exe -PassThru
 try {
     # UIAutomationClient uses the Windows Desktop framework in Windows PowerShell.
     if ($env:GITHUB_REF_TYPE -eq 'tag') {
@@ -71,7 +97,7 @@ try {
                 $pattern=$null
                 $_.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern,[ref]$pattern) -and $pattern.Current.Value -ceq 'retained-offline-draft-38'
             }
-            $caption=$names | Where-Object {$_ -match '3\.9\.1 · \d{4}-\d{2}-\d{2} \d{2}:\d{2} 北京时间'}
+            $caption=$names | Where-Object {$_ -match '3\.9\.2 · \d{4}-\d{2}-\d{2} \d{2}:\d{2} 北京时间'}
             if ($oldDraftShown -and $caption -and (!$env:HAODUOYU_RELEASE_MINUTE -or $caption -like "*$env:HAODUOYU_RELEASE_MINUTE 北京时间*") -and $window.Current.Name -ceq '好多鱼工作台') {Write-Output $caption; exit 0}
         } while ([DateTime]::UtcNow -lt $deadline)
         throw "Expected formal release caption and retained offline draft, visible controls: $names"
@@ -79,5 +105,14 @@ try {
     $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($verify.ToString()))
     powershell.exe -NoProfile -EncodedCommand $encoded
     if ($LASTEXITCODE) {throw 'Installed window title check failed'}
+    Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+    $bounds=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $image=New-Object Drawing.Bitmap $bounds.Width,$bounds.Height
+    $graphics=[Drawing.Graphics]::FromImage($image)
+    try {
+        $graphics.CopyFromScreen($bounds.Location,[Drawing.Point]::Empty,$bounds.Size)
+        $image.Save("$evidence/10-reopened.png",[Drawing.Imaging.ImageFormat]::Png)
+    } finally {$graphics.Dispose();$image.Dispose()}
 } finally {if (!$p.HasExited) {Stop-Process -Id $p.Id -Force}}
-Write-Output '3.9.0 -> 3.9.1 passed: one installed product, stable title and release time, original workspace, retained draft and widget startup.'
+Check-RecordingUpgrade 'verify-recording' $exe
+Write-Output '3.9.1 -> 3.9.2 passed: one installed product, stable title and release time, original workspace, retained draft and widget startup.'

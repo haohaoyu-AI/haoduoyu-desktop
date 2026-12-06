@@ -1,0 +1,113 @@
+using System;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Linq;
+using System.Net.Http;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Runtime.Loader;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using Haoduoyu.OriginalUi;
+using Haoduoyu.OriginalUi.Policy;
+using Haoduoyu.OriginalUi.Recorder;
+using Forms=System.Windows.Forms;
+
+internal static class Program
+{
+    [STAThread] static int Main(string[] args){
+        if(args.Length!=4 || Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true")return 2;
+        AssemblyLoadContext.Default.Resolving+=(_,name)=>{
+            var file=Path.Combine(args[0],name.Name+".dll");
+            return File.Exists(file)?AssemblyLoadContext.Default.LoadFromAssemblyPath(file):null;
+        };
+        NativeLibrary.Load(Path.Combine(args[0],"WebView2Loader.dll"));
+        AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY",args[0]+Path.DirectorySeparatorChar);
+        if (args[1] is "seed-recording" or "verify-recording")
+            return CheckRecordingUpgrade(args[1],args[2],args[3]);
+        return Run(args[0],args[1],args[2],args[3]);
+    }
+    static int CheckRecordingUpgrade(string phase,string workspace,string tone)
+    {
+        const string id="39200000000040008000000000000001";
+        const string name="升级验收合成钥匙";
+        // Generated only in the isolated runner. The model endpoint resolves to loopback.
+        string syntheticKey="AIza"+new string('0',35);
+        string store=Directory.CreateDirectory(Path.Combine(workspace,"WidgetRecordings")).FullName;
+        var library=new RecordingLibrary(store);
+        var keys=new RecordingKeys(store);
+        string dir=library.DirectoryFor(id);
+        if (phase=="seed-recording") {
+            Directory.CreateDirectory(dir);
+            new RecordingJob {Id=id,Seconds=1,Phase="done"}.Save(dir);
+            File.Copy(tone,Path.Combine(dir,RecordingFiles.Audio));
+            keys.Add(name,syntheticKey);
+        }
+        var entry=library.List().Single(r=>r.Id==id);
+        var list=keys.List();
+        if (!entry.Archived || !entry.HasAudio || !File.ReadAllBytes(Path.Combine(dir,RecordingFiles.Audio)).SequenceEqual(File.ReadAllBytes(tone)) ||
+            list.Keys.Single(k=>k.Id==list.Current).Name!=name || keys.Secret(list.Current)!=syntheticKey)
+            throw new IOException("Recording or current Windows credential did not survive the upgrade");
+        if (phase=="verify-recording") {
+            keys.Delete(list.Current);
+            Console.WriteLine("3.9.2 read back the 3.9.1 recording, identical MP3 and selected Windows credential.");
+        }
+        return 0;
+    }
+    static void Shot(string dir,string name){
+        var size=Forms.Screen.PrimaryScreen!.Bounds;
+        using var bmp=new Bitmap(size.Width,size.Height);
+        using(var g=Graphics.FromImage(bmp))g.CopyFromScreen(size.Location,System.Drawing.Point.Empty,size.Size);
+        bmp.Save(Path.Combine(dir,name+".png"),ImageFormat.Png);
+    }
+    static async Task Wait(Func<bool> predicate){
+        for(int n=0;n<400;n++){if(predicate())return;await Task.Delay(50);}
+        throw new IOException("Update evidence did not reach expected state");
+    }
+    static int Run(string appDir,string msi,string exe,string evidence){
+        var root=Directory.CreateTempSubdirectory().FullName;
+        Directory.CreateDirectory(evidence);
+        using var manifest=typeof(App).Assembly.GetManifestResourceStream("HostAssetManifest")!;
+        using var bytes=new MemoryStream();manifest.CopyTo(bytes);
+        var assets=AssetCatalog.Load(Path.Combine(appDir,"site"),bytes.ToArray());
+        var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
+        var w=new OriginalUiWindow(assets,FileSystemTrust.PrepareProfile(root),Path.Combine(root,"Recovery"),false)
+            {Title="好多鱼工作台",LiveWebsite=true,IsolatedWebsiteFixture=true};
+        var handler=new UpdateReleaseFixture(msi,"3.9.1","3.9.2");
+        using var http=new HttpClient(handler);
+        int code=1;
+        w.Loaded+=async (_,_)=>{
+            try{
+                w.WatchUpdates(root,http,new Version(3,9,1),package=>{
+                    File.WriteAllText(Path.Combine(evidence,"update-directory.txt"),Path.GetDirectoryName(package.FileName));
+                    package.InstallAfterExit(Environment.ProcessId);
+                    code=0;app.Shutdown();
+                });
+                var surface=(Panel)typeof(OriginalUiWindow).GetField("windowSurface",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(w)!;
+                var card=surface.Children.OfType<UpdateCard>().Single();
+                using var menu=TrayMenu.Build(new TraySnapshot("今天",0,[],[]),_=>{},()=>{},()=>{});
+                w.AddUpdateMenuItem(menu);await Task.Delay(600);
+                menu.Show(Forms.Cursor.Position=new System.Drawing.Point(380,260));
+                await Task.Delay(250);Shot(evidence,"10-check-menu");menu.Close();menu.Items[0].PerformClick();
+                await Wait(()=>card.IsVisible && card.Message.Text=="已是最新版");await Task.Delay(300);Shot(evidence,"10-current");
+                handler.Newer=handler.RejectDigest=true;menu.Items[0].PerformClick();
+                await Wait(()=>card.Message.Text.StartsWith("检查更新失败"));
+                handler.RejectDigest=false;menu.Items[0].PerformClick();
+                await Wait(()=>card.Install.IsVisible && card.Message.Text=="3.9.1 → 3.9.2");
+                foreach(var mode in new[]{"light","dark"}){
+                    w.Caption.ApplyPalette(mode=="dark"?Colors.Black:Colors.White,false);
+                    await Task.Delay(250);Shot(evidence,"10-ready-"+mode);
+                }
+                card.Dismiss.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                if(card.IsVisible)throw new IOException("Dismiss did not hide the update");
+                menu.Items[0].PerformClick();await Wait(()=>card.Install.IsVisible);
+                if(handler.Downloads!=2)throw new IOException("Verified installer downloaded twice");
+                card.Install.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            }catch(Exception e){Console.Error.WriteLine(e);app.Shutdown(1);}
+        };
+        w.Show();app.Run();return code;
+    }
+}
