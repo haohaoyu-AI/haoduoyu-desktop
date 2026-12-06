@@ -45,6 +45,13 @@ internal static class WebsiteParity
             }
             var expected=await Snapshot(browser.CoreWebView2,"网站今日页");
             var actual=await Snapshot(desktop,"桌面今日页");
+            // Cached todos may render before the date toolbar finishes applying network state.
+            // Compare both browsers again after repaint, preserving the full equality assertion.
+            for(int i=0;i<5 && actual!=expected;i++){
+                await Task.Delay(350);
+                expected=await Snapshot(browser.CoreWebView2,"网站今日页");
+                actual=await Snapshot(desktop,"桌面今日页");
+            }
             if(await browser.CoreWebView2.ExecuteScriptAsync("typeof window.haoduoyuDesktop")!="\"undefined\"")
                 throw new IOException("Ordinary website unexpectedly received the desktop bridge");
             File.WriteAllText(Path.Combine(evidence,"website-layout.txt"),expected+"\n"+actual);

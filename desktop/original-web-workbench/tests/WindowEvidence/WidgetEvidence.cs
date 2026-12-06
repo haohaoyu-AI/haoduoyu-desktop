@@ -185,10 +185,23 @@ internal static class WidgetEvidence
                 if(i>=80)throw new IOException("Historical notes did not appear on the website page");
                 await Task.Delay(100);
             }
-            await evaluate("(()=>{const row=[...document.querySelectorAll('#notes-entry-list article')].find(a=>a.innerText.includes('12月2日补记'));row?.scrollIntoView({block:'center'});return true})()");
-            await Task.Delay(250);
-            using(var webImage=File.Create(Path.Combine(directory,"widget-note-website-recovery.png")))
-                await main.Core.CapturePreviewAsync(Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png,webImage);
+            // The host is shorter than a full notes page. Capture the same live website at a taller viewport.
+            await main.Core.CallDevToolsProtocolMethodAsync("Emulation.setDeviceMetricsOverride",
+                """{"width":1024,"height":1140,"deviceScaleFactor":1,"mobile":false}""");
+            try{
+                await evaluate("(()=>{const row=[...document.querySelectorAll('#notes-entry-list article')].find(a=>a.innerText.includes('12月2日补记'));row.scrollIntoView({behavior:'instant',block:'center'});return true})()");
+                for(int i=0;;i++){
+                    var visible=await evaluate("(()=>{const rows=[...document.querySelectorAll('#notes-entry-list .note-entry-reader')].filter(n=>/【12月[23]日补记】/.test(n.innerText));return rows.length===2 && rows.every(n=>{const r=n.getBoundingClientRect();return r.top>=0 && r.bottom<=innerHeight})})()");
+                    if(visible.GetBoolean())break;
+                    if(i>=30)throw new IOException("Both historical notes must be visible in the website evidence");
+                    await Task.Delay(100);
+                }
+                var shot=await main.Core.CallDevToolsProtocolMethodAsync("Page.captureScreenshot","""{"format":"png","captureBeyondViewport":false}""");
+                using var image=JsonDocument.Parse(shot);
+                File.WriteAllBytes(Path.Combine(directory,"widget-note-website-recovery.png"),Convert.FromBase64String(image.RootElement.GetProperty("data").GetString()!));
+            }finally{
+                await main.Core.CallDevToolsProtocolMethodAsync("Emulation.setDeviceMetricsOverride","""{"width":1024,"height":660,"deviceScaleFactor":1,"mobile":false}""");
+            }
             await evaluate("(()=>{document.querySelector('[data-nav=todos]').click();return true})()");
             input.Text="当天挂件直接传网站";
             Press((Button)view.FindName("SaveDraft"));
