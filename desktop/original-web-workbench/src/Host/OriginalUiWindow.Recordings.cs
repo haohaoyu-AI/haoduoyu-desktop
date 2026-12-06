@@ -26,15 +26,30 @@ internal sealed partial class OriginalUiWindow
     private readonly CancellationTokenSource libraryLifetime=new();
 
     internal void StartRecorderQueue(string workspace)
+        =>AttachRecorder(new WidgetRecorder(workspace));
+
+    internal void AttachRecorder(WidgetRecorder recorder)
     {
-        widgetRecorder=new WidgetRecorder(workspace);
+        widgetRecorder=recorder;
         recordingLibrary=new(widgetRecorder.Store);
-        var toggle=caption.AddDesktopCommand("开始录音",async ()=>await widgetRecorder.Toggle(this));
+        var menu=new ContextMenu();
+        var start=new MenuItem{Header="开始录音"};
+        var history=new MenuItem{Header="录音记录"};
+        start.Click+=async (_,_)=>await recorder.Toggle(this);
+        history.Click+=(_,_)=>ShowRecordings(null);
+        menu.Items.Add(start);menu.Items.Add(history);
+        recordingsButton=caption.AddDesktopCommand("录音 ▾",async ()=>{
+            if(recorder.IsRecording)await recorder.Toggle(this);
+            else menu.IsOpen=true;
+        });
+        recordingsButton.ContextMenu=menu;
+        menu.PlacementTarget=recordingsButton;
+        menu.Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom;
         widgetRecorder.StateChanged+=(active,notice)=>{
-            toggle.Content=active?"停止录音":"开始录音";
-            toggle.ToolTip=notice;
+            if(active)recordingsButton.Content=$"● {recorder.Elapsed:mm\\:ss} 停止录音";
+            else if(recordingsButton.Content is string prior && prior.StartsWith("●"))recordingsButton.Content="录音 ▾";
+            recordingsButton.ToolTip=active?"点击停止并保存录音":notice;
         };
-        recordingsButton=caption.AddDesktopCommand("录音",()=>ShowRecordings(null));
         widgetRecorder.Changed+=RecordingChanged;
         Loaded+=(_,_)=>OpenRecordingActions();
         Closed+=(_,_)=>{ libraryLifetime.Cancel();CloseRecordings(); };
@@ -45,7 +60,7 @@ internal sealed partial class OriginalUiWindow
         if(recordingsButton==null || surfaceClosed)return;
         if(status is "上传中" or "转写中" or "正在保存整理结果")processing[id]=status;
         else processing.Remove(id);
-        recordingsButton.Content=status.Length<=8 ? "录音 · "+status : "录音 · 查看状态";
+        if(widgetRecorder?.IsRecording!=true)recordingsButton.Content=status.Length<=8 ? "录音 · "+status : "录音 · 查看状态";
         recordingsButton.ToolTip=status;
         _=RefreshRecordingIndex();
         if(!complete)return;
@@ -139,7 +154,7 @@ internal sealed partial class OriginalUiWindow
         {
             var rows=await Task.Run(recordingLibrary.List);
             if(revision!=indexRevision || !recordingPageReady)return;
-            PostRecording(new {rows=rows.Select(r=>processing.TryGetValue(r.Id,out var status)?r with {Status=status,CanRetry=false}:r),select=requestedRecording});
+            PostRecording(new {rows=rows.Select(r=>processing.TryGetValue(r.Id,out var status)?r with {Status=status,CanRetry=false,Failed=false,SetupHint=null}:r),select=requestedRecording});
             requestedRecording=null;
         }
         catch(IOException){PostRecording(new {notice="本机录音索引暂时无法读取，请重新打开录音页。"});}
@@ -183,8 +198,26 @@ internal sealed partial class OriginalUiWindow
             case "retry":
                 if(job.Paused && job.Status.Contains("计费") &&
                     MessageBox.Show(this,job.Status+"。再次提交？","重试这一条录音",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
-                await widgetRecorder!.Retry(id);break;
+                processing[id]="正在重新整理…";
+                await RefreshRecordingIndex();
+                try{await widgetRecorder!.Retry(id);}
+                finally{processing.Remove(id);await RefreshRecordingIndex();}
+                break;
+            case "delete": case "deleteIncludingDrive":
+                try{
+                await restoreGate.WaitAsync(libraryLifetime.Token);
+                string? deletionWarning;
+                try{deletionWarning=await widgetRecorder!.Delete(id,action=="deleteIncludingDrive");}
+                finally{restoreGate.Release();}
+                await RefreshRecordingIndex();PostRecording(new {deletedId=id,deletionWarning});
+                }catch(Exception ex){PostRecording(new {deleteFailed=id,notice=ex is RecordingIssue?ex.Message:"文件正在使用或无法访问，请稍后重试。"});}
+                break;
             case "drive":
+                if(job.SyncRoot.Length>0){
+                    var folderPath=RecordingFolder.DirectoryFor(job.SyncRoot,job);
+                    if(!Directory.Exists(folderPath))throw new RecordingIssue("Drive 同步文件夹暂时无法打开");
+                    Process.Start(new ProcessStartInfo("explorer.exe"){ArgumentList={folderPath}});break;
+                }
                 if(job.DriveIds.TryGetValue(id,out var folder))
                     Process.Start(new ProcessStartInfo("https://drive.google.com/drive/folders/"+Uri.EscapeDataString(folder)){UseShellExecute=true});
                 break;
@@ -207,6 +240,16 @@ internal sealed partial class OriginalUiWindow
             var dir=recordingLibrary!.DirectoryFor(job.Id);
             var missing=files.Where(f=>!File.Exists(Path.Combine(dir,f))).ToArray();
             if(missing.Length==0)return;
+            if(job.SyncRoot.Length>0){
+                var folder=RecordingFolder.DirectoryFor(job.SyncRoot,job);
+                foreach(var name in missing){
+                    var source=Path.Combine(folder,name);
+                    Haoduoyu.OriginalUi.Policy.FileSystemTrust.RejectLinksInExistingPath(source);
+                    string temp=Path.Combine(dir,Guid.NewGuid().ToString("N")+".tmp");
+                    try{File.Copy(source,temp);File.Move(temp,Path.Combine(dir,name));}finally{File.Delete(temp);}
+                }
+                return;
+            }
             var grant=RecorderOAuth.Grant() ?? throw new RecordingIssue("请在录音设置连接原先的 Drive 账号");
             var token=await RecorderOAuth.Access(grant,cancel);
             var drive=new RecordingDrive(RecorderOAuth.Http,token,widgetRecorder!.Store);

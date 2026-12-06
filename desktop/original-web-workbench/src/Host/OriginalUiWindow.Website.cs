@@ -183,6 +183,11 @@ internal sealed partial class OriginalUiWindow
         var generation = websiteGeneration;
         var call = "location.origin==='https://haoduoyu.xyz' && self===top && window.haoduoyuDesktop[" +
             JsonSerializer.Serialize(method) + "](" + JsonSerializer.Serialize(input) + ")";
+        if(method=="widgetServerNotes"){
+            call="location.origin==='https://haoduoyu.xyz' && self===top && (async ({date,category})=>{"+
+                "const r=await fetch('/api/v1/note-entries?'+new URLSearchParams({date,category}),{cache:'no-store',headers:{'X-Note-Labels-Version':'3'}});"+
+                "if(!r.ok)throw new Error();return (await r.json()).data;})("+JsonSerializer.Serialize(input)+")";
+        }
         // Runtime.evaluate omits custom Error fields on rejected promises. Keep the site's HTTP status and code.
         var expression = "Promise.resolve(" + call + ").then(value=>({value}), error=>({status:error?.status??0,code:error?.code??null}))";
         var result = await Core.CallDevToolsProtocolMethodAsync("Runtime.evaluate",

@@ -5,9 +5,6 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Threading;
 using Haoduoyu.NativeSticky;
-using Windows.Media.Capture;
-using Windows.Media.MediaProperties;
-using Windows.Storage;
 
 namespace Haoduoyu.OriginalUi.Recorder;
 
@@ -18,22 +15,46 @@ internal sealed class WidgetRecorder
     private readonly DispatcherTimer timer=new(){Interval=TimeSpan.FromSeconds(1)};
     private readonly CancellationTokenSource lifetime=new();
     private readonly Stopwatch elapsed=new();
-    private MediaCapture? capture;
+    private IRecordingCapture? capture;
+    private readonly Func<Action,IRecordingCapture> makeCapture;
     private RecordingJob? job;
     private GlassTodoView? view;
     private bool changing,closing,settingsOpen;
     private DateTimeOffset nextWork;
     private string message="";
     internal event Action<string,string,bool>? Changed;
+    internal TimeSpan Elapsed=>elapsed.Elapsed;
+    internal bool IsRecording=>elapsed.IsRunning;
+    internal RecordingKeys Keys {get;}
     internal string Store => store;
+    internal async Task<string?> Delete(string id,bool includeDrive){
+        var warning=await queue.Delete(id,includeDrive,lifetime.Token);
+        if(!changing && capture==null){message=queue.Notice;Paint();}
+        return warning;
+    }
+    internal void Resume()=>_=Sync(false);
     internal Task Retry(string id) => Sync(true,id);
-    internal WidgetRecorder(string root)
+    internal WidgetRecorder(string root, Func<Action,IRecordingCapture>? captureFactory=null,System.Net.Http.HttpClient? modelHttp=null)
     {
+        makeCapture=captureFactory??(interrupted=>new MicrophoneCapture(interrupted));
         store=Path.Combine(root,"WidgetRecordings");
         Directory.CreateDirectory(store);
-        queue=new(store,RecorderOAuth.Http,async cancel=>RecorderOAuth.Grant() is {} grant ?
+        Keys=new RecordingKeys(store,modelHttp??RecorderOAuth.Http);
+        Keys.Alert+=text=>timer.Dispatcher.InvokeAsync(()=>{
+            if(closing)return;
+            view?.Feedback(text,transient:true);
+            try{
+                var xml=new System.Xml.Linq.XElement("toast",new System.Xml.Linq.XElement("visual",
+                    new System.Xml.Linq.XElement("binding",new System.Xml.Linq.XAttribute("template","ToastGeneric"),
+                        new System.Xml.Linq.XElement("text","录音 API"),new System.Xml.Linq.XElement("text",text))));
+                var doc=new Windows.Data.Xml.Dom.XmlDocument();doc.LoadXml(xml.ToString());
+                Windows.UI.Notifications.ToastNotificationManager.CreateToastNotifier(App.ProductionWorkspaceName)
+                    .Show(new Windows.UI.Notifications.ToastNotification(doc){Tag="recorder-keys"});
+            }catch(Exception){/* The same message is retained in the key manager. */}
+        });
+        queue=new(store,modelHttp??RecorderOAuth.Http,async cancel=>RecorderOAuth.Grant() is {} grant ?
             await RecorderOAuth.Access(grant,cancel) : null,()=>RecorderSecrets.Read("Gemini"),
-            System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable,RecorderOAuth.UploadHttp);
+            System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable,RecorderOAuth.UploadHttp,()=>RecordingFolder.Find(store),Keys);
         queue.Changed+=(id,status,done)=>timer.Dispatcher.InvokeAsync(()=>{
             if(closing)return;
             if(!changing && capture==null){message=status;Paint();}
@@ -72,8 +93,8 @@ internal sealed class WidgetRecorder
         if(changing || closing || settingsOpen)return;
         if(capture!=null){await Stop();return;}
         try {
-            if((RecorderOAuth.Grant()==null || RecorderSecrets.Read("Gemini").Length==0) && !Settings(owner,true))return;
-        } catch(Exception ex) when(ex is RecordingIssue or JsonException){message="录音设置未能读取，请重新连接 Drive 并检查 Gemini 密钥。";Paint();return;}
+            if(((RecordingFolder.Selected(store)==null && RecordingFolder.Find(store)==null && RecorderOAuth.Grant()==null) || Keys.List().Current.Length==0) && !Settings(owner,true))return;
+        } catch(Exception ex) when(ex is RecordingIssue or JsonException){message="录音设置未能读取，请检查保存文件夹和 Gemini 钥匙。";Paint();return;}
         if(!closing)await Start();
     }
     internal void Attach(GlassTodoWindow window)
@@ -97,37 +118,35 @@ internal sealed class WidgetRecorder
         changing=true;message="正在打开麦克风";Paint();
         try
         {
-            capture=new MediaCapture();
-            await capture.InitializeAsync(new MediaCaptureInitializationSettings{StreamingCaptureMode=StreamingCaptureMode.Audio});
-            if(closing)throw new OperationCanceledException();
+            IRecordingCapture? current=null;
+            current=makeCapture(()=>Application.Current.Dispatcher.InvokeAsync(async ()=>{if(!closing && ReferenceEquals(current,capture))await Stop();}));
+            capture=current;
             job=new RecordingJob();Directory.CreateDirectory(Dir);
-            var folder=await StorageFolder.GetFolderFromPathAsync(Dir);
-            var file=await folder.CreateFileAsync(RecordingFiles.Audio,CreationCollisionOption.FailIfExists);
-            var profile=MediaEncodingProfile.CreateMp3(AudioEncodingQuality.Medium);
-            profile.Audio.ChannelCount=1;profile.Audio.SampleRate=44100;profile.Audio.Bitrate=64000;
-            capture.Failed+=CaptureFailed;
             job.Started=DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8));job.Save(Dir);
             Disk.Write(Path.Combine(Dir,"capture.json"),JsonSerializer.Serialize(job));
-            await capture.StartRecordToStorageFileAsync(profile,file);
+            await capture.Start(Dir);
             elapsed.Restart();message="录音中";
         }
         catch(Exception)
         {
-            capture?.Dispose();capture=null;job=null;elapsed.Reset();
+            capture?.Dispose();capture=null;
+            if(job!=null && !File.Exists(Path.Combine(Dir,RecordingFiles.Audio))){
+                File.Delete(Path.Combine(Dir,"job.json"));File.Delete(Path.Combine(Dir,"capture.json"));
+                if(!Directory.EnumerateFileSystemEntries(Dir).Any())Directory.Delete(Dir);
+            }
+            job=null;elapsed.Reset();
             message="无法录音，请检查默认麦克风、隐私权限及媒体功能包";
         }
         finally {changing=false;Paint();}
         if(closing && capture!=null)await Stop();
     }
-    private void CaptureFailed(MediaCapture sender,MediaCaptureFailedEventArgs args) =>
-        Application.Current.Dispatcher.InvokeAsync(async ()=>{if(sender==capture)await Stop();});
     private async Task Stop()
     {
         if(changing || job==null || capture==null)return;
         changing=true;elapsed.Stop();Paint();
         try
         {
-            try {await capture.StopRecordAsync();} finally {capture.Failed-=CaptureFailed;capture.Dispose();capture=null;}
+            try {await capture.Stop();} finally {capture.Dispose();capture=null;}
         }
         catch(Exception){message="录音已中断";}
         try
@@ -154,10 +173,11 @@ internal sealed class WidgetRecorder
         settingsOpen=true;
         try
         {
-            var dialog=new RecorderSettings(store,queue.Notice,onboarding);
+            var dialog=new RecorderSettings(store,queue.Notice,()=>_=Sync(false),Keys);
             if(owner.IsVisible)dialog.Owner=owner;else dialog.WindowStartupLocation=WindowStartupLocation.CenterScreen;
             dialog.ShowDialog();
             if(dialog.Retry || dialog.Changed)_=Sync(dialog.Retry);
+            if(dialog.StartRequested && !onboarding && capture==null && !changing)_=Start();
             return dialog.StartRequested;
         }
         catch(Exception){message="暂时无法打开录音设置";Paint();return false;}

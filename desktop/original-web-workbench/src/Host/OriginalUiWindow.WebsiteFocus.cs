@@ -108,8 +108,7 @@ internal sealed partial class OriginalUiWindow
 
     private async Task FocusAction(string action,GlassTodoView view,NativeTodo? row=null)
     {
-        var label=row!=null && row.Original.TryGetProperty("tag",out var tag) && tag.ValueKind==JsonValueKind.String?
-            tag.GetString():view.Model.SelectedTag=="全部"?null:view.Model.SelectedTag;
+
         var expected=websiteFocusSession;
         if(!await websiteFocusGate.WaitAsync(TimeSpan.FromSeconds(8)))return;
         try {
@@ -120,7 +119,7 @@ internal sealed partial class OriginalUiWindow
                 if(action is "start" or "again"){
                     if(HasWebsiteFocus)return;
                     await WebsiteCallAsync("focusStart",new {id=Guid.NewGuid(),plannedMinutes=action=="again"?5:focus.Minutes,
-                        label,todoId=row?.Id,todoText=row?.Text});
+                        todoId=row?.Id,todoText=row?.Text});
                     focusFinished=false;
                 } else {
                     if(!HasWebsiteFocus || expected.ValueKind!=JsonValueKind.Object ||
@@ -132,7 +131,7 @@ internal sealed partial class OriginalUiWindow
                 await ReadWebsiteFocus();
             } else {
                 if(!focus.Active && action is ("start" or "again") && LiveWebsite)
-                    localFocusRecord=new(Guid.NewGuid(),FocusClock.GetUtcNow(),label,row?.Id,row?.Text);
+                    localFocusRecord=new(Guid.NewGuid(),FocusClock.GetUtcNow(),null,row?.Id,row?.Text);
                 ChangeFocus((state,now)=>action switch {
                     "start"=>state.Start(now),"again"=>state.Again(now),"end"=>state.End(now),
                     _=>state.Started.HasValue?state.Pause(now):state.Resume(now)});

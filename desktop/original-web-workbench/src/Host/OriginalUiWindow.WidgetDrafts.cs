@@ -38,8 +38,9 @@ internal sealed partial class OriginalUiWindow
                 bool work=view.Model.SelectedTag=="工作";
                 string[] labels=view.Model.SelectedTag is "全部" or "生活" or "工作"?[work?"工作":"生活"]:["生活",view.Model.SelectedTag];
                 var input=JsonSerializer.SerializeToElement(new {date=day,category=work?"work":"life",text,labels});
-                await SubmitWidgetNoteAsync(Guid.NewGuid(),input,true);
-                view.Feedback("碎碎念已存本机，将自动同步。",transient:true);
+                var saved=await SubmitWidgetNoteAsync(Guid.NewGuid(),input);
+                if(saved.TryGetProperty("pendingWebsite",out _))view.Feedback(WidgetSyncMessage());
+
                 refreshWidget?.Invoke();return true;
             } catch(Exception ex){MessageBox.Show(ex.Message);return false;}
         },async (row,note)=>{
@@ -72,54 +73,115 @@ internal sealed partial class OriginalUiWindow
 
     private static string NoteText(JsonElement row)=>row.TryGetProperty("note",out var value)?value.GetString()??"":"";
 
-    private bool replayingNotes,replayRequested;
+    private TaskCompletionSource? replayCompletion;
+    private bool replayRequested;
+    private readonly Dictionary<string,string> widgetFailures=new(StringComparer.OrdinalIgnoreCase);
+    private string WidgetSyncMessage()=>widgetFailures.Values.FirstOrDefault()??"已传到网站 ✓";
+
+    private sealed class WidgetNoteConflict(string message):Exception(message) { }
+
+    private async Task<bool> FindWidgetReceipt(JsonElement row,bool catchUp)
+    {
+        var date=row.GetProperty("date").GetString();
+        var category=row.GetProperty("category").GetString();
+        var result=await WebsiteCallAsync("widgetServerNotes",new {date,category});
+        var entries=result.GetProperty("entries").EnumerateArray().ToArray();
+        var sameId=entries.FirstOrDefault(note=>note.GetProperty("id").GetGuid()==row.GetProperty("id").GetGuid());
+        if(sameId.ValueKind!=JsonValueKind.Undefined){
+            if(!MatchesWidgetNote(sameId,row))throw new WidgetNoteConflict("网站上有另一个版本，两边原文都保留了。可在桌面设置查看未同步原文。");
+            return true;
+        }
+        return catchUp && entries.Any(note=>MatchesWidgetContent(note,row));
+    }
+
+    private async Task SyncWidgetNote(JsonElement row,Guid id)
+    {
+        string original=row.GetProperty("date").GetString()!;
+        var day=DateOnly.ParseExact(original,"yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture);
+        var now=DateTime.UtcNow.AddHours(8);
+        var today=now.ToString("yyyy-MM-dd");
+        var payload=JsonNode.Parse(row.GetRawText())!.AsObject();
+        var file=Path.Combine(WidgetDraftsFolder,id+".json");
+        bool found=await FindWidgetReceipt(row,original!=today);
+        if(!found && original!=today){
+            string Prefix(int year)=>$"【{(day.Year==year?"":day.Year+"年")}{day.Month}月{day.Day}日补记】";
+            // Recover a receipt lost before midnight, including after an app restart.
+            if(row.TryGetProperty("attemptDate",out var prior) && prior.GetString()!=today && prior.GetString()!=original){
+                payload["date"]=prior.GetString();
+                payload["text"]=Prefix(DateOnly.ParseExact(prior.GetString()!,"yyyy-MM-dd").Year)+row.GetProperty("text").GetString();
+                found=await FindWidgetReceipt(JsonSerializer.SerializeToElement(payload),true);
+            }
+            payload["date"]=today;
+            payload["text"]=Prefix(now.Year)+row.GetProperty("text").GetString();
+            if(!found)found=await FindWidgetReceipt(JsonSerializer.SerializeToElement(payload),true);
+        }
+        if(!found){
+            var journal=JsonNode.Parse(row.GetRawText())!.AsObject();
+            journal["attemptDate"]=today;
+            Recorder.Disk.Write(file,journal.ToJsonString());
+            var outgoing=JsonSerializer.SerializeToElement(payload);
+            var receipt=await WebsiteCallAsync("createNote",outgoing);
+            if(!MatchesWidgetNote(receipt,outgoing))throw new IOException("未收到匹配的回执");
+        }
+        var archive=Directory.CreateDirectory(Path.Combine(WidgetDraftsFolder,"已确认"));
+        var receiptPath=Path.Combine(archive.FullName,id+".json");
+        FileSystemTrust.RejectLinksInExistingPath(receiptPath);
+        VerifyExisting(receiptPath,row);
+        File.Move(file,receiptPath,true);
+    }
+
     private async Task ReplayWidgetNotes()
     {
-        if(!WidgetDocument())return;
         replayRequested=true;
-        if(replayingNotes)return;
-        replayingNotes=true;
-        try {
+        if(replayCompletion is {} running){await running.Task;return;}
+        var completion=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        replayCompletion=completion;
+        try{
             while(replayRequested){
                 replayRequested=false;
-                bool archived=false;
-                foreach(var row in WidgetDrafts()){
-                    try {
-                        if(!row.TryGetProperty("autoUpload",out var auto) || auto.ValueKind!=JsonValueKind.True)continue;
-                        var id=row.GetProperty("id").GetGuid();
-                        var date=row.GetProperty("date").GetString();
-                        if(date!=DateTime.UtcNow.AddHours(8).ToString("yyyy-MM-dd"))continue;
-                        var list=await WebsiteCallAsync("readNotes",new {date,category=row.GetProperty("category")});
-                        var receipt=list.GetProperty("entries").EnumerateArray().FirstOrDefault(x=>x.GetProperty("id").GetGuid()==id);
-                        if(receipt.ValueKind==JsonValueKind.Undefined)receipt=await WebsiteCallAsync("createNote",row);
-                        if(MatchesWidgetNote(receipt,row)){
-                            var archive=Directory.CreateDirectory(Path.Combine(WidgetDraftsFolder,"已确认"));
-                            File.Move(Path.Combine(WidgetDraftsFolder,id+".json"),Path.Combine(archive.FullName,id+".json"));
-                            archived=true;
-                        }
-                    }catch(Exception){continue;}
+                var failures=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+                foreach(var path in PendingWidgetPaths()){
+                    try{
+                        var row=ReadWidgetDraft(path);
+                        await SyncWidgetNote(row,row.GetProperty("id").GetGuid());
+                    }catch(Exception ex){
+                        failures[path]=ex switch{
+                            WidgetNoteConflict conflict=>conflict.Message,
+                            InvalidDataException or JsonException or KeyNotFoundException or FormatException =>
+                                "有一条碎碎念需要核对。打开桌面设置里的「查看未同步原文」。",
+                            WebsiteRequestException {Code:"IDEMPOTENCY_CONFLICT" or "VERSION_CONFLICT"} =>
+                                "网站上有另一个版本，两边原文都保留了。可在桌面设置查看未同步原文。",
+                            WebsiteRequestException {Code:"NOTES_LIMIT"} =>
+                                "今天的网站记录数已满，原文已保存，明天会再试。",
+                            _=>"还没传上去，原文保存在这台电脑上，稍后会自动再试。"};
+                    }
                 }
-                if(archived)refreshWidget?.Invoke();
+                widgetFailures.Clear();
+                foreach(var failure in failures)widgetFailures.Add(failure.Key,failure.Value);
             }
-        } catch(IOException){ }
-          catch(UnauthorizedAccessException){ }
-          catch(InvalidDataException){ }
-        finally{replayingNotes=false;}
+        }catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or InvalidDataException){
+            widgetFailures[WidgetDraftsFolder]="没能读取本机碎碎念，请检查文件夹权限。";
+        }
+        finally{replayCompletion=null;completion.TrySetResult();refreshWidget?.Invoke();}
     }
     private string WidgetDraftsFolder => Path.Combine(Path.GetDirectoryName(profileDirectory)!, "挂件待确认");
-    private IEnumerable<JsonElement> WidgetDrafts()
-    {
+    private string[] PendingWidgetPaths(){
         FileSystemTrust.RejectLinksInExistingPath(WidgetDraftsFolder);
-        if (!Directory.Exists(WidgetDraftsFolder)) yield break;
-        foreach (var path in Directory.EnumerateFiles(WidgetDraftsFolder,"*.json")) {
-            JsonElement row;
-            try {
-                FileSystemTrust.RejectLinksInExistingPath(path);
-                using var document=JsonDocument.Parse(File.ReadAllText(path));
-                row=document.RootElement.Clone();
-            }catch(Exception ex) when(ex is JsonException or InvalidDataException or IOException or UnauthorizedAccessException or InvalidOperationException){continue;}
-            yield return row;
-        }
+        return Directory.Exists(WidgetDraftsFolder)?Directory.GetFiles(WidgetDraftsFolder,"*.json"):[];
+    }
+    private static JsonElement ReadWidgetDraft(string path){
+        FileSystemTrust.RejectLinksInExistingPath(path);
+        using var document=JsonDocument.Parse(File.ReadAllText(path));
+        var row=document.RootElement;
+        if(row.ValueKind!=JsonValueKind.Object || !Guid.TryParse(Path.GetFileNameWithoutExtension(path),out var id) ||
+            row.GetProperty("id").GetGuid()!=id || row.GetProperty("labels").ValueKind!=JsonValueKind.Array ||
+            row.GetProperty("text").ValueKind!=JsonValueKind.String || row.GetProperty("category").ValueKind!=JsonValueKind.String ||
+            !DateOnly.TryParseExact(row.GetProperty("date").GetString(),"yyyy-MM-dd",out _))throw new InvalidDataException();
+        return row.Clone();
+    }
+    private static void VerifyExisting(string path,JsonElement row){
+        if(File.Exists(path) && !MatchesWidgetNote(ReadWidgetDraft(path),row))
+            throw new WidgetNoteConflict("本机有两条编号相同但内容不同的碎碎念。可在桌面设置查看未同步原文。");
     }
     private void CarryLegacyWidgetDrafts()
     {
@@ -145,7 +207,10 @@ internal sealed partial class OriginalUiWindow
     }
     private static bool MatchesWidgetNote(JsonElement saved, JsonElement row)
     {
-        return saved.GetProperty("id").GetGuid() == row.GetProperty("id").GetGuid() &&
+        return saved.GetProperty("id").GetGuid() == row.GetProperty("id").GetGuid() && MatchesWidgetContent(saved,row);
+    }
+    private static bool MatchesWidgetContent(JsonElement saved,JsonElement row){
+        return
             saved.GetProperty("text").GetString()?.ReplaceLineEndings("\n") == row.GetProperty("text").GetString()?.ReplaceLineEndings("\n") &&
             saved.GetProperty("date").GetString() == row.GetProperty("date").GetString() &&
             saved.GetProperty("category").GetString() == row.GetProperty("category").GetString() &&
@@ -153,32 +218,21 @@ internal sealed partial class OriginalUiWindow
                 .SetEquals(row.GetProperty("labels").EnumerateArray().Select(x => x.GetString()));
     }
 
-    private async Task<JsonElement> SubmitWidgetNoteAsync(Guid id, JsonElement input,bool autoUpload=false)
+    private async Task<JsonElement> SubmitWidgetNoteAsync(Guid id,JsonElement input)
     {
-        var row = JsonSerializer.SerializeToElement(new { id, autoUpload, version=1, created_at=DateTimeOffset.UtcNow,
-            date=input.GetProperty("date"), category=input.GetProperty("category"), text=input.GetProperty("text"),labels=input.GetProperty("labels") });
-        if(autoUpload){
-            Directory.CreateDirectory(WidgetDraftsFolder);
-            Recorder.Disk.Write(Path.Combine(WidgetDraftsFolder,id+".json"),row.GetRawText());
-            _=ReplayWidgetNotes();
-            return row;
-        }
-        if (WidgetDocument() && row.GetProperty("date").GetString() == DateTime.UtcNow.AddHours(8).ToString("yyyy-MM-dd")) {
-            try {
-                var saved = await WebsiteCallAsync("createNote", row);
-                if (MatchesWidgetNote(saved,row) && saved.GetProperty("version").GetInt64()==1) return saved;
-            } catch (Exception ex) {
-                System.Diagnostics.Trace.TraceWarning("挂件碎碎念未获网站确认：" + ex.Message);
-            }
-        }
-        // A lost receipt may follow a successful write. Keep the original ID for reconciliation.
-        var file = Path.Combine(WidgetDraftsFolder,id+".json");
-        FileSystemTrust.RejectLinksInExistingPath(file);
+        var row=JsonSerializer.SerializeToElement(new {id,version=1,created_at=DateTimeOffset.UtcNow,
+            date=input.GetProperty("date"),category=input.GetProperty("category"),text=input.GetProperty("text"),labels=input.GetProperty("labels")});
         Directory.CreateDirectory(WidgetDraftsFolder);
-        File.WriteAllText(file+".tmp",row.GetRawText());
-        File.Move(file+".tmp",file);
-        var pending = JsonNode.Parse(row.GetRawText())!.AsObject();
-        pending["pendingWebsite"] = true;
+        var file=Path.Combine(WidgetDraftsFolder,id+".json");
+        FileSystemTrust.RejectLinksInExistingPath(file);
+        var archived=Path.Combine(WidgetDraftsFolder,"已确认",id+".json");
+        if(File.Exists(archived)){VerifyExisting(archived,row);return row;}
+        if(File.Exists(file))VerifyExisting(file,row);
+        else Recorder.Disk.Write(file,row.GetRawText());
+        await ReplayWidgetNotes();
+        if(!File.Exists(file))return row;
+        var pending=JsonNode.Parse(row.GetRawText())!.AsObject();
+        pending["pendingWebsite"]=true;
         return JsonSerializer.SerializeToElement(pending);
     }
 
@@ -188,7 +242,7 @@ internal sealed partial class OriginalUiWindow
             await WebsiteCallAsync("readNotes", new {date,category});
         var projection = JsonNode.Parse(result.GetRawText())!.AsObject();
         if(category==null){
-            projection["widgetNotesForReview"]=WidgetDrafts().Count();
+            projection["widgetNotesForReview"]=widgetFailures.Count;
             var items=projection["items"]!.AsArray();
             foreach(var batch in items.Chunk(200)){
                 try {
@@ -202,48 +256,21 @@ internal sealed partial class OriginalUiWindow
         else {
             var rows = projection["entries"]!.AsArray();
             var ids = rows.Select(node=>node?["id"]?.GetValue<string>()).ToHashSet();
-            foreach (var row in WidgetDrafts().Where(row=>row.GetProperty("date").ToString()==date && row.GetProperty("category").ToString()==category)) {
-                if(ids.Add(row.GetProperty("id").ToString())) rows.Add(JsonNode.Parse(row.GetRawText()));
+            foreach (var path in PendingWidgetPaths()) {
+                JsonElement row;
+                try{row=ReadWidgetDraft(path);}catch(Exception){continue;}
+                bool previous=row.GetProperty("date").ToString()!=date;
+                if(row.GetProperty("category").ToString()!=category || previous && (!widgetFailures.ContainsKey(path) || date!=DateTime.UtcNow.AddHours(8).ToString("yyyy-MM-dd")))continue;
+                if(ids.Add(row.GetProperty("id").ToString())){
+                    var local=JsonNode.Parse(row.GetRawText())!.AsObject();
+                    if(previous){local["text"]="【"+row.GetProperty("date").GetString()+" 未同步】"+row.GetProperty("text").GetString();local["date"]=date;}
+                    local["pendingWebsite"]=true;rows.Add(local);
+                }
             }
         }
         return JsonSerializer.SerializeToElement(projection);
     }
 
-    private void ReviewWidgetDrafts()
-    {
-        var wrap = new DockPanel {Margin=new Thickness(16)};
-        var status = new TextBlock {Text="选中一条当天记录，确认后提交给网站。往日记录留在本机。",TextWrapping=TextWrapping.Wrap};
-        DockPanel.SetDock(status,Dock.Bottom); wrap.Children.Add(status);
-        var commit = new Button {Content="确认并交给网站"};
-        DockPanel.SetDock(commit,Dock.Bottom);wrap.Children.Add(commit);
-        var drafts = new ListBox();
-        wrap.Children.Add(drafts);
-        void Populate() {
-            drafts.Items.Clear();
-            foreach (var row in WidgetDrafts()) drafts.Items.Add(new ListBoxItem { Tag=row,Content=new TextBlock {TextWrapping=TextWrapping.Wrap,
-                Text=row.GetProperty("date")+" · "+row.GetProperty("category")+"\n"+row.GetProperty("text") } });
-        }
-        Populate();
-        commit.Click+=async (_,_)=>{
-            if(drafts.SelectedItem is not ListBoxItem {Tag:JsonElement row})return;
-            commit.IsEnabled=false;
-            try {
-                var date=row.GetProperty("date").ToString();
-                if(date!=DateTime.UtcNow.AddHours(8).ToString("yyyy-MM-dd")){status.Text="该日碎碎念保留在本机。";return;}
-                var id=row.GetProperty("id").GetGuid();
-                var category=row.GetProperty("category").GetString();
-                var day=await WebsiteCallAsync("readNotes",new {date,category});
-                var saved=day.GetProperty("entries").EnumerateArray().FirstOrDefault(item=>item.GetProperty("id").GetString()==id.ToString());
-                if(saved.ValueKind==JsonValueKind.Undefined) saved=await WebsiteCallAsync("createNote",row);
-                if(!MatchesWidgetNote(saved,row))
-                    throw new IOException("网站已有其他内容，请核对双方原文。");
-                var confirmed=Directory.CreateDirectory(Path.Combine(WidgetDraftsFolder,"已确认"));
-                File.Move(Path.Combine(WidgetDraftsFolder,id+".json"),Path.Combine(confirmed.FullName,id+".json"));
-                Populate();refreshWidget?.Invoke();status.Text="网站已确认保存。";
-            } catch(Exception ex){status.Text="这条记录仍在本机。"+ex.Message;}
-            finally{commit.IsEnabled=true;}
-        };
-        new Window {Owner=this,Title="挂件待确认碎碎念",Width=540,Height=420,Content=wrap,WindowStartupLocation=WindowStartupLocation.CenterOwner}.ShowDialog();
-    }
+
 }
 #endif

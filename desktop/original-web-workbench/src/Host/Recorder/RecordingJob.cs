@@ -20,6 +20,7 @@ internal sealed class RecordingJob
     public int ModelCalls { get; set; }
     public DateTimeOffset RetryAfter { get; set; }
     public string Account { get; set; } = "";
+    public string SyncRoot { get; set; } = "";
     public string RootId { get; set; } = "";
     public Dictionary<string,string> DriveIds { get; set; } = new();
     public string NoteId => new System.Numerics.BigInteger(Convert.FromHexString(Id),isUnsigned:true,isBigEndian:true).ToString(CultureInfo.InvariantCulture);

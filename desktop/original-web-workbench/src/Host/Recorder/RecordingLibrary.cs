@@ -5,7 +5,7 @@ using System.Text.Json;
 namespace Haoduoyu.OriginalUi.Recorder;
 
 internal sealed record RecordingEntry(string Id,string Title,string Date,string Duration,string Status,
-    string Analysis,string Transcript,bool HasAudio,bool HasFolder,bool CanRetry,bool Archived);
+    string Analysis,string Transcript,bool HasAudio,bool HasFolder,bool CanRetry,bool Archived,bool Failed,string? SetupHint);
 
 internal sealed class RecordingLibrary(string store)
 {
@@ -31,6 +31,17 @@ internal sealed class RecordingLibrary(string store)
         return text.Length==0 ? $"录音 {job.Started:MM-dd HH:mm}" : text;
     }
 
+    private static string Status(RecordingJob job)
+    {
+        if(job.Phase=="done")return "整理好了";
+        if(job.Status.StartsWith("Gemini 配额受限"))return "钥匙额度已用完，恢复后会自动整理。";
+        if(!job.Paused && !job.Blocked && job.Attempts==0)return job.Status;
+        if(job.Status.Contains("MP3") || job.Status.Contains("未完整"))return "录音文件不完整，没法转成文字。原音还在电脑上。";
+        if(job.Status.Contains("结果未知"))return "上次整理时连接中断。重试可能再次计费。";
+        if(job.Status.Contains("没有返回") || job.Status.Contains("整理为空"))return "没有转出文字，录音可能太安静或太短。";
+        return job.Status;
+    }
+
     internal IReadOnlyList<RecordingEntry> List()
     {
         var items=new List<(DateTimeOffset Time,RecordingEntry Entry)>();
@@ -46,10 +57,18 @@ internal sealed class RecordingLibrary(string store)
                 var summary=Text(RecordingFiles.Analysis);
                 var time=job.Started.ToOffset(TimeSpan.FromHours(8));
                 var duration=TimeSpan.FromSeconds(job.Seconds);
+                string? setupHint=job.Phase=="done"?null:job.Status switch{
+                    "已存本机 · 请选择录音保存文件夹" or "已存本机 · 请在录音设置连接 Drive"=>"先选好录音的保存位置，之前的录音就会自动整理。",
+                    "原音已存 Drive · 请设置 Gemini"=>"先保存一把 Gemini 钥匙，之前的录音就会自动整理。",
+                    _=>null
+                };
+                bool canRetry=setupHint==null && job.Phase!="done" && (job.Paused || job.RetryAfter>DateTimeOffset.UtcNow) && !job.Blocked;
+                bool failed=setupHint==null && job.Phase!="done" && job.Status!=RecordingFolder.Waiting &&
+                    !job.Status.StartsWith("Gemini 配额受限") && (job.Attempts>0 || job.Paused || job.Blocked);
                 items.Add((time,new(id,Title(job,summary),time.ToString("yyyy-MM-dd HH:mm"),
-                    $"{(int)duration.TotalMinutes}:{duration.Seconds:00}",job.Phase=="done"?"整理好了":job.Status,
+                    $"{(int)duration.TotalMinutes}:{duration.Seconds:00}",setupHint==null?Status(job):"设置还没完成",
                     summary,Text(RecordingFiles.Transcript),File.Exists(Path.Combine(dir,RecordingFiles.Audio)),
-                    job.DriveIds.ContainsKey(id),job.Phase!="done" && (job.Paused || job.RetryAfter>DateTimeOffset.UtcNow) && !job.Blocked,job.Phase=="done")));
+                    job.SyncRoot.Length>0 || job.DriveIds.ContainsKey(id),canRetry,job.Phase=="done",failed,setupHint)));
             }
             catch(Exception ex) when(ex is JsonException or IOException or RecordingIssue or UnauthorizedAccessException)
             { /* One unreadable receipt should not hide other recordings. */ }

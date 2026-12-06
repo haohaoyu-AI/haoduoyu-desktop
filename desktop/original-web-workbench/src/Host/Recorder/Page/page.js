@@ -13,6 +13,7 @@ function render() {
   selected = row?.id || '';
   el('list').replaceChildren(...matches.map(r => {
     const button = document.createElement('button');
+    button.classList.toggle('failed',r.failed);
     button.setAttribute('aria-current',String(r.id === selected));
     for (const [tag,text] of [['strong',r.title],['small',r.date+' · '+r.duration],['small',r.status]]) {
       const label = document.createElement(tag);
@@ -20,7 +21,16 @@ function render() {
       button.append(label);
     }
     button.onclick = () => { selected=r.id; el('notice').textContent=''; render(); };
-    return button;
+    if (!r.setupHint) return button;
+    const item = document.createElement('div');
+    item.className='needs-setup';
+    const setup = document.createElement('a');
+    setup.href='#settings';
+    setup.textContent='去设置';
+    setup.setAttribute('aria-label',r.title+'：去设置');
+    setup.onclick=event=>{event.preventDefault();send('settings',r.id);};
+    item.append(button,setup);
+    return item;
   }));
   const next = row?.hasAudio ? 'https://audio.recordings.invalid/'+row.id+'/'+encodeURIComponent('音频.mp3') : '';
   if (source !== next) {
@@ -36,7 +46,8 @@ function render() {
   el('title').textContent=row.title;
   el('meta').textContent=row.date+' · '+row.duration;
   el('status').textContent=row.status;
-  el('drive').disabled=!row.hasFolder;
+  el('status').classList.toggle('failed',row.failed);
+  el('drive').hidden=!row.hasFolder;
   el('retry').hidden=!row.canRetry || ['上传中','转写中','正在保存整理结果'].includes(row.status);
   el('player').hidden=!row.hasAudio;
   el('download').hidden=row.hasAudio || !row.hasFolder;
@@ -47,15 +58,52 @@ function render() {
   el('restore').hidden=!row.archived || !!row[tab];
   el('summary').setAttribute('aria-pressed',String(tab==='analysis'));
   el('full').setAttribute('aria-pressed',String(tab==='transcript'));
-  el('body').innerHTML=renderSafeMarkdown(row[tab] || (row.archived?'本机尚未缓存这份文字。':'处理完成后，文字会显示在这里。'));
+  document.querySelector('.tabs').hidden=row.failed || !!row.setupHint;
+  if(row.failed)el('body').textContent='这条没整理成功。可以'+(row.canRetry?'点「重试」再试一次，或':'在保留原音后')+'删除它。';
+  else if(row.setupHint)el('body').textContent=row.setupHint;
+  else el('body').innerHTML=renderSafeMarkdown(row[tab] || (row.archived?'本机尚未缓存这份文字。':'处理完成后，文字会显示在这里。'));
   el('copy').disabled=!row[tab];
 }
+let deleteId='',deleteTitle='',noticeTimer,busyDelete=false;
+el('delete').onclick=()=>{
+  const row=rows.find(r=>r.id===selected);
+  if(!row)return;
+  deleteId=row.id;
+  el('deleteTitle').textContent=deleteTitle=row.title;
+  el('deleteError').textContent='';
+  el('driveChoice').hidden=!row.hasFolder;
+  el('deleteDrive').checked=false;
+  el('confirmDelete').showModal();
+};
+el('cancelDelete').onclick=()=>el('confirmDelete').close();
+el('confirmButton').onclick=()=>{
+  setDeleting(true);
+  el('player').pause();
+  el('player').removeAttribute('src');
+  el('player').load();
+  source='';
+  send(el('deleteDrive').checked?'deleteIncludingDrive':'delete',deleteId);
+};
+function setDeleting(value){
+  busyDelete=value;
+  for(const id of ['confirmButton','cancelDelete','deleteDrive'])el(id).disabled=value;
+  el('confirmButton').textContent=value?'删除中…':'删除录音';
+}
+el('confirmDelete').oncancel=e=>{if(busyDelete)e.preventDefault();};
 el('search').oninput=render;
 el('summary').onclick=()=>{tab='analysis';render()};
 el('full').onclick=()=>{tab='transcript';render()};
 for(const action of ['drive','retry','download','restore','settings','back']) el(action).onclick=()=>send(action);
 el('copy').onclick=()=>send(tab==='analysis'?'copyAnalysis':'copyTranscript');
 chrome.webview.addEventListener('message',({data})=>{
+  if(data.deletedId===deleteId){
+    setDeleting(false);el('confirmDelete').close();
+    el('listNotice').textContent=data.deletionWarning || '✓ 已删除「'+deleteTitle+'」';
+    clearTimeout(noticeTimer);if(!data.deletionWarning)noticeTimer=setTimeout(()=>el('listNotice').textContent='',3000);
+  }
+  if(data.deleteFailed===deleteId){
+    setDeleting(false);el('deleteError').textContent=data.notice;return;
+  }
   if(data.theme) {
     for(const [name,value] of Object.entries(data.theme))
       if(value && CSS.supports('color',value)) document.documentElement.style.setProperty('--'+name,value);

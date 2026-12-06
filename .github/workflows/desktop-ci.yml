@@ -185,11 +185,23 @@ jobs:
             ${{ runner.temp }}/window-evidence/**/focus-*-toast.xml
             !${{ runner.temp }}/window-evidence/**/frames/**
           if-no-files-found: warn
+      - name: Upload recording setup and widget recovery screenshots
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: desktop-391-walkthrough
+          path: |
+            ${{ runner.temp }}/window-evidence/recording-setup/*.png
+            ${{ runner.temp }}/window-evidence/live/recordings/delete-*.png
+            ${{ runner.temp }}/window-evidence/live/recordings/retry-*.png
+            ${{ runner.temp }}/window-evidence/live/widget-note-*.png
+            ${{ runner.temp }}/window-evidence/live/widget-recovered-notes.png
+          if-no-files-found: warn
       - name: Validate the Release assets and changelog against the built MSI
         run: ./desktop/original-web-workbench/packaging/Prepare-GitHubRelease.ps1 -BuildRoot "$env:RUNNER_TEMP/desktop-package" -Bundle "$env:RUNNER_TEMP/release-assets"
       - name: Upload the verified installer for independent integration acceptance
         # Integration branches are accepted from a manual run of the exact commit; the trial installer comes from that run.
-        if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' && (github.head_ref == 'codex/desktop-39-feedback' || github.head_ref == 'codex/widget-focus' || github.head_ref == 'codex/desktop-recordings' || github.head_ref == 'codex/widget-recorder' || github.head_ref == 'codex/desktop-36-batch-a' || github.head_ref == 'codex/desktop-3.3-integration' || github.head_ref == 'codex/desktop-glass-widget' || github.head_ref == 'claude/desktop-35-integration-fixes')
+        if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' && (github.head_ref == 'codex/desktop-391-hotfix' || github.head_ref == 'codex/desktop-39-feedback' || github.head_ref == 'codex/widget-focus' || github.head_ref == 'codex/desktop-recordings' || github.head_ref == 'codex/widget-recorder' || github.head_ref == 'codex/desktop-36-batch-a' || github.head_ref == 'codex/desktop-3.3-integration' || github.head_ref == 'codex/desktop-glass-widget' || github.head_ref == 'claude/desktop-35-integration-fixes')
         uses: actions/upload-artifact@v4
         with:
           name: windows-integration-installer

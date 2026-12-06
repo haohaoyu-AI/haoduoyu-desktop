@@ -106,6 +106,17 @@ if ($freshActivation -notmatch '^"([^"]+)"') {throw 'Fresh installation lacks ex
 $freshApp=Split-Path -Parent $Matches[1]
 dotnet run --project (Join-Path $PSScriptRoot '../tests/WindowEvidence/WindowEvidence.csproj') -c Release "-p:AppDir=$freshApp" -- $freshApp website-clean-install "$env:RUNNER_TEMP/window-evidence/live" "$env:RUNNER_TEMP/window-seed.js"
 if ($LASTEXITCODE) {throw 'Fresh offline installation did not preserve the first local draft'}
+$driveFixture=Join-Path $env:RUNNER_TEMP 'drive-desktop'
+New-Item -ItemType Directory -Path (Join-Path $driveFixture 'My Drive') -Force | Out-Null
+subst R: $driveFixture
+if ($LASTEXITCODE) {throw 'Could not mount synthetic Drive'}
+try {
+    dotnet run --project (Join-Path $PSScriptRoot '../tests/RecordingSetup/RecordingSetup.csproj') -c Release "-p:AppDir=$freshApp" -- $freshApp "$env:RUNNER_TEMP/window-evidence/recording-setup"
+    if ($LASTEXITCODE) {throw 'Recording walkthrough failed'}
+    $shots="$env:RUNNER_TEMP/window-evidence/recording-setup"
+    & powershell.exe -NoProfile -File (Join-Path $PSScriptRoot 'Capture-FocusNotification.ps1') -Evidence $shots -WidgetEvidence $shots -RecorderQuota
+    if ($LASTEXITCODE) {throw 'Recording quota notification capture failed'}
+} finally {subst R: /D}
 $freshCommand=(Get-Item -LiteralPath $handler).GetValue('') -replace ' "%1"$',' --widget'
 Set-ItemProperty -LiteralPath $runPath -Name 'HaoduoyuDesktopPreview.Widget' -Value $freshCommand
 Invoke-Installer x

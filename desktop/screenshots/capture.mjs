@@ -193,7 +193,10 @@ try{
     await reviewField.fill('');
     await page.keyboard.press('Control+k');
     const dialog=page.getByRole('dialog',{name:'命令面板'});
-    await dialog.getByRole('searchbox').fill('Windows 设置');await page.keyboard.press('Enter');
+    const commandSearch=dialog.getByRole('searchbox');
+    await commandSearch.fill('Windows 设置');
+    await dialog.getByRole('button',{name:'Windows 设置',exact:true}).waitFor();
+    await commandSearch.press('Enter');
     const settings=page.getByRole('dialog',{name:'Windows 设置'});
     await settings.waitFor({timeout:20000});
     const speech=settings.getByRole('region',{name:'语音识别方式'});

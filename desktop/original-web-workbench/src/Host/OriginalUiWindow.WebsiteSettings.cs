@@ -29,7 +29,7 @@ internal sealed partial class OriginalUiWindow
         Choice("登录 Windows 时只显示挂件", "widgetStartup", preferences.WidgetStartup);
         Choice("关闭主窗口时保留挂件", "keepWidget", preferences.KeepWidget);
         panel.Children.Add(new TextBlock { Margin = new Thickness(0,12,0,4), TextWrapping = TextWrapping.Wrap,
-            Text = "旧记录按原日期保存在本机。往日碎碎念无法提交给网站；结果未确认的写入保留原文与队列。" });
+            Text = "旧记录按原日期保存在本机。挂件跨天碎碎念会自动补记；结果未确认的写入保留原文与队列。" });
         if (legacyWarning != null) panel.Children.Add(new TextBlock {Text = legacyWarning, TextWrapping = TextWrapping.Wrap});
         var backup = new Button {Content = "查看 3.5 / 3.6 本机旧记录", IsEnabled = legacyWarning == null};
         backup.Click += (_, _) => ShowLegacyReview();
@@ -43,9 +43,19 @@ internal sealed partial class OriginalUiWindow
             }
         };
         panel.Children.Add(keys);
-        var review = new Button {Content="查看待确认的挂件碎碎念"};
-        review.Click += (_, _) => ReviewWidgetDrafts();
-        panel.Children.Add(review);
+        var api=new Button{Content="录音 API"};
+        var keyError=new TextBlock{TextWrapping=TextWrapping.Wrap};
+        api.Click+=(_,_)=>{
+            try{if(widgetRecorder!=null){new Recorder.RecordingKeysWindow(widgetRecorder.Keys){Owner=Window.GetWindow(api)}.ShowDialog();widgetRecorder.Resume();}keyError.Text="";}
+            catch(Exception ex){keyError.Text=ex is Recorder.RecordingIssue?ex.Message:"钥匙设置暂时读不出来，原文件已保留。";}
+        };
+        panel.Children.Add(keyError);
+        panel.Children.Add(api);
+        if(widgetFailures.Count>0 && Directory.Exists(WidgetDraftsFolder)){
+            var drafts=new Button{Content="查看未同步原文"};
+            drafts.Click+=(_,_)=>{Haoduoyu.OriginalUi.Policy.FileSystemTrust.RejectLinksInExistingPath(WidgetDraftsFolder);Process.Start(new ProcessStartInfo(WidgetDraftsFolder){UseShellExecute=true});};
+            panel.Children.Add(drafts);
+        }
 #endif
         var folder = new Button {Content="打开迁移前的本机备份", IsEnabled = legacyWarning == null};
         folder.Click += (_, _) => Process.Start(new ProcessStartInfo(LegacyFolder) { UseShellExecute = true });

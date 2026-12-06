@@ -5,10 +5,14 @@
     <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../../src/HostPolicy/HostPolicy.csproj"/>
     <Compile Include="../../src/Host/Recorder/RecordingJob.cs"/>
     <Compile Include="../../src/Host/Recorder/RecordingLibrary.cs"/>
     <Compile Include="../../src/Host/Recorder/RecordingGemini.cs"/>
     <Compile Include="../../src/Host/Recorder/RecordingDrive.cs"/>
     <Compile Include="../../src/Host/Recorder/RecordingQueue.cs"/>
+    <Compile Include="../../src/Host/Recorder/RecordingFolder.cs"/>
+    <Compile Include="../../src/Host/Recorder/RecordingKeys.cs"/>
+    <Compile Include="../../src/Host/Recorder/RecorderSecrets.cs"/>
   </ItemGroup>
 </Project>

@@ -33,8 +33,11 @@ internal static class WebsiteLegacySeed
                       const scope='local:v1:00000000-0000-4000-8000-000000000001';
                       const id='dada0000-0000-4000-8000-000000000001';
                       tx.objectStore('entities').put({key:JSON.stringify([scope,'note_entry',id]),kind:'note_entry',scope,id,
-                        value:{id,version:1,date:'2026-01-02',category:'life',text:'synthetic-old-note',labels:['生活'],deleted_at:null}});
-                      tx.objectStore('meta').put({key:JSON.stringify([scope,'widget-note-review-index']),notes:[{id,date:'2026-01-02'}]});
+                        value:{id,version:1,date:'2026-12-02',category:'life',text:'synthetic-old-note',labels:['生活'],deleted_at:null}});
+                      const second='dada0000-0000-4000-8000-000000000002';
+                      tx.objectStore('entities').put({key:JSON.stringify([scope,'note_entry',second]),kind:'note_entry',scope,id:second,
+                        value:{id:second,version:1,date:'2026-12-03',category:'life',text:'合成挂件记录',labels:['生活'],deleted_at:null}});
+                      tx.objectStore('meta').put({key:JSON.stringify([scope,'widget-note-review-index']),notes:[{id,date:'2026-12-02'},{id:second,date:'2026-12-03'}]});
                       tx.objectStore('outbox').put({key:'synthetic-uncertain',status:'sending',attempted:true});
                       tx.objectStore('conflicts').put({key:'synthetic-conflict',local:'preserve local',remote:'preserve website'});
                       await new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error)});

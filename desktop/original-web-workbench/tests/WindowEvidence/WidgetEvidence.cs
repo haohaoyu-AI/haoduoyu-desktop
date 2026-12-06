@@ -165,6 +165,44 @@ internal static class WidgetEvidence
             Click((RadioButton)view.FindName("NoteTab"));
             var notes=(ItemsControl)view.FindName("NoteRows");
             await Wait(()=>notes.IsVisible && notes.Items.Count>0,"website notes in the native widget");
+            foreach(var (legacyId,expected) in new[]{
+                ("dada0000-0000-4000-8000-000000000001","【12月2日补记】synthetic-old-note"),
+                ("dada0000-0000-4000-8000-000000000002","【12月3日补记】合成挂件记录")})
+            {
+                await Wait(()=>Item(notes,expected)!=null,"Automatically recovered old note");
+                var day=await evaluate("fetch('/api/v1/note-entries?category=life&date='+new Date(Date.now()+28800000).toISOString().slice(0,10),{cache:'no-store'}).then(r=>r.json()).then(r=>r.data)");
+                var same=day.GetProperty("entries").EnumerateArray().Where(r=>r.GetProperty("text").GetString()==expected).ToArray();
+                var serverId=legacyId.EndsWith("2")?"deed0000-0000-4000-8000-000000000002":legacyId;
+                if(same.Length!=1 || same[0].GetProperty("id").GetString()!=serverId)throw new IOException("Expected one verified website copy");
+                var folder=(string)typeof(Haoduoyu.OriginalUi.OriginalUiWindow).GetProperty("WidgetDraftsFolder",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(main)!;
+                if(File.Exists(Path.Combine(folder,legacyId+".json")))throw new IOException("Confirmed note remains pending");
+            }
+            Shot(Path.Combine(directory,"widget-recovered-notes.png"));
+            await evaluate("(()=>{const link=document.querySelector('[data-nav=notes][data-notes-category=life]')??document.querySelector('[data-nav=notes]');link.click();return true})()");
+            for(int i=0;;i++){
+                var present=await evaluate("(()=>{const list=document.querySelector('#notes-entry-list');return !!list && ['【12月2日补记】synthetic-old-note','【12月3日补记】合成挂件记录'].every(s=>list.innerText.includes(s))})()");
+                if(present.GetBoolean())break;
+                if(i>=80)throw new IOException("Historical notes did not appear on the website page");
+                await Task.Delay(100);
+            }
+            // The host is shorter than a full notes page. Capture the same live website at a taller viewport.
+            await main.Core.CallDevToolsProtocolMethodAsync("Emulation.setDeviceMetricsOverride",
+                """{"width":1024,"height":1140,"deviceScaleFactor":1,"mobile":false}""");
+            try{
+                await evaluate("(()=>{const row=[...document.querySelectorAll('#notes-entry-list article')].find(a=>a.innerText.includes('12月2日补记'));row.scrollIntoView({behavior:'instant',block:'center'});return true})()");
+                for(int i=0;;i++){
+                    var visible=await evaluate("(()=>{const rows=[...document.querySelectorAll('#notes-entry-list .note-entry-reader')].filter(n=>/【12月[23]日补记】/.test(n.innerText));return rows.length===2 && rows.every(n=>{const r=n.getBoundingClientRect();return r.top>=0 && r.bottom<=innerHeight})})()");
+                    if(visible.GetBoolean())break;
+                    if(i>=30)throw new IOException("Both historical notes must be visible in the website evidence");
+                    await Task.Delay(100);
+                }
+                var shot=await main.Core.CallDevToolsProtocolMethodAsync("Page.captureScreenshot","""{"format":"png","captureBeyondViewport":false}""");
+                using var image=JsonDocument.Parse(shot);
+                File.WriteAllBytes(Path.Combine(directory,"widget-note-website-recovery.png"),Convert.FromBase64String(image.RootElement.GetProperty("data").GetString()!));
+            }finally{
+                await main.Core.CallDevToolsProtocolMethodAsync("Emulation.setDeviceMetricsOverride","""{"width":1024,"height":660,"deviceScaleFactor":1,"mobile":false}""");
+            }
+            await evaluate("(()=>{document.querySelector('[data-nav=todos]').click();return true})()");
             input.Text="当天挂件直接传网站";
             Press((Button)view.FindName("SaveDraft"));
             await Wait(()=>input.Text=="" && Item(notes,"当天挂件直接传网站")!=null,"native note save");
@@ -172,6 +210,14 @@ internal static class WidgetEvidence
             var saved=await evaluate("fetch('/api/v1/note-entries/"+id+"',{cache:'no-store'}).then(r=>r.json()).then(r=>r.data)");
             if (saved.GetProperty("text").GetString()!="当天挂件直接传网站" || saved.GetProperty("id").GetString()!=id)
                 throw new IOException("An independent website request did not find the new widget note");
+            input.Text="当天挂件直接传网站";
+            Press((Button)view.FindName("SaveDraft"));
+            await Wait(()=>input.Text=="" && notes.Items.Cast<object>().Count(n=>Equals(Prop(n,"Text"),"当天挂件直接传网站"))==2,"two distinct same-day entries with identical text");
+            var matchingIds=notes.Items.Cast<object>().Where(n=>Equals(Prop(n,"Text"),"当天挂件直接传网站")).Select(n=>(string)Prop(n,"Id")!).ToHashSet();
+            var site=await evaluate("fetch('/api/v1/note-entries?category=life&date='+new Date(Date.now()+28800000).toISOString().slice(0,10),{cache:'no-store'}).then(r=>r.json()).then(r=>r.data)");
+            var submitted=site.GetProperty("entries").EnumerateArray().Where(n=>n.GetProperty("text").GetString()=="当天挂件直接传网站").ToArray();
+            if(matchingIds.Count!=2 || submitted.Length!=2 || !matchingIds.SetEquals(submitted.Select(n=>n.GetProperty("id").GetString()!)))
+                throw new IOException("Two clicks must produce exactly two distinct matching website IDs");
             var flag=Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"reject-widget-note");
             File.WriteAllText(flag,"fail one synthetic note write");
             try {
@@ -184,7 +230,22 @@ internal static class WidgetEvidence
                 using var pending=JsonDocument.Parse(File.ReadAllBytes(Path.Combine(folder,pendingId+".json")));
                 if(File.Exists(Path.Combine(folder,id+".json")) || pending.RootElement.GetProperty("text").GetString()!="网站无法确认时保留的原文")
                     throw new IOException("Successful and unconfirmed notes were not distinguished");
+                await Wait(()=>((Button)view.FindName("NoticeIcon")).ToolTip?.ToString()?.Contains("重试")==true && Descendants<TextBlock>(view).Any(t=>t.IsVisible && t.Text=="未同步"),"failed row and retry icon");
+                var scroll=(ScrollViewer)view.FindName("NoteScroll");
+                var badge=Descendants<TextBlock>(notes).First(t=>t.IsVisible && t.Text=="未同步");
+                badge.BringIntoView();scroll.UpdateLayout();
+                await Task.Delay(200);
+                var point=badge.TranslatePoint(new Point(0,0),scroll);
+                if(point.Y<0 || point.Y+badge.ActualHeight>scroll.ActualHeight)throw new IOException("Unsynced badge outside visible scroll area");
+                Shot(Path.Combine(directory,"widget-note-unsynced.png"));
             } finally {File.Delete(flag);}
+            Click((Button)view.FindName("NoticeIcon"));
+            await Wait(()=>((TextBlock)view.FindName("WidgetFeedback")).Text.Contains("已传到网站") && !((Button)view.FindName("NoticeIcon")).IsVisible &&
+                !Descendants<TextBlock>(notes).Any(t=>t.IsVisible && t.Text=="未同步"),"retry confirmed and pending badge cleared");
+            ((ScrollViewer)view.FindName("NoteScroll")).ScrollToEnd();await Task.Delay(150);
+            Shot(Path.Combine(directory,"widget-note-retried.png"));
+            if(((TextBox)view.FindName("QuickNote")).IsVisible)throw new IOException("Duplicate editor on notes tab");
+            Click((RadioButton)view.FindName("TodoTab"));
             var quick=(TextBox)view.FindName("QuickNote");
             var tags=(StackPanel)view.FindName("TagButtons");
             if(!quick.IsVisible || !tags.Children.OfType<Button>().Select(b=>b.Content).SequenceEqual(new[]{"全部","工作","生活"}))
@@ -266,8 +327,8 @@ internal static class WidgetEvidence
                 throw new IOException("Missing focus state "+status);
             }
             var running=await Session("running");
-            if(running.GetProperty("todo_id").GetString()!=taggedId || running.GetProperty("label").GetString()!="工作")
-                throw new IOException("Website focus was not associated with selected todo and tag");
+            if(running.GetProperty("todo_id").GetString()!=taggedId || !string.IsNullOrEmpty(running.GetProperty("label").GetString()))
+                throw new IOException("Website focus was not associated with selected todo without a focus label");
             await Wait(()=>((Button)view.FindName("FocusPause")).IsVisible,"running website focus");
             Click((Button)view.FindName("FocusPause"));
             var paused=await Session("paused");

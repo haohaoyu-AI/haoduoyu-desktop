@@ -99,6 +99,40 @@ internal sealed class RecordingDrive(HttpClient http,string token,string root,Ht
         }
         finally { File.Delete(tmp); }
     }
+    internal async Task Trash(RecordingJob job,CancellationToken cancel)
+    {
+        var account=await Send(HttpMethod.Get,Api+"about?fields=user(permissionId)",null,cancel);
+        if(account.GetProperty("user").GetProperty("permissionId").GetString()!=job.Account)
+            throw new RecordingIssue("请连接原先的 Drive 账号，或选择只删本机");
+        var folderId=job.DriveIds[job.Id];
+        string uri=Api+"files/"+Uri.EscapeDataString(folderId);
+        var meta=await Send(HttpMethod.Get,uri+"?fields="+Fields,null,cancel,allowMissing:true);
+        if(meta.ValueKind==JsonValueKind.Undefined || meta.GetProperty("trashed").GetBoolean())return;
+        static bool Owned(JsonElement file,string key)=>file.TryGetProperty("appProperties",out var props) &&
+            props.ValueKind==JsonValueKind.Object && props.TryGetProperty("widgetKey",out var value) && value.GetString()==key;
+        if(!Owned(meta,job.Id) || meta.GetProperty("mimeType").GetString()!=FolderType)
+            throw new RecordingIssue("云端硬盘里的录音编号不匹配。");
+        // Keep the folder, including anything the owner may have added to it.
+        foreach(var name in new[]{RecordingFiles.Audio,RecordingFiles.Transcript,RecordingFiles.Analysis,RecordingFiles.Info}){
+            var key=job.Id+"-"+name;
+            if(!job.DriveIds.TryGetValue(key,out var fileId)){
+                string q=$"'{folderId}' in parents and trashed=false and appProperties has {{ key='widgetKey' and value='{key}' }}";
+                var result=await Send(HttpMethod.Get,Api+"files?pageSize=2&fields=nextPageToken,files(id)&q="+Uri.EscapeDataString(q),null,cancel);
+                var matches=result.GetProperty("files");
+                if(matches.GetArrayLength()==0)continue;
+                if(matches.GetArrayLength()!=1 || result.TryGetProperty("nextPageToken",out _))throw new RecordingIssue("云端硬盘里有重名文件，请核对。");
+                fileId=matches[0].GetProperty("id").GetString()!;
+            }
+            var fileUri=Api+"files/"+Uri.EscapeDataString(fileId);
+            var file=await Send(HttpMethod.Get,fileUri+"?fields="+Fields,null,cancel,allowMissing:true);
+            if(file.ValueKind==JsonValueKind.Undefined || file.GetProperty("trashed").GetBoolean())continue;
+            if(!Owned(file,key) || file.GetProperty("mimeType").GetString()!=(name==RecordingFiles.Audio?"audio/mpeg":"text/markdown") ||
+                !file.GetProperty("parents").EnumerateArray().Any(parent=>parent.GetString()==folderId) ||
+                !file.GetProperty("appProperties").TryGetProperty("writtenMd5",out var hash) ||
+                hash.GetString()!=file.GetProperty("md5Checksum").GetString())throw new RecordingIssue("云端硬盘里的文件已经改动，请核对。");
+            await Send(HttpMethod.Patch,fileUri+"?fields=id",JsonContent.Create(new {trashed=true}),cancel,allowMissing:true);
+        }
+    }
     private static async Task<FileStream> AccountLock(string account,CancellationToken cancel)
     {
         var dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"HaoduoyuRecorderLocks");
