@@ -208,6 +208,9 @@
      <ColumnDefinition Width="14"/><ColumnDefinition Width="10"/><ColumnDefinition Width="*"/><ColumnDefinition Width="40"/><ColumnDefinition Width="32"/>
     </Grid.ColumnDefinitions>
     <ContentControl x:Name="Details" Grid.Row="1" Grid.Column="2" Grid.ColumnSpan="3" Loaded="DetailLoaded"/>
+    <!-- 备注和网站一样：待办下面一行绿色小斜体；点待办就在原处改，改的时候这一行让给输入框。 -->
+    <TextBlock x:Name="NoteLine" Grid.Row="1" Grid.Column="2" Grid.ColumnSpan="3" Text="{Binding Note}" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
+     MaxHeight="34" FontSize="11.5" FontStyle="Italic" Foreground="{DynamicResource LifeBrush}" Margin="0,-4,0,4" IsHitTestVisible="False"/>
     <Border x:Name="Highlight" Grid.ColumnSpan="5" Margin="-8,0" CornerRadius="4" Background="Transparent" IsHitTestVisible="False"/>
     <CheckBox Style="{StaticResource TodoCompletion}" IsChecked="{Binding Completed, Mode=OneWay}" VerticalAlignment="Top" Margin="0,9,0,0" Click="CompletionClicked"
      Tag="{Binding AnimationTag, RelativeSource={RelativeSource AncestorType=UserControl}}" AutomationProperties.Name="{Binding Text}"/>
@@ -224,6 +227,9 @@
    <DataTemplate.Triggers>
     <DataTrigger Binding="{Binding Counted}" Value="False"><Setter TargetName="Label" Property="Grid.ColumnSpan" Value="3"/></DataTrigger>
     <DataTrigger Binding="{Binding CanCount}" Value="True"><Setter TargetName="Plus" Property="Visibility" Value="Visible"/></DataTrigger>
+    <DataTrigger Binding="{Binding Note}" Value="{x:Null}"><Setter TargetName="NoteLine" Property="Visibility" Value="Collapsed"/></DataTrigger>
+    <DataTrigger Binding="{Binding Note}" Value=""><Setter TargetName="NoteLine" Property="Visibility" Value="Collapsed"/></DataTrigger>
+    <DataTrigger Binding="{Binding HasContent, ElementName=Details}" Value="True"><Setter TargetName="NoteLine" Property="Visibility" Value="Collapsed"/></DataTrigger>
     <DataTrigger Binding="{Binding Completed}" Value="True">
      <Setter TargetName="LabelText" Property="TextDecorations" Value="Strikethrough"/>
      <Setter TargetName="LabelText" Property="Foreground" Value="{DynamicResource MutedBrush}"/>
@@ -397,9 +403,12 @@
     </Border>
     <StackPanel Grid.Row="5" x:Name="WidgetFeedbackPanel"><TextBlock x:Name="WidgetFeedback" Visibility="Collapsed" Foreground="{DynamicResource AccentBrush}" TextWrapping="Wrap"/></StackPanel>
     <StackPanel Grid.Row="5" x:Name="InlineEditor" Visibility="Collapsed">
-     <TextBox MaxLength="4000" TextWrapping="Wrap" x:Name="TodoRemark" Foreground="{DynamicResource InkBrush}" Background="{DynamicResource FieldBrush}" Padding="5" ToolTip="待办备注 · 移开焦点自动保存" AutomationProperties.Name="待办备注"/>
+     <TextBox MaxLength="4000" TextWrapping="Wrap" x:Name="TodoRemark" Foreground="{DynamicResource LifeBrush}" CaretBrush="{DynamicResource LifeBrush}"
+      Background="Transparent" BorderThickness="0" Padding="0" Margin="0,-4,0,4" FontSize="11.5" FontStyle="Italic"
+      ToolTip="待办备注 · 移开焦点自动保存" AutomationProperties.Name="待办备注"/>
      <TextBlock x:Name="RemarkStatus" Foreground="{DynamicResource AccentBrush}" FontSize="11"><TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers><Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger></Style.Triggers></Style></TextBlock.Style></TextBlock>
-     <Button x:Name="RowFocus" Content="开始专注" Style="{StaticResource FocusButton}"/>
+     <!-- 写备注时不再冒出「开始专注」；专注从底部专注栏开始。 -->
+     <Button x:Name="RowFocus" Content="开始专注" Style="{StaticResource FocusButton}" Visibility="Collapsed"/>
     </StackPanel>
     <Border x:Name="FocusBar" Grid.Row="8" Margin="0,9,0,0" Padding="0,7,0,0" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource DividerBrush}" Visibility="Collapsed">
      <StackPanel>
