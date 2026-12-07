@@ -28,6 +28,9 @@ internal sealed class WidgetRecorder
     internal bool IsRecording=>elapsed.IsRunning;
     internal RecordingKeys Keys {get;}
     internal string Store => store;
+    internal Func<byte[],CancellationToken,Task<SegmentResult>>? Website { set => queue.Website=value; }
+    internal string Provider => RecordingProvider.Read(store);
+    internal void SetProvider(string value){RecordingProvider.Write(store,value);Resume();}
     internal async Task<string?> Delete(string id,bool includeDrive){
         var warning=await queue.Delete(id,includeDrive,lifetime.Token);
         if(!changing && capture==null){message=queue.Notice;Paint();}
@@ -94,7 +97,8 @@ internal sealed class WidgetRecorder
         if(changing || closing || settingsOpen)return;
         if(capture!=null){await Stop();return;}
         try {
-            if(((RecordingFolder.Selected(store)==null && RecordingFolder.Find(store)==null && RecorderOAuth.Grant()==null) || Keys.List().Current.Length==0) && !Settings(owner,true))return;
+            bool needsKey=RecordingProvider.Read(store)==RecordingProvider.Gemini && Keys.List().Current.Length==0;
+            if(((RecordingFolder.Selected(store)==null && RecordingFolder.Find(store)==null && RecorderOAuth.Grant()==null) || needsKey) && !Settings(owner,true))return;
         } catch(Exception ex) when(ex is RecordingIssue or JsonException){message="录音设置未能读取，请检查保存文件夹和 Gemini 钥匙。";Paint();return;}
         if(!closing)await Start();
     }

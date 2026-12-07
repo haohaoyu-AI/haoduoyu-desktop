@@ -11,6 +11,7 @@
     <Compile Include="../../src/Host/Recorder/RecordingGemini.cs"/>
     <Compile Include="../../src/Host/Recorder/RecordingDrive.cs"/>
     <Compile Include="../../src/Host/Recorder/RecordingQueue.cs"/>
+    <Compile Include="../../src/Host/Recorder/RecordingProvider.cs"/>
     <Compile Include="../../src/Host/Recorder/RecordingFolder.cs"/>
     <Compile Include="../../src/Host/Recorder/RecordingKeys.cs"/>
     <Compile Include="../../src/Host/Recorder/RecorderSecrets.cs"/>
