@@ -66,6 +66,13 @@ public partial class GlassTodoView : UserControl
         if(InlineEditor.Parent is ContentControl previous)previous.Content=null;
         slot.Content=InlineEditor;
     }
+    /// <summary>Closing the editor gives the row back its green note line.</summary>
+    private void CloseEditor()
+    {
+        InlineEditor.Visibility=Visibility.Collapsed;
+        if(InlineEditor.Parent is ContentControl slot)slot.Content=null;
+        editing=null;
+    }
     private void DetailLoaded(object sender,RoutedEventArgs e)
     {
         if(sender is ContentControl {DataContext:NativeTodo row} slot && editing?.Id==row.Id)PlaceEditor(slot);
@@ -101,8 +108,7 @@ public partial class GlassTodoView : UserControl
             cancel.Focus();
         };
         discard.Click+=(_,_)=>{
-            editing=null;
-            InlineEditor.Visibility=Visibility.Collapsed;
+            CloseEditor();
             dialog.DialogResult=true;
         };
         confirmingRemarkClose=true;
@@ -131,7 +137,7 @@ public partial class GlassTodoView : UserControl
     {
         if((sender as FrameworkElement)?.DataContext is NativeTodo row && saveRemark!=null){
             if(!await CommitRemark())return;
-            if(editing?.Id==row.Id && InlineEditor.IsVisible){InlineEditor.Visibility=Visibility.Collapsed;editing=null;return;}
+            if(editing?.Id==row.Id && InlineEditor.IsVisible){CloseEditor();return;}
             if(sender is not Button {Parent:Grid grid} || grid.Children.OfType<ContentControl>().FirstOrDefault(x=>x.Name=="Details") is not {} slot)return;
             editing=row;RemarkStatus.Text="";PlaceEditor(slot);TodoRemark.Text=row.Note??"";
             InlineEditor.Visibility=Visibility.Visible;TodoRemark.Focus();
