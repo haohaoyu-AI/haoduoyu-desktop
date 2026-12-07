@@ -1,0 +1,53 @@
+name: Auto Release
+
+# 主人批准并合并进 main 后，如果正式版本号变了，就自动打 v<版本> 标签并启动 Desktop Release。
+# 版本号以 Build-ReadOnlyInstaller.ps1 的正式版为准，CHANGELOG 必须已有同版本段落；标签已存在时什么也不做。
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-auto-release
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Read the product version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(grep -oP "elseif \(\\\$Production\) \{ '\K[0-9]+\.[0-9]+\.[0-9]+(?=' \})" desktop/original-web-workbench/packaging/Build-ReadOnlyInstaller.ps1)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::无法读出正式版本号"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+      - name: Tag and start the release when this version is new
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ steps.version.outputs.tag }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if gh api "repos/$GH_REPO/git/ref/tags/$TAG" >/dev/null 2>&1; then
+            echo "$TAG 已存在，不重复发布。"; exit 0
+          fi
+          grep -qF "## [$VERSION] - " CHANGELOG.md || { echo "::error::CHANGELOG 缺少 [$VERSION] 段落，未打标签"; exit 1; }
+          grep -qF "## [$VERSION-preview] - " CHANGELOG.md || { echo "::error::CHANGELOG 缺少 [$VERSION-preview] 段落，未打标签"; exit 1; }
+          gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$SHA" >/dev/null
+          echo "已在 $SHA 打标签 $TAG"
+          gh workflow run release.yml --ref "$TAG"
+          echo "已启动 Desktop Release：$TAG"
