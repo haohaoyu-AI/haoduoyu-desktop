@@ -46,8 +46,8 @@ internal sealed class RecorderSettings : RecordingDialog
         panel.Children.Add(notice);
         var details=new StackPanel();
         panel.Children.Add(new Expander{Header=new TextBlock{Text="更多",Foreground=Foreground},Foreground=Foreground,Content=details,Margin=new Thickness(0,12,0,0)});
-        try{var usage=RecordingGemini.ReadUsage(store);
-            Label(details,$"本月用了约 {usage.Minutes:F1} 分钟 · 约 {usage.Dollars:F3} 美元");}
+        try{var usage=RecordingUsage.ReadUsage(store);
+            Label(details,$"本月本机 Gemini 历史用量约 {usage.Minutes:F1} 分钟 · 约 {usage.Dollars:F3} 美元");}
         catch(System.Text.Json.JsonException){Label(details,"本月用量暂时读不出来，原记录已保留。");}
         var rows=new RecordingLibrary(store).List();
         Label(details,$"待处理 {rows.Count(r=>!r.Archived)} 条 · {status}");

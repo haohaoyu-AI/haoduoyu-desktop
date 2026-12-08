@@ -142,24 +142,18 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
                     foreach(var file in Directory.EnumerateFiles(dir,"segment-*.json")) File.Delete(file);
 
                 }
-                catch(RecordingQuota quota)
-                {
-                    job.Paused=false;job.CredentialVersion=geminiVersion;job.RetryAfter=quota.Reset;
-                    job.Status="Gemini 配额受限 · 太平洋时间次日零点后继续";
-                    Report(job,dir,job.Status);
-                }
                 catch(OperationCanceledException) when(cancel.IsCancellationRequested){throw;}
                 catch(Exception ex)
                 {
                     job.Attempts++;
                     var issue=ex as RecordingIssue;
                     if(ex is IOException && job.SyncRoot.Length>0 && !Directory.Exists(job.SyncRoot))issue=new RecordingIssue(RecordingFolder.Waiting,true);
-                    bool temporary=issue?.Transient ?? (!job.Paused && ex is HttpRequestException or TaskCanceledException);
+                    bool temporary=issue?.Transient ?? (ex is HttpRequestException or TaskCanceledException);
                     job.Credential=issue?.Credential??"";
                     job.CredentialVersion=job.Credential=="Drive"?driveVersion:job.Credential=="Gemini"?geminiVersion:"";
                     job.Blocked=issue?.Blocked??false;
                     if(issue!=null) job.Status=issue.Message;
-                    else if(!job.Paused) job.Status=temporary?"已存本机 · 等待网络恢复":"原音已保留 · 请在设置核对";
+                    else job.Status=temporary?"已存本机 · 等待网络恢复":"原音已保留 · 请在设置核对";
                     job.Paused=!temporary;
                     var next=DateTimeOffset.UtcNow.AddMinutes(Math.Min(60,Math.Pow(2,Math.Min(6,job.Attempts))));
                     if(job.RetryAfter<next)job.RetryAfter=next;

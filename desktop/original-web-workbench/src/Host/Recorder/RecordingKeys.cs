@@ -56,7 +56,6 @@ internal sealed class RecordingKeys(string store,HttpClient? websiteHttp=null)
             var list=List();
             if(list.Keys.Any(k=>RecorderSecrets.Read(Target(k.Id))==secret))throw new RecordingIssue("这把钥匙已经保存。");
             var id=Guid.NewGuid().ToString("N");
-            if(state=="今天额度用完")Disk.Write(Path.Combine(store,"quota-"+id+".json"),JsonSerializer.Serialize(RecordingGemini.NextQuotaDay(DateTimeOffset.UtcNow)));
             RecorderSecrets.Write(Target(id),secret);
             list.Keys.Add(new(id,string.IsNullOrWhiteSpace(name)?$"钥匙 {list.Keys.Count+1}":name.Trim(),Suffix(secret),state=="今天额度用完"?"可以用":state));
             try{Save(list with {Current=id,Notice=state=="尚未检查"?"已保存 ✓ · 联网后整理时检查":state=="今天额度用完"?"已保存 ✓ · 今天额度用完，恢复后自动整理":"已保存 ✓"});}catch{if(!List().Keys.Any(k=>k.Id==id))RecorderSecrets.Delete(Target(id));throw;}
@@ -100,7 +99,13 @@ internal sealed class RecordingKeys(string store,HttpClient? websiteHttp=null)
         using var request=RecordingWebsite.Request(HttpMethod.Post,"ai-keys/import");
         request.Content=JsonContent.Create(new {keys=batch.Select(k=>new {type="gemini",note=k.Entry.Name,key=k.Value})});
         using var response=await RecordingWebsite.Send(websiteHttp!,request,cancel);
-        var result=ReadWebsiteList(response.RootElement);
+        var envelope=response.RootElement;
+        var result=ReadWebsiteList(envelope);
+        var confirmed=envelope.GetProperty("data").GetProperty("keys").EnumerateArray()
+            .Where(row=>row.GetProperty("type").GetString()=="gemini")
+            .Select(row=>row.GetProperty("last4").GetString()).ToHashSet();
+        if(batch.Any(k=>!confirmed.Contains(k.Value.Length<=4?k.Value:k.Value[^4..])))
+            throw new RecordingIssue("网站未确认整批接收。");
         lock(Gate){
             var latest=List();
             if(batch.Any(k=>!latest.Keys.Contains(k.Entry) || Secret(k.Entry.Id)!=k.Value))

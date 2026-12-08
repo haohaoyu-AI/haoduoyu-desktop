@@ -101,7 +101,7 @@ internal static class RecordingEvidence
             string failedDir=Directory.CreateDirectory(Path.Combine(store,broken)).FullName;
             string syncRoot=Directory.CreateDirectory(Path.Combine(root,"synthetic-drive")).FullName;
             File.WriteAllText(Path.Combine(failedDir,"job.json"),JsonSerializer.Serialize(new {Id=broken,Started="2026-12-03T15:00:00+08:00",Seconds=1,Phase="audio",Paused=true,Attempts=1,
-                Status="录音文件不完整，没法转成文字。",SyncRoot=mode=="dark"?syncRoot:""}));
+                Status="录音文件不完整，没法转成文字。",SyncRoot=""}));
             Call("ShowRecordings",broken);
             for(int i=0;i<80 && await core.ExecuteScriptAsync("!document.querySelector('#retry').hidden")!="true";i++)await Task.Delay(100);
             await Check("!!document.querySelector('#list .list-retry') && !document.querySelector('#retry').hidden && document.querySelector('#status').classList.contains('failed')");
