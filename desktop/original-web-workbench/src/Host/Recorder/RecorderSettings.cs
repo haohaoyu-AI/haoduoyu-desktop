@@ -32,6 +32,7 @@ internal sealed class RecorderSettings : RecordingDialog
         }
         string? folder=RecordingFolder.Find(store);
 
+        Button start=null!;
         var first=Label(panel,"",19);
         var location=Label(panel,"");
         Command(panel,folder==null?"选择文件夹":"更换文件夹",()=>{
@@ -42,7 +43,7 @@ internal sealed class RecorderSettings : RecordingDialog
         });
         Label(panel,"② 由网站转写和整理",19);
         Command(panel,"录音 API",()=>new RecordingKeysWindow(keys){Owner=this}.ShowDialog());
-        var start=Command(panel,"开始录音",()=>{StartRequested=true;Close();},true);
+        start=Command(panel,"开始录音",()=>{StartRequested=true;Close();},true);
         panel.Children.Add(notice);
         var details=new StackPanel();
         panel.Children.Add(new Expander{Header=new TextBlock{Text="更多",Foreground=Foreground},Foreground=Foreground,Content=details,Margin=new Thickness(0,12,0,0)});
