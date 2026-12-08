@@ -59,7 +59,7 @@ try
     string pending=Directory.CreateDirectory(Path.Combine(dir,queued.Id)).FullName;
     File.Copy(Path.Combine(dir,RecordingFiles.Audio),Path.Combine(pending,RecordingFiles.Audio));
     queued.Save(pending);
-    var queue=new RecordingQueue(dir,http,_=>Task.FromResult<string?>("test"),()=>"test",()=>online);
+    var queue=new RecordingQueue(dir,http,_=>Task.FromResult<string?>("test"),()=>online);
     await queue.Run(false,default);
     if(fake.ModelCalls!=2 || !queue.Notice.Contains("等待联网"))throw new Exception("Offline job not retained");
     var stages=new List<string>();
@@ -90,9 +90,9 @@ try
     File.Copy(Path.Combine(dir,RecordingFiles.Audio),Path.Combine(limited,RecordingFiles.Audio));
     waiting.Save(limited);
     await queue.Run(false,default);
-    await queue.Run(true,default);
+    await queue.Run(false,default);
     var held=JsonSerializer.Deserialize<RecordingJob>(File.ReadAllText(Path.Combine(limited,"job.json")))!;
-    if(fake.ModelCalls!=4 || held.Paused || held.Attempts!=0 || held.ModelCalls!=0 || held.RetryAfter<=DateTimeOffset.UtcNow)
+    if(fake.ModelCalls!=4 || held.Paused || held.Attempts!=1 || held.ModelCalls!=0 || held.RetryAfter<=DateTimeOffset.UtcNow)
         throw new Exception("Daily quota rejection caused a retry or discarded the pending job");
     var unstableRoot=Directory.CreateDirectory(Path.Combine(dir,"transient-fixture")).FullName;
     var unstable=new RecordingJob{Phase="audio",Seconds=1};
@@ -101,7 +101,7 @@ try
     unstable.Save(unstableDir);
     var unstableHttp=new GoogleFixture{Unavailable=true};
     using var retryHttp=new HttpClient(unstableHttp);
-    var unstableQueue=new RecordingQueue(unstableRoot,retryHttp,_=>Task.FromResult<string?>("test"),()=>"test",()=>true);
+    var unstableQueue=new RecordingQueue(unstableRoot,retryHttp,_=>Task.FromResult<string?>("test"),()=>true);
     for(int n=0;n<5;n++){
         await unstableQueue.Run(true,default);
         var state=JsonSerializer.Deserialize<RecordingJob>(File.ReadAllText(Path.Combine(unstableDir,"job.json")))!;
@@ -122,11 +122,11 @@ try
     if(length<28700000 || RecordingDrive.UploadDeadline((int)length)<TimeSpan.FromMinutes(30))
         throw new Exception("Maximum length audio would time out on slow upload");
     longJob.Save(longDir);
-    var longFake=new GoogleFixture{BadGeminiKey=true};
+    var longFake=new GoogleFixture{Unavailable=true};
     using var longHttp=new HttpClient(longFake);
     bool driveReady=false;
     var longQueue=new RecordingQueue(longStore,longHttp,_=>driveReady?Task.FromResult<string?>("test"):
-        throw new RecordingIssue("Drive 授权失效或暂不可用",credential:"Drive"),()=>"test",()=>true,longHttp);
+        throw new RecordingIssue("Drive 授权失效或暂不可用",credential:"Drive"),()=>true,longHttp);
     RecordingJob LongState()=>JsonSerializer.Deserialize<RecordingJob>(File.ReadAllText(Path.Combine(longDir,"job.json")))!;
     await longQueue.Run(false,default);
     if(LongState().Credential!="Drive" || LongState().Attempts!=5)throw new Exception("Drive credential pause missing");
@@ -136,14 +136,13 @@ try
     if(longFake.Count!=0)throw new Exception("Unrelated credential change resumed Drive");
     RecordingQueue.CredentialsChanged(longStore,"Drive");
     await longQueue.Run(false,default);
-    if(LongState().Credential!="Gemini" || LongState().Attempts!=1 || longFake.LargestAudio!=length)
+    if(LongState().Paused || LongState().RetryAfter<=DateTimeOffset.UtcNow || LongState().Attempts!=1 || longFake.LargestAudio!=length)
         throw new Exception("Reconnect did not upload full hour, reset attempts, and pause on invalid AI key");
-    longFake.BadGeminiKey=false;
+    longFake.Unavailable=false;
     var unknown=new RecordingJob{Phase="audio",Paused=true,Status="上次 AI 请求结果未知"};
     var unknownDir=Directory.CreateDirectory(Path.Combine(longStore,unknown.Id)).FullName;
     unknown.Save(unknownDir);
-    RecordingQueue.CredentialsChanged(longStore,"Gemini");
-    await longQueue.Run(false,default);
+    await longQueue.Run(true,default,longJob.Id);
     string audioHash=Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(longMp3))).ToLowerInvariant();
     var archived=longFake.Description()["files"]!.AsArray().Single(f=>f!["role"]!.GetValue<string>()=="audio")!;
     if(LongState().Phase!="done" || LongState().Attempts!=0 || longFake.ModelCalls!=9 ||
@@ -157,7 +156,7 @@ try
     File.Copy(wav,Path.Combine(localDir,"unrelated.txt"));
     File.Copy(Path.Combine(dir,RecordingFiles.Audio),Path.Combine(localDir,RecordingFiles.Audio));localJob.Save(localDir);
     using var mountHttp=new HttpClient(new GoogleFixture());
-    var localQueue=new RecordingQueue(localStore,mountHttp,_=>Task.FromResult<string?>(null),()=>"test",()=>true,syncFolder:()=>mount);
+    var localQueue=new RecordingQueue(localStore,mountHttp,_=>Task.FromResult<string?>(null),()=>true,syncFolder:()=>mount);
     var localIndex=new RecordingLibrary(localStore);
     await localQueue.Run(false,default);
     if(localIndex.Read(localJob.Id).Paused || localIndex.Read(localJob.Id).Status!=RecordingFolder.Waiting || Directory.Exists(mount))
@@ -182,23 +181,6 @@ try
     RecordingFolder.Delete(localJob);
     if(Directory.GetFiles(remote).Length!=1 || !File.Exists(Path.Combine(remote,"主人加的文件.txt")))
         throw new Exception("Unrelated cloud file lost");
-    // A malformed old credential must fall through without charging or pausing the recording.
-    var keys=new RecordingKeys(localStore,mountHttp);
-    keys.Add("第一把"," synthetic:first+a1b2 ");
-    var firstId=keys.List().Current;
-    keys.Add("第二把","AIza"+new string('B',33));
-    var secondId=keys.List().Current;
-    try{
-        keys.Select(firstId);
-        RecorderSecrets.Write("Gemini-"+firstId,"legacy\ninvalid");
-        var newJob=new RecordingJob{Phase="audio",Seconds=1};
-        var keyDir=Directory.CreateDirectory(Path.Combine(localStore,newJob.Id)).FullName;
-        File.Copy(Path.Combine(dir,RecordingFiles.Audio),Path.Combine(keyDir,RecordingFiles.Audio));newJob.Save(keyDir);
-        await keys.Generate(mountHttp,newJob,keyDir,default);
-        var keyList=keys.List();
-        if(keyList.Current!=secondId || !keyList.Notice.Contains("用不了了") || newJob.ModelCalls!=1)
-            throw new Exception("A bad saved key blocked fallback");
-    }finally{keys.Delete(firstId);keys.Delete(secondId);}
     Console.WriteLine($"Verified {length} bytes of synthetic MP3, eight segments and credential-specific automatic recovery.");
     Console.WriteLine("Windows synthetic MP3, early diary metadata, four archive files, restart deduplication, usage, and safety refusal verified.");
 }
@@ -210,6 +192,7 @@ sealed class GoogleFixture : HttpMessageHandler
     private readonly Dictionary<string,byte[]> contents=new();
     private int nextId;
     public int Count=>objects.Count;
+    private int NextMinute;
     public int ModelCalls;
     public bool Block,Limited,BadGeminiKey,Unavailable;
     public long LargestAudio;
@@ -219,6 +202,17 @@ sealed class GoogleFixture : HttpMessageHandler
     {
         var uri=request.RequestUri!;
         HttpResponseMessage Ok(object value)=>new(HttpStatusCode.OK){Content=new StringContent(JsonSerializer.Serialize(value))};
+        if(uri.Host=="haoduoyu.xyz" && uri.AbsolutePath=="/api/v1/recording/process"){
+            ModelCalls++;
+            if(request.Method!=HttpMethod.Post || request.Headers.GetValues("Origin").Single()!="https://haoduoyu.xyz" ||
+                request.Headers.GetValues("X-Public-Business").Single()!="1" || request.Content?.Headers.ContentType?.MediaType!="audio/mpeg")
+                throw new Exception("Incorrect website recording contract");
+            int start=int.Parse(request.Headers.GetValues("X-Recording-Start-Minute").Single());
+            if(!Unavailable && !Limited && start!=NextMinute)throw new Exception("Unexpected segment offset");
+            if(Unavailable || Limited)return new(HttpStatusCode.ServiceUnavailable);
+            NextMinute+=8;
+            return Ok(new {data=new {transcript="0:00 合成转写",analysis="合成整理"}});
+        }
         if(uri.Host=="generativelanguage.googleapis.com")
         {
             ModelCalls++;

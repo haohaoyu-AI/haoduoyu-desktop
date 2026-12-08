@@ -1,35 +1,30 @@
 using System.IO;
+using System.Net.Http;
+using System.Text.Json;
 
 namespace Haoduoyu.OriginalUi.Recorder;
 
-/// <summary>
-/// Which service turns a recording into text: "gemini" uses this computer's Gemini keys,
-/// "openai" sends each piece to haoduoyu.xyz, which uses the OpenAI key kept on the server.
-/// </summary>
-internal static class RecordingProvider
+internal sealed class RecordingWebsite(HttpClient http)
 {
-    internal const string Gemini="gemini", OpenAi="openai";
-    private static string File(string store)=>Path.Combine(store,"recording-provider.txt");
-    internal static string Read(string store)
+    internal static HttpRequestMessage Request(HttpMethod method,string path)
     {
-        try{
-            var path=File(store);
-            return System.IO.File.Exists(path) && System.IO.File.ReadAllText(path).Trim()==OpenAi ? OpenAi : Gemini;
-        }catch(IOException){return Gemini;}
+        var request=new HttpRequestMessage(method,"https://haoduoyu.xyz/api/v1/"+path);
+        request.Headers.Add("X-Public-Business","1");
+        request.Headers.Add("Origin","https://haoduoyu.xyz");
+        request.Headers.CacheControl=new(){NoStore=true};
+        return request;
     }
-    internal static void Write(string store,string value)
-    {
-        if(value is not (Gemini or OpenAi))throw new RecordingIssue("未知的整理方式");
-        Disk.Write(File(store),value);
-        // Recordings paused for a missing or rejected key may now go ahead with the other service.
-        RecordingQueue.CredentialsChanged(store,"Gemini");
-    }
-    internal static string Label(string value)=>value==OpenAi?"OpenAI（网站服务器上的钥匙）":"Gemini（这台电脑的钥匙）";
-}
 
-/// <summary>Sends each ≤8-minute MP3 piece to the website and keeps every finished piece, like the Gemini path.</summary>
-internal sealed class RecordingWebsite(Func<byte[],CancellationToken,Task<SegmentResult>> process)
-{
+    internal static async Task<JsonDocument> Send(HttpClient http,HttpRequestMessage request,CancellationToken cancel)
+    {
+        using var response=await http.SendAsync(request,cancel);
+        var status=(int)response.StatusCode;
+        if(status!=200)throw new RecordingIssue(status is >=500 or 408 or 429 ?
+            "原音已保存，网站暂不可用，稍后自动整理":"网站未接受请求，请检查设置后重试",status is >=500 or 408 or 429);
+        using var stream=await response.Content.ReadAsStreamAsync(cancel);
+        return await JsonDocument.ParseAsync(stream,cancellationToken:cancel);
+    }
+
     internal async Task Generate(RecordingJob job,string dir,CancellationToken cancel)
     {
         var bytes=await System.IO.File.ReadAllBytesAsync(Path.Combine(dir,RecordingFiles.Audio),cancel);
@@ -43,14 +38,18 @@ internal sealed class RecordingWebsite(Func<byte[],CancellationToken,Task<Segmen
             if(System.IO.File.Exists(path)) result=System.Text.Json.JsonSerializer.Deserialize<SegmentResult>(await System.IO.File.ReadAllTextAsync(path,cancel))!;
             else
             {
-                if(job.ModelCalls>=Math.Min(12,chunks.Count+3)) throw new RecordingIssue("此条已达 AI 尝试上限",blocked:true);
-                job.ModelCalls++;job.Save(dir);
-                result=await process(chunks[i].ToArray(),cancel);
+                using var request=Request(HttpMethod.Post,"recording/process");
+                request.Content=new ByteArrayContent(chunks[i].ToArray());
+                request.Content.Headers.ContentType=new("audio/mpeg");
+                request.Headers.Add("X-Recording-Start-Minute",(i*8).ToString(System.Globalization.CultureInfo.InvariantCulture));
+                using var data=await Send(http,request,cancel);
+                result=data.RootElement.GetProperty("data").Deserialize<SegmentResult>() ?? throw new JsonException();
                 if(string.IsNullOrWhiteSpace(result.transcript) || string.IsNullOrWhiteSpace(result.analysis))
                     throw new RecordingIssue("原音已存 · 转写或整理为空");
                 Disk.Write(path,System.Text.Json.JsonSerializer.Serialize(result));
                 job.Progress();job.Save(dir);
             }
+            if(!string.IsNullOrWhiteSpace(result.notice))job.WebsiteNotice=result.notice;
             string stamp=chunks.Count>1?$"【{i*8}:00 起】\n":"";
             text.Add(stamp+result.transcript);
             analysis.Add(result.analysis);

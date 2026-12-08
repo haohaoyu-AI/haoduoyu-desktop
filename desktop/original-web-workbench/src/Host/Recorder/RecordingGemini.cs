@@ -5,7 +5,7 @@ using System.Text.Json;
 
 namespace Haoduoyu.OriginalUi.Recorder;
 
-internal sealed record SegmentResult(string transcript,string analysis);
+internal sealed record SegmentResult(string transcript,string analysis,string? notice=null);
 
 internal sealed class RecordingGemini(HttpClient http,string key,string store,string? keyId=null)
 {

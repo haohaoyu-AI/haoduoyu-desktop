@@ -52,7 +52,7 @@ internal static class Program
             list.Keys.Single(k=>k.Id==list.Current).Name!=name || keys.Secret(list.Current)!=syntheticKey)
             throw new IOException("Recording or current Windows credential did not survive the upgrade");
         if (phase=="verify-recording") {
-            keys.Delete(list.Current);
+            if(Environment.GetEnvironmentVariable("GITHUB_EVENT_NAME")!="pull_request")keys.Delete(list.Current);
             Console.WriteLine("3.9.5 read back the 3.9.2 recording, identical MP3 and selected Windows credential.");
         }
         return 0;
