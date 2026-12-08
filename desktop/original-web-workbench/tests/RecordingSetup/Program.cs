@@ -14,6 +14,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Automation;
 using System.Windows.Media.Imaging;
 using Haoduoyu.OriginalUi.Recorder;
 using Haoduoyu.OriginalUi;
@@ -91,7 +92,7 @@ internal static class Program
                 await owner.Core.ExecuteScriptAsync("document.querySelector('[data-nav=settings]').click()");
                 await Until("!!document.querySelector('[data-action=settings-tab][data-tab=ai]')");
                 await owner.Core.ExecuteScriptAsync("document.querySelector('[data-action=settings-tab][data-tab=ai]').click()");
-                await Until("document.querySelector('#desktop-import-keys')?.hidden===false");
+                await Until("!!document.querySelector('#desktop-import-keys')?.offsetWidth");
                 await owner.Core.ExecuteScriptAsync("document.querySelector('#desktop-ai-settings').scrollIntoView({block:'center'})");
                 async Task PageShot(CoreWebView2 core,string name){
                     await Task.Delay(200);
@@ -102,7 +103,7 @@ internal static class Program
                 var xy=JsonSerializer.Deserialize<double[]>(await owner.Core.ExecuteScriptAsync("(()=>{let r=document.querySelector('#desktop-import-keys').getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()"))!;
                 foreach(var type in new[]{"mousePressed","mouseReleased"})
                     await owner.Core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent",JsonSerializer.Serialize(new{type,x=xy[0],y=xy[1],button="left",clickCount=1}));
-                await Until("document.querySelector('#desktop-migration-notice').textContent.includes('已删除') && document.querySelector('#desktop-import-keys').hidden");
+                await Until("document.querySelector('#desktop-migration-notice').textContent.includes('已删除') && !document.querySelector('#desktop-import-keys').offsetWidth");
                 if(keys.Secret(local.Id)!="" || keys.List().Keys.Count!=0)throw new IOException("Local copy still present");
                 await PageShot(owner.Core,"02-已搬迁");
                 label.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -136,7 +137,24 @@ internal static class Program
                     throw new IOException("Missing archived files");
                 var folder=RecordingFolder.DirectoryFor(archived.SyncRoot,archived);
                 using var explorer=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe"){ArgumentList={folder}});
-                await Task.Delay(1800);
+                // Explorer starts asynchronously. Wait for its visible file rows before capturing the screen.
+                var stems=new[]{"音频","本条说明","语音转文字","AI整理"};
+                for(int i=0;;i++){
+                    var visible=await Task.Run(()=>{
+                        var explorerWindows=AutomationElement.RootElement.FindAll(TreeScope.Children,
+                            new PropertyCondition(AutomationElement.ClassNameProperty,"CabinetWClass"));
+                        foreach(AutomationElement window in explorerWindows){
+                            var names=window.FindAll(TreeScope.Descendants,new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.ListItem))
+                                .Cast<AutomationElement>().Select(e=>e.Current.Name).ToArray();
+                            if(stems.All(stem=>names.Any(n=>n==stem || n.StartsWith(stem+"."))))return true;
+                        }
+                        return false;
+                    });
+                    if(visible)break;
+                    if(i==80)throw new IOException("Explorer did not display all four archived files");
+                    await Task.Delay(250);
+                }
+                await Task.Delay(500);
                 var bounds=System.Windows.Forms.Screen.PrimaryScreen!.Bounds;
                 using(var image=new System.Drawing.Bitmap(bounds.Width,bounds.Height)){
                     using(var g=System.Drawing.Graphics.FromImage(image))g.CopyFromScreen(bounds.Location,System.Drawing.Point.Empty,bounds.Size);

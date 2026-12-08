@@ -56,8 +56,8 @@ internal sealed partial class OriginalUiWindow
                 rows.textContent='正在读取网站钥匙…';
                 const notice=document.createElement('p');notice.id='desktop-migration-notice';notice.className='hint';
                 section.append(rows,notice);
-                const manage=button('去网站管理','manage-keys');
-                const migrate=button('一键搬到网站','import-keys');migrate.id='desktop-import-keys';migrate.hidden=true;
+                button('去网站管理','manage-keys');
+                const migrate=button('一键搬到网站','import-keys');migrate.id='desktop-import-keys';migrate.style.display='none';
                 migrate.onclick=e=>{if(e.isTrusted){migrate.disabled=true;notice.textContent='正在搬迁…';send('import-keys')}};
                 send('key-list');
                 section.append(actions);
@@ -85,7 +85,7 @@ internal sealed partial class OriginalUiWindow
               const rows=document.querySelector('#desktop-record-keys');if(!rows)return;
               rows.textContent=data.rows;
               document.querySelector('#desktop-migration-notice').textContent=data.notice;
-              const button=document.querySelector('#desktop-import-keys');button.hidden=!data.local;button.disabled=false;
+              const button=document.querySelector('#desktop-import-keys');button.style.display=data.local?'':'none';button.disabled=false;
               return;
             }
             if(data.kind!=='desktop-options')return;
