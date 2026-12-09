@@ -66,7 +66,7 @@ internal sealed class RecordingLibrary(string store)
                 bool pending=job.Status is "上传中" or "转写中" or "正在保存整理结果" or "已存本机 · 等待同步" or "已恢复中断的录音";
                 bool failed=!done && (!pending || job.Blocked || job.Paused || job.Attempts>0);
                 string reason=pending?"上次整理中断，请重试。":setupHint??Status(job);
-                string status=done?"整理好了":failed?"失败 · "+reason:"转写中";
+                string status=done?(job.WebsiteNotice.Length==0?"整理好了":"整理好了 · "+job.WebsiteNotice):failed?"失败 · "+reason:"转写中";
                 items.Add((time,new(id,Title(job,summary),time.ToString("yyyy-MM-dd HH:mm"),
                     $"{(int)duration.TotalMinutes}:{duration.Seconds:00}",status,
                     summary,Text(RecordingFiles.Transcript),File.Exists(Path.Combine(dir,RecordingFiles.Audio)),

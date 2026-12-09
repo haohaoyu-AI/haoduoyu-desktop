@@ -93,12 +93,6 @@ jobs:
           if($command -notmatch '^"([^"]+)"'){throw 'No installed stable application'}
           $app=Split-Path -Parent $Matches[1]
           $output="$env:RUNNER_TEMP/update-evidence"
-          $drive=New-Item -Type Directory -Force "$env:RUNNER_TEMP/accept-drive/My Drive"
-          subst R: $drive.Parent.FullName
-          try{
-            dotnet run --project desktop/original-web-workbench/tests/RecordingSetup -c Release "-p:AppDir=$app" -- $app "$output/keys"
-            if($LASTEXITCODE){throw 'Installed recorder evidence failed'}
-          }finally{subst R: /D}
           ./desktop/original-web-workbench/packaging/Test-LiveWebsite.ps1 -AppDir $app -Evidence "$output/live" -AcceptanceOnly
       - uses: actions/upload-artifact@v4
         if: always() && !contains(github.ref_name, '-preview')

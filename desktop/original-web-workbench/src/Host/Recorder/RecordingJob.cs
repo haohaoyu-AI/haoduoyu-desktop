@@ -11,6 +11,7 @@ internal sealed class RecordingJob
     public DateTimeOffset Started { get; set; } = DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8));
     public double Seconds { get; set; }
     public string Phase { get; set; } = "capturing";
+    public string WebsiteNotice { get; set; } = "";
     public string Status { get; set; } = "等待联网";
     public bool Paused { get; set; }
     public string Credential { get; set; } = "";

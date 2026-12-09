@@ -12,7 +12,6 @@ internal sealed class WidgetRecorder
 {
     private readonly string store;
     private readonly RecordingQueue queue;
-    private readonly SemaphoreSlim recheckGate=new(1);
     private readonly DispatcherTimer timer=new(){Interval=TimeSpan.FromSeconds(1)};
     private readonly CancellationTokenSource lifetime=new();
     private readonly Stopwatch elapsed=new();
@@ -28,9 +27,6 @@ internal sealed class WidgetRecorder
     internal bool IsRecording=>elapsed.IsRunning;
     internal RecordingKeys Keys {get;}
     internal string Store => store;
-    internal Func<byte[],CancellationToken,Task<SegmentResult>>? Website { set => queue.Website=value; }
-    internal string Provider => RecordingProvider.Read(store);
-    internal void SetProvider(string value){RecordingProvider.Write(store,value);Resume();}
     internal async Task<string?> Delete(string id,bool includeDrive){
         var warning=await queue.Delete(id,includeDrive,lifetime.Token);
         if(!changing && capture==null){message=queue.Notice;Paint();}
@@ -44,21 +40,9 @@ internal sealed class WidgetRecorder
         store=Path.Combine(root,"WidgetRecordings");
         Directory.CreateDirectory(store);
         Keys=new RecordingKeys(store,modelHttp??RecorderOAuth.Http);
-        Keys.Alert+=text=>timer.Dispatcher.InvokeAsync(()=>{
-            if(closing)return;
-            view?.Feedback(text,transient:true);
-            try{
-                var xml=new System.Xml.Linq.XElement("toast",new System.Xml.Linq.XElement("visual",
-                    new System.Xml.Linq.XElement("binding",new System.Xml.Linq.XAttribute("template","ToastGeneric"),
-                        new System.Xml.Linq.XElement("text","录音 API"),new System.Xml.Linq.XElement("text",text))));
-                var doc=new Windows.Data.Xml.Dom.XmlDocument();doc.LoadXml(xml.ToString());
-                Windows.UI.Notifications.ToastNotificationManager.CreateToastNotifier(App.ProductionWorkspaceName)
-                    .Show(new Windows.UI.Notifications.ToastNotification(doc){Tag="recorder-keys"});
-            }catch(Exception){/* The same message is retained in the key manager. */}
-        });
         queue=new(store,modelHttp??RecorderOAuth.Http,async cancel=>RecorderOAuth.Grant() is {} grant ?
-            await RecorderOAuth.Access(grant,cancel) : null,()=>RecorderSecrets.Read("Gemini"),
-            System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable,RecorderOAuth.UploadHttp,()=>RecordingFolder.Find(store),Keys);
+            await RecorderOAuth.Access(grant,cancel) : null,
+            System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable,RecorderOAuth.UploadHttp,()=>RecordingFolder.Find(store));
         queue.Changed+=(id,status,done)=>timer.Dispatcher.InvokeAsync(()=>{
             if(closing)return;
             if(!changing && capture==null){message=status;Paint();}
@@ -97,9 +81,8 @@ internal sealed class WidgetRecorder
         if(changing || closing || settingsOpen)return;
         if(capture!=null){await Stop();return;}
         try {
-            bool needsKey=RecordingProvider.Read(store)==RecordingProvider.Gemini && Keys.List().Current.Length==0;
-            if(((RecordingFolder.Selected(store)==null && RecordingFolder.Find(store)==null && RecorderOAuth.Grant()==null) || needsKey) && !Settings(owner,true))return;
-        } catch(Exception ex) when(ex is RecordingIssue or JsonException){message="录音设置未能读取，请检查保存文件夹和 Gemini 钥匙。";Paint();return;}
+            if((RecordingFolder.Selected(store)==null && RecordingFolder.Find(store)==null && RecorderOAuth.Grant()==null) && !Settings(owner,true))return;
+        } catch(Exception ex) when(ex is RecordingIssue or JsonException){message="录音设置未能读取，请检查保存文件夹。";Paint();return;}
         if(!closing)await Start();
     }
     internal void Attach(GlassTodoWindow window)
@@ -167,7 +150,7 @@ internal sealed class WidgetRecorder
     }
     private async Task Sync(bool retry,string? id=null)
     {
-        try {await Task.Run(async ()=>{await recheckGate.WaitAsync(lifetime.Token);try{await Keys.RecheckSaved(lifetime.Token);}finally{recheckGate.Release();}await queue.Run(retry,lifetime.Token,id);});if(!changing && capture==null)message=queue.Notice;}
+        try {await Task.Run(()=>queue.Run(retry,lifetime.Token,id));if(!changing && capture==null)message=queue.Notice;}
         catch(OperationCanceledException) when(lifetime.IsCancellationRequested){}
         catch(Exception){message="本机队列需核对";}
         Paint();

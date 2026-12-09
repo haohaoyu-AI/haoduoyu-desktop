@@ -6,12 +6,10 @@ using System.Text.Json;
 namespace Haoduoyu.OriginalUi.Recorder;
 
 internal sealed class RecordingQueue(string store,HttpClient http,Func<CancellationToken,Task<string?>> accessToken,
-    Func<string> geminiKey,Func<bool> online,HttpClient? uploadHttp=null, Func<string?>? syncFolder=null,RecordingKeys? keys=null)
+    Func<bool> online,HttpClient? uploadHttp=null, Func<string?>? syncFolder=null)
 {
     private readonly SemaphoreSlim gate=new(1);
     internal string Notice { get; private set; }="可以录音";
-    /// <summary>Set by the main window: hands one MP3 piece to haoduoyu.xyz when 「OpenAI」 is chosen.</summary>
-    internal Func<byte[],CancellationToken,Task<SegmentResult>>? Website { get; set; }
     internal event Action<string,string,bool>? Changed;
     private void Report(RecordingJob job,string dir,string status,bool complete=false)
     {
@@ -88,13 +86,13 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
                     "请检查 Gemini 密钥和 API 限制"=>"Gemini",
                     _=>""};
                 string version=credential=="Drive"?driveVersion:geminiVersion;
-                if(job.Paused && !job.Blocked && credential!="" && (version!=job.CredentialVersion || credential=="Drive" && syncFolder?.Invoke()!=null))
+                if(job.Paused && !job.Blocked && credential!="" && (credential=="Gemini" || version!=job.CredentialVersion || credential=="Drive" && syncFolder?.Invoke()!=null))
                 {
                     job.CredentialVersion=version;job.Paused=false;job.RetryAfter=default;job.Save(dir);
                 }
                 if(job.Paused && job.Attempts>=5 && job.Status is ("已存本机 · 等待网络恢复" or "其他窗口正在归档录音" or "Drive 暂不可用" or "等待核对上传结果" or "Gemini 限流或暂不可用"))
                     job.Paused=false;
-                if(job.Status.StartsWith("Gemini 配额受限") && job.CredentialVersion!=geminiVersion)job.RetryAfter=default;
+                if(job.Status.StartsWith("Gemini 配额受限"))job.RetryAfter=default;
                 if(job.Status==RecordingFolder.Waiting && job.SyncRoot.Length>0 && Directory.Exists(job.SyncRoot))job.RetryAfter=default;
                 if(retry && onlyId==job.Id && job.Blocked){
                     job.Blocked=false;
@@ -126,7 +124,7 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
                         Report(job,dir,"上传中");
                         if(await Archive(false))
                         {
-                            job.Progress();job.Phase="done";Report(job,dir,"整理好了",true);
+                            job.Progress();job.Phase="done";Report(job,dir,job.WebsiteNotice.Length==0?"整理好了":"整理好了 · "+job.WebsiteNotice,true);
                             continue;
                         }
                         job.Progress();job.Phase="audio";job.Status="原音已存 Drive";job.Save(dir);
@@ -134,30 +132,15 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
                     if(job.Phase=="audio")
                     {
                         if(!online()){Report(job,dir,"原音已保存，联网后自动整理");continue;}
-                        if(RecordingProvider.Read(store)==RecordingProvider.OpenAi){
-                            if(Website==null){Report(job,dir,"原音已保存 · 打开工作台主窗口后用 OpenAI 整理");continue;}
-                            Report(job,dir,"转写中");
-                            await new RecordingWebsite(Website).Generate(job,dir,cancel);
-                        }else{
-                            string key=keys==null?geminiKey():keys.List().Current;
-                            if(key.Length==0){Report(job,dir,"原音已存 Drive · 请设置 Gemini");continue;}
-                            Report(job,dir,"转写中");
-                            if(keys!=null)await keys.Generate(http,job,dir,cancel);
-                            else await new RecordingGemini(http,key,store).Generate(job,dir,cancel);
-                        }
+                        Report(job,dir,"转写中");
+                        await new RecordingWebsite(http).Generate(job,dir,cancel);
                         job.Progress();job.Phase="text";job.Save(dir);
                     }
                     Report(job,dir,"正在保存整理结果");
                     await Archive(true);
-                    job.Progress();job.Phase="done";Report(job,dir,"整理好了",true);
+                    job.Progress();job.Phase="done";Report(job,dir,job.WebsiteNotice.Length==0?"整理好了":"整理好了 · "+job.WebsiteNotice,true);
                     foreach(var file in Directory.EnumerateFiles(dir,"segment-*.json")) File.Delete(file);
 
-                }
-                catch(RecordingQuota quota)
-                {
-                    job.Paused=false;job.CredentialVersion=geminiVersion;job.RetryAfter=quota.Reset;
-                    job.Status="Gemini 配额受限 · 太平洋时间次日零点后继续";
-                    Report(job,dir,job.Status);
                 }
                 catch(OperationCanceledException) when(cancel.IsCancellationRequested){throw;}
                 catch(Exception ex)
@@ -165,12 +148,12 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
                     job.Attempts++;
                     var issue=ex as RecordingIssue;
                     if(ex is IOException && job.SyncRoot.Length>0 && !Directory.Exists(job.SyncRoot))issue=new RecordingIssue(RecordingFolder.Waiting,true);
-                    bool temporary=issue?.Transient ?? (!job.Paused && ex is HttpRequestException or TaskCanceledException);
+                    bool temporary=issue?.Transient ?? (ex is HttpRequestException or TaskCanceledException);
                     job.Credential=issue?.Credential??"";
                     job.CredentialVersion=job.Credential=="Drive"?driveVersion:job.Credential=="Gemini"?geminiVersion:"";
                     job.Blocked=issue?.Blocked??false;
                     if(issue!=null) job.Status=issue.Message;
-                    else if(!job.Paused) job.Status=temporary?"已存本机 · 等待网络恢复":"原音已保留 · 请在设置核对";
+                    else job.Status=temporary?"已存本机 · 等待网络恢复":"原音已保留 · 请在设置核对";
                     job.Paused=!temporary;
                     var next=DateTimeOffset.UtcNow.AddMinutes(Math.Min(60,Math.Pow(2,Math.Min(6,job.Attempts))));
                     if(job.RetryAfter<next)job.RetryAfter=next;

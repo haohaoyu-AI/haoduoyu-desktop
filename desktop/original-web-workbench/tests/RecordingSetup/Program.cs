@@ -14,6 +14,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Automation;
 using System.Windows.Media.Imaging;
 using Haoduoyu.OriginalUi.Recorder;
 using Haoduoyu.OriginalUi;
@@ -30,7 +31,7 @@ internal static class Program
         };
         NativeLibrary.Load(Path.Combine(args[0],"WebView2Loader.dll"));
         AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY",args[0]+Path.DirectorySeparatorChar);
-        return Run(args[0],args[1]);
+        return Run(args[0],args[1],args[2]);
     }
     static IEnumerable<T> Children<T>(DependencyObject node) where T:FrameworkElement{
         for(int i=0;i<VisualTreeHelper.GetChildrenCount(node);i++){
@@ -50,7 +51,7 @@ internal static class Program
         for(int i=0;i<200;i++){if(ready())return;await Task.Delay(50);}
         throw new IOException("Expected recording setup state not reached");
     }
-    static int Run(string installed,string evidence){
+    static int Run(string installed,string evidence,string workspace){
         Directory.CreateDirectory(evidence);
         var root=Directory.CreateTempSubdirectory().FullName;
         var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
@@ -62,42 +63,50 @@ internal static class Program
         var tone=Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"recording-tone.mp3");
         var model=new Model();
         using var http=new HttpClient(model);
-        var recorder=new WidgetRecorder(root,_=>new Tone(tone),http);
+        var recorder=new WidgetRecorder(workspace,_=>new Tone(tone),http);
         var library=new RecordingLibrary(recorder.Store);
         var keys=recorder.Keys;
         owner.AttachRecorder(recorder);
-        void KeyShots(string label){
-            using var theme=Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
-            var old=theme.GetValue("AppsUseLightTheme");
-            try{
-                foreach(var mode in new[]{"Light","Dark"}){
-                    theme.SetValue("AppsUseLightTheme",mode=="Light"?1:0);
-                    var dialog=new RecordingKeysWindow(keys){Owner=owner};dialog.Show();
-                    Shot(dialog,evidence,label+"-"+mode);dialog.Close();
-                }
-            }finally{if(old==null)theme.DeleteValue("AppsUseLightTheme");else theme.SetValue("AppsUseLightTheme",old);}
+        RecordingFolder.Select(recorder.Store,Path.Combine(root,"同步文件夹"));
+        var old=keys.List();
+        if(old.Keys.Count==0 && workspace.EndsWith("preview-recording-walkthrough")){
+            keys.Add("升级验收合成钥匙",Guid.NewGuid().ToString("N")+"1234");
+            old=keys.List();
         }
+        var local=old.Keys.Single();
+        model.Expected=keys.Secret(local.Id);
         var code=1;
         owner.Loaded+=async (_,_)=>{
             try{
                 await Wait(()=>Children<Button>(owner).Any(b=>Equals(b.Content,"\uE720")));
                 var label=Children<Button>(owner).First(b=>Equals(b.Content,"\uE720"));
                 Shot(owner,evidence,"00-first-launch");
-                // The caption microphone starts recording in one tap; without a key it opens the settings first.
-                var setup=owner.Dispatcher.InvokeAsync(()=>label.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)));
-                await Wait(()=>app.Windows.OfType<RecorderSettings>().Any());
-                var w=app.Windows.OfType<RecorderSettings>().Single();
-                Shot(w,evidence,"01-folder");
-                Children<PasswordBox>(w).Single().Password="AIza00000000000000000000000000invalid";
-                Click(w,"保存");Shot(w,evidence,"01b-key-checking");
-                await Wait(()=>Children<TextBlock>(w).Any(t=>t.Text.Contains("这把钥匙用不了")));
-                Shot(w,evidence,"01c-key-invalid");
-                if(keys.List().Keys.Count!=0)throw new IOException("Rejected key was saved");
-                Children<PasswordBox>(w).Single().Password="synthetic:key+first-a1b2";
-                Click(w,"保存");await Wait(()=>!Children<PasswordBox>(w).Any());Shot(w,evidence,"02-key-saved");
-                if(Children<PasswordBox>(w).Any() || !Children<TextBlock>(w).Any(t=>t.Text.Contains("已保存")))throw new IOException("Missing key receipt");
-                KeyShots("01-added");
-                Click(w,"开始录音");await setup;
+                async Task Until(string expression){
+                    for(int n=0;n<300;n++){
+                        if(Children<WebView2CompositionControl>(owner).Any(b=>b.CoreWebView2!=null) && await owner.Core.ExecuteScriptAsync(expression)=="true")return;
+                        await Task.Delay(100);
+                    }
+                    throw new IOException("Settings control did not reach expected state");
+                }
+                await Until("!!document.querySelector('[data-nav=settings]')");
+                await owner.Core.ExecuteScriptAsync("document.querySelector('[data-nav=settings]').click()");
+                await Until("!!document.querySelector('[data-action=settings-tab][data-tab=ai]')");
+                await owner.Core.ExecuteScriptAsync("document.querySelector('[data-action=settings-tab][data-tab=ai]').click()");
+                await Until("!!document.querySelector('#desktop-import-keys')?.offsetWidth");
+                await owner.Core.ExecuteScriptAsync("document.querySelector('#desktop-ai-settings').scrollIntoView({block:'center'})");
+                async Task PageShot(CoreWebView2 core,string name){
+                    await Task.Delay(200);
+                    using var f=File.Create(Path.Combine(evidence,name+".png"));
+                    await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,f);
+                }
+                await PageShot(owner.Core,"01-待搬迁");
+                var xy=JsonSerializer.Deserialize<double[]>(await owner.Core.ExecuteScriptAsync("(()=>{let r=document.querySelector('#desktop-import-keys').getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()"))!;
+                foreach(var type in new[]{"mousePressed","mouseReleased"})
+                    await owner.Core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent",JsonSerializer.Serialize(new{type,x=xy[0],y=xy[1],button="left",clickCount=1}));
+                await Until("document.querySelector('#desktop-migration-notice').textContent.includes('已删除') && !document.querySelector('#desktop-import-keys').offsetWidth");
+                if(keys.Secret(local.Id)!="" || keys.List().Keys.Count!=0)throw new IOException("Local copy still present");
+                await PageShot(owner.Core,"02-已搬迁");
+                label.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await Wait(()=>label.Content?.ToString()?.Contains("00:01")==true);Shot(owner,evidence,"03-recording");
                 model.Hold=new(TaskCreationOptions.RunContinuationsAsynchronously);
                 label.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -119,69 +128,48 @@ internal static class Program
                     }
                 }
                 try{await StatusShots("转写中","02-transcribing");}finally{model.Hold.TrySetResult();}
-                await Wait(()=>library.List().Count(r=>r.Archived)==1);
-                await StatusShots("整理好了","02-completed");
+                await Wait(()=>library.List().Any(r=>r.Status.Contains("已改用 Gemini")));
+                await StatusShots("整理好了 · 已改用 Gemini","05-整理好了");
                 await reader.ExecuteScriptAsync("document.getElementById('back').click()");
                 Shot(owner,evidence,"04-finished");
-                var manager=new RecordingKeysWindow(keys){Owner=owner};manager.Show();
-                Children<TextBox>(manager).Single().Text="备用号";
-                Children<PasswordBox>(manager).Single().Password="AIza00000000000000000000000000second-c3d4";
-                Click(manager,"添加并使用");await Wait(()=>keys.List().Keys.Count==2);Shot(manager,evidence,"05-two-keys");
-                Click(manager,"使用");Shot(manager,evidence,"06-switched");
-                manager.Close();
-                model.RejectFirst=true;
-                for(int n=0;n<2;n++){
-                    var job=new RecordingJob{Phase="queued",Status="已存本机 · 请在录音设置连接 Drive",Seconds=1,Started=DateTimeOffset.Now.AddMinutes(-n-1)};
-                    string dir=Directory.CreateDirectory(library.DirectoryFor(job.Id)).FullName;
-                    File.Copy(tone,Path.Combine(dir,RecordingFiles.Audio));job.Save(dir);
+                var archived=library.Read(library.List().First(r=>r.Status.Contains("已改用 Gemini")).Id);
+                if(Directory.GetFiles(RecordingFolder.DirectoryFor(archived.SyncRoot,archived)).Length!=4)
+                    throw new IOException("Missing archived files");
+                var folder=RecordingFolder.DirectoryFor(archived.SyncRoot,archived);
+                using var explorer=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe"){ArgumentList={folder}});
+                // Explorer starts asynchronously. Wait for its visible file rows before capturing the screen.
+                var stems=new[]{"音频","本条说明","语音转文字","AI整理"};
+                for(int i=0;;i++){
+                    var visible=await Task.Run(()=>{
+                        var explorerWindows=AutomationElement.RootElement.FindAll(TreeScope.Children,
+                            new PropertyCondition(AutomationElement.ClassNameProperty,"CabinetWClass"));
+                        foreach(AutomationElement window in explorerWindows){
+                            var names=window.FindAll(TreeScope.Descendants,new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.ListItem))
+                                .Cast<AutomationElement>().Select(e=>e.Current.Name).ToArray();
+                            if(stems.All(stem=>names.Any(n=>n==stem || n.StartsWith(stem+"."))))return true;
+                        }
+                        return false;
+                    });
+                    if(visible)break;
+                    if(i==80)throw new IOException("Explorer did not display all four archived files");
+                    await Task.Delay(250);
                 }
-                // Reopen the real recorder to exercise startup processing of both old jobs.
-                await recorder.Shutdown();
-                recorder=new WidgetRecorder(root,_=>new Tone(tone),http);
-                await Wait(()=>library.List().Count(r=>r.Archived)==3);
-                var current=keys.List();
-                if(current.Keys.Single(k=>k.Id==current.Current).Name!="备用号" || !current.Notice.Contains("已自动换成「备用号」"))throw new IOException("Quota did not switch keys");
-                foreach(var row in library.List()){
-                    var job=library.Read(row.Id);
-                    var files=Directory.GetFiles(RecordingFolder.DirectoryFor(job.SyncRoot,job));
-                    if(files.Length!=4)throw new IOException("Expected four archived files");
+                await Task.Delay(500);
+                var bounds=System.Windows.Forms.Screen.PrimaryScreen!.Bounds;
+                using(var image=new System.Drawing.Bitmap(bounds.Width,bounds.Height)){
+                    using(var g=System.Drawing.Graphics.FromImage(image))g.CopyFromScreen(bounds.Location,System.Drawing.Point.Empty,bounds.Size);
+                    image.Save(Path.Combine(evidence,"06-同步文件夹.png"),System.Drawing.Imaging.ImageFormat.Png);
                 }
-                manager=new RecordingKeysWindow(keys){Owner=owner};manager.Show();
-                Shot(manager,evidence,"07-auto-switch");
-                model.RejectAll=true;
-                var extra=new RecordingJob{Phase="queued",Seconds=1};
-                var extraDir=Directory.CreateDirectory(library.DirectoryFor(extra.Id)).FullName;
-                File.Copy(tone,Path.Combine(extraDir,RecordingFiles.Audio));extra.Save(extraDir);
-                await recorder.Retry(extra.Id);
-                manager.Close();manager=new RecordingKeysWindow(keys){Owner=owner};manager.Show();
-                if(!keys.List().Notice.Contains("所有钥匙"))throw new IOException("Missing exhausted key notice");
-                Shot(manager,evidence,"07b-all-keys-exhausted");
-                var toast=Windows.UI.Notifications.ToastNotificationManager.History.GetHistory(App.ProductionWorkspaceName)
-                    .FirstOrDefault(t=>t.Tag=="recorder-keys" && t.Content.GetXml().Contains("所有钥匙"));
-                if(toast==null)throw new IOException("No quota notification in Windows history");
-                File.WriteAllText(Path.Combine(evidence,"quota-toast.xml"),toast.Content.GetXml());
-                Click(manager,"删除");Shot(manager,evidence,"08a-confirm-key-deletion");Click(manager,"确认删除");Shot(manager,evidence,"08-key-deleted");
-                if(keys.List().Keys.Count!=1)throw new IOException("Key not deleted");
-                manager.Close();
-                using(var theme=Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")){
-                    var old=theme.GetValue("AppsUseLightTheme");
-                    try{
-                        theme.SetValue("AppsUseLightTheme",0);
-                        File.WriteAllText(Path.Combine(recorder.Store,"sync-folder.txt"),Path.Combine(root,"unmounted-drive"));
-                        var missing=new RecorderSettings(recorder.Store,"",()=>{},keys){Owner=owner};missing.Show();
-                        Shot(missing,evidence,"09-dark-folder-missing");missing.Close();
-                        var darkKeys=new RecordingKeysWindow(keys){Owner=owner};darkKeys.Show();Shot(darkKeys,evidence,"10-dark-key-manager");
-                        Click(darkKeys,"删除");Shot(darkKeys,evidence,"11-last-key-confirm");Click(darkKeys,"取消");darkKeys.Close();
-                    }finally{if(old==null)theme.DeleteValue("AppsUseLightTheme");else theme.SetValue("AppsUseLightTheme",old);}
-                }
-                // Model a 3.9.1 credential previously rejected by the client-side format check.
-                foreach(var entry in keys.List().Keys.ToArray())keys.Delete(entry.Id);
-                keys.Add("原有钥匙","synthetic:legacy+restored","用不了");
-                File.Delete(Path.Combine(recorder.Store,"key-check-392"));
-                await recorder.Shutdown();
-                recorder=new WidgetRecorder(root,_=>new Tone(tone),http);
-                await Wait(()=>keys.List().Keys.Single().State=="可以用" && keys.List().Notice.Contains("重新检查"));
-                KeyShots("01-restored");
+                owner.Activate();model.Offline=true;
+                label.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Wait(()=>label.Content?.ToString()?.Contains("00:01")==true);
+                label.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Wait(()=>library.List().Any(r=>r.HasAudio && r.Status.Contains("等待网络恢复")));
+                var pending=library.List().First(r=>r.Status.Contains("等待网络恢复"));
+                typeof(OriginalUiWindow).GetMethod("ShowRecordings",BindingFlags.NonPublic|BindingFlags.Instance)!.Invoke(owner,[pending.Id]);
+                await Wait(()=>Children<WebView2CompositionControl>(owner).Any(b=>b.CoreWebView2?.Source?.Contains("library.recordings.invalid")==true));
+                reader=Children<WebView2CompositionControl>(owner).Single(b=>b.CoreWebView2?.Source?.Contains("library.recordings.invalid")==true).CoreWebView2;
+                await StatusShots(pending.Status,"07-断网待处理");
                 await recorder.Shutdown();code=0;
             }catch(Exception e){Console.Error.WriteLine(e);File.WriteAllText(Path.Combine(evidence,"error.txt"),e.ToString());}
             finally{app.Shutdown(code);}
@@ -194,22 +182,28 @@ internal static class Program
         public void Dispose(){}
     }
     sealed class Model:HttpMessageHandler{
-        public bool RejectFirst,RejectAll;
+        internal string Expected="";
+        internal bool Offline;
         internal TaskCompletionSource? Hold;
         internal volatile bool Processing;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken cancel){
-            using var body=JsonDocument.Parse(await request.Content!.ReadAsStreamAsync(cancel));
-            if(!body.RootElement.GetProperty("contents")[0].GetProperty("parts").EnumerateArray().Any(part=>part.TryGetProperty("inline_data",out _))){
-                await Task.Delay(300,cancel);
-                return new HttpResponseMessage(request.Headers.GetValues("x-goog-api-key").Single().Contains("invalid")?HttpStatusCode.BadRequest:HttpStatusCode.OK);
+            HttpResponseMessage Ok(object data)=>new(HttpStatusCode.OK){Content=new StringContent(JsonSerializer.Serialize(new {data}))};
+            if(request.RequestUri!.Host!="haoduoyu.xyz")throw new IOException("Unexpected destination");
+            switch(request.RequestUri.AbsolutePath){
+                case "/api/v1/ai-keys":return Ok(new {keys=Array.Empty<object>(),serverDefaultOpenAi=true});
+                case "/api/v1/ai-keys/import":
+                    using(var json=JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancel))){
+                        var entry=json.RootElement.GetProperty("keys").EnumerateArray().Single();
+                        if(entry.GetProperty("key").GetString()!=Expected)throw new IOException("Import value differs");
+                        return Ok(new {keys=new[]{new {type="gemini",note=entry.GetProperty("note").GetString(),last4=Expected[^4..]}}});
+                    }
+                case "/api/v1/recording/process":
+                    if(Offline)throw new HttpRequestException();
+                    Processing=true;
+                    if(Hold!=null)await Hold.Task.WaitAsync(cancel);
+                    return Ok(new {transcript="0:00 合成音轨",analysis="合成录音验收",notice="已改用 Gemini"});
+                default:throw new IOException("Unexpected endpoint");
             }
-            Processing=true;
-            if(Hold!=null)await Hold.Task.WaitAsync(cancel);
-            if(RejectAll || RejectFirst && request.Headers.GetValues("x-goog-api-key").Single().EndsWith("a1b2"))
-                return new HttpResponseMessage((HttpStatusCode)429);
-            var text=JsonSerializer.Serialize(new {transcript="0:00 合成音轨",analysis="合成录音验收"});
-            return new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent(JsonSerializer.Serialize(new {
-                candidates=new[]{new {finishReason="STOP",content=new {parts=new[]{new {text}}}}}}))};
         }
     }
 }

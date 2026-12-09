@@ -23,11 +23,17 @@ function Start-Fixture {
     Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
     throw "Synthetic HTTPS server did not become ready within two minutes: $errors"
 }
+function Recording-Walkthrough {
+    $shots=Join-Path (Split-Path $Evidence -Parent) 'recording-setup'
+    $workspace=if ($AcceptanceOnly) {Join-Path $env:LOCALAPPDATA 'HaoduoyuDesktop/v1'} else {Join-Path $temp 'preview-recording-walkthrough'}
+    dotnet run --project "$PSScriptRoot/../tests/RecordingSetup" -c Release "-p:AppDir=$AppDir" -- $AppDir $shots $workspace
+    if ($LASTEXITCODE) {throw 'Recording migration walkthrough failed'}
+}
 if($AcceptanceOnly){
     New-Item -ItemType Directory -Force $Evidence | Out-Null
     Set-Content "$temp/website-version.txt" 'B'
     $p=Start-Fixture
-    try{Capture 'acceptance'}finally{Stop-Process -Id $p.Id -Force}
+    try{Recording-Walkthrough; Capture 'acceptance'}finally{Stop-Process -Id $p.Id -Force}
     return
 }
 git -C $site archive -o "$temp/website-A.zip" 03495dd public
@@ -47,6 +53,7 @@ try {
     Capture 'update-check'
     Capture 'updated'
     Capture 'replay'
+    Recording-Walkthrough
     Capture 'bad-update-check'
     Capture 'cached-recovery'
 } finally { Stop-Process -Id $p.Id -Force }

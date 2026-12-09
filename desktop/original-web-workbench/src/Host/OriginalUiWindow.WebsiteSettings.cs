@@ -52,14 +52,14 @@ internal sealed partial class OriginalUiWindow
                 b.onclick=e=>{if(e.isTrusted)send(command)};actions.append(b);return b;
               }
               if(id==='ai-settings'){
-                // 录音用哪家整理：Gemini 用这台电脑的钥匙；OpenAI 交给网站，用服务器上那把钥匙。
-                const label=document.createElement('label'),select=document.createElement('select');
-                select.id='desktop-record-provider';select.className='input';label.className='form-field field-spaced';
-                select.add(new Option('Gemini（这台电脑的钥匙）','gemini'));select.add(new Option('OpenAI（网站服务器上的钥匙）','openai'));
-                select.onchange=e=>{if(e.isTrusted)send('provider/'+select.value)};
-                label.append('录音整理用 ',select);section.append(label);
-                const tip=document.createElement('p');tip.className='hint';tip.id='desktop-record-provider-tip';section.append(tip);
-                button('管理这台电脑的 Gemini 钥匙','keys');
+                const rows=document.createElement('p');rows.id='desktop-record-keys';rows.style.whiteSpace='pre-line';
+                rows.textContent='正在读取网站钥匙…';
+                const notice=document.createElement('p');notice.id='desktop-migration-notice';notice.className='hint';
+                section.append(rows,notice);
+                button('去网站管理','manage-keys');
+                const migrate=button('一键搬到网站','import-keys');migrate.id='desktop-import-keys';migrate.style.display='none';
+                migrate.onclick=e=>{if(e.isTrusted){migrate.disabled=true;notice.textContent='正在搬迁…';send('import-keys')}};
+                send('key-list');
                 section.append(actions);
               }else{
                 for(const [key,title] of Object.entries({startup:'登录 Windows 时启动主窗口',alerts:'北京时间 09:00 后提醒今日工作和待办',resident:'关闭主窗口时保留托盘',widgetStartup:'登录 Windows 时只显示挂件',keepWidget:'关闭主窗口时保留挂件'})){
@@ -81,14 +81,20 @@ internal sealed partial class OriginalUiWindow
           }
           chrome.webview.addEventListener('message',({data})=>{
             if(data?.kind==='desktop-update'){updateState={version:data.version||null,current:data.current||''};paintUpdate();return;}
+            if(data.kind==='record-keys'){
+              const rows=document.querySelector('#desktop-record-keys');if(!rows)return;
+              rows.textContent=data.rows;
+              document.querySelector('#desktop-migration-notice').textContent=data.notice;
+              const button=document.querySelector('#desktop-import-keys');button.style.display=data.local?'':'none';button.disabled=false;
+              return;
+            }
             if(data.kind!=='desktop-options')return;
             document.querySelectorAll('[data-desktop-choice]').forEach(box=>box.checked=data[box.dataset.desktopChoice]);
             const key=document.querySelector('#desktop-record-key');if(key)key.value=data.recordKey;
-            const provider=document.querySelector('#desktop-record-provider');if(provider && data.recordProvider)provider.value=data.recordProvider;
-            const tip=document.querySelector('#desktop-record-provider-tip');
-            if(tip)tip.textContent=data.recordProvider==='openai'?'选 OpenAI 时，整理要点用的模型在下面「录音整理」一行里选，也可以选 Gemini 模型。':'选 Gemini 时，用下面按钮管理的钥匙在这台电脑上直接整理。';
             const info=document.querySelector('#desktop-settings-info');if(info)info.textContent=data.info;
           });
+          function retryKeys(){if(document.querySelector('#desktop-record-keys')?.textContent==='暂未连上网站，联网后自动同步')send('key-list')}
+          addEventListener('online',retryKeys);setInterval(retryKeys,30000);
           document.addEventListener('DOMContentLoaded',()=>{
             attach();new MutationObserver(attach).observe(document.body,{childList:true,subtree:true});
             const root=document.documentElement;
@@ -120,7 +126,8 @@ internal sealed partial class OriginalUiWindow
                 case "check-update":if(checkUpdate!=null)_=checkUpdate();break;
                 case "update-read":PublishUpdateState();return;
                 case "update-install":installUpdate?.Invoke();PublishUpdateState();return;
-                case "keys":if(widgetRecorder!=null){new Recorder.RecordingKeysWindow(widgetRecorder.Keys){Owner=this}.ShowDialog();widgetRecorder.Resume();}break;
+                case "key-list":case "import-keys":_=PublishRecordingKeys(command=="import-keys");return;
+                case "manage-keys":OpenExternal("https://haoduoyu.xyz/?page=settings&tab=ai#ai-key-settings");return;
                 case "legacy" when legacyWarning==null:ShowLegacyReview();break;
                 case "backup" when legacyWarning==null:OpenFolder(LegacyFolder);break;
                 case "drafts":OpenFolder(DraftFolder);break;
@@ -130,8 +137,6 @@ internal sealed partial class OriginalUiWindow
                     if(parts.Length!=2)break;
                     if(parts[0]=="shortcut" && parts[1] is ("R" or "M" or "F9")){
                         if(!SetRecordKey(Enum.Parse<Key>(parts[1])))error="快捷键已被占用，请换一个。";
-                    }else if(parts[0]=="provider" && widgetRecorder!=null && parts[1] is "gemini" or "openai"){
-                        widgetRecorder.SetProvider(parts[1]);
                     }else if(parts[0] is "startup" or "alerts" or "resident" or "widgetStartup" or "keepWidget"){
                         SystemSetting("haoduoyu:system:"+parts[0]+":"+parts[1]);
                     }
@@ -140,7 +145,32 @@ internal sealed partial class OriginalUiWindow
         }catch(Exception){error="操作未完成，请检查本机设置。";}
         Core.PostWebMessageAsJson(JsonSerializer.Serialize(new {kind="desktop-options",recordKey=recordKey.ToString(),
             updateFallback=checkUpdate!=null && tray?.Visible!=true,startup=AutoStarts(),alerts=preferences.Alerts,resident=preferences.Resident,widgetStartup=preferences.WidgetStartup,
-            keepWidget=preferences.KeepWidget,recordProvider=widgetRecorder?.Provider,info=error??legacyWarning??("安装包 "+WorkbenchCaption.VersionLabel)}));
+            keepWidget=preferences.KeepWidget,info=error??legacyWarning??("安装包 "+WorkbenchCaption.VersionLabel)}));
     }
+    private readonly SemaphoreSlim keyRequests=new(1);
+    private async Task PublishRecordingKeys(bool import)
+    {
+        if(widgetRecorder==null)return;
+        await keyRequests.WaitAsync();
+        try{
+            var keys=widgetRecorder.Keys;
+            bool local=false;
+            string rows="暂未连上网站，联网后自动同步",notice="";
+            try{
+                local=keys.List().Keys.Count>0;
+                if(local)notice="这台电脑有旧录音钥匙待搬迁。";
+                using var deadline=CancellationTokenSource.CreateLinkedTokenSource(libraryLifetime.Token);
+                deadline.CancelAfter(TimeSpan.FromSeconds(import?30:8));
+                var list=import?await keys.Import(deadline.Token):await keys.Fetch(deadline.Token);
+                rows=list.Rows.Length>0?string.Join("\n",list.Rows):list.Default?"当前使用网站默认钥匙":"网站还没有添加钥匙";
+                if(import){local=keys.List().Keys.Count>0;notice="已搬到网站，本机对应副本已删除。";}
+            }catch(Exception e){
+                if(import)notice=e is Recorder.RecordingIssue && e.Message.Contains("变动")?e.Message:"搬迁未完成，本机钥匙已保留，请稍后重试。";
+            }
+            if(!surfaceClosed && IsWebsite(Core.Source))
+                Core.PostWebMessageAsJson(JsonSerializer.Serialize(new {kind="record-keys",rows,notice,local}));
+        }finally{keyRequests.Release();}
+    }
+
 }
 #endif
