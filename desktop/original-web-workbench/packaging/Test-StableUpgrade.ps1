@@ -2,11 +2,11 @@
 $ErrorActionPreference='Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows') {throw 'Ephemeral Windows runner required'}
 $installer = New-Object -ComObject WindowsInstaller.Installer
-$previous = 'Haoduoyu.Desktop-3.9.2-win-x64.msi'
-gh release download v3.9.2 --repo $env:GITHUB_REPOSITORY --pattern $previous --dir $env:RUNNER_TEMP
-if ($LASTEXITCODE) {throw 'Could not download the released 3.9.2 installer'}
+$previous = 'Haoduoyu.Desktop-3.9.5-win-x64.msi'
+gh release download v3.9.5 --repo $env:GITHUB_REPOSITORY --pattern $previous --dir $env:RUNNER_TEMP
+if ($LASTEXITCODE) {throw 'Could not download the released 3.9.5 installer'}
 $previous = Join-Path $env:RUNNER_TEMP $previous
-if ((Get-FileHash $previous).Hash -ine '5bb009b67d87b25c0e06bd5df725a1e34ffd8b1634580a3e646f213056f85bbc') {throw 'Unexpected 3.9.2 installer'}
+if ((Get-FileHash $previous).Hash -ine '42ceb53a6f79f0cee664844ec5ed1b924e45443aace8ae6c4200abc53c6272cd') {throw 'Unexpected 3.9.5 installer'}
 $current = (Get-ChildItem -LiteralPath $Bundle -Filter 'Haoduoyu.Desktop-*.msi').FullName
 function Install($path) {
     $p=Start-Process msiexec -ArgumentList "/i `"$path`" /qn /norestart /l*v `"$env:RUNNER_TEMP/upgrade.log`"" -Wait -PassThru
@@ -57,8 +57,8 @@ if (Test-Path "$cache/install.log.error"){
 }
 if (!$p) {throw 'Updater did not restart the installed application'}
 $stable=@($installer.RelatedProducts('{C5979D93-B039-5389-8F05-872676F842A3}'))
-if ($stable.Count -ne 1 -or $installer.ProductInfo($stable[0],'VersionString') -ne '3.9.5' -or @($installer.RelatedProducts($previewCode)).Count) {
-    throw 'Expected only stable 3.9.5 after the in-place upgrade'
+if ($stable.Count -ne 1 -or $installer.ProductInfo($stable[0],'VersionString') -ne '3.9.6' -or @($installer.RelatedProducts($previewCode)).Count) {
+    throw 'Expected only stable 3.9.6 after the in-place upgrade'
 }
 $programs=[Environment]::GetFolderPath('Programs')
 $link=Join-Path $programs '好多鱼工作台/好多鱼工作台.lnk'
@@ -97,7 +97,7 @@ try {
                 $pattern=$null
                 $_.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern,[ref]$pattern) -and $pattern.Current.Value -ceq 'retained-offline-draft-38'
             }
-            $caption=$names | Where-Object {$_ -match '3\.9\.5 · \d{4}-\d{2}-\d{2} \d{2}:\d{2}$'}
+            $caption=$names | Where-Object {$_ -match '3\.9\.6 · \d{4}-\d{2}-\d{2} \d{2}:\d{2}$'}
             if ($oldDraftShown -and $caption -and (!$env:HAODUOYU_RELEASE_MINUTE -or $caption -like "*$env:HAODUOYU_RELEASE_MINUTE") -and $window.Current.Name -ceq '好多鱼工作台') {Write-Output $caption; exit 0}
         } while ([DateTime]::UtcNow -lt $deadline)
         throw "Expected formal release caption and retained offline draft, visible controls: $names"
@@ -115,4 +115,4 @@ try {
     } finally {$graphics.Dispose();$image.Dispose()}
 } finally {if (!$p.HasExited) {Stop-Process -Id $p.Id -Force}}
 Check-RecordingUpgrade 'verify-recording' $exe
-Write-Output '3.9.2 -> 3.9.5 passed: one installed product, stable title and release time, original workspace, retained draft and widget startup.'
+Write-Output '3.9.5 -> 3.9.6 passed: one installed product, stable title and release time, original workspace, retained draft and widget startup.'
