@@ -55,7 +55,7 @@ internal sealed record StableUpdate(Version Version,string FileName,string Diges
     internal static string Explain(Exception error){
         for(var cursor=error;cursor!=null;cursor=cursor.InnerException){
             if(cursor is InvalidDataException data)
-                return data.Message.Contains('摘要',StringComparison.Ordinal)
+                return data.Message.Contains("摘要",StringComparison.Ordinal)
                     ? "安装包校验失败，已丢弃，没有安装。"
                     : "GitHub 上的发布信息不完整，请稍后再试。";
         }
