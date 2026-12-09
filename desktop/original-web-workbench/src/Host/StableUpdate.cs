@@ -4,6 +4,8 @@ using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
+using System.Net.Sockets;
+using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Windows;
@@ -33,9 +35,8 @@ internal sealed record StableUpdate(Version Version,string FileName,string Diges
         return Convert.ToHexString(await SHA256.HashDataAsync(file,cancel)).Equals(parts[1],StringComparison.OrdinalIgnoreCase)
             ?new(version,path,parts[1]):null;
     }
-    /// <summary>The same proxy choice as the rest of the workbench. A bare <see cref="HttpClient"/>
-    /// does not re-read WinINet, PAC or a proxy typed in settings, so a check from China can hang
-    /// with nothing on screen.</summary>
+    /// <summary>Follows the Windows system proxy, including PAC, and connects directly when Windows has
+    /// none. A bare <see cref="HttpClient"/> would ignore that and can hang with nothing on screen.</summary>
     internal static HttpClient CreateClient(ProxyChoice choice, WindowsSystemProxy system){
         var normalized=choice.Normalized();
         var handler=new SocketsHttpHandler{
@@ -52,6 +53,15 @@ internal sealed record StableUpdate(Version Version,string FileName,string Diges
         http.DefaultRequestHeaders.UserAgent.ParseAdd("Haoduoyu-Desktop");
         return http;
     }
+    /// <summary>A dropped download is an <see cref="HttpIOException"/> or an <see cref="IOException"/>
+    /// wrapped around a socket failure. Those are not a full disk.</summary>
+    internal static bool BrokeOff(Exception error){
+        for(var cursor=error;cursor!=null;cursor=cursor.InnerException)
+            if(cursor is HttpIOException or SocketException or AuthenticationException)return true;
+        return false;
+    }
+    internal static bool MentionProxy(Exception error)=>
+        error is TimeoutException or OperationCanceledException or HttpRequestException || BrokeOff(error);
     internal static string Explain(Exception error){
         for(var cursor=error;cursor!=null;cursor=cursor.InnerException){
             if(cursor is InvalidDataException data)
@@ -59,6 +69,8 @@ internal sealed record StableUpdate(Version Version,string FileName,string Diges
                     ? "安装包校验失败，已丢弃，没有安装。"
                     : "GitHub 上的发布信息不完整，请稍后再试。";
         }
+        if(error is TimeoutException) return "下载卡住了，半天没有新数据。请确认代理后重试。";
+        if(BrokeOff(error)) return "下载中途网络断了，没有装上。请重试。";
         if(error is OperationCanceledException) return "检查超时，GitHub 没有及时回应。请确认代理已打开后重试。";
         if(error is HttpRequestException http){
             if(http.StatusCode is {} code) return $"GitHub 没有给出安装包（{(int)code}）。请稍后再试。";
@@ -98,20 +110,34 @@ internal sealed record StableUpdate(Version Version,string FileName,string Diges
         try{
             if(!verified){
                 progress?.Invoke(version,0);
-                using var download=await http.GetAsync($"https://github.com/{Repository}/releases/download/{tag}/{name}",HttpCompletionOption.ResponseHeadersRead,cancel);
-                download.EnsureSuccessStatusCode();
-                await using(var network=await download.Content.ReadAsStreamAsync(cancel))
-                await using(var file=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
-                    var buffer=new byte[128*1024];
-                    long total=download.Content.Headers.ContentLength??-1, got=0;
-                    int last=-1;
-                    while(true){
-                        int n=await network.ReadAsync(buffer,cancel);
-                        if(n==0)break;
-                        await file.WriteAsync(buffer.AsMemory(0,n),cancel);
-                        got+=n;
-                        int pct=total>0?(int)Math.Min(99,got*100/total):0;
-                        if(pct!=last){last=pct;progress?.Invoke(version,pct);}
+                // A local proxy accepts TCP at once. Give up when GitHub sends nothing for 40 seconds,
+                // instead of leaving the button disabled until the 15-minute overall cap.
+                var idle=TimeSpan.FromSeconds(40);
+                using var headers=CancellationTokenSource.CreateLinkedTokenSource(cancel);
+                headers.CancelAfter(idle);
+                HttpResponseMessage download;
+                try{ download=await http.GetAsync($"https://github.com/{Repository}/releases/download/{tag}/{name}",HttpCompletionOption.ResponseHeadersRead,headers.Token); }
+                catch(OperationCanceledException) when(!cancel.IsCancellationRequested){ throw new TimeoutException("下载长时间没有新数据"); }
+                using(download){
+                    download.EnsureSuccessStatusCode();
+                    await using(var network=await download.Content.ReadAsStreamAsync(cancel))
+                    await using(var file=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
+                        var buffer=new byte[128*1024];
+                        long total=download.Content.Headers.ContentLength??-1, got=0;
+                        int last=-1;
+                        while(true){
+                            int n;
+                            using(var read=CancellationTokenSource.CreateLinkedTokenSource(cancel)){
+                                read.CancelAfter(idle);
+                                try{ n=await network.ReadAsync(buffer,read.Token); }
+                                catch(OperationCanceledException) when(!cancel.IsCancellationRequested){ throw new TimeoutException("下载长时间没有新数据"); }
+                            }
+                            if(n==0)break;
+                            await file.WriteAsync(buffer.AsMemory(0,n),cancel);
+                            got+=n;
+                            int pct=total>0?(int)Math.Min(99,got*100/total):0;
+                            if(pct!=last){last=pct;progress?.Invoke(version,pct);}
+                        }
                     }
                 }
                 if(!await Matches(temp))throw new InvalidDataException("安装包摘要不符");
@@ -226,6 +252,8 @@ internal sealed partial class OriginalUiWindow
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
             if(widgetRecorder?.IsRecording==true){MessageBox.Show(this,"请先停止并保存录音，再安装更新。");return;}
 #endif
+            TakeUpdateInstall();
+            ForgetUpdateNotification();
             install=true;exiting=true;Close();
             _=ResetAfterCancelledClose();
         }
@@ -240,8 +268,10 @@ internal sealed partial class OriginalUiWindow
         ProxyChoice? ownedChoice=null;
         HttpClient Client(){
             if(transport!=null)return transport;
-            var choice=LoadProxyChoice().Normalized();
             systemProxy!.Invalidate();
+            // The live workbench has no proxy setting. A network.json left by 3.5 or 3.6 must not
+            // override the Windows proxy, or a person who can already reach GitHub cannot undo it.
+            var choice=LiveWebsite?ProxyChoice.Default:LoadProxyChoice().Normalized();
             if(owned==null || ownedChoice!=choice){
                 var previous=owned;
                 owned=StableUpdate.CreateClient(choice,systemProxy);
@@ -260,6 +290,7 @@ internal sealed partial class OriginalUiWindow
             await gate.WaitAsync();
             try{
                 if(lifetime.IsCancellationRequested)return;
+                HideBrief();
                 using var deadline=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
                 deadline.CancelAfter(TimeSpan.FromMinutes(15));
                 var directory=Path.Combine(root,"Updates");
@@ -285,16 +316,27 @@ internal sealed partial class OriginalUiWindow
                 }else{
                     availableUpdate=null;
                     Status("latest",stamp:true);
+                    ForgetUpdateNotification();
                     if(manual)Brief("已是最新版");
                     else card.Visibility=Visibility.Collapsed;
                 }
             }catch(Exception ex){
                 if(lifetime.IsCancellationRequested)return;
                 var reason=StableUpdate.Explain(ex);
-                if(ex is HttpRequestException or OperationCanceledException)reason+="（"+ProxyHint()+"）";
+                if(StableUpdate.MentionProxy(ex))reason+="（"+ProxyHint()+"）";
                 Status("failed",detail:reason,stamp:true);
                 if(manual)Brief("检查更新失败，请稍后再试。");
             }finally{gate.Release();}
+        }
+        void HideBrief(){
+            void ApplyHide(){
+                if(card.Install.Visibility!=Visibility.Visible){presentation++;card.Visibility=Visibility.Collapsed;}
+            }
+            if(Dispatcher.CheckAccess())ApplyHide();
+            else if(!Dispatcher.HasShutdownStarted)Dispatcher.Invoke(ApplyHide);
+        }
+        void ForgetUpdateNotification(){
+            try{ToastNotificationManager.History.Remove("desktop-update");}catch(Exception){}
         }
         void TryNotify(StableUpdate update){
             if(notifiedUpdate==update.Version.ToString())return;
@@ -308,11 +350,13 @@ internal sealed partial class OriginalUiWindow
                 }
             }
         }
-        string ProxyHint()=>LoadProxyChoice().Mode switch{
-            ProxyMode.None=>"当前设置为不使用代理",
-            ProxyMode.Manual=>"当前使用手动代理",
-            _=>"当前跟随系统代理"
-        };
+        string ProxyHint()=>LiveWebsite
+            ?"当前跟随系统代理，没有系统代理时直接连接"
+            :LoadProxyChoice().Mode switch{
+                ProxyMode.None=>"当前设置为不使用代理",
+                ProxyMode.Manual=>"当前使用手动代理",
+                _=>"当前跟随系统代理，没有系统代理时直接连接"
+            };
         async void Brief(string text){
             int epoch=++presentation;
             card.Message.Text=text;card.Install.Visibility=Visibility.Collapsed;card.Visibility=Visibility.Visible;
@@ -321,7 +365,7 @@ internal sealed partial class OriginalUiWindow
         }
         checkUpdate=()=>Check(true);
         installUpdate=()=>{
-            if(!IsVisible || WindowState==WindowState.Minimized)ShowWorkspace();
+            if(!IsVisible || WindowState==WindowState.Minimized || loadingOffscreen)ShowWorkspace();
             if(pending!=null)Apply();else _=Check(true);
         };
         async Task Monitor(){

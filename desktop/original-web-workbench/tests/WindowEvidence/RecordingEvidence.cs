@@ -193,6 +193,10 @@ internal static class RecordingEvidence
             await new LiveCapture(window,directory).Still(name);
         }
         try{
+            var note=Windows.UI.Notifications.ToastNotificationManager.History.GetHistory(App.ProductionWorkspaceName)
+                .FirstOrDefault(item=>item.Tag=="desktop-update");
+            if(note==null)throw new IOException("Windows did not keep the update notification");
+            File.WriteAllText(Path.Combine(directory,"update-notification.xml"),note.Content.GetXml());
             await window.Core.ExecuteScriptAsync("document.querySelector('[data-nav=settings]')?.click()");
             await Until("!!document.getElementById('desktop-update-settings')");
             fixture.Newer=false;
@@ -215,10 +219,6 @@ internal static class RecordingEvidence
             menu.Items[0].PerformClick();
             await Until("(document.querySelector('#desktop-update-line')?.textContent||'').includes('有可用更新 3.9.7')");
             await Shot("update-ready");
-            var note=Windows.UI.Notifications.ToastNotificationManager.History.GetHistory(App.ProductionWorkspaceName)
-                .FirstOrDefault(item=>item.Tag=="desktop-update");
-            if(note==null)throw new IOException("Windows did not keep the update notification");
-            File.WriteAllText(Path.Combine(directory,"update-notification.xml"),note.Content.GetXml());
         }finally{
             fixture.HoldApi?.TrySetResult(true);
             fixture.StallDownload?.TrySetResult(true);

@@ -26,7 +26,7 @@ internal sealed partial class OriginalUiWindow
             if(check){check.disabled=busy;check.classList.toggle('is-checking',s.phase==='checking');check.setAttribute('aria-busy',busy?'true':'false');}
             if(label)label.textContent=s.phase==='checking'?' 正在检查…':' 检查更新';
             if(retry){retry.hidden=s.phase!=='failed';retry.disabled=busy;retry.style.display=s.phase==='failed'?'':'none';}
-            if(install)install.style.display=(s.phase==='ready'&&s.version)?'':'none';
+            if(install)install.style.display=s.version?'':'none';
             if(s.phase==='checking')line.textContent='正在向 GitHub 核对版本…';
             else if(s.phase==='downloading')line.textContent='发现 '+(s.found||'')+'，下载中 '+(s.percent>=0?s.percent+'%':'…');
             else if(s.phase==='failed')line.textContent=(s.detail||'检查更新没有完成，请稍后重试。')+when;
