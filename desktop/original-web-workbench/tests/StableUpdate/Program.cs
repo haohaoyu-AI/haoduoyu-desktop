@@ -53,7 +53,7 @@ internal static class Program
             throw new IOException("Recording or current Windows credential did not survive the upgrade");
         if (phase=="verify-recording") {
             if(Environment.GetEnvironmentVariable("GITHUB_EVENT_NAME")!="pull_request")keys.Delete(list.Current);
-            Console.WriteLine("3.9.6 read back the 3.9.5 recording, identical MP3 and selected Windows credential.");
+            Console.WriteLine("3.9.7 read back the 3.9.6 recording, identical MP3 and selected Windows credential.");
         }
         return 0;
     }
@@ -63,9 +63,9 @@ internal static class Program
         using(var g=Graphics.FromImage(bmp))g.CopyFromScreen(size.Location,System.Drawing.Point.Empty,size.Size);
         bmp.Save(Path.Combine(dir,name+".png"),ImageFormat.Png);
     }
-    static async Task Wait(Func<bool> predicate){
+    static async Task Wait(Func<bool> predicate,Func<string>? detail=null){
         for(int n=0;n<400;n++){if(predicate())return;await Task.Delay(50);}
-        throw new IOException("Update evidence did not reach expected state");
+        throw new IOException("Update evidence did not reach expected state"+(detail==null?"":": "+detail()));
     }
     static int Run(string appDir,string msi,string exe,string evidence){
         var root=Directory.CreateTempSubdirectory().FullName;
@@ -76,12 +76,12 @@ internal static class Program
         var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
         var w=new OriginalUiWindow(assets,FileSystemTrust.PrepareProfile(root),Path.Combine(root,"Recovery"),false)
             {Title="好多鱼工作台",LiveWebsite=true,IsolatedWebsiteFixture=true};
-        var handler=new UpdateReleaseFixture(msi,"3.9.5","3.9.6");
+        var handler=new UpdateReleaseFixture(msi,"3.9.6","3.9.7");
         using var http=new HttpClient(handler);
         int code=1;
         w.Loaded+=async (_,_)=>{
             try{
-                w.WatchUpdates(root,http,new Version(3,9,5),package=>{
+                w.WatchUpdates(root,http,new Version(3,9,6),package=>{
                     File.WriteAllText(Path.Combine(evidence,"update-directory.txt"),Path.GetDirectoryName(package.FileName));
                     package.InstallAfterExit(Environment.ProcessId);
                     code=0;app.Shutdown();
@@ -96,7 +96,7 @@ internal static class Program
                 handler.Newer=handler.RejectDigest=true;menu.Items[0].PerformClick();
                 await Wait(()=>card.Message.Text.StartsWith("检查更新失败"));
                 handler.RejectDigest=false;menu.Items[0].PerformClick();
-                await Wait(()=>card.Install.IsVisible && card.Message.Text=="3.9.5 → 3.9.6");
+                await Wait(()=>card.Install.IsVisible && card.Message.Text=="3.9.6 → 3.9.7",()=>$"'{card.Message.Text}' install={card.Install.IsVisible} downloads={handler.Downloads}");
                 foreach(var mode in new[]{"light","dark"}){
                     w.Caption.ApplyPalette(mode=="dark"?Colors.Black:Colors.White,false);
                     await Task.Delay(250);Shot(evidence,"10-ready-"+mode);
@@ -105,7 +105,18 @@ internal static class Program
                 if(card.IsVisible)throw new IOException("Dismiss did not hide the update");
                 menu.Items[0].PerformClick();await Wait(()=>card.Install.IsVisible);
                 if(handler.Downloads!=2)throw new IOException("Verified installer downloaded twice");
-                card.Install.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                try{
+                    var note=Windows.UI.Notifications.ToastNotificationManager.History.GetHistory(App.ProductionWorkspaceName)
+                        .FirstOrDefault(item=>item.Tag=="desktop-update");
+                    if(note==null)throw new IOException("Windows did not keep the update notification");
+                    File.WriteAllText(Path.Combine(evidence,"10-notification.xml"),note.Content.GetXml());
+                }catch(Exception ex){File.WriteAllText(Path.Combine(evidence,"10-notification-error.txt"),ex.ToString());throw;}
+                await Task.Delay(400);Shot(evidence,"10-notification");
+                var actions=App.ActivationDirectory;
+                Directory.CreateDirectory(actions);
+                File.WriteAllText(Path.Combine(actions,OriginalUiWindow.UpdateInstallToken.ToString("N")+".action"),"");
+                Shot(evidence,"10-install-from-notification");
+                w.WakeSystem();
             }catch(Exception e){Console.Error.WriteLine(e);app.Shutdown(1);}
         };
         w.Show();app.Run();return code;
