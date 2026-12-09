@@ -13,26 +13,51 @@ internal sealed partial class OriginalUiWindow
     private const string SettingsScript="""
         if(self===top && location.origin==='https://haoduoyu.xyz'){
           const send=command=>chrome.webview.postMessage('desktop-settings/'+command);
-          let updateState={version:null,current:''};
+          let updateState={version:null,current:'',phase:'',found:'',percent:-1,detail:'',checkedAt:''};
           function paintUpdate(){
             const line=document.querySelector('#desktop-update-line');if(!line)return;
-            line.textContent=updateState.version?('当前 '+updateState.current+' · 有可用更新 '+updateState.version):('当前版本 '+updateState.current);
+            const check=document.querySelector('#desktop-update');
+            const label=document.querySelector('#desktop-update-label');
             const install=document.querySelector('#desktop-update-install');
-            if(install)install.style.display=updateState.version?'':'none';
+            const retry=document.querySelector('#desktop-update-retry');
+            const s=updateState;
+            const when=s.checkedAt?(' · '+s.checkedAt):'';
+            const busy=s.phase==='checking'||s.phase==='downloading';
+            if(check){check.disabled=busy;check.classList.toggle('is-checking',s.phase==='checking');check.setAttribute('aria-busy',busy?'true':'false');}
+            if(label)label.textContent=s.phase==='checking'?' 正在检查…':' 检查更新';
+            if(retry){retry.hidden=s.phase!=='failed';retry.disabled=busy;retry.style.display=s.phase==='failed'?'':'none';}
+            if(install)install.style.display=(s.phase==='ready'&&s.version)?'':'none';
+            if(s.phase==='checking')line.textContent='正在向 GitHub 核对版本…';
+            else if(s.phase==='downloading')line.textContent='发现 '+(s.found||'')+'，下载中 '+(s.percent>=0?s.percent+'%':'…');
+            else if(s.phase==='failed')line.textContent=(s.detail||'检查更新没有完成，请稍后重试。')+when;
+            else if(s.version)line.textContent='当前 '+s.current+' · 有可用更新 '+s.version+when;
+            else if(s.phase==='latest')line.textContent='已是最新（'+s.current+'）'+when;
+            else line.textContent=s.current?('当前版本 '+s.current):'';
           }
           function attach(){
             if(document.querySelector('[data-action=settings-tab]') && !document.getElementById('desktop-update-settings')){
               const anchor=document.querySelector('#page-content');
               if(anchor){
+                if(!document.getElementById('desktop-update-style')){
+                  const style=document.createElement('style');style.id='desktop-update-style';
+                  style.textContent='#desktop-update-spin{display:inline-block}#desktop-update.is-checking #desktop-update-spin{animation:desktop-update-spin .8s linear infinite}#desktop-update:disabled{opacity:.72;cursor:default}@keyframes desktop-update-spin{to{transform:rotate(360deg)}}';
+                  document.head.append(style);
+                }
                 const section=document.createElement('section');section.className='card panel';section.id='desktop-update-settings';
                 const heading=document.createElement('h2');heading.textContent='桌面端更新';
                 const line=document.createElement('p');line.id='desktop-update-line';line.className='hint';
                 const actions=document.createElement('div');actions.className='head-actions';
-                const check=document.createElement('button');check.className='btn small';check.textContent='⟳ 检查更新';check.id='desktop-update';
-                check.onclick=e=>{if(e.isTrusted)send('check-update')};
+                const check=document.createElement('button');check.className='btn small';check.id='desktop-update';
+                const spin=document.createElement('span');spin.id='desktop-update-spin';spin.setAttribute('aria-hidden','true');spin.textContent='⟳';
+                const label=document.createElement('span');label.id='desktop-update-label';label.textContent=' 检查更新';
+                check.append(spin,label);
+                check.onclick=e=>{if(e.isTrusted&&!check.disabled)send('check-update')};
+                const retry=document.createElement('button');retry.className='btn small';retry.textContent='重试';retry.id='desktop-update-retry';
+                retry.hidden=true;retry.style.display='none';
+                retry.onclick=e=>{if(e.isTrusted&&!retry.disabled)send('check-update')};
                 const install=document.createElement('button');install.className='btn small primary';install.textContent='立即更新';install.id='desktop-update-install';
                 install.style.display='none';install.onclick=e=>{if(e.isTrusted)send('update-install')};
-                actions.append(check,install);section.append(heading,line,actions);
+                actions.append(check,retry,install);section.append(heading,line,actions);
                 document.querySelector('#page-content').before(section);paintUpdate();send('update-read');
               }
             }
@@ -80,7 +105,11 @@ internal sealed partial class OriginalUiWindow
             }
           }
           chrome.webview.addEventListener('message',({data})=>{
-            if(data?.kind==='desktop-update'){updateState={version:data.version||null,current:data.current||''};paintUpdate();return;}
+            if(data?.kind==='desktop-update'){
+              updateState={version:data.version||null,current:data.current||'',phase:data.phase||'',found:data.found||'',
+                percent:Number.isFinite(data.percent)?data.percent:-1,detail:data.detail||'',checkedAt:data.checkedAt||''};
+              paintUpdate();return;
+            }
             if(data.kind==='record-keys'){
               const rows=document.querySelector('#desktop-record-keys');if(!rows)return;
               rows.textContent=data.rows;

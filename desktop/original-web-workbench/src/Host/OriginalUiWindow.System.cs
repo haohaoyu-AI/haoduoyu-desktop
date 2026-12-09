@@ -13,6 +13,8 @@ namespace Haoduoyu.OriginalUi;
 internal sealed partial class OriginalUiWindow
 {
     internal static string Protocol => App.ProductionWorkspaceName.ToLowerInvariant();
+    /// <summary>Reserved toast action: install the verified update. Not a work or to-do reminder.</summary>
+    internal static readonly Guid UpdateInstallToken = new("b7e1a3c0-3970-4a10-9c3e-6d0e5f1a3970");
     private sealed record Preferences(bool Resident=false, bool Alerts=false,bool WidgetStartup=false,bool KeepWidget=false);
     private sealed record Notice(TrayRow Row, DateTimeOffset Next, Guid Open, Guid Complete, Guid Later);
     private static readonly JsonSerializerOptions SystemJson = new(JsonSerializerDefaults.Web);
@@ -194,10 +196,19 @@ internal sealed partial class OriginalUiWindow
         ShowWorkspace(); SetWebsiteSyncStatus("记录已变化或尚未就绪，请在工作台核对。"); return false;
     }
     internal void WakeSystem() {
+        if(TakeUpdateInstall()){installUpdate?.Invoke();return;}
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
         OpenRecordingActions();
 #endif
         _ = ProcessSystemAsync();
+    }
+    private bool TakeUpdateInstall(){
+        try{
+            var path=Path.Combine(App.ActivationDirectory,UpdateInstallToken.ToString("N")+".action");
+            if(!File.Exists(path))return false;
+            File.Delete(path);
+            return true;
+        }catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){return false;}
     }
     private async Task ProcessSystemAsync() {
         if(systemBusy||!ready.Task.IsCompletedSuccessfully||failed||flushingClose)return;
@@ -207,6 +218,10 @@ internal sealed partial class OriginalUiWindow
             if(!LiveWebsite && Directory.Exists(dir) && await Core.ExecuteScriptAsync("typeof globalThis.haoduoyuSystem==='function'")!="true")return;
             if(Directory.Exists(dir))foreach(var path in Directory.EnumerateFiles(dir,"*.action").Take(64)){
                 if(!Guid.TryParseExact(Path.GetFileNameWithoutExtension(path),"N",out var token)||token==Guid.Empty)continue;
+                if(token==UpdateInstallToken){
+                    try{File.Delete(path);}catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){}
+                    installUpdate?.Invoke();continue;
+                }
                 #if DESKTOP_NATIVE_STICKY_CANDIDATE
                 if(recordingLibrary!=null && File.Exists(Path.Combine(recordingLibrary.DirectoryFor(token.ToString("N")),"job.json"))){
                     OpenRecordingActions();continue;

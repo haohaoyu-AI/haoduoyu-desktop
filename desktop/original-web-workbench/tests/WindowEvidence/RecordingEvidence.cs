@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Net.Http;
 using System.Windows;
 using System.Reflection;
@@ -33,7 +34,8 @@ internal static class RecordingEvidence
         Seed("66660000000040008000000000000002","2026-12-02T09:11:00+08:00","周末展台安排","展品按颜色分组。");
         if (!showUpdate) Call("StartRecorderQueue",root);
         var target=Directory.CreateDirectory(Path.Combine(evidence,"recordings")).FullName;
-        using var release=showUpdate?new HttpClient(new UpdateReleaseFixture(
+        UpdateReleaseFixture? fixture=null;
+        using var release=showUpdate?new HttpClient(fixture=new UpdateReleaseFixture(
             Directory.GetFiles(Path.Combine(Environment.GetEnvironmentVariable("GITHUB_WORKSPACE")!,"release-assets"),"*.msi").Single(),
             "3.9.6","3.9.7"){Newer=true}):null;
         using var menu=new System.Windows.Forms.ContextMenuStrip();
@@ -172,6 +174,54 @@ internal static class RecordingEvidence
                 await new LiveCapture(window,target).Still("10-next-"+mode,foreground:card);
                 ((Button)card.FindName("Dismiss")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             }
+        }
+        if(fixture!=null)await CaptureUpdateSettings(window,fixture,menu,target);
+    }
+    static async Task CaptureUpdateSettings(OriginalUiWindow window,UpdateReleaseFixture fixture,System.Windows.Forms.ContextMenuStrip menu,string directory)
+    {
+        async Task Until(string js){
+            for(int i=0;i<400;i++){
+                if(await window.Core.ExecuteScriptAsync(js)=="true")return;
+                await Task.Delay(50);
+            }
+            throw new IOException("Update settings did not reach "+js+" page said "+
+                await window.Core.ExecuteScriptAsync("document.querySelector('#desktop-update-line')?.textContent||''"));
+        }
+        async Task Shot(string name){
+            await window.Core.ExecuteScriptAsync("document.getElementById('desktop-update-settings')?.scrollIntoView({block:'center'})");
+            await Task.Delay(250);
+            await new LiveCapture(window,directory).Still(name);
+        }
+        try{
+            await window.Core.ExecuteScriptAsync("document.querySelector('[data-nav=settings]')?.click()");
+            await Until("!!document.getElementById('desktop-update-settings')");
+            fixture.Newer=false;
+            fixture.HoldApi=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            menu.Items[0].PerformClick();
+            await Until("document.querySelector('#desktop-update')?.classList.contains('is-checking')===true && document.querySelector('#desktop-update-label')?.textContent.includes('正在检查')");
+            await Shot("update-checking");
+            fixture.HoldApi.TrySetResult(true);
+            await Until("(document.querySelector('#desktop-update-line')?.textContent||'').includes('已是最新（3.9.6）')");
+            await Shot("update-latest");
+            fixture.Newer=true;fixture.RejectDigest=true;
+            fixture.StallDownload=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            menu.Items[0].PerformClick();
+            await Until("(()=>{const t=document.querySelector('#desktop-update-line')?.textContent||'';const m=t.match(/下载中\\s+(\\d+)%/);return !!(m&&Number(m[1])>=20&&t.includes('3.9.7'));})()");
+            await Shot("update-downloading");
+            fixture.StallDownload.TrySetResult(true);
+            await Until("(document.querySelector('#desktop-update-line')?.textContent||'').includes('校验失败') && document.querySelector('#desktop-update-retry')?.style.display!=='none'");
+            await Shot("update-failed-retry");
+            fixture.RejectDigest=false;
+            menu.Items[0].PerformClick();
+            await Until("(document.querySelector('#desktop-update-line')?.textContent||'').includes('有可用更新 3.9.7')");
+            await Shot("update-ready");
+            var note=Windows.UI.Notifications.ToastNotificationManager.History.GetHistory(App.ProductionWorkspaceName)
+                .FirstOrDefault(item=>item.Tag=="desktop-update");
+            if(note==null)throw new IOException("Windows did not keep the update notification");
+            File.WriteAllText(Path.Combine(directory,"update-notification.xml"),note.Content.GetXml());
+        }finally{
+            fixture.HoldApi?.TrySetResult(true);
+            fixture.StallDownload?.TrySetResult(true);
         }
     }
 }
