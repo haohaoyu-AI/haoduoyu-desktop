@@ -100,18 +100,19 @@ internal sealed record StableUpdate(Version Version,string FileName,string Diges
                 progress?.Invoke(version,0);
                 using var download=await http.GetAsync($"https://github.com/{Repository}/releases/download/{tag}/{name}",HttpCompletionOption.ResponseHeadersRead,cancel);
                 download.EnsureSuccessStatusCode();
-                await using var network=await download.Content.ReadAsStreamAsync(cancel);
-                await using var file=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None);
-                var buffer=new byte[128*1024];
-                long total=download.Content.Headers.ContentLength??-1, got=0;
-                int last=-1;
-                while(true){
-                    int n=await network.ReadAsync(buffer,cancel);
-                    if(n==0)break;
-                    await file.WriteAsync(buffer.AsMemory(0,n),cancel);
-                    got+=n;
-                    int pct=total>0?(int)Math.Min(99,got*100/total):0;
-                    if(pct!=last){last=pct;progress?.Invoke(version,pct);}
+                await using(var network=await download.Content.ReadAsStreamAsync(cancel))
+                await using(var file=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
+                    var buffer=new byte[128*1024];
+                    long total=download.Content.Headers.ContentLength??-1, got=0;
+                    int last=-1;
+                    while(true){
+                        int n=await network.ReadAsync(buffer,cancel);
+                        if(n==0)break;
+                        await file.WriteAsync(buffer.AsMemory(0,n),cancel);
+                        got+=n;
+                        int pct=total>0?(int)Math.Min(99,got*100/total):0;
+                        if(pct!=last){last=pct;progress?.Invoke(version,pct);}
+                    }
                 }
                 if(!await Matches(temp))throw new InvalidDataException("安装包摘要不符");
                 File.Move(temp,path,true);

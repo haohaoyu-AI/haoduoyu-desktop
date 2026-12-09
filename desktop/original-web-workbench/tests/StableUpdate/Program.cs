@@ -63,9 +63,9 @@ internal static class Program
         using(var g=Graphics.FromImage(bmp))g.CopyFromScreen(size.Location,System.Drawing.Point.Empty,size.Size);
         bmp.Save(Path.Combine(dir,name+".png"),ImageFormat.Png);
     }
-    static async Task Wait(Func<bool> predicate){
+    static async Task Wait(Func<bool> predicate,Func<string>? detail=null){
         for(int n=0;n<400;n++){if(predicate())return;await Task.Delay(50);}
-        throw new IOException("Update evidence did not reach expected state");
+        throw new IOException("Update evidence did not reach expected state"+(detail==null?"":": "+detail()));
     }
     static int Run(string appDir,string msi,string exe,string evidence){
         var root=Directory.CreateTempSubdirectory().FullName;
@@ -96,7 +96,7 @@ internal static class Program
                 handler.Newer=handler.RejectDigest=true;menu.Items[0].PerformClick();
                 await Wait(()=>card.Message.Text.StartsWith("检查更新失败"));
                 handler.RejectDigest=false;menu.Items[0].PerformClick();
-                await Wait(()=>card.Install.IsVisible && card.Message.Text=="3.9.6 → 3.9.7");
+                await Wait(()=>card.Install.IsVisible && card.Message.Text=="3.9.6 → 3.9.7",()=>$"'{card.Message.Text}' install={card.Install.IsVisible} downloads={handler.Downloads}");
                 foreach(var mode in new[]{"light","dark"}){
                     w.Caption.ApplyPalette(mode=="dark"?Colors.Black:Colors.White,false);
                     await Task.Delay(250);Shot(evidence,"10-ready-"+mode);
