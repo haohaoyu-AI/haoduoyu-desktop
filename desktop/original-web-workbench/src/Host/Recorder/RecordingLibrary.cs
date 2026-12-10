@@ -5,7 +5,11 @@ using System.Text.Json;
 namespace Haoduoyu.OriginalUi.Recorder;
 
 internal sealed record RecordingEntry(string Id,string Title,string Date,string Duration,string Status,
-    string Analysis,string Transcript,bool HasAudio,bool HasFolder,bool CanRetry,bool Archived,bool Failed,string? SetupHint);
+    string Analysis,string Transcript,bool HasAudio,bool HasFolder,bool CanRetry,bool Archived,bool Failed,string? SetupHint,
+    string Mode="",RecordingPlace[]? Places=null,bool InLibrary=false);
+
+/// <summary>录音去了哪儿：碎碎念、哪天的日记、Drive 文件夹、网站录音库。Done 为 false 时还在等。</summary>
+internal sealed record RecordingPlace(string Text,bool Done);
 
 internal sealed class RecordingLibrary(string store)
 {
@@ -25,10 +29,27 @@ internal sealed class RecordingLibrary(string store)
 
     internal static string Title(RecordingJob job,string analysis)
     {
+        // 长录音录之前起了名字就用这个名字。
+        if(job.Mode=="long" && job.Title.Length>0)return job.Title;
         var first=analysis.Split('\n',StringSplitOptions.TrimEntries|StringSplitOptions.RemoveEmptyEntries)
             .FirstOrDefault()?.TrimStart('#',' ','*') ?? "";
         var text=new string(first.EnumerateRunes().Take(28).SelectMany(r=>r.ToString()).ToArray());
         return text.Length==0 ? $"录音 {job.Started:MM-dd HH:mm}" : text;
+    }
+
+    private static string Day(string day)=>DateOnly.TryParseExact(day,"yyyy-MM-dd",out var d)?$"{d.Month}月{d.Day}日":day;
+
+    internal static RecordingPlace[] Places(RecordingJob job)
+    {
+        if(!RecordingModes.Known(job.Mode))return [];
+        bool done=job.Phase=="done";
+        var places=new List<RecordingPlace>();
+        if(job.Mode=="note")
+            places.Add(job.NoteSaved?new RecordingPlace($"已存进 {Day(job.NoteDate)} 的碎碎念",true):new RecordingPlace(done?"等网站打开后存进碎碎念":"转好后存进碎碎念",false));
+        if(job.Mode=="diary")places.Add(new RecordingPlace($"算进 {Day(job.BusinessDay)} 的日记",false));
+        if(done)places.Add(new RecordingPlace($"已存 Drive：好多鱼录音 / {job.Classification} / {job.Started:yyyy-MM}",true));
+        if(job.Library=="done")places.Add(new RecordingPlace("网站和手机也能看到",true));
+        return places.ToArray();
     }
 
     private static string Status(RecordingJob job)
@@ -70,7 +91,8 @@ internal sealed class RecordingLibrary(string store)
                 items.Add((time,new(id,Title(job,summary),time.ToString("yyyy-MM-dd HH:mm"),
                     $"{(int)duration.TotalMinutes}:{duration.Seconds:00}",status,
                     summary,Text(RecordingFiles.Transcript),File.Exists(Path.Combine(dir,RecordingFiles.Audio)),
-                    job.SyncRoot.Length>0 || job.DriveIds.ContainsKey(id),failed,done,failed,setupHint)));
+                    job.SyncRoot.Length>0 || job.DriveIds.ContainsKey(id),failed,done,failed,setupHint,
+                    RecordingModes.Known(job.Mode)?job.Mode:"",Places(job),job.Library=="done")));
             }
             catch(Exception ex) when(ex is JsonException or IOException or RecordingIssue or UnauthorizedAccessException)
             { /* One unreadable receipt should not hide other recordings. */ }

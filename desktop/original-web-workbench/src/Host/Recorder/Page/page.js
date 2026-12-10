@@ -3,6 +3,28 @@ import {renderSafeMarkdown} from './safe-markdown.mjs';
 const el = id => document.getElementById(id);
 const send = (action, id = selected) => chrome.webview.postMessage({action, id});
 let rows = [], selected = '', tab = 'analysis', source = '';
+let recording = false, lastMode = 'note', chosen = 'note', yesterday = false;
+const MODES = {note: '随手记', diary: '日记', long: '长录音'};
+const ICONS = {
+  note: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/>',
+  diary: '<path d="M6 3.5h10.5A1.5 1.5 0 0 1 18 5v15.5H7.5A1.5 1.5 0 0 1 6 19z"/><path d="M6 17h12M9.5 7.5h5M9.5 11h5"/>',
+  long: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8.5 20h7M12 16v4M7 8.5h6M7 11.5h4"/>',
+  ok: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  wait: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+};
+function icon(name, size) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  for (const [key, value] of Object.entries({width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+    'stroke-width': '2.3', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true'})) svg.setAttribute(key, value);
+  svg.innerHTML = ICONS[name];
+  return svg;
+}
+function chip(mode, node = document.createElement('span')) {
+  node.className = 'chip ' + mode;
+  node.replaceChildren(icon(mode, 13), MODES[mode]);
+  node.hidden = false;
+  return node;
+}
 
 const requestedAudio = new Set();
 
@@ -18,7 +40,12 @@ function render() {
     for (const [tag,text] of [['strong',r.title],['small',r.date+' · '+r.duration],['small',r.status]]) {
       const label = document.createElement(tag);
       label.textContent = text;
-      button.append(label);
+      if (tag === 'strong' && MODES[r.mode]) {
+        const top = document.createElement('div');
+        top.className = 'item-top';
+        top.append(chip(r.mode), label);
+        button.append(top);
+      } else button.append(label);
     }
     button.onclick = () => { selected=r.id; el('notice').textContent=''; render(); };
     if (!r.canRetry && !r.setupHint) return button;
@@ -54,6 +81,13 @@ function render() {
   if (!row) return;
   el('title').textContent=row.title;
   el('meta').textContent=row.date+' · '+row.duration;
+  if (MODES[row.mode]) chip(row.mode, el('modeChip')); else el('modeChip').hidden = true;
+  el('places').replaceChildren(...(row.places || []).map(place => {
+    const tag = document.createElement('span');
+    tag.className = 'place ' + (place.done ? 'ok' : 'wait');
+    tag.append(icon(place.done ? 'ok' : 'wait', 13), place.text);
+    return tag;
+  }));
   el('status').textContent=row.status;
   el('status').classList.toggle('failed',row.failed);
   el('drive').hidden=!row.hasFolder;
@@ -81,6 +115,7 @@ el('delete').onclick=()=>{
   el('deleteTitle').textContent=deleteTitle=row.title;
   el('deleteError').textContent='';
   el('driveChoice').hidden=!row.hasFolder;
+  el('deleteLibrary').hidden=!row.inLibrary;
   el('deleteDrive').checked=false;
   el('confirmDelete').showModal();
 };
@@ -102,7 +137,41 @@ el('confirmDelete').oncancel=e=>{if(busyDelete)e.preventDefault();};
 el('search').oninput=render;
 el('summary').onclick=()=>{tab='analysis';render()};
 el('full').onclick=()=>{tab='transcript';render()};
-for(const action of ['drive','retry','download','restore','settings','back','record']) el(action).onclick=()=>send(action);
+for(const action of ['drive','retry','download','restore','settings','back']) el(action).onclick=()=>send(action);
+// 没在录时先选模式；正在录时这个按钮就是停止。
+el('record').onclick=()=>recording?send('record'):openModes();
+function dayLabel(offset) {
+  const day = new Date(Date.now() + offset * 86400000);
+  return new Intl.DateTimeFormat('zh-CN', {timeZone: 'Asia/Shanghai', month: 'numeric', day: 'numeric'}).format(day);
+}
+function paintModes() {
+  for (const card of document.querySelectorAll('.mode-card')) card.setAttribute('aria-checked', String(card.dataset.mode === chosen));
+  el('diaryExtra').hidden = chosen !== 'diary';
+  el('longExtra').hidden = chosen !== 'long';
+  el('dayToday').textContent = '今天 ' + dayLabel(0);
+  el('dayYesterday').textContent = '昨天 ' + dayLabel(-1);
+  el('dayToday').setAttribute('aria-pressed', String(!yesterday));
+  el('dayYesterday').setAttribute('aria-pressed', String(yesterday));
+  el('startModes').lastChild.textContent = chosen === 'note' ? '开始随手记' : chosen === 'diary' ? '开始录日记' : '开始长录音';
+}
+function openModes() {
+  chosen = MODES[lastMode] ? lastMode : 'note';
+  yesterday = false;
+  el('longTitle').value = '';
+  paintModes();
+  el('modes').showModal();
+  document.querySelector('.mode-card[aria-checked=true]').focus();
+}
+for (const card of document.querySelectorAll('.mode-card')) card.onclick = () => { chosen = card.dataset.mode; paintModes(); };
+el('dayToday').onclick = () => { yesterday = false; paintModes(); };
+el('dayYesterday').onclick = () => { yesterday = true; paintModes(); };
+el('closeModes').onclick = el('cancelModes').onclick = () => el('modes').close();
+el('startModes').onclick = () => {
+  lastMode = chosen;
+  chrome.webview.postMessage({action: 'begin', id: '', mode: chosen, yesterday: chosen === 'diary' && yesterday,
+    title: chosen === 'long' ? el('longTitle').value.trim() : ''});
+  el('modes').close();
+};
 el('copy').onclick=()=>send(tab==='analysis'?'copyAnalysis':'copyTranscript');
 chrome.webview.addEventListener('message',({data})=>{
   if(data.deletedId===deleteId){
@@ -118,9 +187,12 @@ chrome.webview.addEventListener('message',({data})=>{
       if(value && CSS.supports('color',value)) document.documentElement.style.setProperty('--'+name,value);
     if(data.scheme) document.documentElement.style.colorScheme=data.scheme;
   }
+  if(data.lastMode) lastMode=data.lastMode;
   if(data.recording!==undefined){
-    el('record').textContent=data.recording?'■ 停止录音'+(data.elapsed?' '+data.elapsed:''):'● 开始录音';
+    recording=!!data.recording;
+    el('record').textContent=data.recording?'■ 停止'+(MODES[data.mode]||'录音')+(data.elapsed?' '+data.elapsed:''):'● 开始录音';
     el('record').disabled=!!data.busy;
+    if(recording && el('modes').open) el('modes').close();
   }
   if(data.sidebar!==undefined) el('back').hidden=!!data.sidebar;
   if(data.rows) rows=data.rows;

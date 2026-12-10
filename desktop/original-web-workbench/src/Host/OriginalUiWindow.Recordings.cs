@@ -39,8 +39,9 @@ internal sealed partial class OriginalUiWindow
         var textFont=new System.Windows.Media.FontFamily("Segoe UI, Microsoft YaHei UI");
         recordingsButton=caption.AddDesktopCommand(MicGlyph,async ()=>await recorder.Toggle(this));
         recordingsButton.FontFamily=iconFont;recordingsButton.FontSize=15;
-        recordingsButton.ToolTip="开始录音";
+        recordingsButton.ToolTip="开始录音（"+RecordingModes.Label(recorder.LastMode)+"）";
         System.Windows.Automation.AutomationProperties.SetName(recordingsButton,"开始录音");
+        recorder.Reporter.SaveNote=SaveRecordingNote;
         widgetRecorder.StateChanged+=(active,notice)=>{
             if(active){
                 recordingsButton.FontFamily=textFont;recordingsButton.FontSize=12;
@@ -49,8 +50,9 @@ internal sealed partial class OriginalUiWindow
                 recordingsButton.FontFamily=iconFont;recordingsButton.FontSize=15;
                 recordingsButton.Content=MicGlyph;
             }
-            recordingsButton.ToolTip=active?"点击停止并保存录音":string.IsNullOrEmpty(notice)||notice=="可以录音"?"开始录音":"开始录音 · "+notice;
-            PostRecording(new {recording=active,elapsed=active?recorder.Elapsed.ToString(@"mm\:ss"):""});
+            string start=active?"":"开始录音（"+RecordingModes.Label(recorder.LastMode)+"）";
+            recordingsButton.ToolTip=active?"点击停止并保存录音":string.IsNullOrEmpty(notice)||notice=="可以录音"?start:start+" · "+notice;
+            PostRecording(new {recording=active,elapsed=active?recorder.Elapsed.ToString(@"mm\:ss"):"",mode=recorder.RecordingMode});
             System.Windows.Automation.AutomationProperties.SetName(recordingsButton,active?"停止录音":"开始录音");
         };
         widgetRecorder.Changed+=RecordingChanged;
@@ -124,7 +126,7 @@ internal sealed partial class OriginalUiWindow
                 if(recordingPage!=page || core.Source!=RecordingsHome || e.Source!=RecordingsHome)return;
                 try{
                     using var doc=JsonDocument.Parse(e.WebMessageAsJson);
-                    await RecordingAction(doc.RootElement.GetProperty("action").GetString(),doc.RootElement.GetProperty("id").GetString()??"");
+                    await RecordingAction(doc.RootElement.GetProperty("action").GetString(),doc.RootElement.GetProperty("id").GetString()??"",doc.RootElement);
                 }
                 catch(RecordingIssue issue){PostRecording(new {notice=issue.Message});}
                 catch(OperationCanceledException) when(libraryLifetime.IsCancellationRequested){}
@@ -206,7 +208,7 @@ internal sealed partial class OriginalUiWindow
         if(browser.CoreWebView2==null || !websiteReady)return;
         var json=await Core.ExecuteScriptAsync("""
             (()=>{const s=getComputedStyle(document.documentElement),theme={};
-            for(const n of ['background','surface','surface-muted','text','text-secondary','divider','primary','primary-muted','danger'])
+            for(const n of ['background','surface','surface-muted','text','text-secondary','divider','primary','primary-muted','danger','success','success-muted','warning','warning-muted'])
                 theme[n]=s.getPropertyValue('--color-'+n).trim();
             const probe=document.createElement('span');probe.style.color=theme.text;document.body.append(probe);
             const rgb=getComputedStyle(probe).color.match(/[\d.]+/g);
@@ -220,14 +222,20 @@ internal sealed partial class OriginalUiWindow
             caption.ApplyPalette(System.Windows.Media.Color.FromRgb((byte)(rgb>>16),(byte)(rgb>>8),(byte)rgb),SystemParameters.HighContrast);
     }
 
-    private async Task RecordingAction(string? action,string id)
+    private async Task RecordingAction(string? action,string id,JsonElement message=default)
     {
         if(action=="settings"){widgetRecorder!.Settings(this);return;}
         if(action=="record"){await widgetRecorder!.Toggle(this);return;}
+        if(action=="begin"){
+            string Text(string name)=>message.ValueKind==JsonValueKind.Object && message.TryGetProperty(name,out var value) && value.ValueKind==JsonValueKind.String ? value.GetString()! : "";
+            bool yesterday=message.ValueKind==JsonValueKind.Object && message.TryGetProperty("yesterday",out var day) && day.ValueKind==JsonValueKind.True;
+            await widgetRecorder!.Begin(this,new RecordingChoice(Text("mode"),yesterday,Text("title")));
+            return;
+        }
         if(action=="back"){CloseRecordings();return;}
         if(action=="ready"){
             recordingPageReady=true;
-            PostRecording(new {recording=widgetRecorder!.IsRecording,elapsed="",sidebar=recordingPage?.Margin.Left>0});
+            PostRecording(new {recording=widgetRecorder!.IsRecording,elapsed="",mode=widgetRecorder!.RecordingMode,lastMode=widgetRecorder!.LastMode,sidebar=recordingPage?.Margin.Left>0});
             await RefreshRecordingIndex();
             await ApplyRecordingTheme();
             await CacheHistoricalText();
@@ -272,6 +280,25 @@ internal sealed partial class OriginalUiWindow
                 await RestoreRecording(job,action=="download"?[RecordingFiles.Audio]:[RecordingFiles.Analysis,RecordingFiles.Transcript]);
                 await RefreshRecordingIndex();PostRecording(new {notice="已缓存到本机",forId=id});break;
         }
+    }
+
+    /// <summary>
+    /// 随手记转好的文字经网站页面存进今天的碎碎念（和网站录音库补记碎碎念同一个接口）。
+    /// 网站这会儿没打开或没确认，就返回 false，录音队列过一会儿再试；同一个编号网站只记一次。
+    /// </summary>
+    private Task<bool> SaveRecordingNote(RecordingNote note,CancellationToken cancel)
+    {
+        return Dispatcher.InvokeAsync(async ()=>{
+            if(surfaceClosed || !LiveWebsite || !websiteReady)return false;
+            try{
+                var receipt=await WebsiteCallAsync("createNote",new {id=note.Id,date=note.Date,text=note.Text,category="life",labels=Array.Empty<string>()});
+                return receipt.ValueKind==JsonValueKind.Object && receipt.TryGetProperty("id",out var saved) &&
+                    Guid.TryParse(saved.GetString(),out var savedId) && savedId==Guid.Parse(note.Id);
+            }
+            // 之前已经存过这一条（回执丢了），网站认出同一个编号。
+            catch(WebsiteRequestException ex) when(ex.Code is "IDEMPOTENCY_CONFLICT" or "VERSION_CONFLICT"){return true;}
+            catch(Exception ex) when(ex is InvalidOperationException or JsonException or KeyNotFoundException or FormatException or System.Runtime.InteropServices.COMException){return false;}
+        }).Task.Unwrap().WaitAsync(cancel);
     }
 
     private async Task RestoreRecording(RecordingJob job,string[] files)
