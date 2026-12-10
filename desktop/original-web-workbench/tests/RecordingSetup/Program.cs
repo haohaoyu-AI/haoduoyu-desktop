@@ -129,7 +129,13 @@ internal static class Program
                     }
                 }
                 try{await StatusShots("转写中","02-transcribing");}finally{model.Hold.TrySetResult();}
-                await Wait(()=>library.List().Any(r=>r.Status.Contains("已改用 Gemini")));
+                try{await Wait(()=>library.List().Any(r=>r.Status.Contains("已改用 Gemini")),30);}
+                catch(IOException){
+                    // 等不到「整理好了」时把每条录音的真实状态和 job.json 写进错误，方便看卡在哪一步。
+                    var detail=string.Join("\n",Directory.EnumerateDirectories(recorder.Store).Where(d=>File.Exists(Path.Combine(d,"job.json")))
+                        .Select(d=>Path.GetFileName(d)+": "+File.ReadAllText(Path.Combine(d,"job.json"))));
+                    throw new IOException("First recording did not finish. statuses: "+string.Join(" | ",library.List().Select(r=>r.Status))+"\n"+detail);
+                }
                 await StatusShots("整理好了 · 已改用 Gemini","05-整理好了");
                 await reader.ExecuteScriptAsync("document.getElementById('back').click()");
                 Shot(owner,evidence,"04-finished");
