@@ -27,9 +27,10 @@ internal sealed class RecordingDrive(HttpClient http,string token,string root,Ht
         string folder="root";
         string mapPath=Path.Combine(root,"folders-"+account+".json");
         var map=File.Exists(mapPath)? JsonSerializer.Deserialize<Dictionary<string,string>>(File.ReadAllText(mapPath))! : new();
-        foreach(var (role,name) in new[]{("root","好多鱼录音"),("type","01-语音速记"),("month",job.Started.ToString("yyyy-MM"))})
+        foreach(var (role,name) in new[]{("root","好多鱼录音"),("type",job.Classification),("month",job.Started.ToString("yyyy-MM"))})
         {
-            string key=role+"-"+name;
+            // 旧版本只有 01-语音速记，月份目录记成 month-年-月。02-长录音下的月份目录另记一份。
+            string key=role=="month" && job.Classification!="01-语音速记" ? $"month-{job.Classification}-{name}" : role+"-"+name;
             folder=await Ensure(folder,key,name,FolderType,null,map,()=>Disk.Write(mapPath,JsonSerializer.Serialize(map)),null,cancel);
             if(role=="root") job.RootId=folder;
         }

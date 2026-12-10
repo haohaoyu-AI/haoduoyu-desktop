@@ -9,6 +9,7 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
     Func<bool> online,HttpClient? uploadHttp=null, Func<string?>? syncFolder=null)
 {
     private readonly SemaphoreSlim gate=new(1);
+    internal RecordingReporter Reporter { get; }=new(store,http);
     internal string Notice { get; private set; }="可以录音";
     internal event Action<string,string,bool>? Changed;
     private void Report(RecordingJob job,string dir,string status,bool complete=false)
@@ -43,6 +44,7 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
             Directory.Move(local,tombstone);
             try{Directory.Delete(tombstone,true);}
             catch{if(Directory.Exists(tombstone))Directory.Move(tombstone,local);throw;}
+            try{Reporter.Remember(job);}catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){}
             Notice=library.List().FirstOrDefault(r=>r.Failed)?.Status??"可以录音";
             if(!includeDrive)return null;
             try{
@@ -160,7 +162,32 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
                     Report(job,dir,job.Status);
                 }
             }
+            if(online())await Publish(onlyId,cancel);
         }
         finally {gate.Release();}
+    }
+
+    // 录完的随手记存进碎碎念、各模式报给网站录音库。失败只记下次再试，不改录音本身的状态。
+    private async Task Publish(string? onlyId,CancellationToken cancel)
+    {
+        try{await Reporter.FlushDeletions(cancel);}
+        catch(OperationCanceledException) when(cancel.IsCancellationRequested){throw;}
+        catch(Exception){}
+        foreach(string dir in Directory.EnumerateDirectories(store).Order())
+        {
+            cancel.ThrowIfCancellationRequested();
+            if(onlyId!=null && Path.GetFileName(dir)!=onlyId) continue;
+            string path=Path.Combine(dir,"job.json");
+            if(!File.Exists(path)) continue;
+            RecordingJob job;
+            try {job=JsonSerializer.Deserialize<RecordingJob>(File.ReadAllText(path))!;}
+            catch(Exception ex) when(ex is JsonException or IOException){continue;}
+            if(!RecordingReporter.Pending(job)) continue;
+            var before=(job.NoteSaved,job.Library);
+            try{await Reporter.Publish(job,dir,cancel);}
+            catch(OperationCanceledException) when(cancel.IsCancellationRequested){throw;}
+            catch(Exception){}
+            if(before!=(job.NoteSaved,job.Library))Changed?.Invoke(job.Id,job.Status,false);
+        }
     }
 }

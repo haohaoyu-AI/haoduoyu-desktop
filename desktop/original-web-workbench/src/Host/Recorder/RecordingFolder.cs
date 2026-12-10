@@ -47,7 +47,7 @@ internal static class RecordingFolder
     }
 
     internal static string DirectoryFor(string root,RecordingJob job)=>
-        Path.Combine(root,"01-语音速记",job.Started.ToString("yyyy-MM"),job.FolderName);
+        Path.Combine(root,job.Classification,job.Started.ToString("yyyy-MM"),job.FolderName);
 
     internal const string Waiting="已存本机 · 等云端硬盘重新连接后自动整理";
     internal static void CheckMount(string root){

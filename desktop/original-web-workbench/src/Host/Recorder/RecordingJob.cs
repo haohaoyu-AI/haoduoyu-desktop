@@ -24,8 +24,24 @@ internal sealed class RecordingJob
     public string SyncRoot { get; set; } = "";
     public string RootId { get; set; } = "";
     public Dictionary<string,string> DriveIds { get; set; } = new();
+    // 3.9.8 起录音页选的模式。旧版本录的没有模式，照旧进 01-语音速记、不报网站录音库。
+    public string Mode { get; set; } = "";
+    public string BusinessDay { get; set; } = "";
+    public string DayBasis { get; set; } = "";
+    public string Title { get; set; } = "";
+    // 随手记存进碎碎念用的编号和日期。重试时沿用同一个编号，网站按编号去重。
+    public string NoteEntryId { get; set; } = "";
+    public string NoteDate { get; set; } = "";
+    public bool NoteSaved { get; set; }
+    // 报给网站录音库的结果：空 = 还没报，done = 网站收下了，rejected = 网站不收（不再重试）。
+    public string Library { get; set; } = "";
+    public int LibraryVersion { get; set; }
+    public DateTimeOffset LibraryRetryAfter { get; set; }
     public string NoteId => new System.Numerics.BigInteger(Convert.FromHexString(Id),isUnsigned:true,isBigEndian:true).ToString(CultureInfo.InvariantCulture);
     public string FolderName => $"{Started:yyyy-MM-dd}_录音{Started:HHmmss}_{NoteId.PadLeft(6,'0')[^6..]}";
+    public string Classification => RecordingModes.Folder(Mode);
+    public string RecordingUuid => Guid.ParseExact(Id,"N").ToString("D");
+    public string DrivePath => $"好多鱼录音/{Classification}/{Started:yyyy-MM}/{FolderName}";
     public void Progress()
     {
         Attempts=0;
@@ -61,15 +77,35 @@ internal static class RecordingFiles
         {
             if(!complete && name!=Audio) continue;
             using var file=File.OpenRead(Path.Combine(dir,name));
-            files.Add(new {path=$"01-语音速记/{job.Started:yyyy-MM}/{job.FolderName}/{name}",
+            files.Add(new {path=$"{job.Classification}/{job.Started:yyyy-MM}/{job.FolderName}/{name}",
                 sha256=Convert.ToHexString(SHA256.HashData(file)).ToLowerInvariant(),size=file.Length,role});
         }
-        var info=new {note_id=job.NoteId,note_type="audio",classification="01-语音速记",
-            created_at=job.Started.ToString("yyyy-MM-dd'T'HH:mm:sszzz",CultureInfo.InvariantCulture),
-            edited_at=(string?)null,source_version="",transcript_complete=complete,content_complete=complete,
-            empty_audio=false,warnings=Array.Empty<string>(),files};
         var options=new JsonSerializerOptions { WriteIndented=true,Encoder=System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+        string created=job.Started.ToString("yyyy-MM-dd'T'HH:mm:sszzz",CultureInfo.InvariantCulture);
+        object info=job.Mode.Length==0
+            ? new {note_id=job.NoteId,note_type="audio",classification="01-语音速记",created_at=created,
+                edited_at=(string?)null,source_version="",transcript_complete=complete,content_complete=complete,
+                empty_audio=false,warnings=Array.Empty<string>(),files}
+            : new {note_id=job.NoteId,note_type=RecordingModes.NoteType(job.Mode),classification=job.Classification,created_at=created,
+                edited_at=(string?)null,source_version="",transcript_complete=complete,content_complete=complete,
+                empty_audio=false,warnings=Array.Empty<string>(),files,
+                mode=job.Mode,business_day=job.BusinessDay,day_basis=job.DayBasis,source="desktop",
+                title=job.Title.Length>0||!complete?job.Title:RecordingLibrary.Title(job,File.ReadAllText(Path.Combine(dir,Analysis))),
+                duration_ms=(long)Math.Round(job.Seconds*1000),recording_id=job.RecordingUuid};
         return "# 本条说明\n\n```json\n"+JsonSerializer.Serialize(info,options)+"\n```\n";
+    }
+
+    // 日记和随手记的正文不带时间点：去掉每段开头的「0:00」「[12:30]」和分段标记「【8:00 起】」。
+    // 长录音保留时间点，方便对着听。
+    internal static string Plain(string transcript)
+    {
+        var stamp=new System.Text.RegularExpressions.Regex(@"^[ \t]*[\[\(（【]?\d{1,3}:\d{2}(?::\d{2})?[\]\)）】]?[ \t]*(?:[-–—:：][ \t]*)?",System.Text.RegularExpressions.RegexOptions.Multiline);
+        var inline=new System.Text.RegularExpressions.Regex(@"[ \t]?[\[（(【]\d{1,3}:\d{2}(?::\d{2})?[\]）)】]");
+        var lines=transcript.ReplaceLineEndings("\n").Split('\n')
+            .Where(line=>!System.Text.RegularExpressions.Regex.IsMatch(line.Trim(),@"^【\d{1,3}:\d{2} 起】$"))
+            .Select(line=>inline.Replace(stamp.Replace(line,""),"").TrimEnd());
+        var text=System.Text.RegularExpressions.Regex.Replace(string.Join("\n",lines),@"\n{3,}","\n\n");
+        return text.Trim();
     }
 
     // Every chunk starts on an MPEG-1 Layer III frame, so the model receives playable MP3 data.
@@ -102,6 +138,17 @@ internal static class RecordingFiles
         if(bytes.Length-pos>128) throw new RecordingIssue("MP3 帧不完整，请保留本机原音");
         return chunks;
     }
+}
+
+internal static class RecordingModes
+{
+    internal static bool Known(string mode)=>mode is "note" or "diary" or "long";
+    internal static int Minutes(string mode)=>mode switch{"note"=>10,"diary"=>30,_=>60};
+    internal static string Folder(string mode)=>mode=="long"?"02-长录音":"01-语音速记";
+    // 日记沿用旧的 audio（美国服务器的日记任务认它）；长录音是 local_audio，不进日记；
+    // 随手记已经存进碎碎念，用单独的 note_audio，免得又被写进日记。
+    internal static string NoteType(string mode)=>mode switch{"long"=>"local_audio","note"=>"note_audio",_=>"audio"};
+    internal static string Label(string mode)=>mode switch{"note"=>"随手记","diary"=>"日记","long"=>"长录音",_=>""};
 }
 
 internal sealed class RecordingIssue(string message, bool transient=false, bool blocked=false,string credential="") : Exception(message)

@@ -1,0 +1,203 @@
+using System.IO;
+using System.Net.Http;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+
+namespace Haoduoyu.OriginalUi.Recorder;
+
+internal sealed record RecordingNote(string Id,string Date,string Text);
+
+/// <summary>
+/// 录完、四件套存进 Drive 以后：随手记存进今天的碎碎念，再把这一条报给网站录音库，网站和手机都能看到。
+/// 网站录音库的开关关着、接口不可用或连不上时什么也不提示，下次再试；本机列表和 Drive 四件套照旧。
+/// </summary>
+internal sealed class RecordingReporter(string store,HttpClient http)
+{
+    private static readonly TimeSpan CheckEvery=TimeSpan.FromMinutes(10), RetryEvery=TimeSpan.FromMinutes(15);
+    private static readonly Regex Unsafe=new(@"[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]");
+    private DateTimeOffset checkedAt=DateTimeOffset.MinValue;
+    private bool enabled;
+
+    /// <summary>主窗口提供：经网站页面存一条碎碎念。true 表示网站已经有这一条（含之前已存好的），false 表示稍后再试。</summary>
+    internal Func<RecordingNote,CancellationToken,Task<bool>>? SaveNote { get; set; }
+    internal Func<DateTimeOffset> Now { get; set; }=()=>DateTimeOffset.UtcNow;
+    internal string Deletions=>Path.Combine(store,"library-deletes");
+
+    internal static string Today(DateTimeOffset now)=>now.ToOffset(TimeSpan.FromHours(8)).ToString("yyyy-MM-dd");
+
+    /// <summary>录完的一条还差什么：随手记的碎碎念，或报给网站录音库。</summary>
+    internal static bool Pending(RecordingJob job)=>job.Phase=="done" && RecordingModes.Known(job.Mode) &&
+        (job.Mode=="note" && !job.NoteSaved || job.Library.Length==0);
+
+    internal async Task Publish(RecordingJob job,string dir,CancellationToken cancel)
+    {
+        if(!Pending(job))return;
+        if(job.Mode=="note" && !job.NoteSaved){
+            await SaveToNotes(job,dir,cancel);
+            // 先存好碎碎念再报网站，网站就不会再替这一条记一遍碎碎念。
+            if(!job.NoteSaved)return;
+        }
+        if(job.Library.Length==0 && job.LibraryRetryAfter<=Now())await Report(job,dir,cancel);
+    }
+
+    internal static string NoteText(RecordingJob job,string transcript,string today)
+    {
+        var started=job.Started.ToOffset(TimeSpan.FromHours(8));
+        var day=job.BusinessDay.Length>0?job.BusinessDay:started.ToString("yyyy-MM-dd");
+        // 和网站录音库补记碎碎念的写法一致：不是今天录的，开头写明哪天几点录的。
+        string prefix=day==today?"":$"{started.Month}月{started.Day}日 {started.Hour}:{started.Minute:00} 的录音\n";
+        return Fit(prefix+RecordingFiles.Plain(transcript),60000);
+    }
+
+    private async Task SaveToNotes(RecordingJob job,string dir,CancellationToken cancel)
+    {
+        if(SaveNote==null)return;
+        var transcript=Path.Combine(dir,RecordingFiles.Transcript);
+        if(!File.Exists(transcript))return;
+        var today=Today(Now());
+        var text=NoteText(job,await File.ReadAllTextAsync(transcript,cancel),today);
+        if(text.Length==0){job.NoteSaved=true;job.Save(dir);return;}
+        // 编号和日期先落盘。回执丢了再试时用同一个编号，网站认出是同一条，不会记两遍。
+        if(job.NoteEntryId.Length==0)job.NoteEntryId=Guid.NewGuid().ToString("D");
+        if(job.NoteDate!=today){job.NoteDate=today;job.Save(dir);}
+        if(await SaveNote(new RecordingNote(job.NoteEntryId,today,text),cancel)){job.NoteSaved=true;job.Save(dir);}
+    }
+
+    private async Task<bool> Enabled(CancellationToken cancel)
+    {
+        if(Now()-checkedAt<CheckEvery)return enabled;
+        checkedAt=Now();enabled=false;
+        try{
+            using var request=RecordingWebsite.Request(HttpMethod.Get,"recordings/enabled");
+            using var response=await Send(request,cancel);
+            if((int)response.StatusCode!=200)return false;
+            using var doc=JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancel));
+            enabled=doc.RootElement.GetProperty("data").GetProperty("enabled").GetBoolean();
+        }
+        catch(OperationCanceledException) when(cancel.IsCancellationRequested){throw;}
+        catch(Exception){enabled=false;}
+        return enabled;
+    }
+
+    private async Task Report(RecordingJob job,string dir,CancellationToken cancel)
+    {
+        if(!await Enabled(cancel))return;
+        try{
+            var transcript=await File.ReadAllTextAsync(Path.Combine(dir,RecordingFiles.Transcript),cancel);
+            var analysisPath=Path.Combine(dir,RecordingFiles.Analysis);
+            var analysis=File.Exists(analysisPath)?await File.ReadAllTextAsync(analysisPath,cancel):"";
+            var body=new JsonObject{
+                ["id"]=job.RecordingUuid,["mode"]=job.Mode,["source"]="desktop",
+                ["started_at"]=job.Started.ToUnixTimeMilliseconds(),
+                // 自动停在上限时会多出零点几秒，按模式的上限报。
+                ["duration_ms"]=Math.Min((long)Math.Round(job.Seconds*1000),RecordingModes.Minutes(job.Mode)*60_000L),
+                ["transcript"]=Clip(job.Mode=="long"?transcript:RecordingFiles.Plain(transcript),200_000),
+                ["drive_path"]=job.DrivePath,
+            };
+            if(job.BusinessDay.Length>0){body["business_day"]=job.BusinessDay;body["day_basis"]=job.DayBasis.Length>0?job.DayBasis:"recording";}
+            if(Clip(job.Title,40) is {Length:>0} title)body["title"]=title;
+            if(Clip(analysis,60_000) is {Length:>0} organized)body["organize_md"]=organized;
+            if(job.Mode=="note" && job.NoteSaved && job.NoteEntryId.Length>0)body["note_entry_id"]=job.NoteEntryId;
+            using var request=RecordingWebsite.Request(HttpMethod.Post,"recordings");
+            request.Content=new StringContent(body.ToJsonString(),Encoding.UTF8,"application/json");
+            using var response=await Send(request,cancel);
+            int status=(int)response.StatusCode;
+            if(status==200){
+                using var doc=JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancel));
+                job.LibraryVersion=doc.RootElement.GetProperty("data").GetProperty("version").GetInt32();
+                job.Library="done";
+            }
+            else if(status==404){checkedAt=Now();enabled=false;return;} // 开关刚关上
+            else if(status is 400 or 409 or 413 or 422){
+                // 网站明确不收（字段不对、时长超了、编号已被别的录音占用）。不再重试，免得每分钟敲一次。
+                string code="";
+                try{using var doc=JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancel));
+                    code=doc.RootElement.GetProperty("error").GetProperty("code").GetString()??"";}
+                catch(Exception ex) when(ex is JsonException or KeyNotFoundException or InvalidOperationException){}
+                job.Library="rejected"+(code.Length>0?":"+code:"");
+            }
+            else job.LibraryRetryAfter=Now()+RetryEvery;
+        }
+        catch(OperationCanceledException) when(cancel.IsCancellationRequested){throw;}
+        catch(Exception){job.LibraryRetryAfter=Now()+RetryEvery;}
+        job.Save(dir);
+    }
+
+    /// <summary>本机删掉一条已经报过的录音：记下来，联网时把网站录音库里的放进「最近删除」（30 天内能找回）。</summary>
+    internal void Remember(RecordingJob job)
+    {
+        if(job.Library!="done")return;
+        Directory.CreateDirectory(Deletions);
+        Disk.Write(Path.Combine(Deletions,job.Id+".json"),JsonSerializer.Serialize(new {id=job.RecordingUuid}));
+    }
+
+    internal async Task FlushDeletions(CancellationToken cancel)
+    {
+        if(!Directory.Exists(Deletions))return;
+        foreach(var path in Directory.EnumerateFiles(Deletions,"*.json").ToArray())
+        {
+            try{await Forget(path,cancel);}
+            catch(OperationCanceledException) when(cancel.IsCancellationRequested){throw;}
+            catch(Exception){}
+        }
+    }
+
+    private async Task Forget(string path,CancellationToken cancel)
+    {
+        string id;
+        using(var saved=JsonDocument.Parse(await File.ReadAllTextAsync(path,cancel)))id=saved.RootElement.GetProperty("id").GetString()!;
+        if(!Guid.TryParseExact(id,"D",out _)){File.Delete(path);return;}
+        if(!await Enabled(cancel))return;
+        using var read=RecordingWebsite.Request(HttpMethod.Get,"recordings/"+id);
+        using var current=await Send(read,cancel);
+        if((int)current.StatusCode==404){File.Delete(path);return;} // 开关开着却找不到：网站上已经没有这一条
+        if((int)current.StatusCode!=200)return;
+        int version;
+        using(var doc=JsonDocument.Parse(await current.Content.ReadAsStringAsync(cancel))){
+            var data=doc.RootElement.GetProperty("data");
+            if(data.TryGetProperty("deleted_at",out var deleted) && deleted.ValueKind!=JsonValueKind.Null){File.Delete(path);return;}
+            version=data.GetProperty("version").GetInt32();
+        }
+        using var remove=RecordingWebsite.Request(HttpMethod.Delete,"recordings/"+id);
+        remove.Content=new StringContent(JsonSerializer.Serialize(new {version}),Encoding.UTF8,"application/json");
+        using var response=await Send(remove,cancel);
+        if((int)response.StatusCode is 200 or 404)File.Delete(path);
+    }
+
+    private async Task<HttpResponseMessage> Send(HttpRequestMessage request,CancellationToken cancel)
+    {
+        using var deadline=CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        deadline.CancelAfter(TimeSpan.FromSeconds(60));
+        return await http.SendAsync(request,deadline.Token);
+    }
+
+    /// <summary>去掉网站不收的控制字符，落单的代理项换成 U+FFFD，再按字数截断。</summary>
+    internal static string Clip(string value,int maxRunes)
+    {
+        var clean=Unsafe.Replace(value,"").Trim();
+        var builder=new StringBuilder();
+        int count=0;
+        foreach(var rune in clean.EnumerateRunes()){
+            if(count==maxRunes)break;
+            count++;
+            builder.Append(rune.ToString());
+        }
+        return builder.ToString().Trim();
+    }
+
+    /// <summary>碎碎念一条最多 64 KB。按 UTF-8 字节截断，留一点余量。</summary>
+    private static string Fit(string value,int maxBytes)
+    {
+        var clean=Clip(value,int.MaxValue);
+        var builder=new StringBuilder();
+        int bytes=0;
+        foreach(var rune in clean.EnumerateRunes()){
+            bytes+=rune.Utf8SequenceLength;
+            if(bytes>maxBytes)break;
+            builder.Append(rune.ToString());
+        }
+        return builder.ToString().Trim();
+    }
+}
