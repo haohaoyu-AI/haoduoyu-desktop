@@ -9,6 +9,7 @@ using Microsoft.Web.WebView2.Wpf;
 using System.Reflection;
 using System.Runtime.Loader;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -47,9 +48,9 @@ internal static class Program
         image.Render(w);var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(image));
         using var output=File.Create(Path.Combine(evidence,name+".png"));encoder.Save(output);
     }
-    static async Task Wait(Func<bool> ready){
-        for(int i=0;i<200;i++){if(ready())return;await Task.Delay(50);}
-        throw new IOException("Expected recording setup state not reached");
+    static async Task Wait(Func<bool> ready,int seconds=10,string what="Expected recording setup state not reached"){
+        for(int i=0;i<seconds*20;i++){if(ready())return;await Task.Delay(50);}
+        throw new IOException(what);
     }
     static int Run(string installed,string evidence,string workspace){
         Directory.CreateDirectory(evidence);
@@ -135,31 +136,34 @@ internal static class Program
                 var archived=library.Read(library.List().First(r=>r.Status.Contains("已改用 Gemini")).Id);
                 if(Directory.GetFiles(RecordingFolder.DirectoryFor(archived.SyncRoot,archived)).Length!=4)
                     throw new IOException("Missing archived files");
-                var folder=RecordingFolder.DirectoryFor(archived.SyncRoot,archived);
-                using var explorer=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe"){ArgumentList={folder}});
-                // Explorer starts asynchronously. Wait for its visible file rows before capturing the screen.
-                var stems=new[]{"音频","本条说明","语音转文字","AI整理"};
-                for(int i=0;;i++){
-                    var visible=await Task.Run(()=>{
-                        var explorerWindows=AutomationElement.RootElement.FindAll(TreeScope.Children,
-                            new PropertyCondition(AutomationElement.ClassNameProperty,"CabinetWClass"));
-                        foreach(AutomationElement window in explorerWindows){
-                            var names=window.FindAll(TreeScope.Descendants,new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.ListItem))
-                                .Cast<AutomationElement>().Select(e=>e.Current.Name).ToArray();
-                            if(stems.All(stem=>names.Any(n=>n==stem || n.StartsWith(stem+"."))))return true;
-                        }
-                        return false;
-                    });
-                    if(visible)break;
-                    if(i==80)throw new IOException("Explorer did not display all four archived files");
-                    await Task.Delay(250);
-                }
-                await Task.Delay(500);
-                var bounds=System.Windows.Forms.Screen.PrimaryScreen!.Bounds;
-                using(var image=new System.Drawing.Bitmap(bounds.Width,bounds.Height)){
+                async Task Explorer(string folder,string name){
+                    using var explorer=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe"){ArgumentList={folder}});
+                    // Explorer starts asynchronously. Wait for its visible file rows before capturing the screen.
+                    var stems=new[]{"音频","本条说明","语音转文字","AI整理"};
+                    var leaf=Path.GetFileName(folder);
+                    for(int i=0;;i++){
+                        var visible=await Task.Run(()=>{
+                            var explorerWindows=AutomationElement.RootElement.FindAll(TreeScope.Children,
+                                new PropertyCondition(AutomationElement.ClassNameProperty,"CabinetWClass"));
+                            foreach(AutomationElement window in explorerWindows){
+                                if(!window.Current.Name.Contains(leaf))continue;
+                                var names=window.FindAll(TreeScope.Descendants,new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.ListItem))
+                                    .Cast<AutomationElement>().Select(e=>e.Current.Name).ToArray();
+                                if(stems.All(stem=>names.Any(n=>n==stem || n.StartsWith(stem+"."))))return true;
+                            }
+                            return false;
+                        });
+                        if(visible)break;
+                        if(i==80)throw new IOException("Explorer did not display all four archived files");
+                        await Task.Delay(250);
+                    }
+                    await Task.Delay(500);
+                    var bounds=System.Windows.Forms.Screen.PrimaryScreen!.Bounds;
+                    using var image=new System.Drawing.Bitmap(bounds.Width,bounds.Height);
                     using(var g=System.Drawing.Graphics.FromImage(image))g.CopyFromScreen(bounds.Location,System.Drawing.Point.Empty,bounds.Size);
-                    image.Save(Path.Combine(evidence,"06-同步文件夹.png"),System.Drawing.Imaging.ImageFormat.Png);
+                    image.Save(Path.Combine(evidence,name+".png"),System.Drawing.Imaging.ImageFormat.Png);
                 }
+                await Explorer(RecordingFolder.DirectoryFor(archived.SyncRoot,archived),"06-同步文件夹");
                 owner.Activate();model.Offline=true;
                 label.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await Wait(()=>label.Content?.ToString()?.Contains("00:01")==true);
@@ -170,11 +174,231 @@ internal static class Program
                 await Wait(()=>Children<WebView2CompositionControl>(owner).Any(b=>b.CoreWebView2?.Source?.Contains("library.recordings.invalid")==true));
                 reader=Children<WebView2CompositionControl>(owner).Single(b=>b.CoreWebView2?.Source?.Contains("library.recordings.invalid")==true).CoreWebView2;
                 await StatusShots(pending.Status,"07-断网待处理");
+                model.Offline=false;
+                await ModeWalkthrough(owner,recorder,library,model,evidence,Explorer);
                 await recorder.Shutdown();code=0;
             }catch(Exception e){Console.Error.WriteLine(e);File.WriteAllText(Path.Combine(evidence,"error.txt"),e.ToString());}
             finally{app.Shutdown(code);}
         };
         owner.Show();app.Run();return code;
+    }
+    /// <summary>
+    /// 3.9.8 录音模式走查：像普通人一样点「开始录音」选模式，随手记、日记（算进昨天）、长录音（先起名字）各录一段；
+    /// 再删掉一条已经报给网站录音库的，关掉录音库录一段，最后让一条失败后重试。网站录音库是进程内的合成接口。
+    /// </summary>
+    static async Task ModeWalkthrough(OriginalUiWindow owner,WidgetRecorder recorder,RecordingLibrary library,Model model,
+        string evidence,Func<string,string,Task> explorer)
+    {
+        const BindingFlags flags=BindingFlags.NonPublic|BindingFlags.Instance;
+        var mic=(Button)typeof(OriginalUiWindow).GetField("recordingsButton",flags)!.GetValue(owner)!;
+        var today=DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8));
+        string Day(DateTimeOffset d)=>$"{d.Month}月{d.Day}日";
+        CoreWebView2? Reader()=>Children<WebView2CompositionControl>(owner)
+            .FirstOrDefault(b=>b.CoreWebView2?.Source?.Contains("library.recordings.invalid")==true)?.CoreWebView2;
+        async Task Until(CoreWebView2 core,string js,int seconds=20){
+            for(int i=0;i<seconds*10;i++){if(await core.ExecuteScriptAsync(js)=="true")return;await Task.Delay(100);}
+            throw new IOException("Recording page did not reach: "+js+" · status: "+await core.ExecuteScriptAsync("document.getElementById('status')?.textContent"));
+        }
+        async Task<CoreWebView2> Open(string? id){
+            typeof(OriginalUiWindow).GetMethod("ShowRecordings",flags)!.Invoke(owner,[id]);
+            await Wait(()=>Reader()!=null,20,"Recording page did not open");
+            var core=Reader()!;
+            await Until(core,"document.readyState==='complete' && (document.querySelectorAll('#list button').length>0 || !document.getElementById('empty').hidden)");
+            return core;
+        }
+        async Task Shot(CoreWebView2 core,string name,bool dark=false){
+            foreach(var scheme in dark?new[]{"light","dark"}:new[]{"light"}){
+                // 深色截图去掉网站浅色皮肤传进来的颜色，用页面自己的深色配色。
+                await core.ExecuteScriptAsync(scheme=="dark"
+                    ?"(()=>{const s=document.documentElement.style;window.__light=s.cssText;for(const p of [...s])if(p.startsWith('--'))s.removeProperty(p);s.colorScheme='dark';return true})()"
+                    :"(()=>{const s=document.documentElement.style;if(window.__light!==undefined){s.cssText=window.__light;delete window.__light}s.colorScheme='light';return true})()");
+                await Task.Delay(200);
+                using var file=File.Create(Path.Combine(evidence,name+"-"+scheme+".png"));
+                await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,file);
+            }
+            await core.ExecuteScriptAsync("(()=>{const s=document.documentElement.style;if(window.__light!==undefined){s.cssText=window.__light;delete window.__light}s.colorScheme='light';return true})()");
+        }
+        async Task<JsonElement> Evaluate(string expression){
+            var result=await owner.Core.CallDevToolsProtocolMethodAsync("Runtime.evaluate",JsonSerializer.Serialize(new {expression,awaitPromise=true,returnByValue=true}));
+            using var doc=JsonDocument.Parse(result);
+            return doc.RootElement.GetProperty("result").GetProperty("value").Clone();
+        }
+        string[] Jobs()=>Directory.EnumerateDirectories(recorder.Store).Select(d=>Path.GetFileName(d)!).Where(n=>Guid.TryParseExact(n,"N",out _)).ToArray();
+        RecordingJob? Read(string id){try{return library.Read(id);}catch(Exception e) when(e is IOException or JsonException or RecordingIssue){return null;}}
+        JsonObject? Report(string id){var uuid=Guid.ParseExact(id,"N").ToString("D");lock(model.Reports)return model.Reports.LastOrDefault(r=>r["id"]!.GetValue<string>()==uuid);}
+        JsonElement Manifest(RecordingJob job){
+            var text=File.ReadAllText(Path.Combine(RecordingFolder.DirectoryFor(job.SyncRoot,job),RecordingFiles.Info));
+            return JsonDocument.Parse(text.Split("```json\n")[1].Split("\n```")[0]).RootElement.Clone();
+        }
+        // 点「开始录音」→ 选模式 →「开始」→ 录一秒 → 页面上的停止按钮。返回新录音的编号。
+        async Task<string> Record(string mode,string? panelShot,string? recordingShot=null,bool yesterday=false,string title=""){
+            var core=await Open(null);
+            var before=Jobs();
+            await core.ExecuteScriptAsync("document.getElementById('record').click()");
+            await Until(core,"document.getElementById('modes').open");
+            await core.ExecuteScriptAsync($"document.querySelector('.mode-card[data-mode={mode}]').click()");
+            if(yesterday)await core.ExecuteScriptAsync("document.getElementById('dayYesterday').click()");
+            if(title.Length>0)await core.ExecuteScriptAsync("(()=>{const i=document.getElementById('longTitle');i.value="+JsonSerializer.Serialize(title)+";i.dispatchEvent(new Event('input'));return true})()");
+            await Until(core,$"document.querySelector('.mode-card[data-mode={mode}]').getAttribute('aria-checked')==='true'"+
+                (yesterday?" && document.getElementById('dayYesterday').getAttribute('aria-pressed')==='true' && !document.getElementById('diaryExtra').hidden":"")+
+                (title.Length>0?" && !document.getElementById('longExtra').hidden":""));
+            if(panelShot!=null)await Shot(core,panelShot,dark:true);
+            await core.ExecuteScriptAsync("document.getElementById('startModes').click()");
+            await Wait(()=>mic.Content?.ToString()?.Contains("00:01")==true,20,"Recording did not start from the mode panel");
+            await Until(core,"document.getElementById('record').textContent.startsWith('■ 停止"+(mode=="note"?"随手记":mode=="diary"?"日记":"长录音")+"')");
+            if(recordingShot!=null)await Shot(core,recordingShot);
+            await core.ExecuteScriptAsync("document.getElementById('record').click()");
+            string? id=null;
+            await Wait(()=>(id=Jobs().Except(before).SingleOrDefault())!=null && Read(id)?.Phase!="capturing",20,"Recording was not saved");
+            var job=Read(id!)!;
+            if(job.Mode!=mode || job.BusinessDay!=(yesterday?today.AddDays(-1):today).ToString("yyyy-MM-dd") || job.DayBasis!=(yesterday?"manual":"recording"))
+                throw new IOException("Recording mode or business day not saved: "+mode);
+            return id!;
+        }
+        async Task Finished(string id,bool note,bool reported){
+            // 停止后立即同步；若刚好撞上每分钟的检查，最多等下一轮。
+            for(int i=0;i<900;i++){
+                if(Read(id) is {} j && j.Phase=="done" && (!note || j.NoteSaved) && (!reported || j.Library=="done"))return;
+                await Task.Delay(100);
+            }
+            throw new IOException("Recording did not finish publishing: "+JsonSerializer.Serialize(Read(id)));
+        }
+        async Task<CoreWebView2> ShowDone(string id,string title,string shot,params string[] places){
+            var core=await Open(id);
+            var expected=string.Join(" && ",places.Select(p=>"document.getElementById('places').textContent.includes("+JsonSerializer.Serialize(p)+")"));
+            await Until(core,"document.getElementById('title').textContent==="+JsonSerializer.Serialize(title)+
+                " && document.getElementById('status').textContent.startsWith('整理好了')"+(expected.Length>0?" && "+expected:""));
+            await Shot(core,shot,dark:true);
+            return core;
+        }
+
+        // 升级后打开录音页：3.9.7 录的还在，没有模式标签，照旧显示。
+        const string legacy="39200000000040008000000000000001";
+        var opened=await Open(Jobs().Contains(legacy)?legacy:null);
+        if(Jobs().Contains(legacy))
+            await Until(opened,"document.getElementById('modeChip').hidden && document.getElementById('status').textContent==='整理好了'");
+        await Shot(opened,"20-升级后的录音页");
+
+        // ① 随手记：存进今天的碎碎念，再报给网站录音库（带上碎碎念编号，网站就不会再记一遍）。
+        model.Transcript="0:00 下午三点去楼下取快递，顺便买两瓶酱油。";
+        model.Analysis="## 取快递和买酱油\n\n下午三点去楼下取快递，顺便买两瓶酱油。";
+        var note=await Record("note","21-选模式-随手记","22-随手记-录音中");
+        await Finished(note,note:true,reported:true);
+        var noteJob=library.Read(note);
+        var noteReport=Report(note) ?? throw new IOException("随手记 was not reported");
+        if(noteReport["mode"]!.GetValue<string>()!="note" || noteReport["source"]!.GetValue<string>()!="desktop" ||
+            noteReport["note_entry_id"]?.GetValue<string>()!=noteJob.NoteEntryId || noteReport["transcript"]!.GetValue<string>()!="下午三点去楼下取快递，顺便买两瓶酱油。" ||
+            noteReport["drive_path"]!.GetValue<string>()!=$"好多鱼录音/01-语音速记/{noteJob.Started:yyyy-MM}/{noteJob.FolderName}" ||
+            noteReport["business_day"]!.GetValue<string>()!=today.ToString("yyyy-MM-dd") || noteReport["day_basis"]!.GetValue<string>()!="recording" ||
+            noteReport["duration_ms"]!.GetValue<long>() is <1000 or >600000 || !noteReport["organize_md"]!.GetValue<string>().Contains("取快递"))
+            throw new IOException("Unexpected 随手记 report: "+noteReport.ToJsonString());
+        var noteInfo=Manifest(noteJob);
+        if(noteInfo.GetProperty("mode").GetString()!="note" || noteInfo.GetProperty("note_type").GetString()!="note_audio" ||
+            noteInfo.GetProperty("classification").GetString()!="01-语音速记" || noteInfo.GetProperty("source").GetString()!="desktop")
+            throw new IOException("Unexpected 随手记 description");
+        await ShowDone(note,"取快递和买酱油","23-随手记-整理好了","已存进 "+Day(today)+" 的碎碎念","01-语音速记","网站和手机也能看到");
+        var saved=await Evaluate("fetch('/api/v1/note-entries?category=life&date="+today.ToString("yyyy-MM-dd")+"',{cache:'no-store',headers:{'X-Note-Labels-Version':'3'}}).then(r=>r.json()).then(r=>r.data.entries.filter(e=>e.id==="+JsonSerializer.Serialize(noteJob.NoteEntryId)+").map(e=>e.text))");
+        if(saved.GetArrayLength()!=1 || saved[0].GetString()!="下午三点去楼下取快递，顺便买两瓶酱油。")throw new IOException("随手记 is not in today's 碎碎念: "+saved);
+        await Reader()!.ExecuteScriptAsync("document.getElementById('back').click()");
+        await Wait(()=>Reader()==null,20,"Recording page did not close");
+        await Evaluate("(()=>{const link=document.querySelector('[data-nav=notes][data-notes-category=life]')??document.querySelector('[data-nav=notes]');link.click();return true})()");
+        for(int i=0;;i++){
+            if((await Evaluate("(()=>{const list=document.querySelector('#notes-entry-list');return !!list && list.innerText.includes('顺便买两瓶酱油')})()")).GetBoolean())break;
+            if(i>=100)throw new IOException("随手记 did not appear on the 碎碎念 page");
+            await Task.Delay(100);
+        }
+        await Evaluate("(()=>{const row=[...document.querySelectorAll('#notes-entry-list article')].find(a=>a.innerText.includes('顺便买两瓶酱油'));row?.scrollIntoView({block:'center'});return true})()");
+        await Task.Delay(300);
+        using(var file=File.Create(Path.Combine(evidence,"24-碎碎念里看到这条.png")))
+            await owner.Core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,file);
+
+        // ② 日记，算进昨天：本条说明写上模式和算进哪天，网站按 business_day 放进那天的日记。
+        model.Transcript="0:00 今天把阳台那几盆绿萝换了大盆。\n\n0:01 下午有点累，晚上想早点睡。";
+        model.Analysis="## 给绿萝换盆\n\n把阳台的绿萝换了大盆。\n\n下午有点累，想早点睡。";
+        var diary=await Record("diary","25-选模式-日记-算进昨天",yesterday:true);
+        await Finished(diary,note:false,reported:true);
+        var diaryJob=library.Read(diary);
+        var diaryReport=Report(diary) ?? throw new IOException("日记 was not reported");
+        var yesterdayDay=today.AddDays(-1).ToString("yyyy-MM-dd");
+        if(diaryReport["mode"]!.GetValue<string>()!="diary" || diaryReport["business_day"]!.GetValue<string>()!=yesterdayDay ||
+            diaryReport["day_basis"]!.GetValue<string>()!="manual" || diaryReport.ContainsKey("note_entry_id") ||
+            diaryReport["transcript"]!.GetValue<string>()!="今天把阳台那几盆绿萝换了大盆。\n\n下午有点累，晚上想早点睡。" ||
+            !diaryReport["drive_path"]!.GetValue<string>().StartsWith("好多鱼录音/01-语音速记/"))
+            throw new IOException("Unexpected 日记 report: "+diaryReport.ToJsonString());
+        var diaryInfo=Manifest(diaryJob);
+        if(diaryInfo.GetProperty("mode").GetString()!="diary" || diaryInfo.GetProperty("business_day").GetString()!=yesterdayDay ||
+            diaryInfo.GetProperty("day_basis").GetString()!="manual" || diaryInfo.GetProperty("note_type").GetString()!="audio" ||
+            diaryInfo.GetProperty("classification").GetString()!="01-语音速记")
+            throw new IOException("Unexpected 日记 description");
+        await ShowDone(diary,"给绿萝换盆","26-日记-整理好了","算进 "+Day(today.AddDays(-1))+" 的日记","01-语音速记","网站和手机也能看到");
+
+        // ③ 长录音，先起名字：四件套进 02-长录音，转写保留时间点。
+        model.Transcript="0:00 今天讲利率怎么影响买房。\n\n0:01 降息让借钱变便宜。";
+        model.Analysis="## 利率和买房\n\n降息让借钱变便宜，鼓励花钱和投资。";
+        var lecture=await Record("long","27-选模式-长录音-起名字",title:"读书会 第 3 期");
+        await Finished(lecture,note:false,reported:true);
+        var lectureJob=library.Read(lecture);
+        var lectureReport=Report(lecture) ?? throw new IOException("长录音 was not reported");
+        var lectureFolder=RecordingFolder.DirectoryFor(lectureJob.SyncRoot,lectureJob);
+        if(lectureReport["mode"]!.GetValue<string>()!="long" || lectureReport["title"]?.GetValue<string>()!="读书会 第 3 期" ||
+            !lectureReport["transcript"]!.GetValue<string>().StartsWith("0:00 ") ||
+            lectureReport["drive_path"]!.GetValue<string>()!=$"好多鱼录音/02-长录音/{lectureJob.Started:yyyy-MM}/{lectureJob.FolderName}" ||
+            !lectureFolder.Contains(Path.DirectorySeparatorChar+"02-长录音"+Path.DirectorySeparatorChar) || Directory.GetFiles(lectureFolder).Length!=4)
+            throw new IOException("Unexpected 长录音 report or folder: "+lectureReport.ToJsonString());
+        var lectureInfo=Manifest(lectureJob);
+        if(lectureInfo.GetProperty("note_type").GetString()!="local_audio" || lectureInfo.GetProperty("classification").GetString()!="02-长录音" ||
+            lectureInfo.GetProperty("title").GetString()!="读书会 第 3 期")
+            throw new IOException("Unexpected 长录音 description");
+        await ShowDone(lecture,"读书会 第 3 期","28-长录音-整理好了","02-长录音","网站和手机也能看到");
+        await explorer(lectureFolder,"29-长录音进了02-长录音");
+        owner.Activate();
+
+        // ④ 删掉一条报过的：网站录音库里的放进「最近删除」（30 天内能找回）。
+        var core=await Open(lecture);
+        await Until(core,"document.getElementById('title').textContent==='读书会 第 3 期'");
+        await core.ExecuteScriptAsync("document.getElementById('delete').click()");
+        await Until(core,"document.getElementById('confirmDelete').open && !document.getElementById('deleteLibrary').hidden");
+        await Shot(core,"30-删除前-网站录音库30天能找回");
+        await core.ExecuteScriptAsync("document.getElementById('confirmButton').click()");
+        await Until(core,"document.getElementById('listNotice').textContent.includes('已删除')");
+        var uuid=Guid.ParseExact(lecture,"N").ToString("D");
+        // 网站收到删除请求后，桌面端看到回执才去掉本机记下的待删条目。
+        var deletions=Path.Combine(recorder.Store,"library-deletes");
+        await Wait(()=>{
+            lock(model.Deletes){if(!model.Deletes.Contains(uuid+" {\"version\":1}"))return false;}
+            return !Directory.Exists(deletions) || !Directory.EnumerateFiles(deletions).Any();
+        },90,"Website library deletion was not sent and confirmed");
+        if(Directory.Exists(library.DirectoryFor(lecture)))throw new IOException("Deletion left local files");
+        await Shot(core,"31-已删除");
+
+        // ⑤ 网站录音库关着（或接口不可用）：照常整理、存碎碎念，不报错，也不报给网站。
+        model.LibraryOn=false;
+        model.Transcript="0:00 晚饭炖了排骨汤，下次少放点盐。";
+        model.Analysis="## 排骨汤少放盐\n\n晚饭炖了排骨汤，下次少放点盐。";
+        var quiet=await Record("note",null);
+        await Finished(quiet,note:true,reported:false);
+        await Task.Delay(1500);
+        var quietJob=library.Read(quiet);
+        if(Report(quiet)!=null || quietJob.Library!="" || quietJob.Status!="整理好了 · 已改用 Gemini")
+            throw new IOException("Library off changed the recording: "+JsonSerializer.Serialize(quietJob));
+        core=await ShowDone(quiet,"排骨汤少放盐","32-录音库没开-照常整理","已存进 "+Day(today)+" 的碎碎念","01-语音速记");
+        if(await core.ExecuteScriptAsync("document.getElementById('places').textContent.includes('网站和手机也能看到') || document.getElementById('status').classList.contains('failed')")=="true")
+            throw new IOException("Library off must not show the website or an error");
+
+        // ⑥ 失败后重试：网站没接受这一段，点「重试」后整理好。
+        model.Reject=true;
+        model.Transcript="0:00 周末去花市买两盆茉莉。";
+        model.Analysis="## 周末买茉莉\n\n周末去花市买两盆茉莉。";
+        var failed=await Record("note",null);
+        await Wait(()=>Read(failed) is {Paused:true,Attempts:>0},90,"Rejected recording did not fail");
+        core=await Open(failed);
+        await Until(core,"document.getElementById('status').textContent.startsWith('失败') && !document.getElementById('retry').hidden && !!document.querySelector('#list .list-retry')");
+        await Shot(core,"33-失败-可以重试");
+        model.Reject=false;
+        await core.ExecuteScriptAsync("document.getElementById('retry').click()");
+        await Finished(failed,note:true,reported:false);
+        await ShowDone(failed,"周末买茉莉","34-重试后整理好了","已存进 "+Day(today)+" 的碎碎念");
+        await Reader()!.ExecuteScriptAsync("document.getElementById('back').click()");
     }
     sealed class Tone(string source):IRecordingCapture{
         public Task Start(string dir){File.Copy(source,Path.Combine(dir,RecordingFiles.Audio));return Task.CompletedTask;}
@@ -183,13 +407,39 @@ internal static class Program
     }
     sealed class Model:HttpMessageHandler{
         internal string Expected="";
-        internal bool Offline;
+        internal bool Offline,Reject,LibraryOn=true;
         internal TaskCompletionSource? Hold;
         internal volatile bool Processing;
+        internal string Transcript="0:00 合成音轨",Analysis="合成录音验收";
+        // 合成的网站录音库：记下桌面端报上来的内容和删除请求，不连真网站。
+        internal readonly List<JsonObject> Reports=new();
+        internal readonly List<string> Deletes=new();
+        internal int EnabledChecks;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken cancel){
             HttpResponseMessage Ok(object data)=>new(HttpStatusCode.OK){Content=new StringContent(JsonSerializer.Serialize(new {data}))};
             if(request.RequestUri!.Host!="haoduoyu.xyz")throw new IOException("Unexpected destination");
-            switch(request.RequestUri.AbsolutePath){
+            var path=request.RequestUri.AbsolutePath;
+            if(path.StartsWith("/api/v1/recording") && path!="/api/v1/recording/process" &&
+                (request.Headers.GetValues("X-Public-Business").Single()!="1" || request.Headers.GetValues("Origin").Single()!="https://haoduoyu.xyz"))
+                throw new IOException("Recording library request without website headers");
+            if(path=="/api/v1/recordings/enabled"){Interlocked.Increment(ref EnabledChecks);return Ok(new {enabled=LibraryOn});}
+            if(path=="/api/v1/recordings" && request.Method==HttpMethod.Post){
+                if(!LibraryOn)return new(HttpStatusCode.NotFound);
+                var body=JsonNode.Parse(await request.Content!.ReadAsStringAsync(cancel))!.AsObject();
+                lock(Reports)Reports.Add(body);
+                return Ok(new {id=body["id"]!.GetValue<string>(),mode=body["mode"]!.GetValue<string>(),version=1,drive_state="done",deleted_at=(long?)null});
+            }
+            if(path.StartsWith("/api/v1/recordings/")){
+                var id=path["/api/v1/recordings/".Length..];
+                if(!LibraryOn)return new(HttpStatusCode.NotFound);
+                if(request.Method==HttpMethod.Get)return Ok(new {id,version=1,deleted_at=(long?)null});
+                if(request.Method==HttpMethod.Delete){
+                    var body=await request.Content!.ReadAsStringAsync(cancel);
+                    lock(Deletes)Deletes.Add(id+" "+body);
+                    return Ok(new {id,version=2,deleted_at=1});
+                }
+            }
+            switch(path){
                 case "/api/v1/ai-keys":return Ok(new {keys=Array.Empty<object>(),serverDefaultOpenAi=true});
                 case "/api/v1/ai-keys/import":
                     using(var json=JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancel))){
@@ -199,9 +449,10 @@ internal static class Program
                     }
                 case "/api/v1/recording/process":
                     if(Offline)throw new HttpRequestException();
+                    if(Reject)return new(HttpStatusCode.UnprocessableEntity){Content=new StringContent("{\"error\":{\"code\":\"RECORDING_EMPTY\"}}")};
                     Processing=true;
                     if(Hold!=null)await Hold.Task.WaitAsync(cancel);
-                    return Ok(new {transcript="0:00 合成音轨",analysis="合成录音验收",notice="已改用 Gemini"});
+                    return Ok(new {transcript=Transcript,analysis=Analysis,notice="已改用 Gemini"});
                 default:throw new IOException("Unexpected endpoint");
             }
         }

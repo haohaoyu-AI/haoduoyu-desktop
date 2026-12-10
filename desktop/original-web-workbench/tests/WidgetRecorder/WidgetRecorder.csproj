@@ -12,6 +12,7 @@
     <Compile Include="../../src/Host/Recorder/RecordingQueue.cs"/>
     <Compile Include="../../src/Host/Recorder/RecordingWebsite.cs"/>
     <Compile Include="../../src/Host/Recorder/RecordingFolder.cs"/>
+    <Compile Include="../../src/Host/Recorder/RecordingReporter.cs"/>
     <Compile Include="../../src/Host/Recorder/RecordingKeys.cs"/>
     <Compile Include="../../src/Host/Recorder/RecorderSecrets.cs"/>
   </ItemGroup>

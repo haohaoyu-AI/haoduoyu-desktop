@@ -1,0 +1,249 @@
+using System.Net;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using Haoduoyu.OriginalUi.Recorder;
+
+/// <summary>
+/// 3.9.8 录音模式：四件套按模式分文件夹、本条说明的新字段、随手记存碎碎念、报给网站录音库，
+/// 以及网站录音库开关关着或接口不可用时照旧工作。网站接口用进程内的合成实现，校验规则照网站录音库。
+/// </summary>
+internal static class ModeTests
+{
+    private static void Expect(bool ok,string what){if(!ok)throw new Exception(what);}
+
+    private static (RecordingJob Job,string Dir) Done(string store,string mount,string mode,DateTimeOffset started,string day,string transcript,string analysis,byte[] mp3,string title="",double seconds=61.4)
+    {
+        var job=new RecordingJob{Phase="done",Status="整理好了",Mode=mode,Started=started,BusinessDay=day,
+            DayBasis=day==started.ToString("yyyy-MM-dd")?"recording":"manual",Title=title,Seconds=seconds,SyncRoot=mount};
+        var dir=Directory.CreateDirectory(Path.Combine(store,job.Id)).FullName;
+        File.WriteAllBytes(Path.Combine(dir,RecordingFiles.Audio),mp3);
+        File.WriteAllText(Path.Combine(dir,RecordingFiles.Transcript),transcript);
+        File.WriteAllText(Path.Combine(dir,RecordingFiles.Analysis),analysis);
+        job.Save(dir);
+        return (job,dir);
+    }
+
+    private static JsonObject Manifest(string text)=>JsonNode.Parse(text.Split("```json\n")[1].Split("\n```")[0])!.AsObject();
+
+    internal static async Task Run(string root,byte[] mp3)
+    {
+        // 日记和随手记的正文去掉时间点和分段标记，长录音保留。
+        var plain=RecordingFiles.Plain("【0:00 起】\n0:00 第一段。\n\n[0:31] 第二段 （1:02） 继续。\n\n【8:00 起】\n8:00：第三段\r\n");
+        Expect(plain=="第一段。\n\n第二段 继续。\n\n第三段","Timestamps not removed: "+plain);
+        Expect(RecordingReporter.Clip(" a\u0001b\u0007\tc"+new string('长',50),5)=="ab\tc长" && RecordingReporter.Clip("x\ud800y",10)=="x\ufffdy",
+            "Control characters, lone surrogates or clipping");
+
+        // 四件套：随手记和日记进 01-语音速记，长录音进 02-长录音；本条说明写上模式和算进哪天。
+        var mount=Directory.CreateDirectory(Path.Combine(root,"mode-mount","好多鱼录音")).FullName;
+        var source=Directory.CreateDirectory(Path.Combine(root,"mode-source")).FullName;
+        var midnight=new DateTimeOffset(2026,12,10,0,30,0,TimeSpan.FromHours(8));
+        foreach(var (mode,day,title,folder,type,expectedTitle) in new[]{
+            ("note","2026-12-10","","01-语音速记","note_audio","合成标题"),
+            ("diary","2026-12-09","","01-语音速记","audio","合成标题"),
+            ("long","2026-12-10","读书会 第 3 期","02-长录音","local_audio","读书会 第 3 期")})
+        {
+            var (job,dir)=Done(source,mount,mode,midnight,day,"0:00 合成转写\n\n0:05 第二句","## 合成标题\n\n要点",mp3,title);
+            job.Phase="text";job.SyncRoot="";
+            await RecordingFolder.Archive(mount,job,dir,true,default);
+            var target=RecordingFolder.DirectoryFor(mount,job);
+            Expect(target==Path.Combine(mount,folder,"2026-12",job.FolderName) && Directory.GetFiles(target).Length==4,"Wrong archive folder for "+mode+": "+target);
+            var info=Manifest(File.ReadAllText(Path.Combine(target,RecordingFiles.Info)));
+            Expect(info["classification"]!.GetValue<string>()==folder && info["note_type"]!.GetValue<string>()==type &&
+                info["mode"]!.GetValue<string>()==mode && info["business_day"]!.GetValue<string>()==day &&
+                info["day_basis"]!.GetValue<string>()==(day=="2026-12-09"?"manual":"recording") && info["source"]!.GetValue<string>()=="desktop" &&
+                info["title"]!.GetValue<string>()==expectedTitle && info["duration_ms"]!.GetValue<long>()==61400 &&
+                info["recording_id"]!.GetValue<string>()==job.RecordingUuid &&
+                info["files"]!.AsArray().All(f=>f!["path"]!.GetValue<string>().StartsWith(folder+"/2026-12/"+job.FolderName+"/")),
+                "Unexpected description for "+mode+": "+info.ToJsonString());
+            Expect(job.DrivePath=="好多鱼录音/"+folder+"/2026-12/"+job.FolderName,"Drive path for "+mode);
+        }
+        var (legacy,legacyDir)=Done(source,mount,"",midnight,"","0:00 旧录音","## 旧录音",mp3);
+        legacy.SyncRoot="";
+        await RecordingFolder.Archive(mount,legacy,legacyDir,true,default);
+        var legacyInfo=Manifest(File.ReadAllText(Path.Combine(RecordingFolder.DirectoryFor(mount,legacy),RecordingFiles.Info)));
+        Expect(!legacyInfo.ContainsKey("mode") && legacyInfo["note_type"]!.GetValue<string>()=="audio" && legacyInfo["classification"]!.GetValue<string>()=="01-语音速记",
+            "Recordings from 3.9.7 must keep the previous description");
+
+        // Drive 接口：02-长录音下的月份目录单独记，不会和 01-语音速记 的混用。
+        var driveRoot=Directory.CreateDirectory(Path.Combine(root,"mode-drive")).FullName;
+        var google=new GoogleFixture();
+        using(var googleHttp=new HttpClient(google)){
+            var drive=new RecordingDrive(googleHttp,"synthetic-token",driveRoot);
+            foreach(var mode in new[]{"diary","long"}){
+                var (job,dir)=Done(driveRoot,"",mode,midnight,"2026-12-10","0:00 合成","## 合成",mp3);
+                job.Phase="queued";job.SyncRoot="";job.Save(dir);
+                await drive.Archive(job,dir,false,default);
+                Expect(google.Description()["classification"]!.GetValue<string>()==RecordingModes.Folder(mode),"Drive description classification for "+mode);
+            }
+            var folders=JsonSerializer.Deserialize<Dictionary<string,string>>(File.ReadAllText(Path.Combine(driveRoot,"folders-test.json")))!;
+            Expect(folders.ContainsKey("type-01-语音速记") && folders.ContainsKey("type-02-长录音") && folders.ContainsKey("month-2026-12") &&
+                folders.ContainsKey("month-02-长录音-2026-12") && folders["month-2026-12"]!=folders["month-02-长录音-2026-12"],
+                "Drive month folders are shared between modes: "+string.Join(",",folders.Keys));
+        }
+
+        // 报给网站录音库：开关关着、接口 503 时安静地等；开了以后按网站的规则报一次。
+        var store=Directory.CreateDirectory(Path.Combine(root,"mode-store")).FullName;
+        var site=new LibraryFixture{Enabled=false};
+        using var web=new HttpClient(site);
+        var clock=new DateTimeOffset(2026,12,10,9,0,0,TimeSpan.FromHours(8));
+        var reporter=new RecordingReporter(store,web){Now=()=>clock};
+        var (diary,diaryDir)=Done(store,mount,"diary",new DateTimeOffset(2026,12,10,0,40,0,TimeSpan.FromHours(8)),"2026-12-09",
+            "【0:00 起】\n0:00 今天把绿萝换了大盆。\n\n【8:00 起】\n8:00 晚上想早点睡。","## 给绿萝换盆\n\n换了大盆。",mp3);
+        await reporter.Publish(diary,diaryDir,default);
+        Expect(site.Posts.Count==0 && diary.Library=="" && site.EnabledCalls==1,"Switched-off library received a report");
+        await reporter.Publish(diary,diaryDir,default);
+        Expect(site.EnabledCalls==1,"Switch state should be cached between queue runs");
+        site.EnabledStatus=503;clock=clock.AddMinutes(11);
+        await reporter.Publish(diary,diaryDir,default);
+        Expect(site.Posts.Count==0 && diary.Library=="" && diary.Status=="整理好了","Unavailable library changed the recording");
+        site.EnabledStatus=200;site.Enabled=true;clock=clock.AddMinutes(11);
+        await reporter.Publish(diary,diaryDir,default);
+        var report=site.Posts.Single();
+        Expect(report["mode"]!.GetValue<string>()=="diary" && report["source"]!.GetValue<string>()=="desktop" &&
+            report["id"]!.GetValue<string>()==diary.RecordingUuid && report["business_day"]!.GetValue<string>()=="2026-12-09" &&
+            report["day_basis"]!.GetValue<string>()=="manual" && report["transcript"]!.GetValue<string>()=="今天把绿萝换了大盆。\n\n晚上想早点睡。" &&
+            report["organize_md"]!.GetValue<string>()=="## 给绿萝换盆\n\n换了大盆。" && report["drive_path"]!.GetValue<string>()==diary.DrivePath &&
+            report["started_at"]!.GetValue<long>()==diary.Started.ToUnixTimeMilliseconds() && report["duration_ms"]!.GetValue<long>()==61400 &&
+            !report.ContainsKey("title") && !report.ContainsKey("note_entry_id"),"Unexpected diary report: "+report.ToJsonString());
+        var saved=JsonSerializer.Deserialize<RecordingJob>(File.ReadAllText(Path.Combine(diaryDir,"job.json")))!;
+        Expect(saved.Library=="done" && saved.LibraryVersion==1 && !RecordingReporter.Pending(saved),"Report receipt not saved");
+        await reporter.Publish(saved,diaryDir,default);
+        Expect(site.Posts.Count==1,"Reported recording sent twice");
+
+        // 网站暂时出错：过 15 分钟再试；时长按模式上限报，名字和带时间点的转写都带上。
+        var (lecture,lectureDir)=Done(store,mount,"long",clock.AddHours(-2),"2026-12-10","0:00 第一讲\n\n30:00 第二讲","## 利率\n\n要点",mp3,"读书会 第 3 期",3600.7);
+        site.PostStatus=500;
+        await reporter.Publish(lecture,lectureDir,default);
+        Expect(lecture.Library=="" && lecture.LibraryRetryAfter==clock.AddMinutes(15) && site.Posts.Count==2,"Server error not retried later");
+        await reporter.Publish(lecture,lectureDir,default);
+        Expect(site.Posts.Count==2,"Retried before the wait");
+        site.PostStatus=200;clock=clock.AddMinutes(16);
+        await reporter.Publish(lecture,lectureDir,default);
+        var long_=site.Posts.Last();
+        Expect(lecture.Library=="done" && long_["title"]!.GetValue<string>()=="读书会 第 3 期" && long_["duration_ms"]!.GetValue<long>()==3_600_000 &&
+            long_["transcript"]!.GetValue<string>()=="0:00 第一讲\n\n30:00 第二讲" && long_["drive_path"]!.GetValue<string>().StartsWith("好多鱼录音/02-长录音/"),
+            "Unexpected long report: "+long_.ToJsonString());
+
+        // 网站明确不收：记下原因，不再每分钟重试。
+        var (rejected,rejectedDir)=Done(store,mount,"diary",clock.AddHours(-1),"2026-12-10","0:00 一句","## 一句",mp3);
+        site.PostStatus=400;
+        await reporter.Publish(rejected,rejectedDir,default);
+        Expect(rejected.Library=="rejected:VALIDATION_ERROR" && !RecordingReporter.Pending(rejected),"Rejected report should stop: "+rejected.Library);
+        site.PostStatus=200;
+
+        // 随手记：先存进碎碎念（网站没打开时等下次，编号不变），再带上碎碎念编号报给网站。隔天才存的写明哪天录的。
+        var notes=new List<RecordingNote>();
+        bool websiteOpen=false;
+        reporter.SaveNote=(saving,_)=>{notes.Add(saving);return Task.FromResult(websiteOpen);};
+        var (note,noteDir)=Done(store,mount,"note",new DateTimeOffset(2026,12,9,21,48,0,TimeSpan.FromHours(8)),"2026-12-09",
+            "0:00 下午三点去楼下取快递。","## 取快递\n\n下午三点去楼下取快递。",mp3);
+        int before=site.Posts.Count;
+        await reporter.Publish(note,noteDir,default);
+        var pending=JsonSerializer.Deserialize<RecordingJob>(File.ReadAllText(Path.Combine(noteDir,"job.json")))!;
+        Expect(site.Posts.Count==before && !pending.NoteSaved && Guid.TryParseExact(pending.NoteEntryId,"D",out _) && pending.NoteDate=="2026-12-10",
+            "随手记 reported before its 碎碎念 was saved");
+        websiteOpen=true;
+        await reporter.Publish(pending,noteDir,default);
+        Expect(notes.Count==2 && notes.All(n=>n.Id==pending.NoteEntryId && n.Date=="2026-12-10") &&
+            notes[1].Text=="12月9日 21:48 的录音\n下午三点去楼下取快递。","Unexpected 碎碎念: "+notes[1].Text);
+        var noteReport=site.Posts.Last();
+        Expect(pending.NoteSaved && pending.Library=="done" && noteReport["note_entry_id"]!.GetValue<string>()==pending.NoteEntryId &&
+            noteReport["mode"]!.GetValue<string>()=="note" && noteReport["transcript"]!.GetValue<string>()=="下午三点去楼下取快递。",
+            "随手记 report missing its 碎碎念 id");
+        Expect(RecordingReporter.NoteText(new RecordingJob{Started=clock,BusinessDay=clock.ToString("yyyy-MM-dd")},"0:00 今天的",clock.ToString("yyyy-MM-dd"))=="今天的",
+            "Same-day 碎碎念 must not carry a date");
+        var places=RecordingLibrary.Places(pending);
+        Expect(places.Any(p=>p.Done && p.Text=="已存进 12月10日 的碎碎念") && places.Any(p=>p.Text=="网站和手机也能看到") &&
+            places.Any(p=>p.Text=="已存 Drive：好多鱼录音 / 01-语音速记 / 2026-12"),"List does not show where 随手记 went");
+        var entry=new RecordingLibrary(store).List().Single(r=>r.Id==pending.Id);
+        Expect(entry.Mode=="note" && entry.InLibrary && entry.Status=="整理好了","List entry mode or library flag");
+
+        // 本机删掉报过的：联网时把网站那条放进「最近删除」。开关关着时先记着，开了再删。
+        var queue=new RecordingQueue(store,web,_=>Task.FromResult<string?>(null),()=>true,syncFolder:()=>mount);
+        var queueClock=clock;
+        queue.Reporter.Now=()=>queueClock;
+        await queue.Delete(saved.Id,false,default);
+        var tombstone=Path.Combine(store,"library-deletes",saved.Id+".json");
+        Expect(File.Exists(tombstone) && !Directory.Exists(diaryDir),"Deletion was not remembered for the website");
+        site.Enabled=false;
+        await queue.Run(false,default);
+        Expect(File.Exists(tombstone) && site.Deletes.Count==0,"Switched-off library lost the pending deletion");
+        site.Enabled=true;queueClock=queueClock.AddMinutes(11);
+        await queue.Run(false,default);
+        Expect(!File.Exists(tombstone) && site.Deletes.Single()==saved.RecordingUuid+" {\"version\":1}","Website copy was not moved to 最近删除");
+        await queue.Delete(rejected.Id,false,default);
+        Expect(!File.Exists(Path.Combine(store,"library-deletes",rejected.Id+".json")),"Unreported recording should not touch the website");
+        Console.WriteLine("Recording modes: folders, descriptions, 碎碎念, website library reports, retries and deletions verified.");
+    }
+}
+
+/// <summary>合成的网站录音库，规则照网站 src/recordings.mjs 的 POST /recordings（source=desktop 带 drive_path）。</summary>
+sealed class LibraryFixture:HttpMessageHandler
+{
+    internal bool Enabled=true;
+    internal int EnabledStatus=200,PostStatus=200,EnabledCalls;
+    internal readonly List<JsonObject> Posts=new();
+    internal readonly List<string> Deletes=new();
+    private readonly Dictionary<string,int> versions=new();
+    private static readonly string[] Allowed=["id","mode","source","started_at","duration_ms","business_day","day_basis","title","transcript","note_entry_id","organize_md","drive_path"];
+
+    private static void Validate(JsonObject body)
+    {
+        void Fail(string why)=>throw new Exception("Website would reject the report: "+why+" "+body.ToJsonString());
+        if(body.Select(p=>p.Key).Any(k=>!Allowed.Contains(k)))Fail("unknown field");
+        if(!Regex.IsMatch(body["id"]?.GetValue<string>()??"","^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"))Fail("id");
+        var mode=body["mode"]?.GetValue<string>();
+        if(mode is not ("note" or "diary" or "long") || body["source"]?.GetValue<string>()!="desktop")Fail("mode or source");
+        long started=body["started_at"]!.GetValue<long>(),duration=body["duration_ms"]!.GetValue<long>();
+        if(duration<0 || duration>(mode=="note"?10:mode=="diary"?30:60)*60_000L)Fail("TOO_LONG");
+        var recorded=DateTimeOffset.FromUnixTimeMilliseconds(started).ToOffset(TimeSpan.FromHours(8));
+        var day=body["business_day"]?.GetValue<string>()??recorded.ToString("yyyy-MM-dd");
+        var basis=day==recorded.ToString("yyyy-MM-dd")?"recording":day==recorded.AddDays(-1).ToString("yyyy-MM-dd")?"manual":null;
+        if(basis==null || body["day_basis"] is {} given && given.GetValue<string>()!=basis)Fail("business day");
+        bool Text(string key,int max,bool required){
+            var value=body[key]?.GetValue<string>();
+            if(value==null)return !required;
+            return value.Length>0 && !Regex.IsMatch(value,@"[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]") && value.Trim().EnumerateRunes().Count()<=max;
+        }
+        if(!Text("title",40,false) || !Text("transcript",200000,true) || !Text("organize_md",60000,false))Fail("text");
+        var path=body["drive_path"]?.GetValue<string>()??"";
+        if(path.Length is 0 or >300 || path.Contains("..") || path.Any(char.IsControl))Fail("drive_path");
+        if(body["note_entry_id"] is {} noteId && (mode!="note" || !Guid.TryParseExact(noteId.GetValue<string>(),"D",out _)))Fail("note_entry_id");
+    }
+
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken cancel)
+    {
+        var uri=request.RequestUri!;
+        if(uri.Host!="haoduoyu.xyz" || request.Headers.GetValues("X-Public-Business").Single()!="1" ||
+            request.Headers.GetValues("Origin").Single()!="https://haoduoyu.xyz")throw new Exception("Library request without website headers");
+        HttpResponseMessage Json(int status,object value)=>new((HttpStatusCode)status){Content=new StringContent(JsonSerializer.Serialize(value))};
+        if(uri.AbsolutePath=="/api/v1/recordings/enabled" && request.Method==HttpMethod.Get){
+            EnabledCalls++;
+            return EnabledStatus!=200?new((HttpStatusCode)EnabledStatus):Json(200,new {data=new {enabled=Enabled}});
+        }
+        if(!Enabled)return Json(404,new {error=new {code="NOT_FOUND",message="录音接口不存在"}});
+        if(uri.AbsolutePath=="/api/v1/recordings" && request.Method==HttpMethod.Post){
+            if(request.Content?.Headers.ContentType?.MediaType!="application/json")throw new Exception("Report is not JSON");
+            var body=JsonNode.Parse(await request.Content!.ReadAsStringAsync(cancel))!.AsObject();
+            Posts.Add(body);
+            if(PostStatus!=200)return Json(PostStatus,new {error=new {code=PostStatus==400?"VALIDATION_ERROR":"INTERNAL_ERROR",message="合成错误"}});
+            Validate(body);
+            var id=body["id"]!.GetValue<string>();
+            versions[id]=1;
+            return Json(200,new {data=new {id,mode=body["mode"]!.GetValue<string>(),version=1,drive_state="done",deleted_at=(long?)null}});
+        }
+        var one=Regex.Match(uri.AbsolutePath,"^/api/v1/recordings/([0-9a-f-]{36})$");
+        if(one.Success){
+            var id=one.Groups[1].Value;
+            if(!versions.TryGetValue(id,out var version))return Json(404,new {error=new {code="NOT_FOUND",message="没有这条录音"}});
+            if(request.Method==HttpMethod.Get)return Json(200,new {data=new {id,version,deleted_at=(long?)null}});
+            if(request.Method==HttpMethod.Delete){
+                Deletes.Add(id+" "+await request.Content!.ReadAsStringAsync(cancel));
+                versions.Remove(id);
+                return Json(200,new {data=new {id,version=version+1,deleted_at=1}});
+            }
+        }
+        throw new Exception("Unexpected library route "+request.Method+" "+uri.AbsolutePath);
+    }
+}

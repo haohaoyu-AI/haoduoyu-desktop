@@ -198,6 +198,7 @@ try
         await keys.Import(default);
         if(keys.Secret(id)!="" || keys.List().Keys.Count!=0)throw new Exception("Import left a local copy");
     }finally{keys.Delete(id);}
+    await ModeTests.Run(Directory.CreateDirectory(Path.Combine(dir,"modes")).FullName,File.ReadAllBytes(Path.Combine(dir,RecordingFiles.Audio)));
     Console.WriteLine($"Verified {length} bytes of synthetic MP3, eight segments and credential-specific automatic recovery.");
     Console.WriteLine("Windows synthetic MP3, early diary metadata, four archive files, restart deduplication, and successful segment checkpoint verified.");
 }
