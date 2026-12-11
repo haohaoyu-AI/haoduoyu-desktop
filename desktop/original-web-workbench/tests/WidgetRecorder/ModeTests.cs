@@ -153,6 +153,15 @@ internal static class ModeTests
             "随手记 report missing its 碎碎念 id");
         Expect(RecordingReporter.NoteText(new RecordingJob{Started=clock,BusinessDay=clock.ToString("yyyy-MM-dd")},"0:00 今天的",clock.ToString("yyyy-MM-dd"))=="今天的",
             "Same-day 碎碎念 must not carry a date");
+        // 网站页面卡住：存碎碎念等到上限就放手，不报网站，录音队列接着处理别的；下次用同一个编号再存。
+        var (stuck,stuckDir)=Done(store,mount,"note",clock.AddMinutes(-5),"2026-12-10","0:00 买两斤青菜。","## 买青菜",mp3);
+        reporter.SaveNote=(_,_)=>new TaskCompletionSource<bool>().Task;
+        reporter.NoteTimeout=TimeSpan.FromMilliseconds(200);
+        int stuckPosts=site.Posts.Count;
+        var waited=System.Diagnostics.Stopwatch.StartNew();
+        await reporter.Publish(stuck,stuckDir,default);
+        Expect(waited.Elapsed<TimeSpan.FromSeconds(10) && !stuck.NoteSaved && Guid.TryParseExact(stuck.NoteEntryId,"D",out _) && site.Posts.Count==stuckPosts,
+            "A stuck 碎碎念 save held the queue or was reported");
         var places=RecordingLibrary.Places(pending);
         Expect(places.Any(p=>p.Done && p.Text=="已存进 12月10日 的碎碎念") && places.Any(p=>p.Text=="网站和手机也能看到") &&
             places.Any(p=>p.Text=="已存 Drive：好多鱼录音 / 01-语音速记 / 2026-12"),"List does not show where 随手记 went");

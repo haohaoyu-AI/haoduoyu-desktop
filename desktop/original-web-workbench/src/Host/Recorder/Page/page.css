@@ -27,6 +27,8 @@ aside{padding:16px;display:flex;flex-direction:column}
 input{width:100%;min-height:36px;padding:6px 12px;border-radius:var(--r-sm);border:1px solid var(--divider);background:var(--surface-muted)}
 input:focus{outline:2px solid var(--primary-muted);border-color:var(--primary)}
 #list{overflow-y:auto;margin-top:12px;display:flex;flex-direction:column;gap:4px}
+/* 条目多了要往下滚，不能被压扁叠在一起。 */
+#list>*{flex-shrink:0}
 #list button{display:block;width:100%;text-align:left;padding:10px 12px;border-color:transparent;background:transparent;border-radius:var(--r-sm);min-height:0;white-space:normal}
 #list button:hover{background:var(--surface-muted)}
 #list strong,#list small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

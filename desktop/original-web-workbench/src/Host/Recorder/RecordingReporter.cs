@@ -23,6 +23,8 @@ internal sealed class RecordingReporter(string store,HttpClient http)
     /// <summary>主窗口提供：经网站页面存一条碎碎念。true 表示网站已经有这一条（含之前已存好的），false 表示稍后再试。</summary>
     internal Func<RecordingNote,CancellationToken,Task<bool>>? SaveNote { get; set; }
     internal Func<DateTimeOffset> Now { get; set; }=()=>DateTimeOffset.UtcNow;
+    /// <summary>网站页面卡住时，存碎碎念最多等这么久，免得录音队列一直等着。</summary>
+    internal TimeSpan NoteTimeout { get; set; }=TimeSpan.FromMinutes(1);
     internal string Deletions=>Path.Combine(store,"library-deletes");
 
     internal static string Today(DateTimeOffset now)=>now.ToOffset(TimeSpan.FromHours(8)).ToString("yyyy-MM-dd");
@@ -62,7 +64,11 @@ internal sealed class RecordingReporter(string store,HttpClient http)
         // 编号和日期先落盘。回执丢了再试时用同一个编号，网站认出是同一条，不会记两遍。
         if(job.NoteEntryId.Length==0)job.NoteEntryId=Guid.NewGuid().ToString("D");
         if(job.NoteDate!=today){job.NoteDate=today;job.Save(dir);}
-        if(await SaveNote(new RecordingNote(job.NoteEntryId,today,text),cancel)){job.NoteSaved=true;job.Save(dir);}
+        bool saved;
+        // 等不到回执就下次再存；编号不变，网站只记一次。
+        try{saved=await SaveNote(new RecordingNote(job.NoteEntryId,today,text),cancel).WaitAsync(NoteTimeout,cancel);}
+        catch(TimeoutException){saved=false;}
+        if(saved){job.NoteSaved=true;job.Save(dir);}
     }
 
     private async Task<bool> Enabled(CancellationToken cancel)
