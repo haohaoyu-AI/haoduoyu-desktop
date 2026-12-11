@@ -9,6 +9,7 @@ on:
       - 'desktop/original-web-workbench/src/Host/StableUpdate.cs'
       - 'desktop/original-web-workbench/src/Host/UpdateInstallFailure.cs'
       - 'desktop/original-web-workbench/tests/StableUpdate/**'
+      - 'desktop/original-web-workbench/tests/RecordingSetup/**'
   push:
     tags: ['v*']
   # Auto Release starts this on the new tag (a tag pushed with the workflow token cannot start push workflows).

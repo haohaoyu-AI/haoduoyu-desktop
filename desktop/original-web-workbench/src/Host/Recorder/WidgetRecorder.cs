@@ -54,6 +54,15 @@ internal sealed class WidgetRecorder
             catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){}
         }
     }
+    internal event Action<string>? ModeChanged;
+    internal void SelectMode(string mode)
+    {
+        if(changing || closing || capture!=null || !RecordingModes.Known(mode) || LastMode==mode)return;
+        LastMode=mode;
+        ModeChanged?.Invoke(mode);
+        Paint();
+    }
+
     internal async Task<string?> Delete(string id,bool includeDrive){
         var warning=await queue.Delete(id,includeDrive,lifetime.Token);
         if(!changing && capture==null){message=queue.Notice;Paint();}
@@ -115,7 +124,7 @@ internal sealed class WidgetRecorder
     internal async Task Begin(Window owner,RecordingChoice choice)
     {
         if(changing || closing || settingsOpen || explaining || capture!=null || !RecordingModes.Known(choice.Mode))return;
-        LastMode=choice.Mode;
+        SelectMode(choice.Mode);
         try {
             if((RecordingFolder.Selected(store)==null && RecordingFolder.Find(store)==null && RecorderOAuth.Grant()==null) && !Settings(owner,true))return;
         } catch(Exception ex) when(ex is RecordingIssue or JsonException){message="录音设置未能读取，请检查保存文件夹。";Paint();return;}
@@ -142,7 +151,8 @@ internal sealed class WidgetRecorder
     internal void Attach(GlassTodoWindow window)
     {
         view=(GlassTodoView)window.Content;
-        view.EnableRecorder(()=>Toggle(window),()=>Settings(window));
+        view.EnableRecorder(()=>Toggle(window),()=>Settings(window),
+            ()=>SelectMode(LastMode switch {"note"=>"diary","diary"=>"long",_=>"note"}));
         window.Closed+=(_,_)=>view=null;
         Paint();
     }
@@ -154,7 +164,7 @@ internal sealed class WidgetRecorder
     }
     private string Dir=>Path.Combine(store,job!.Id);
     private void Paint() { StateChanged?.Invoke(capture!=null && elapsed.IsRunning,message); view?.RecorderState(capture!=null && elapsed.IsRunning,changing,
-        elapsed.Elapsed,message.Length==0?queue.Notice:message); }
+        elapsed.Elapsed,message.Length==0?queue.Notice:message,RecordingModes.Label(LastMode)); }
     private async Task<RecordingStartProblem?> Start(RecordingChoice choice)
     {
         changing=true;message="正在打开麦克风";Paint();
