@@ -46,6 +46,17 @@ internal static class RecordingEvidence
             var cache=Directory.CreateDirectory(Path.Combine(updateRoot,"Updates")).FullName;
             File.WriteAllLines(Path.Combine(cache,"install.log.error"),new[]{"3.9.10","Installer failed (1625)"});
             File.WriteAllText(Path.Combine(cache,"Haoduoyu.Desktop-3.9.10-win-x64.msi.failed"),"rejected package");
+            // The published 3.9.9 updater in this same job leaves an ungrouped toast.
+            // Win32 cannot remove that old entry by tag. Check its original identity and
+            // separately seed a candidate toast that failure handling must withdraw.
+            var history=Windows.UI.Notifications.ToastNotificationManager.History;
+            string Identity(Windows.UI.Notifications.ToastNotification t)=>t.Group+"|"+t.ExpirationTime?.UtcTicks+"|"+t.Content.GetXml();
+            var oldToasts=history.GetHistory(App.ProductionWorkspaceName)
+                .Where(t=>t.Tag=="desktop-update" && t.Group!="updates").Select(Identity).ToHashSet();
+            Call("ShowUpdateNotification",new Version(3,9,10));
+            for(int i=0;i<50 && !history.GetHistory(App.ProductionWorkspaceName).Any(t=>t.Tag=="desktop-update" && t.Group=="updates");i++)await Task.Delay(100);
+            if(!history.GetHistory(App.ProductionWorkspaceName).Any(t=>t.Tag=="desktop-update" && t.Group=="updates"))
+                throw new IOException("Windows did not store the candidate installation notification");
             Call("WatchUpdates",updateRoot,release,new Version(3,9,9),null!);
             Call("AddUpdateMenuItem",menu);
             var surface=(Panel)typeof(OriginalUiWindow).GetField("windowSurface",flags)!.GetValue(window)!;
@@ -58,14 +69,14 @@ internal static class RecordingEvidence
             for(int i=0;i<200 && await window.Core.ExecuteScriptAsync(showsFailure)!="true";i++)await Task.Delay(100);
             if(await window.Core.ExecuteScriptAsync(showsFailure)!="true" || fixture!.Downloads!=0)
                 throw new IOException("Failed release was downloaded again or settings did not explain the failure");
-            bool HasInstallNotification()=>Windows.UI.Notifications.ToastNotificationManager.History
-                .GetHistory(App.ProductionWorkspaceName).Any(t=>t.Tag=="desktop-update");
+            bool HasInstallNotification()=>history.GetHistory(App.ProductionWorkspaceName)
+                .Any(t=>t.Tag=="desktop-update" && !oldToasts.Contains(Identity(t)));
             for(int i=0;i<30 && HasInstallNotification();i++)await Task.Delay(100);
             if(HasInstallNotification())throw new IOException("Installer notification reappeared for the failed release");
             await new LiveCapture(window,target).Still("update-install-failed-settings",foreground:card);
             action.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             for(int i=0;i<300 && (string)action.Content!="更新";i++)await Task.Delay(100);
-            if((string)action.Content!="更新" || fixture.Downloads!=1)throw new IOException("Manual retry did not prepare the candidate exactly once");
+            if((string)action.Content!="更新" || fixture.Downloads!=1 || !File.Exists(Path.Combine(cache,"install.log.error")))throw new IOException("Manual retry did not prepare the candidate exactly once");
             ((Button)card.FindName("Dismiss")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         }
         foreach(var mode in new[]{"light","dark"})
@@ -212,7 +223,7 @@ internal static class RecordingEvidence
         }
         try{
             var note=Windows.UI.Notifications.ToastNotificationManager.History.GetHistory(App.ProductionWorkspaceName)
-                .FirstOrDefault(item=>item.Tag=="desktop-update");
+                .FirstOrDefault(item=>item.Tag=="desktop-update" && item.Group=="updates");
             if(note==null)throw new IOException("Windows did not keep the update notification");
             File.WriteAllText(Path.Combine(directory,"update-notification.xml"),note.Content.GetXml());
             await window.Core.ExecuteScriptAsync("document.querySelector('[data-nav=settings]')?.click()");

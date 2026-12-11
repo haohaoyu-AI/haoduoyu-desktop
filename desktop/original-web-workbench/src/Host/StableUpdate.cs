@@ -218,6 +218,8 @@ internal sealed partial class OriginalUiWindow
     private string updatePhase="",updateFound="",updateDetail="",updateCheckedAt="";
     private int updatePercent=-1;
     private string? notifiedUpdate;
+    // Win32 toasts need a nonempty group for selective removal from notification history.
+    private const string UpdateToastGroup="updates";
     private void PublishUpdateState(){
         try{
             if(!surfaceClosed && websiteReady && browser.CoreWebView2!=null && IsWebsite(Core.Source))
@@ -239,7 +241,7 @@ internal sealed partial class OriginalUiWindow
             new XElement("actions",new XElement("action",new XAttribute("content","安装"),
                 new XAttribute("arguments",argument),new XAttribute("activationType","protocol"))));
         var doc=new XmlDocument();doc.LoadXml(xml.ToString());
-        var toast=new ToastNotification(doc){Tag="desktop-update",ExpirationTime=DateTimeOffset.UtcNow.AddDays(2)};
+        var toast=new ToastNotification(doc){Tag="desktop-update",Group=UpdateToastGroup,ExpirationTime=DateTimeOffset.UtcNow.AddDays(2)};
         ToastNotificationManager.CreateToastNotifier(App.ProductionWorkspaceName).Show(toast);
     }
     internal void AddUpdateMenuItem(System.Windows.Forms.ContextMenuStrip menu){
@@ -349,34 +351,33 @@ internal sealed partial class OriginalUiWindow
             await gate.WaitAsync();
             try{
                 if(lifetime.IsCancellationRequested)return;
+                using var deadline=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+                deadline.CancelAfter(TimeSpan.FromMinutes(15));
+                StableUpdate? cached=null;
                 if(first){
                     failure=UpdateInstallFailure.Read(directory,current);
-                    if(failure!=null){
+                    try{cached=await StableUpdate.Pending(directory,failure?.Version??current,deadline.Token);}
+                    catch(CryptographicException){/* A receipt copied from another profile must be reverified online. */}
+                    if(failure!=null && cached==null){
                         ForgetUpdateNotification();
                         ShowInstallFailure(failure,!failure.AlreadyShown(directory));
                     }
                 }
                 if(manual || failure==null)HideBrief();
-                using var deadline=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
-                deadline.CancelAfter(TimeSpan.FromMinutes(15));
-                StableUpdate? cached=null;
-                if(first && failure==null){
-                    try{cached=await StableUpdate.Pending(directory,current,deadline.Token);}
-                    catch(CryptographicException){/* A receipt copied from another profile must be reverified online. */}
-                }
-                pending=null;
-                availableUpdate=null;
+                // A manual retry can leave a verified package ready for the install button.
+                // Background checks still skip that failed version and look for a newer one.
+                bool keepPrepared=!manual && failure!=null && pending?.Version==failure.Version;
+                if(!keepPrepared){pending=null;availableUpdate=null;}
                 if(cached==null && (manual || failure==null))Status("checking");
-                pending=cached??await StableUpdate.Check(Client(),directory,current,deadline.Token,(version,pct)=>{
+                var found=cached??await StableUpdate.Check(Client(),directory,current,deadline.Token,(version,pct)=>{
                     Status("downloading",version.ToString(),pct);
                 },manual?null:failure?.Version);
+                if(found==null && keepPrepared)return;
+                pending=found;
                 if(lifetime.IsCancellationRequested)return;
                 availableUpdate=pending?.Version.ToString();
                 if(pending!=null){
-                    if(failure!=null && pending.Version>=failure.Version){
-                        File.Delete(UpdateInstallFailure.Log(directory));
-                        failure=null;
-                    }
+                    if(failure!=null && pending.Version>failure.Version)failure=null;
                     retryCard=false;
                     card.Install.Content="更新";
                     card.Message.ToolTip=null;
@@ -386,8 +387,8 @@ internal sealed partial class OriginalUiWindow
                         card.Install.Visibility=card.Visibility=Visibility.Visible;
                     }
                     TryNotify(pending);
-                }else if(failure!=null){
-                    ShowInstallFailure(failure,manual);
+                }else if(failure!=null && !manual){
+                    ShowInstallFailure(failure,false);
                 }else{
                     availableUpdate=null;
                     Status("latest",stamp:true);
@@ -400,6 +401,9 @@ internal sealed partial class OriginalUiWindow
                 var reason=StableUpdate.Explain(ex);
                 if(StableUpdate.MentionProxy(ex))reason+="（"+ProxyHint()+"）";
                 if(failure!=null){
+                    if(!manual && pending?.Version==failure.Version){
+                        Status("ready",pending.Version.ToString(),100,stamp:true);return;
+                    }
                     ShowInstallFailure(failure,manual,manual?reason:null);
                     return;
                 }
@@ -416,7 +420,7 @@ internal sealed partial class OriginalUiWindow
         }
         void ForgetUpdateNotification(){
             notifiedUpdate=null;
-            try{ToastNotificationManager.History.Remove("desktop-update","",App.ProductionWorkspaceName);}catch(Exception){}
+            try{ToastNotificationManager.History.Remove("desktop-update",UpdateToastGroup,App.ProductionWorkspaceName);}catch(Exception){}
         }
         void TryNotify(StableUpdate update){
             if(notifiedUpdate==update.Version.ToString())return;
@@ -447,7 +451,9 @@ internal sealed partial class OriginalUiWindow
         checkUpdate=()=>Check(true);
         installUpdate=()=>{
             if(!IsVisible || WindowState==WindowState.Minimized || loadingOffscreen)ShowWorkspace();
-            if(pending!=null)Apply();else _=Check(true);
+            if(pending!=null)Apply();
+            else if(failure!=null)ShowInstallFailure(failure,true);
+            else _=Check(true);
         };
         async Task Monitor(){
             try{
