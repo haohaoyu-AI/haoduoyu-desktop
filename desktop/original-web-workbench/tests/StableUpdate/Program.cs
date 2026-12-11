@@ -83,10 +83,9 @@ internal static class Program
             try{
                 // Reuse a download from an earlier session, including its current-user DPAPI receipt.
                 var installed=new Version(3,9,8);
-                handler.Newer=true;
-                var cached=await StableUpdate.Check(http,Path.Combine(root,"Updates"),installed,default)
+                using var previousRelease=new HttpClient(new UpdateReleaseFixture(msi,"3.9.8","3.9.10"){Newer=true});
+                _=await StableUpdate.Check(previousRelease,Path.Combine(root,"Updates"),installed,default)
                     ??throw new IOException("Could not seed a verified pending update");
-                handler.Newer=false;
                 bool requestedInstall=false;
                 w.WatchUpdates(root,http,installed,package=>{
                     if(!requestedInstall){Console.Error.WriteLine("Startup handed off before an install click");app.Shutdown(1);return;}
@@ -96,13 +95,12 @@ internal static class Program
                 });
                 var surface=(Panel)typeof(OriginalUiWindow).GetField("windowSurface",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(w)!;
                 var card=surface.Children.OfType<UpdateCard>().Single();
-                await Wait(()=>card.Install.IsVisible && card.Message.Text=="3.9.8 → 3.9.9");
+                await Wait(()=>card.Install.IsVisible && card.Message.Text=="3.9.8 → 3.9.10");
                 await Task.Delay(600);
-                if(!w.IsVisible || handler.Downloads!=1)throw new IOException("Cached update interrupted startup");
+                if(!w.IsVisible || handler.Downloads!=0)throw new IOException("Cached update interrupted startup");
                 Shot(evidence,"10-cached-start-awaits-click");
                 card.Dismiss.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 if(!w.IsVisible || card.IsVisible)throw new IOException("Dismissing cached update closed the workspace");
-                File.Delete(cached.FileName);
                 using var menu=TrayMenu.Build(new TraySnapshot("今天",0,[],[]),_=>{},()=>{},()=>{});
                 w.AddUpdateMenuItem(menu);await Task.Delay(600);
                 menu.Show(Forms.Cursor.Position=new System.Drawing.Point(380,260));
@@ -119,7 +117,7 @@ internal static class Program
                 card.Dismiss.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 if(card.IsVisible)throw new IOException("Dismiss did not hide the update");
                 menu.Items[0].PerformClick();await Wait(()=>card.Install.IsVisible);
-                if(handler.Downloads!=3)throw new IOException("Verified installer downloaded twice");
+                if(handler.Downloads!=2)throw new IOException("Verified installer downloaded twice");
                 try{
                     var note=Windows.UI.Notifications.ToastNotificationManager.History.GetHistory(App.ProductionWorkspaceName)
                         .FirstOrDefault(item=>item.Tag=="desktop-update");
