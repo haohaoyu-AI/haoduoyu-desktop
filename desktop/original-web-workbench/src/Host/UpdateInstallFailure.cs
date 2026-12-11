@@ -9,6 +9,9 @@ internal sealed record UpdateInstallFailure(Version Version,string Reason)
 {
     internal const string LogName="install.log.error";
     internal string Summary => $"{Version} 没装上。"+(Reason switch {
+        "launch 1260" => "Windows 策略阻止了自动安装（1260）。",
+        _ when Reason.StartsWith("launch ") && int.TryParse(Reason[7..],out int windowsCode) =>
+            $"Windows 未能启动自动安装程序（{windowsCode}）。",
         "launch" => "Windows 未能启动自动安装程序，可能受到系统策略限制。",
         "digest" or "Invalid installer digest" => "安装包校验不符。",
         "busy" => "安装包正被其他程序占用。",
@@ -21,7 +24,8 @@ internal sealed record UpdateInstallFailure(Version Version,string Reason)
             int.TryParse(Reason[18..^1],out int code) => $"Windows Installer 安装失败（{code}）。",
         _ => "Windows 未能完成安装。"
     });
-    internal string Instructions => Summary+" 可再试一次，或到 GitHub 发布页下载正式版 MSI 直接覆盖安装。";
+    internal const string Advice="可再试一次，或到 GitHub 发布页下载正式版 MSI 直接覆盖安装。";
+    internal string Instructions => Summary+" "+Advice;
 
     internal static string Log(string directory){
         var path=Path.Combine(directory,LogName);

@@ -67,14 +67,14 @@ internal static class Program
     }
     static void CheckFailedUpdateRelaunch(string installedDirectory,string workspace){
         string directory=Directory.CreateDirectory(Path.Combine(workspace,"Updates")).FullName;
-        string msi=Path.Combine(directory,"Haoduoyu.Desktop-9.0.0-win-x64.msi");
+        string msi=Path.Combine(directory,"Haoduoyu.Desktop-3.9.11-win-x64.msi");
         string evidence=Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"update-evidence");
         string exe=Path.Combine(installedDirectory,"Haoduoyu.OriginalUi.exe");
         foreach(bool locked in new[]{false,true}){
             File.WriteAllText(msi,"synthetic invalid MSI");
             using var held=locked?File.OpenRead(msi):null;
             var digest=locked?new string('0',64):Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(msi)));
-            new StableUpdate(new Version(9,0,0),msi,digest).InstallAfterExit(int.MaxValue);
+            new StableUpdate(new Version(3,9,11),msi,digest).InstallAfterExit(int.MaxValue);
             Process? reopened=null;
             try{
                 var deadline=Stopwatch.StartNew();
@@ -89,7 +89,7 @@ internal static class Program
                     if(ui.FindFirst(TreeScope.Descendants,new PropertyCondition(AutomationElement.NameProperty,"再试一次"))!=null)break;
                 }
                 var error=UpdateInstallFailure.Read(directory,new Version(3,9,10));
-                if(reopened==null || deadline.Elapsed>=TimeSpan.FromSeconds(60) || error?.Version!=new Version(9,0,0) ||
+                if(reopened==null || deadline.Elapsed>=TimeSpan.FromSeconds(60) || error?.Version!=new Version(3,9,11) ||
                     (locked?error.Reason!="Invalid installer digest":!error.Reason.StartsWith("Installer failed (")) ||
                     File.Exists(msi)!=locked || (!locked && !File.Exists(msi+".failed")))
                     throw new IOException("Installed workspace did not reopen with a retry action and matching failure: "+error);
@@ -139,6 +139,36 @@ internal static class Program
         for(int n=0;n<400;n++){if(predicate())return;await Task.Delay(50);}
         throw new IOException("Update evidence did not reach expected state"+(detail==null?"":": "+detail()));
     }
+    static async Task CheckDownloadPolicy(string root){
+        // Exercise update transport without downloading another full candidate on the runner.
+        string directory=Directory.CreateDirectory(Path.Combine(root,"policy-fixture")).FullName;
+        var source=Path.Combine(directory,"source.msi");
+        File.WriteAllText(source,"synthetic release");
+        var handler=new UpdateReleaseFixture(source,"3.9.10","3.9.11");
+        using var client=new HttpClient(handler);
+        var installed=new Version(3,9,9);
+        var failed=new Version(3,9,10);
+        if(await StableUpdate.Check(client,directory,installed,default,suppressed:failed)!=null || handler.Downloads!=0)
+            throw new IOException("Automatic check downloaded the failed version");
+        string destination=Path.Combine(directory,"Haoduoyu.Desktop-3.9.10-win-x64.msi");
+        File.WriteAllText(destination,"stale bytes");
+        using(var held=File.OpenRead(destination)){
+            try{
+                await StableUpdate.Check(client,directory,installed,default);
+                throw new InvalidOperationException("Expected a sharing violation");
+            }catch(IOException ex) when(StableUpdate.Explain(ex).Contains("占用") && handler.Downloads==0){}
+        }
+        handler.Newer=true;
+        var newer=await StableUpdate.Check(client,directory,installed,default,suppressed:failed);
+        if(newer?.Version!=new Version(3,9,11) || handler.Downloads!=1)
+            throw new IOException("A newer release did not supersede the failed one");
+        // The last published installer wrote an unversioned error after its protected receipt.
+        File.WriteAllText(Path.Combine(directory,"install.log.error"),"Installer failed (1618)");
+        var legacy=UpdateInstallFailure.Read(directory,installed);
+        if(legacy?.Version!=newer.Version || !legacy.Summary.Contains("其他软件") ||
+            legacy.AlreadyShown(directory) || !legacy.AlreadyShown(directory))
+            throw new IOException("Legacy failure was not associated with the release and shown exactly once");
+    }
     static int Run(string appDir,string msi,string exe,string evidence){
         var root=Directory.CreateTempSubdirectory().FullName;
         Directory.CreateDirectory(evidence);
@@ -153,6 +183,7 @@ internal static class Program
         int code=1;
         w.Loaded+=async (_,_)=>{
             try{
+                await CheckDownloadPolicy(root);
                 // Reuse a download from an earlier session, including its current-user DPAPI receipt.
                 var installed=new Version(3,9,9);
                 using var previousRelease=new HttpClient(new UpdateReleaseFixture(msi,"3.9.9","3.9.11"){Newer=true});
@@ -165,7 +196,7 @@ internal static class Program
                 });
                 w.Closed+=(_,_)=>{
                     var blocked=UpdateInstallFailure.Read(Path.Combine(root,"Updates"),installed);
-                    if(requestedInstall && blocked is {Reason:"launch"} && blocked.Version==new Version(3,9,10)){
+                    if(requestedInstall && blocked is {Reason:"launch 1260"} && blocked.Version==new Version(3,9,10)){
                         Console.WriteLine("Blocked helper was caught and saved for the next startup.");
                         code=0;
                     }

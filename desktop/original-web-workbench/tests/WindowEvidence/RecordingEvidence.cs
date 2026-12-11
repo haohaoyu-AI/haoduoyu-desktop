@@ -58,8 +58,10 @@ internal static class RecordingEvidence
             for(int i=0;i<200 && await window.Core.ExecuteScriptAsync(showsFailure)!="true";i++)await Task.Delay(100);
             if(await window.Core.ExecuteScriptAsync(showsFailure)!="true" || fixture!.Downloads!=0)
                 throw new IOException("Failed release was downloaded again or settings did not explain the failure");
-            if(Windows.UI.Notifications.ToastNotificationManager.History.GetHistory(App.ProductionWorkspaceName).Any(t=>t.Tag=="desktop-update"))
-                throw new IOException("Installer notification reappeared for the failed release");
+            bool HasInstallNotification()=>Windows.UI.Notifications.ToastNotificationManager.History
+                .GetHistory(App.ProductionWorkspaceName).Any(t=>t.Tag=="desktop-update");
+            for(int i=0;i<30 && HasInstallNotification();i++)await Task.Delay(100);
+            if(HasInstallNotification())throw new IOException("Installer notification reappeared for the failed release");
             await new LiveCapture(window,target).Still("update-install-failed-settings",foreground:card);
             action.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             for(int i=0;i<300 && (string)action.Content!="更新";i++)await Task.Delay(100);

@@ -270,7 +270,12 @@ internal sealed partial class OriginalUiWindow
                 if(handoff!=null)handoff(installing);
                 else installing.InstallAfterExit(Environment.ProcessId);
             }catch(Exception ex){
-                string reason=ex switch{UnauthorizedAccessException=>"access",IOException=>"access",_=>"launch"};
+                string reason=ex switch{
+                    System.ComponentModel.Win32Exception win32=>"launch "+win32.NativeErrorCode,
+                    IOException io when (io.HResult & 0xffff) is 32 or 33=>"busy",
+                    IOException or UnauthorizedAccessException=>"access",
+                    _=>"launch"
+                };
                 var blocked=new UpdateInstallFailure(installing.Version,reason);
                 string help=blocked.Instructions+" 已保存的草稿和录音仍在。安装包："+installing.FileName;
                 try{blocked.Write(directory);}
@@ -323,16 +328,17 @@ internal sealed partial class OriginalUiWindow
             if(Dispatcher.CheckAccess())ApplyStatus();
             else if(!Dispatcher.HasShutdownStarted)Dispatcher.Invoke(ApplyStatus);
         }
-        void ShowInstallFailure(UpdateInstallFailure error,bool showCard){
+        void ShowInstallFailure(UpdateInstallFailure error,bool showCard,string? retryIssue=null){
             pending=null;
             availableUpdate=null;
-            string detail=error.Instructions+" 日志："+Path.Combine(directory,UpdateInstallFailure.LogName);
+            string summary=error.Summary+(retryIssue==null?"":" 重试时："+retryIssue);
+            string detail=summary+" "+UpdateInstallFailure.Advice+" 日志："+Path.Combine(directory,UpdateInstallFailure.LogName);
             Status("failed",error.Version.ToString(),detail:detail,stamp:true);
             if(!showCard)return;
             presentation++;
             retryCard=true;
-            card.Message.Text=error.Summary+" ";
-            var download=new System.Windows.Documents.Hyperlink(new System.Windows.Documents.Run("手动下载安装包"));
+            card.Message.Text=summary+" ";
+            var download=new System.Windows.Documents.Hyperlink(new System.Windows.Documents.Run("手动下载 MSI"));
             download.Click+=(_,_)=>OpenExternal("https://github.com/haohaoyu-AI/haoduoyu-desktop/releases/latest");
             card.Message.Inlines.Add(download);
             card.Message.ToolTip=detail;
@@ -358,6 +364,8 @@ internal sealed partial class OriginalUiWindow
                     try{cached=await StableUpdate.Pending(directory,current,deadline.Token);}
                     catch(CryptographicException){/* A receipt copied from another profile must be reverified online. */}
                 }
+                pending=null;
+                availableUpdate=null;
                 if(cached==null && (manual || failure==null))Status("checking");
                 pending=cached??await StableUpdate.Check(Client(),directory,current,deadline.Token,(version,pct)=>{
                     Status("downloading",version.ToString(),pct);
@@ -392,8 +400,7 @@ internal sealed partial class OriginalUiWindow
                 var reason=StableUpdate.Explain(ex);
                 if(StableUpdate.MentionProxy(ex))reason+="（"+ProxyHint()+"）";
                 if(failure!=null){
-                    ShowInstallFailure(failure,manual);
-                    if(manual)Status("failed",detail:failure.Instructions+" "+reason,stamp:true);
+                    ShowInstallFailure(failure,manual,manual?reason:null);
                     return;
                 }
                 Status("failed",detail:reason,stamp:true);
@@ -408,7 +415,8 @@ internal sealed partial class OriginalUiWindow
             else if(!Dispatcher.HasShutdownStarted)Dispatcher.Invoke(ApplyHide);
         }
         void ForgetUpdateNotification(){
-            try{ToastNotificationManager.History.Remove("desktop-update");}catch(Exception){}
+            notifiedUpdate=null;
+            try{ToastNotificationManager.History.Remove("desktop-update","",App.ProductionWorkspaceName);}catch(Exception){}
         }
         void TryNotify(StableUpdate update){
             if(notifiedUpdate==update.Version.ToString())return;
