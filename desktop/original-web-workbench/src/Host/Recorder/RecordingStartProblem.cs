@@ -56,10 +56,10 @@ internal sealed record RecordingStartProblem(RecordingStartReason Reason,string 
     internal static RecordingStartProblem Describe(RecordingStartReason reason,string code)=>reason switch
     {
         RecordingStartReason.MicrophonePrivacy=>new(reason,"没有麦克风权限",
-            "Windows 没让桌面应用用麦克风，所以录音没开始。请点「打开麦克风设置」，把「麦克风访问权限」和下面的「让桌面应用访问你的麦克风」都打开，再点一次录音。两个都开着还不行，看看安全软件有没有拦住麦克风。",
+            "Windows 没让这个程序用麦克风，所以录音没开始。请点「打开麦克风设置」，把这一页上的「麦克风访问权限」「让应用访问你的麦克风」「让桌面应用访问你的麦克风」三个开关都打开，再点一次录音。三个都开着还不行，看看安全软件有没有拦住麦克风。",
             "ms-settings:privacy-microphone","打开麦克风设置",code),
         RecordingStartReason.NoMicrophone=>new(reason,"没找到麦克风",
-            "这台电脑上没找到能用的麦克风，所以录音没开始。台式机要插上麦克风或带麦克风的耳机；插好后点「打开声音设置」，在「输入」里选中它，对着说话看音量条会不会动，再点一次录音。麦克风插着、音量条也会动的话，再看看隐私设置里「让桌面应用访问你的麦克风」开没开。",
+            "这台电脑上没找到能用的麦克风，所以录音没开始。台式机要插上麦克风或带麦克风的耳机；插好后点「打开声音设置」，在「输入」里选中它，对着说话看音量条会不会动，再点一次录音。",
             "ms-settings:sound","打开声音设置",code),
         RecordingStartReason.MicrophoneBusy=>new(reason,"麦克风被占用",
             "麦克风正被别的程序独占，所以录音没开始。请先关掉正在用麦克风的会议、录屏或游戏软件，再点一次录音。点「看看谁在用麦克风」能看到最近用过麦克风的程序。",

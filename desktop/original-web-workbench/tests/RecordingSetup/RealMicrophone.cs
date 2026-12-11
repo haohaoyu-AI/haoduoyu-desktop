@@ -17,15 +17,21 @@ using Windows.Devices.Enumeration;
 
 /// <summary>
 /// 用真麦克风点录音。Actions 的 Windows 机器没有麦克风，正好复现主人电脑上「一点录音就失败」：
-/// 先直接调系统录音接口，记下 Windows 报的错误码（再分别关掉「允许桌面应用访问麦克风」和整台电脑的「麦克风访问权限」各试一次），
-/// 然后像主人那样在挂件上点录音，截下顶栏的提示；最后从主窗口录音页点「开始录音」。
-/// 每次没录成都要弹出说明窗口写全原因，挂件顶栏的短话和窗口标题一致、不被截断，原始报错记进 last-start-error.txt。
+/// 先直接调系统录音接口，记下 Windows 报的错误码（照原样、三个麦克风隐私开关都打开、关掉「让桌面应用访问你的麦克风」、
+/// 关掉整台电脑的「麦克风访问权限」各试一次），然后像主人那样在挂件上点录音，截下顶栏的提示；最后从主窗口录音页点「开始录音」。
+/// 每次没录成都要弹出说明窗口，原因和同样设置下 Windows 报的错对得上；挂件顶栏的短话和窗口标题一致、不被截断，
+/// 原始报错记进 last-start-error.txt。
 /// </summary>
 internal static class RealMicrophone
 {
     private const string Consent=@"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone";
     private const string Opening="正在打开麦克风";
     private const string OldNotice="无法录音，请检查默认麦克风、隐私权限及媒体功能包";
+    /// <summary>整台电脑的「麦克风访问权限」、「让应用访问你的麦克风」、「让桌面应用访问你的麦克风」。</summary>
+    private static readonly (RegistryKey Hive,string Path)[] Switches=
+        [(Registry.LocalMachine,Consent),(Registry.CurrentUser,Consent),(Registry.CurrentUser,Consent+@"\NonPackaged")];
+    /// <summary>最近一次 Probe 时 Windows 报的错；开始录音了、超时或跳过时为空。</summary>
+    private static Exception? probed;
 
     internal static async Task Run(OriginalUiWindow owner,WidgetRecorder recorder,string evidence)
     {
@@ -35,11 +41,21 @@ internal static class RealMicrophone
         notes.Add($"这台 Windows 的录音设备：{devices.Count} 个，可用 {devices.Count(d=>d.IsEnabled)} 个"+
             string.Concat(devices.Select(d=>"\n  · "+d.Name+(d.IsEnabled?"":"（已停用）"))));
         notes.Add("麦克风隐私开关原来的值："+Consents());
-        notes.Add("直接调系统录音接口："+await Probe());
-        notes.Add("三个麦克风开关都设成允许后："+await Switch([(Registry.LocalMachine,Consent),(Registry.CurrentUser,Consent),(Registry.CurrentUser,Consent+@"\NonPackaged")],"Allow",Probe));
-        notes.Add("关掉「允许桌面应用访问麦克风」后："+await Denied(Registry.CurrentUser,Consent+@"\NonPackaged",Probe));
-        notes.Add("关掉整台电脑的「麦克风访问权限」后："+await Denied(Registry.LocalMachine,Consent,Probe));
+        probed=null;notes.Add("直接调系统录音接口："+await Probe());
+        var plain=probed;
+        probed=null;notes.Add("三个麦克风开关都打开后："+await Switch(Switches,"Allow",Probe));
+        var allowed=probed;
+        probed=null;notes.Add("关掉「让桌面应用访问你的麦克风」后："+await Denied(Registry.CurrentUser,Consent+@"\NonPackaged",Probe));
+        var desktopDenied=probed;
+        probed=null;notes.Add("关掉整台电脑的「麦克风访问权限」后："+await Denied(Registry.LocalMachine,Consent,Probe));
         Save();
+        // 同样设置下点录音，说明窗口该写的原因。Windows 先查隐私开关：有一个关着就是「拒绝访问」，该说没有麦克风权限；
+        // 三个都开着、一个录音设备都没有时报「没有录音设备」，该说没找到麦克风。
+        static string? Expected(Exception? error)=>error==null?null:RecordingStartProblem.From(error,true).Short;
+        if(desktopDenied!=null && Expected(desktopDenied)!="没有麦克风权限")
+            throw new IOException("关掉「让桌面应用访问你的麦克风」后没有说成没有麦克风权限："+Describe(desktopDenied));
+        if(allowed!=null && devices.All(d=>!d.IsEnabled) && Expected(allowed)!="没找到麦克风")
+            throw new IOException("三个开关都开着、没有录音设备时没有说成没找到麦克风："+Describe(allowed));
 
         // 走查前面打开过资源管理器看存档，先关掉，免得挡住挂件和说明窗口。
         await CloseExplorer();
@@ -83,15 +99,13 @@ internal static class RealMicrophone
             await Task.Delay(300);
         }
         var explained=0;
-        async Task Explained(string name){
+        async Task Explained(string name,string? expected){
             if(seen.Contains(OldNotice))throw new IOException(name+"：挂件还在报原来那句笼统的「无法录音…」");
             if(Problem() is not {} dialog)throw new IOException(name+"：录音没开始，却没有弹出说明窗口");
             var texts=Texts(dialog).ToList();
             notes.Add(name+" 说明窗口："+string.Join(" / ",texts));
             Screen(Path.Combine(evidence,name+"-说明窗口.png"),dialog);
-            // 一个录音设备都没有时 Windows 也报「拒绝访问」，桌面端要先查设备，说没找到麦克风，而不是让人去开权限。
-            if(devices.All(d=>!d.IsEnabled) && texts[0]!="没找到麦克风")
-                throw new IOException($"{name}：这台机器一个录音设备都没有，说明窗口却说「{texts[0]}」");
+            if(expected!=null && texts[0]!=expected)throw new IOException($"{name}：说明窗口写「{texts[0]}」，同样设置下 Windows 报的错该说「{expected}」");
             // 说明窗口第一行是原因的短话，挂件顶栏报的也该是这句，而且整句放得下。
             if(!seen.Contains(texts[0]))throw new IOException($"{name}：挂件报的「{string.Join("、",seen.Distinct())}」里没有说明窗口的「{texts[0]}」");
             if(Trimmed(clock,texts[0]))throw new IOException($"{name}：挂件顶栏放不下「{texts[0]}」");
@@ -101,12 +115,12 @@ internal static class RealMicrophone
         }
 
         // 像主人那样点挂件上的麦克风：截整屏、说明窗口（新版才有）和挂件顶栏（深色、浅色）。
-        async Task Attempt(string name){
+        async Task Attempt(string name,string? expected){
             await Settle(()=>record.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)),"挂件点录音后一直没有结果");
             if(await Stopped(name))return;
             await Front();
             Screen(Path.Combine(evidence,name+"-整屏.png"),null);
-            await Explained(name);
+            await Explained(name,expected);
             widget.Activate();
             notes.Add($"{name} 挂件顶栏：「{clock.Text}」，{(Trimmed(clock)?"放不下，后半句成了省略号":"完整显示")}；鼠标悬停：「{clock.ToolTip}」");
             foreach(var mode in new[]{"Dark","Light"}){
@@ -118,9 +132,11 @@ internal static class RealMicrophone
             Appearance("Dark");
         }
         try{
-            await Attempt("41-真麦克风");
-            var skipped=await Denied(Registry.CurrentUser,Consent+@"\NonPackaged",async ()=>{await Attempt("42-关掉桌面应用麦克风权限");return "";});
-            if(skipped.Length>0)notes.Add("42-关掉桌面应用麦克风权限："+skipped);
+            await Attempt("41-真麦克风",Expected(plain));
+            var skipped=await Switch(Switches,"Allow",async ()=>{await Attempt("42-三个麦克风开关都打开",Expected(allowed));return "";});
+            if(skipped.Length>0)notes.Add("42-三个麦克风开关都打开："+skipped);
+            skipped=await Denied(Registry.CurrentUser,Consent+@"\NonPackaged",async ()=>{await Attempt("43-关掉桌面应用麦克风权限",Expected(desktopDenied));return "";});
+            if(skipped.Length>0)notes.Add("43-关掉桌面应用麦克风权限："+skipped);
 
             // 主窗口录音页：选好随手记点「开始录音」，看页面上有没有说明。
             owner.Activate();
@@ -137,20 +153,20 @@ internal static class RealMicrophone
             await page.ExecuteScriptAsync("document.getElementById('record').click()");
             await Until("document.getElementById('modes').open");
             await page.ExecuteScriptAsync("document.querySelector('.mode-card[data-mode=note]').click()");
-            const string pageShot="43-录音页点开始录音";
+            const string pageShot="44-录音页点开始录音";
             await Settle(()=>_=page.ExecuteScriptAsync("document.getElementById('startModes').click()"),"录音页点开始后一直没有结果");
             if(!await Stopped(pageShot)){
                 await Front();
                 Screen(Path.Combine(evidence,pageShot+"-整屏.png"),null);
                 var text=await page.ExecuteScriptAsync("[document.getElementById('record').textContent,document.getElementById('listNotice').textContent,document.getElementById('notice').textContent].join(' | ')");
                 notes.Add(pageShot+" 页面上：「"+System.Text.Json.JsonSerializer.Deserialize<string>(text)+"」");
-                await Explained(pageShot);
+                await Explained(pageShot,Expected(plain));
             }
             await page.ExecuteScriptAsync("document.getElementById('back').click()");
 
             // 最近一次没录成的原因和 Windows 原本的报错留在录音文件夹里，排查时让主人发这个文件。
             var log=Path.Combine(recorder.Store,"last-start-error.txt");
-            if(File.Exists(log))File.Copy(log,Path.Combine(evidence,"44-last-start-error.txt"),true);
+            if(File.Exists(log))File.Copy(log,Path.Combine(evidence,"45-last-start-error.txt"),true);
             else if(explained>0)throw new IOException("录音没开始，却没有记下 last-start-error.txt");
         }
         finally{
@@ -185,7 +201,7 @@ internal static class RealMicrophone
             return "开始录音了（这台机器有可用的麦克风）";
         }
         catch(TimeoutException){return "60 秒没有结果";}
-        catch(Exception e){return Describe(e);}
+        catch(Exception e){probed=e;return Describe(e);}
         finally{
             try{microphone?.Dispose();}catch(Exception e){Console.Error.WriteLine("Dispose: "+Describe(e));}
             try{Directory.Delete(dir,true);}catch(IOException){}

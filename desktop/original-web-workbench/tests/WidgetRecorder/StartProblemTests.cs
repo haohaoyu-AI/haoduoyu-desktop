@@ -21,7 +21,9 @@ internal static class StartProblemTests
     {
         // 打开麦克风时 Windows 拒绝：隐私设置里没让桌面应用用麦克风。
         var privacy=Check(new UnauthorizedAccessException(),true,RecordingStartReason.MicrophonePrivacy,"0x80070005");
-        Expect(privacy.Settings=="ms-settings:privacy-microphone" && privacy.Detail.Contains("让桌面应用访问你的麦克风"),"Privacy guidance");
+        // 三个开关任何一个关着，Windows 都拒绝桌面程序用麦克风（CI 上「让应用访问你的麦克风」关着时也是），说明里要写全。
+        Expect(privacy.Settings=="ms-settings:privacy-microphone" && privacy.Detail.Contains("「麦克风访问权限」") &&
+            privacy.Detail.Contains("「让应用访问你的麦克风」") && privacy.Detail.Contains("「让桌面应用访问你的麦克风」"),"Privacy guidance");
         Check(new Exception("outer",new UnauthorizedAccessException()),true,RecordingStartReason.MicrophonePrivacy,"0x80070005");
 
         // 没有能用的录音设备；外面包了一层也认得出来，错误码取里层 Windows 原本报的。
