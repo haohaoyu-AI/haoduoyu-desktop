@@ -22,7 +22,7 @@ internal sealed class WidgetRecorder
     private readonly Func<Action,IRecordingCapture> makeCapture;
     private RecordingJob? job;
     private GlassTodoView? view;
-    private bool changing,closing,settingsOpen;
+    private bool changing,closing,settingsOpen,explaining;
     private DateTimeOffset nextWork;
     private TimeSpan limit=TimeSpan.FromMinutes(60);
     private string message="";
@@ -107,19 +107,37 @@ internal sealed class WidgetRecorder
     internal event Action<bool,string>? StateChanged;
     internal async Task Toggle(Window owner)
     {
-        if(changing || closing || settingsOpen)return;
+        if(changing || closing || settingsOpen || explaining)return;
         if(capture!=null){await Stop();return;}
         await Begin(owner,new RecordingChoice(LastMode));
     }
     /// <summary>录音页选好模式后开始录。正在录时不做任何事，免得误停。</summary>
     internal async Task Begin(Window owner,RecordingChoice choice)
     {
-        if(changing || closing || settingsOpen || capture!=null || !RecordingModes.Known(choice.Mode))return;
+        if(changing || closing || settingsOpen || explaining || capture!=null || !RecordingModes.Known(choice.Mode))return;
         LastMode=choice.Mode;
         try {
             if((RecordingFolder.Selected(store)==null && RecordingFolder.Find(store)==null && RecorderOAuth.Grant()==null) && !Settings(owner,true))return;
         } catch(Exception ex) when(ex is RecordingIssue or JsonException){message="录音设置未能读取，请检查保存文件夹。";Paint();return;}
-        if(!closing)await Start(choice);
+        if(!closing)await StartExplained(owner,choice);
+    }
+    /// <summary>
+    /// 开始录音。麦克风打不开时，挂件顶栏写一句放得下的短话，同时弹出说明窗口写全原因和下一步，
+    /// 能直接打开对应的 Windows 设置页。快捷键、挂件、右上角麦克风和录音页都走这里。
+    /// </summary>
+    private async Task StartExplained(Window owner,RecordingChoice choice)
+    {
+        if(await Start(choice) is not {} problem || closing || explaining)return;
+        explaining=true;
+        try
+        {
+            var dialog=new RecordingProblemWindow(problem);
+            if(owner.IsVisible){dialog.Owner=owner;dialog.WindowStartupLocation=WindowStartupLocation.CenterOwner;}
+            else dialog.WindowStartupLocation=WindowStartupLocation.CenterScreen;
+            dialog.ShowDialog();
+        }
+        catch(Exception){/* 说明窗口打不开时，挂件顶栏和按钮提示里仍写着原因。 */}
+        finally{explaining=false;}
     }
     internal void Attach(GlassTodoWindow window)
     {
@@ -137,9 +155,11 @@ internal sealed class WidgetRecorder
     private string Dir=>Path.Combine(store,job!.Id);
     private void Paint() { StateChanged?.Invoke(capture!=null && elapsed.IsRunning,message); view?.RecorderState(capture!=null && elapsed.IsRunning,changing,
         elapsed.Elapsed,message.Length==0?queue.Notice:message); }
-    private async Task Start(RecordingChoice choice)
+    private async Task<RecordingStartProblem?> Start(RecordingChoice choice)
     {
         changing=true;message="正在打开麦克风";Paint();
+        RecordingStartProblem? problem=null;
+        bool opening=false;
         try
         {
             IRecordingCapture? current=null;
@@ -156,21 +176,44 @@ internal sealed class WidgetRecorder
             limit=TimeSpan.FromMinutes(RecordingModes.Minutes(choice.Mode));
             job.Save(Dir);
             Disk.Write(Path.Combine(Dir,"capture.json"),JsonSerializer.Serialize(job));
+            opening=true;
             await capture.Start(Dir);
             elapsed.Restart();message="录音中";
         }
-        catch(Exception)
+        catch(Exception error)
         {
-            capture?.Dispose();capture=null;
+            problem=RecordingStartProblem.From(error,opening);
+            Discard();
+            message=problem.Short;
+            Remember(problem,error);
+        }
+        finally {changing=false;Paint();}
+        if(closing && capture!=null)await Stop();
+        return problem;
+    }
+    /// <summary>没录成时收拾这一条：放掉麦克风，删掉还没录进声音的文件夹。收拾不掉也不影响下次录。</summary>
+    private void Discard()
+    {
+        try{capture?.Dispose();}
+        catch(Exception){/* 麦克风本来就没打开。 */}
+        capture=null;
+        try{
             if(job!=null && !File.Exists(Path.Combine(Dir,RecordingFiles.Audio))){
                 File.Delete(Path.Combine(Dir,"job.json"));File.Delete(Path.Combine(Dir,"capture.json"));
                 if(!Directory.EnumerateFileSystemEntries(Dir).Any())Directory.Delete(Dir);
             }
-            job=null;elapsed.Reset();
-            message="无法录音，请检查默认麦克风、隐私权限及媒体功能包";
         }
-        finally {changing=false;Paint();}
-        if(closing && capture!=null)await Stop();
+        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){}
+        job=null;elapsed.Reset();
+    }
+    /// <summary>把最近一次没录成的原因和 Windows 原本的报错记在录音文件夹的 last-start-error.txt，排查时看。</summary>
+    private void Remember(RecordingStartProblem problem,Exception error)
+    {
+        try{
+            Disk.Write(Path.Combine(store,"last-start-error.txt"),
+                $"{DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8)):yyyy-MM-dd HH:mm:ss}（北京时间）{problem.Short}，错误码 {problem.Code}\n{error}\n");
+        }
+        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){}
     }
     private async Task Stop()
     {
@@ -209,7 +252,7 @@ internal sealed class WidgetRecorder
             if(owner.IsVisible)dialog.Owner=owner;else dialog.WindowStartupLocation=WindowStartupLocation.CenterScreen;
             dialog.ShowDialog();
             if(dialog.Retry || dialog.Changed)_=Sync(dialog.Retry);
-            if(dialog.StartRequested && !onboarding && capture==null && !changing)_=Start(new RecordingChoice(LastMode));
+            if(dialog.StartRequested && !onboarding && capture==null && !changing)_=StartExplained(owner,new RecordingChoice(LastMode));
             return dialog.StartRequested;
         }
         catch(Exception){message="暂时无法打开录音设置";Paint();return false;}

@@ -64,7 +64,9 @@ internal static class Program
         var tone=Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"recording-tone.mp3");
         var model=new Model();
         using var http=new HttpClient(model);
-        var recorder=new WidgetRecorder(workspace,_=>new Tone(tone),http);
+        // 走查前面用合成音轨；最后一步换成真麦克风，复现「点录音就失败」。
+        var microphone=false;
+        var recorder=new WidgetRecorder(workspace,interrupted=>microphone?(IRecordingCapture)new MicrophoneCapture(interrupted):new Tone(tone),http);
         var library=new RecordingLibrary(recorder.Store);
         var keys=recorder.Keys;
         owner.AttachRecorder(recorder);
@@ -182,6 +184,8 @@ internal static class Program
                 await StatusShots(pending.Status,"07-断网待处理");
                 model.Offline=false;
                 await ModeWalkthrough(owner,recorder,library,model,evidence,Explorer);
+                microphone=true;
+                await RealMicrophone.Run(owner,recorder,evidence);
                 await recorder.Shutdown();code=0;
             }catch(Exception e){Console.Error.WriteLine(e);File.WriteAllText(Path.Combine(evidence,"error.txt"),e.ToString());}
             finally{app.Shutdown(code);}
