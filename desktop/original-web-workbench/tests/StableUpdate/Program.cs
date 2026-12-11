@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
@@ -26,8 +27,11 @@ internal static class Program
         };
         NativeLibrary.Load(Path.Combine(args[0],"WebView2Loader.dll"));
         AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY",args[0]+Path.DirectorySeparatorChar);
-        if (args[1] is "seed-recording" or "verify-recording")
-            return CheckRecordingUpgrade(args[1],args[2],args[3]);
+        if (args[1] is "seed-recording" or "verify-recording"){
+            int result=CheckRecordingUpgrade(args[1],args[2],args[3]);
+            if(result==0 && args[1]=="verify-recording")CheckFailedUpdateRelaunch(args[0]);
+            return result;
+        }
         return Run(args[0],args[1],args[2],args[3]);
     }
     static int CheckRecordingUpgrade(string phase,string workspace,string tone)
@@ -56,6 +60,37 @@ internal static class Program
             Console.WriteLine("3.9.9 read back the 3.9.8 recording, identical MP3 and selected Windows credential.");
         }
         return 0;
+    }
+    static void CheckFailedUpdateRelaunch(string installedDirectory){
+        // The installed UI was stopped after the successful upgrade. A verified download can
+        // later fail the helper's second hash check and another process can prevent renaming it.
+        var directory=Directory.CreateTempSubdirectory();
+        string msi=Path.Combine(directory.FullName,"locked.msi");
+        string error=Path.Combine(directory.FullName,"install.log.error");
+        File.WriteAllText(msi,"changed after verification");
+        try{
+            using var held=File.OpenRead(msi);
+            var update=new StableUpdate(new Version(9,0,0),msi,new string('0',64));
+            update.InstallAfterExit(int.MaxValue); // Original host PID no longer exists.
+            string exe=Path.Combine(installedDirectory,"Haoduoyu.OriginalUi.exe");
+            var deadline=Stopwatch.StartNew();
+            while(deadline.Elapsed<TimeSpan.FromSeconds(40)){
+                System.Threading.Thread.Sleep(250);
+                foreach(var process in Process.GetProcessesByName("Haoduoyu.OriginalUi")){
+                    using(process){
+                        if(process.MainWindowHandle==IntPtr.Zero ||
+                            !string.Equals(process.MainModule?.FileName,exe,StringComparison.OrdinalIgnoreCase))continue;
+                        try{
+                            if(!File.Exists(msi) || File.ReadAllText(error)!="Invalid installer digest")
+                                throw new IOException("Missing evidence of the failed handoff");
+                            Console.WriteLine("Reopened the installed workbench after installer verification and cache quarantine failed.");
+                            return;
+                        }finally{process.Kill();process.WaitForExit();}
+                    }
+                }
+            }
+            throw new IOException("Failed update did not reopen the installed workbench");
+        }finally{directory.Delete(true);}
     }
     static void Shot(string dir,string name){
         var size=Forms.Screen.PrimaryScreen!.Bounds;

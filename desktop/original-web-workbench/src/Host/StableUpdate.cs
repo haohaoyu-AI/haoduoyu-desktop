@@ -171,9 +171,10 @@ internal sealed record StableUpdate(Version Version,string FileName,string Diges
             } catch {
               [IO.File]::WriteAllText(($log+'.error'),$_.Exception.Message)
               if(Test-Path -LiteralPath $path){Move-Item -LiteralPath $path -Destination ($path+'.failed') -Force}
+            } finally {
+              $shortcut=Join-Path ([Environment]::GetFolderPath('Programs')) '好多鱼工作台/好多鱼工作台.lnk'
+              Start-Process -FilePath $shortcut
             }
-            $shortcut=Join-Path ([Environment]::GetFolderPath('Programs')) '好多鱼工作台/好多鱼工作台.lnk'
-            Start-Process -FilePath $shortcut
             """;
         var start=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe")){
             UseShellExecute=false,CreateNoWindow=true
