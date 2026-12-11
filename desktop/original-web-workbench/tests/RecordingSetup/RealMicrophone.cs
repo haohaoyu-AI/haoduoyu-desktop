@@ -5,6 +5,7 @@ using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
 using Haoduoyu.OriginalUi;
@@ -33,11 +34,15 @@ internal static class RealMicrophone
         var devices=await DeviceInformation.FindAllAsync(DeviceClass.AudioCapture);
         notes.Add($"这台 Windows 的录音设备：{devices.Count} 个，可用 {devices.Count(d=>d.IsEnabled)} 个"+
             string.Concat(devices.Select(d=>"\n  · "+d.Name+(d.IsEnabled?"":"（已停用）"))));
+        notes.Add("麦克风隐私开关原来的值："+Consents());
         notes.Add("直接调系统录音接口："+await Probe());
+        notes.Add("三个麦克风开关都设成允许后："+await Switch([(Registry.LocalMachine,Consent),(Registry.CurrentUser,Consent),(Registry.CurrentUser,Consent+@"\NonPackaged")],"Allow",Probe));
         notes.Add("关掉「允许桌面应用访问麦克风」后："+await Denied(Registry.CurrentUser,Consent+@"\NonPackaged",Probe));
         notes.Add("关掉整台电脑的「麦克风访问权限」后："+await Denied(Registry.LocalMachine,Consent,Probe));
         Save();
 
+        // 走查前面打开过资源管理器看存档，先关掉，免得挡住挂件和说明窗口。
+        await CloseExplorer();
         owner.Activate();
         owner.Caption.Widget.IsChecked=true;
         await Wait(()=>Widget()!=null,30,"挂件没有打开");
@@ -71,6 +76,12 @@ internal static class RealMicrophone
             await Wait(()=>!recorder.IsRecording && record.IsEnabled,30,"真麦克风录音没能停下");
             return true;
         }
+        // 说明窗口弹出后提到最前面再截屏。
+        async Task Front(){
+            if(Problem() is not {} shown)return;
+            shown.Topmost=true;shown.Activate();
+            await Task.Delay(300);
+        }
         var explained=0;
         async Task Explained(string name){
             if(seen.Contains(OldNotice))throw new IOException(name+"：挂件还在报原来那句笼统的「无法录音…」");
@@ -78,6 +89,9 @@ internal static class RealMicrophone
             var texts=Texts(dialog).ToList();
             notes.Add(name+" 说明窗口："+string.Join(" / ",texts));
             Screen(Path.Combine(evidence,name+"-说明窗口.png"),dialog);
+            // 一个录音设备都没有时 Windows 也报「拒绝访问」，桌面端要先查设备，说没找到麦克风，而不是让人去开权限。
+            if(devices.All(d=>!d.IsEnabled) && texts[0]!="没找到麦克风")
+                throw new IOException($"{name}：这台机器一个录音设备都没有，说明窗口却说「{texts[0]}」");
             // 说明窗口第一行是原因的短话，挂件顶栏报的也该是这句，而且整句放得下。
             if(!seen.Contains(texts[0]))throw new IOException($"{name}：挂件报的「{string.Join("、",seen.Distinct())}」里没有说明窗口的「{texts[0]}」");
             if(Trimmed(clock,texts[0]))throw new IOException($"{name}：挂件顶栏放不下「{texts[0]}」");
@@ -90,8 +104,10 @@ internal static class RealMicrophone
         async Task Attempt(string name){
             await Settle(()=>record.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)),"挂件点录音后一直没有结果");
             if(await Stopped(name))return;
+            await Front();
             Screen(Path.Combine(evidence,name+"-整屏.png"),null);
             await Explained(name);
+            widget.Activate();
             notes.Add($"{name} 挂件顶栏：「{clock.Text}」，{(Trimmed(clock)?"放不下，后半句成了省略号":"完整显示")}；鼠标悬停：「{clock.ToolTip}」");
             foreach(var mode in new[]{"Dark","Light"}){
                 Appearance(mode);
@@ -124,6 +140,7 @@ internal static class RealMicrophone
             const string pageShot="43-录音页点开始录音";
             await Settle(()=>_=page.ExecuteScriptAsync("document.getElementById('startModes').click()"),"录音页点开始后一直没有结果");
             if(!await Stopped(pageShot)){
+                await Front();
                 Screen(Path.Combine(evidence,pageShot+"-整屏.png"),null);
                 var text=await page.ExecuteScriptAsync("[document.getElementById('record').textContent,document.getElementById('listNotice').textContent,document.getElementById('notice').textContent].join(' | ')");
                 notes.Add(pageShot+" 页面上：「"+System.Text.Json.JsonSerializer.Deserialize<string>(text)+"」");
@@ -140,6 +157,17 @@ internal static class RealMicrophone
             Save();
             widget.Close();
         }
+    }
+
+    private static async Task CloseExplorer()
+    {
+        await Task.Run(()=>{
+            foreach(AutomationElement window in AutomationElement.RootElement.FindAll(TreeScope.Children,
+                new PropertyCondition(AutomationElement.ClassNameProperty,"CabinetWClass")))
+                try{((WindowPattern)window.GetCurrentPattern(WindowPattern.Pattern)).Close();}
+                catch(Exception){/* 关不掉就算了：截图会被挡住一部分，不影响检查结果。 */}
+        });
+        await Task.Delay(800);
     }
 
     private static Window? Widget()=>Application.Current.Windows.OfType<Window>().FirstOrDefault(w=>w.GetType().Name=="GlassTodoWindow" && w.IsVisible);
@@ -168,21 +196,36 @@ internal static class RealMicrophone
         $"{e.GetType().FullName} 0x{e.HResult:X8}「{e.Message.Trim()}」"+(e.InnerException is {} inner?" ← "+Describe(inner):"");
 
     /// <summary>把 Windows 隐私设置里的这个麦克风开关临时关掉（和在设置里点「关」写的是同一个值），做完再恢复。</summary>
-    private static async Task<string> Denied(RegistryKey hive,string path,Func<Task<string>> run)
+    private static Task<string> Denied(RegistryKey hive,string path,Func<Task<string>> run)=>Switch([(hive,path)],"Deny",run);
+
+    /// <summary>临时把这些麦克风开关设成 Allow 或 Deny，做完恢复原值。</summary>
+    private static async Task<string> Switch((RegistryKey Hive,string Path)[] switches,string value,Func<Task<string>> run)
     {
-        RegistryKey key;
-        try{key=hive.CreateSubKey(path);}
-        catch(Exception e) when(e is UnauthorizedAccessException or System.Security.SecurityException){return "没有权限改这个开关，跳过";}
-        using(key){
-            var before=key.GetValue("Value");
-            key.SetValue("Value","Deny");
-            try{await Task.Delay(1000);return await run();}
-            finally{
+        var changed=new List<(RegistryKey Key,object? Before)>();
+        try{
+            foreach(var (hive,path) in switches){
+                RegistryKey key;
+                try{key=hive.CreateSubKey(path);}
+                catch(Exception e) when(e is UnauthorizedAccessException or System.Security.SecurityException){return "没有权限改这个开关，跳过";}
+                changed.Add((key,key.GetValue("Value")));
+                key.SetValue("Value",value);
+            }
+            await Task.Delay(1000);
+            return await run();
+        }
+        finally{
+            foreach(var (key,before) in changed){
                 if(before is null)key.DeleteValue("Value",false);
                 else key.SetValue("Value",before);
+                key.Dispose();
             }
         }
     }
+
+    /// <summary>整台电脑的「麦克风访问权限」、这个用户的应用开关、「让桌面应用访问你的麦克风」现在各是什么。</summary>
+    private static string Consents()=>string.Join("，",new[]{
+        ("整台电脑",Registry.LocalMachine,Consent),("这个用户",Registry.CurrentUser,Consent),("桌面应用",Registry.CurrentUser,Consent+@"\NonPackaged")}
+        .Select(c=>{using var key=c.Item2.OpenSubKey(c.Item3);return c.Item1+" "+(key?.GetValue("Value")??"（没设）");}));
 
     private static async Task Wait(Func<bool> ready,int seconds,string what)
     {

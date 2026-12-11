@@ -17,8 +17,9 @@ internal sealed class MicrophoneCapture(Action interrupted) : IRecordingCapture
     private readonly MediaCapture capture=new();
     public async Task Start(string directory){
         try{await capture.InitializeAsync(new MediaCaptureInitializationSettings{StreamingCaptureMode=StreamingCaptureMode.Audio});}
-        catch(Exception error) when(RecordingStartProblem.Classify(error)!=RecordingStartReason.MicrophonePrivacy){
-            // 麦克风打不开时看看这台电脑有没有能用的录音设备：一个都没有，就直接说没找到麦克风。
+        catch(Exception error){
+            // 一个录音设备都没有时，Windows 也只报「拒绝访问」（0x80070005），和隐私开关关着分不出来。
+            // 所以打不开时先查录音设备：一个能用的都没有，就说没找到麦克风；有的话再按错误码分类。
             if(!await AnyMicrophone())throw new RecordingStartException(RecordingStartReason.NoMicrophone,error);
             throw;
         }
