@@ -37,26 +37,6 @@ try {
         Write-Host "$file $sha $((Get-AuthenticodeSignature "$env:RUNNER_TEMP/$file").Status)"
     }
     Msi '3.9.5' 'i' 'install-395'
-    $app = Open-Workbench
-    Start-Sleep 15
-    Observe $app '395-clean-15s'
-    Start-Sleep 35
-    Observe $app '395-clean-50s'
-    Get-ChildItem "$root/Updates" -ErrorAction SilentlyContinue | Select Name,Length | Out-Host
-    if (!$app.HasExited) { Stop-Process -Id $app.Id -Force; $app.WaitForExit() }
-    New-Item -Type Directory (Split-Path $draft) -Force | Out-Null
-    [IO.File]::WriteAllText($draft,'retained-395-note')
-    Msi '3.9.8' 'i' 'direct-upgrade-398'
-    $app = Open-Workbench
-    Start-Sleep 18
-    Observe $app '398-after-manual-upgrade'
-    if ($app.HasExited -or !$app.MainWindowHandle.ToInt64()) {throw '3.9.8 window missing'}
-    if ([IO.File]::ReadAllText($draft) -cne 'retained-395-note') {throw 'draft not retained'}
-    Write-Host 'Retained synthetic draft identically.'
-    Stop-Process -Id $app.Id -Force
-    $app.WaitForExit()
-    Msi '3.9.8' 'x' 'reset-runner'
-    Msi '3.9.5' 'i' 'install-395-again'
     # Recreate a previously verified pending 3.9.8 download for this runner user.
     $cache = New-Item -Type Directory "$root/Updates" -Force
     $name = 'Haoduoyu.Desktop-3.9.8-win-x64.msi'
@@ -64,16 +44,33 @@ try {
     Add-Type -AssemblyName System.Security
     $receipt = [Text.Encoding]::ASCII.GetBytes('3.9.8 '+(Get-FileHash "$cache/$name").Hash)
     [IO.File]::WriteAllBytes("$cache/pending.bin",[Security.Cryptography.ProtectedData]::Protect($receipt,$null,[Security.Cryptography.DataProtectionScope]::CurrentUser))
-    $old = Open-Workbench
-    Start-Sleep 3
-    Observe $old '395-with-pending'
-    if (!$old.WaitForExit(45000)) {throw 'Cached update did not exit'}
-    Write-Host "Old PID $($old.Id) exited $($old.ExitCode)"
-    Start-Sleep 30
-    $new = Get-Process -Name Haoduoyu.OriginalUi -ErrorAction SilentlyContinue | Select -First 1
-    if ($new) { Observe $new 'after-auto-handoff' }
+    # A directory at the MSI log path deterministically forces a logging error.
+    # An open read handle models another program preventing the failed MSI rename.
+    New-Item -ItemType Directory (Join-Path $cache 'install.log') | Out-Null
+    $held = [IO.File]::Open((Join-Path $cache $name),'Open','Read','Read')
+    try {
+        foreach ($attempt in 1,2) {
+            $old = Open-Workbench
+            if (!$old.WaitForExit(20000)) {throw "Attempt $attempt stayed open"}
+            Observe $old "blocked-exit-$attempt"
+            $errorFile = Join-Path $cache 'install.log.error'
+            $limit = (Get-Date).AddSeconds(30)
+            while (!(Test-Path $errorFile) -and (Get-Date) -lt $limit) {Start-Sleep -Milliseconds 250}
+            if (!(Test-Path $errorFile)) {throw "Missing installer failure for attempt $attempt"}
+            $reason = Get-Content $errorFile -Raw
+            Write-Host "Attempt $attempt PID $($old.Id) exit=$($old.ExitCode), $reason"
+            Copy-Item $errorFile "$dir/attempt-$attempt-error.txt"
+            Remove-Item $errorFile
+            Start-Sleep 3
+            if (Get-Process -Name Haoduoyu.OriginalUi -ErrorAction SilentlyContinue) {throw 'Unexpected relaunch with locked cache'}
+            $installer = New-Object -ComObject WindowsInstaller.Installer
+            $products = @($installer.RelatedProducts('{C5979D93-B039-5389-8F05-872676F842A3}'))
+            $version = $installer.ProductInfo($products[0], 'VersionString')
+            Write-Host "Still installed: $version; cached MSI present: $(Test-Path (Join-Path $cache $name))"
+            if ($version -ne '3.9.5' -or $reason -notmatch '1622') { throw 'Unexpected installation result' }
+        }
+    } finally { $held.Dispose() }
 } finally {
-    Copy-Item "$root/Updates/install.log*" $dir -ErrorAction SilentlyContinue
     Get-WinEvent -FilterHashtable @{LogName='Application';StartTime=$begin} -ErrorAction SilentlyContinue |
         Where-Object ProviderName -in 'Application Error','.NET Runtime','Windows Error Reporting','MsiInstaller' |
         Select TimeCreated,ProviderName,Id,Message | Out-File "$dir/application-events.txt"
