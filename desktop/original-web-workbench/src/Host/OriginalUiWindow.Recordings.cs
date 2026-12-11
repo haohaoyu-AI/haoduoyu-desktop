@@ -42,6 +42,7 @@ internal sealed partial class OriginalUiWindow
         recordingsButton.ToolTip="开始录音（"+RecordingModes.Label(recorder.LastMode)+"）";
         System.Windows.Automation.AutomationProperties.SetName(recordingsButton,"开始录音");
         recorder.Reporter.SaveNote=SaveRecordingNote;
+        recorder.ModeChanged+=mode=>PostRecording(new {lastMode=mode});
         widgetRecorder.StateChanged+=(active,notice)=>{
             if(active){
                 recordingsButton.FontFamily=textFont;recordingsButton.FontSize=12;
@@ -226,6 +227,7 @@ internal sealed partial class OriginalUiWindow
     {
         if(action=="settings"){widgetRecorder!.Settings(this);return;}
         if(action=="record"){await widgetRecorder!.Toggle(this);return;}
+        if(action=="selectMode"){widgetRecorder!.SelectMode(id);return;}
         if(action=="begin"){
             string Text(string name)=>message.ValueKind==JsonValueKind.Object && message.TryGetProperty(name,out var value) && value.ValueKind==JsonValueKind.String ? value.GetString()! : "";
             bool yesterday=message.ValueKind==JsonValueKind.Object && message.TryGetProperty("yesterday",out var day) && day.ValueKind==JsonValueKind.True;

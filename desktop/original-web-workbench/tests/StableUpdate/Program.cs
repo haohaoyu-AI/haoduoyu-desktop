@@ -1,9 +1,12 @@
 using System;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
+using System.Security.Cryptography;
+using System.Windows.Automation;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Runtime.Loader;
@@ -26,8 +29,13 @@ internal static class Program
         };
         NativeLibrary.Load(Path.Combine(args[0],"WebView2Loader.dll"));
         AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY",args[0]+Path.DirectorySeparatorChar);
-        if (args[1] is "seed-recording" or "verify-recording")
-            return CheckRecordingUpgrade(args[1],args[2],args[3]);
+        if (args[1] is "seed-recording" or "verify-recording"){
+            int result=CheckRecordingUpgrade(args[1],args[2],args[3]);
+            if(result==0 && args[1]=="verify-recording")CheckFailedUpdateRelaunch(args[0],args[2]);
+            return result;
+        }
+        if(string.Equals(args[0],Path.GetDirectoryName(args[2]),StringComparison.OrdinalIgnoreCase))
+            return RunPublishedUpdater(args[0],args[1],args[3]);
         return Run(args[0],args[1],args[2],args[3]);
     }
     static int CheckRecordingUpgrade(string phase,string workspace,string tone)
@@ -53,9 +61,73 @@ internal static class Program
             throw new IOException("Recording or current Windows credential did not survive the upgrade");
         if (phase=="verify-recording") {
             if(Environment.GetEnvironmentVariable("GITHUB_EVENT_NAME")!="pull_request")keys.Delete(list.Current);
-            Console.WriteLine("3.9.9 read back the 3.9.8 recording, identical MP3 and selected Windows credential.");
+            Console.WriteLine("3.9.10 read back the 3.9.9 recording, identical MP3 and selected Windows credential.");
         }
         return 0;
+    }
+    static void CheckFailedUpdateRelaunch(string installedDirectory,string workspace){
+        string directory=Directory.CreateDirectory(Path.Combine(workspace,"Updates")).FullName;
+        string msi=Path.Combine(directory,"Haoduoyu.Desktop-3.9.11-win-x64.msi");
+        string evidence=Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"update-evidence");
+        string exe=Path.Combine(installedDirectory,"Haoduoyu.OriginalUi.exe");
+        foreach(bool locked in new[]{false,true}){
+            File.WriteAllText(msi,"synthetic invalid MSI");
+            using var held=locked?File.OpenRead(msi):null;
+            var digest=locked?new string('0',64):Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(msi)));
+            new StableUpdate(new Version(3,9,11),msi,digest).InstallAfterExit(int.MaxValue);
+            Process? reopened=null;
+            try{
+                var deadline=Stopwatch.StartNew();
+                while(deadline.Elapsed<TimeSpan.FromSeconds(60)){
+                    System.Threading.Thread.Sleep(250);
+                    reopened??=Process.GetProcessesByName("Haoduoyu.OriginalUi").FirstOrDefault(p=>
+                        !p.HasExited && string.Equals(p.MainModule?.FileName,exe,StringComparison.OrdinalIgnoreCase));
+                    if(reopened==null)continue;
+                    reopened.Refresh();
+                    if(reopened.MainWindowHandle==IntPtr.Zero)continue;
+                    var ui=AutomationElement.FromHandle(reopened.MainWindowHandle);
+                    if(ui.FindFirst(TreeScope.Descendants,new PropertyCondition(AutomationElement.NameProperty,"再试一次"))!=null)break;
+                }
+                var error=UpdateInstallFailure.Read(directory,new Version(3,9,10));
+                if(reopened==null || deadline.Elapsed>=TimeSpan.FromSeconds(60) || error?.Version!=new Version(3,9,11) ||
+                    (locked?error.Reason!="Invalid installer digest":!error.Reason.StartsWith("Installer failed (")) ||
+                    File.Exists(msi)!=locked || (!locked && !File.Exists(msi+".failed")))
+                    throw new IOException("Installed workspace did not reopen with a retry action and matching failure: "+error);
+                Shot(evidence,locked?"10-failed-locked-reopened":"10-failed-msi-reopened");
+                Console.WriteLine("Installed 3.9.10 reopened with 再试一次: "+error);
+            }finally{if(reopened is {HasExited:false}){reopened.Kill();reopened.WaitForExit();}reopened?.Dispose();}
+        }
+        File.Delete(msi);
+        File.Delete(msi+".failed");
+        File.Delete(UpdateInstallFailure.Log(directory));
+    }
+    // Load and execute the actual updater assembly from the published 3.9.9 MSI. Only
+    // GitHub transport is substituted because the candidate is not a public release yet.
+    static int RunPublishedUpdater(string installedDir,string msi,string evidence){
+        if(WorkbenchCaption.ProductVersion!="3.9.9")throw new IOException("Expected the published updater");
+        string root=Directory.CreateTempSubdirectory().FullName;
+        using var manifest=typeof(App).Assembly.GetManifestResourceStream("HostAssetManifest")!;
+        using var bytes=new MemoryStream();
+        manifest.CopyTo(bytes);
+        var assets=AssetCatalog.Load(Path.Combine(installedDir,"site"),bytes.ToArray());
+        var app=new Application{ShutdownMode=ShutdownMode.OnLastWindowClose};
+        var window=new OriginalUiWindow(assets,FileSystemTrust.PrepareProfile(root),Path.Combine(root,"Recovery"),false)
+            {Title="好多鱼工作台",LiveWebsite=true,IsolatedWebsiteFixture=true};
+        var fixture=new UpdateReleaseFixture(msi,"3.9.9","3.9.10"){Newer=true};
+        using var http=new HttpClient(fixture);
+        window.Loaded+=async (_,_)=>{
+            try{
+                window.WatchUpdates(root,http);
+                var surface=(Panel)typeof(OriginalUiWindow).GetField("windowSurface",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(window)!;
+                var card=surface.Children.OfType<UpdateCard>().Single();
+                await Wait(()=>card.Install.IsVisible && card.Message.Text=="3.9.9 → 3.9.10");
+                if(fixture.Downloads!=1)throw new IOException("Published updater download count: "+fixture.Downloads);
+                Shot(evidence,"10-published-399-ready");
+                File.WriteAllText(Path.Combine(evidence,"update-directory.txt"),Path.Combine(root,"Updates"));
+                card.Install.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            }catch(Exception ex){Console.Error.WriteLine(ex);app.Shutdown(1);}
+        };
+        window.Show();return app.Run();
     }
     static void Shot(string dir,string name){
         var size=Forms.Screen.PrimaryScreen!.Bounds;
@@ -67,6 +139,36 @@ internal static class Program
         for(int n=0;n<400;n++){if(predicate())return;await Task.Delay(50);}
         throw new IOException("Update evidence did not reach expected state"+(detail==null?"":": "+detail()));
     }
+    static async Task CheckDownloadPolicy(string root){
+        // Exercise update transport without downloading another full candidate on the runner.
+        string directory=Directory.CreateDirectory(Path.Combine(root,"policy-fixture")).FullName;
+        var source=Path.Combine(directory,"source.msi");
+        File.WriteAllText(source,"synthetic release");
+        var handler=new UpdateReleaseFixture(source,"3.9.10","3.9.11");
+        using var client=new HttpClient(handler);
+        var installed=new Version(3,9,9);
+        var failed=new Version(3,9,10);
+        if(await StableUpdate.Check(client,directory,installed,default,suppressed:failed)!=null || handler.Downloads!=0)
+            throw new IOException("Automatic check downloaded the failed version");
+        string destination=Path.Combine(directory,"Haoduoyu.Desktop-3.9.10-win-x64.msi");
+        File.WriteAllText(destination,"stale bytes");
+        using(var held=File.OpenRead(destination)){
+            try{
+                await StableUpdate.Check(client,directory,installed,default);
+                throw new InvalidOperationException("Expected a sharing violation");
+            }catch(IOException ex) when(StableUpdate.Explain(ex).Contains("占用") && handler.Downloads==0){}
+        }
+        handler.Newer=true;
+        var newer=await StableUpdate.Check(client,directory,installed,default,suppressed:failed);
+        if(newer?.Version!=new Version(3,9,11) || handler.Downloads!=1)
+            throw new IOException("A newer release did not supersede the failed one");
+        // The last published installer wrote an unversioned error after its protected receipt.
+        File.WriteAllText(Path.Combine(directory,"install.log.error"),"Installer failed (1618)");
+        var legacy=UpdateInstallFailure.Read(directory,installed);
+        if(legacy?.Version!=newer.Version || !legacy.Summary.Contains("其他软件") ||
+            legacy.AlreadyShown(directory) || !legacy.AlreadyShown(directory))
+            throw new IOException("Legacy failure was not associated with the release and shown exactly once");
+    }
     static int Run(string appDir,string msi,string exe,string evidence){
         var root=Directory.CreateTempSubdirectory().FullName;
         Directory.CreateDirectory(evidence);
@@ -76,18 +178,38 @@ internal static class Program
         var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
         var w=new OriginalUiWindow(assets,FileSystemTrust.PrepareProfile(root),Path.Combine(root,"Recovery"),false)
             {Title="好多鱼工作台",LiveWebsite=true,IsolatedWebsiteFixture=true};
-        var handler=new UpdateReleaseFixture(msi,"3.9.8","3.9.9");
+        var handler=new UpdateReleaseFixture(msi,"3.9.9","3.9.10");
         using var http=new HttpClient(handler);
         int code=1;
         w.Loaded+=async (_,_)=>{
             try{
-                w.WatchUpdates(root,http,new Version(3,9,8),package=>{
-                    File.WriteAllText(Path.Combine(evidence,"update-directory.txt"),Path.GetDirectoryName(package.FileName));
-                    package.InstallAfterExit(Environment.ProcessId);
-                    code=0;app.Shutdown();
+                await CheckDownloadPolicy(root);
+                // Reuse a download from an earlier session, including its current-user DPAPI receipt.
+                var installed=new Version(3,9,9);
+                using var previousRelease=new HttpClient(new UpdateReleaseFixture(msi,"3.9.9","3.9.11"){Newer=true});
+                _=await StableUpdate.Check(previousRelease,Path.Combine(root,"Updates"),installed,default)
+                    ??throw new IOException("Could not seed a verified pending update");
+                bool requestedInstall=false;
+                w.WatchUpdates(root,http,installed,package=>{
+                    if(!requestedInstall){Console.Error.WriteLine("Startup handed off before an install click");app.Shutdown(1);return;}
+                    throw new System.ComponentModel.Win32Exception(1260,"Synthetic policy denial");
                 });
+                w.Closed+=(_,_)=>{
+                    var blocked=UpdateInstallFailure.Read(Path.Combine(root,"Updates"),installed);
+                    if(requestedInstall && blocked is {Reason:"launch 1260"} && blocked.Version==new Version(3,9,10)){
+                        Console.WriteLine("Blocked helper was caught and saved for the next startup.");
+                        code=0;
+                    }
+                    app.Shutdown(code);
+                };
                 var surface=(Panel)typeof(OriginalUiWindow).GetField("windowSurface",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(w)!;
                 var card=surface.Children.OfType<UpdateCard>().Single();
+                await Wait(()=>card.Install.IsVisible && card.Message.Text=="3.9.9 → 3.9.11");
+                await Task.Delay(600);
+                if(!w.IsVisible || handler.Downloads!=0)throw new IOException("Cached update interrupted startup");
+                Shot(evidence,"10-cached-start-awaits-click");
+                card.Dismiss.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                if(!w.IsVisible || card.IsVisible)throw new IOException("Dismissing cached update closed the workspace");
                 using var menu=TrayMenu.Build(new TraySnapshot("今天",0,[],[]),_=>{},()=>{},()=>{});
                 w.AddUpdateMenuItem(menu);await Task.Delay(600);
                 menu.Show(Forms.Cursor.Position=new System.Drawing.Point(380,260));
@@ -96,7 +218,7 @@ internal static class Program
                 handler.Newer=handler.RejectDigest=true;menu.Items[0].PerformClick();
                 await Wait(()=>card.Message.Text.StartsWith("检查更新失败"));
                 handler.RejectDigest=false;menu.Items[0].PerformClick();
-                await Wait(()=>card.Install.IsVisible && card.Message.Text=="3.9.8 → 3.9.9",()=>$"'{card.Message.Text}' install={card.Install.IsVisible} downloads={handler.Downloads}");
+                await Wait(()=>card.Install.IsVisible && card.Message.Text=="3.9.9 → 3.9.10",()=>$"'{card.Message.Text}' install={card.Install.IsVisible} downloads={handler.Downloads}");
                 foreach(var mode in new[]{"light","dark"}){
                     w.Caption.ApplyPalette(mode=="dark"?Colors.Black:Colors.White,false);
                     await Task.Delay(250);Shot(evidence,"10-ready-"+mode);
@@ -116,6 +238,7 @@ internal static class Program
                 Directory.CreateDirectory(actions);
                 File.WriteAllText(Path.Combine(actions,OriginalUiWindow.UpdateInstallToken.ToString("N")+".action"),"");
                 Shot(evidence,"10-install-from-notification");
+                requestedInstall=true;
                 w.WakeSystem();
             }catch(Exception e){Console.Error.WriteLine(e);app.Shutdown(1);}
         };

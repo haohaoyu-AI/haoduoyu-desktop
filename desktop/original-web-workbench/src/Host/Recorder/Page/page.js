@@ -162,12 +162,15 @@ function openModes() {
   el('modes').showModal();
   document.querySelector('.mode-card[aria-checked=true]').focus();
 }
-for (const card of document.querySelectorAll('.mode-card')) card.onclick = () => { chosen = card.dataset.mode; paintModes(); };
+for (const card of document.querySelectorAll('.mode-card')) card.onclick = () => {
+  chosen = card.dataset.mode;
+  send('selectMode', chosen);
+  paintModes();
+};
 el('dayToday').onclick = () => { yesterday = false; paintModes(); };
 el('dayYesterday').onclick = () => { yesterday = true; paintModes(); };
 el('closeModes').onclick = el('cancelModes').onclick = () => el('modes').close();
 el('startModes').onclick = () => {
-  lastMode = chosen;
   chrome.webview.postMessage({action: 'begin', id: '', mode: chosen, yesterday: chosen === 'diary' && yesterday,
     title: chosen === 'long' ? el('longTitle').value.trim() : ''});
   el('modes').close();
@@ -187,7 +190,10 @@ chrome.webview.addEventListener('message',({data})=>{
       if(value && CSS.supports('color',value)) document.documentElement.style.setProperty('--'+name,value);
     if(data.scheme) document.documentElement.style.colorScheme=data.scheme;
   }
-  if(data.lastMode) lastMode=data.lastMode;
+  if(MODES[data.lastMode]){
+    lastMode=data.lastMode;
+    if(el('modes').open && chosen!==lastMode){chosen=lastMode;paintModes();}
+  }
   if(data.recording!==undefined){
     recording=!!data.recording;
     el('record').textContent=data.recording?'■ 停止'+(MODES[data.mode]||'录音')+(data.elapsed?' '+data.elapsed:''):'● 开始录音';

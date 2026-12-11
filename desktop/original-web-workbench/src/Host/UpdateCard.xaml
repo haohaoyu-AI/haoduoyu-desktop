@@ -16,7 +16,7 @@
     <Grid.RowDefinitions><RowDefinition/><RowDefinition/></Grid.RowDefinitions>
     <TextBlock Text="好多鱼工作台" Foreground="{DynamicResource CaptionInk}" FontWeight="SemiBold"/>
     <Button Grid.Column="1" x:Name="Dismiss" Content="×" Background="Transparent" Padding="6,0" HorizontalAlignment="Right" AutomationProperties.Name="关闭更新提示"/>
-    <TextBlock Grid.Row="1" x:Name="Message" Foreground="{DynamicResource CaptionQuietInk}" Margin="0,8,16,0" VerticalAlignment="Center"/>
+    <TextBlock Grid.Row="1" x:Name="Message" MaxWidth="360" TextWrapping="Wrap" Foreground="{DynamicResource CaptionQuietInk}" Margin="0,8,16,0" VerticalAlignment="Center"/>
     <Button Grid.Row="1" Grid.Column="1" x:Name="Install" Content="更新" Margin="0,4,0,0"/>
   </Grid>
 </Border>

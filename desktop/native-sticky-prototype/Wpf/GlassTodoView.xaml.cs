@@ -193,16 +193,17 @@ public partial class GlassTodoView : UserControl
         else Pin.ClearValue(ForegroundProperty);
     }
 
-    public void EnableRecorder(Func<Task> toggle,Action settings)
+    public void EnableRecorder(Func<Task> toggle,Action settings,Action cycleMode)
     {
         RecordButton.Visibility=RecordingSettings.Visibility=Visibility.Visible;
+        RecordingModeButton.Click+=(_,_)=>cycleMode();
         RecordButton.Click+=async (_,_)=>await toggle();
         RecordingSettings.Click+=(_,_)=>{MoreMenu.IsOpen=false;settings();};
     }
 
     private string lastRecordingStatus="";
     private DateTimeOffset showRecordingStatusUntil;
-    public void RecorderState(bool recording,bool changing,TimeSpan elapsed,string status)
+    public void RecorderState(bool recording,bool changing,TimeSpan elapsed,string status,string modeLabel)
     {
         RecordButton.IsEnabled=!changing;
         RecordButton.Content=recording?"\uE71A":"\uE720";
@@ -220,6 +221,8 @@ public partial class GlassTodoView : UserControl
         RecordingClock.TextTrimming=TextTrimming.CharacterEllipsis;
         RecordingClock.ToolTip=status;
         RecordingClock.Visibility=show?Visibility.Visible:Visibility.Collapsed;
+        RecordingModeButton.Content=modeLabel;
+        RecordingModeButton.Visibility=show || changing?Visibility.Collapsed:Visibility.Visible;
         DateText.Visibility=show?Visibility.Collapsed:Visibility.Visible;
         CollapseButton.IsEnabled=!recording && !changing;
         if(recording)RecordButton.SetResourceReference(ForegroundProperty,"AccentBrush");
