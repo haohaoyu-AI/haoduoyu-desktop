@@ -271,9 +271,10 @@
 
     <!-- Row 1: date, an optional status icon, and four equal icons. The whole row drags the widget. -->
     <Grid>
+     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+     <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" VerticalAlignment="Center">
      <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
       <TextBlock x:Name="DateText" Text="{Binding DateLabel}" FontSize="17" FontWeight="Light" VerticalAlignment="Center"/>
-      <TextBlock x:Name="RecordingClock" Visibility="Collapsed" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" FontSize="14"/>
       <Button x:Name="NoticeIcon" Click="NoticeClicked" Width="20" Height="20" Margin="6,1,0,0" Background="Transparent" shell:WindowChrome.IsHitTestVisibleInChrome="True"
        ToolTip="{Binding NoticeText}" AutomationProperties.Name="{Binding NoticeText}" ToolTipService.InitialShowDelay="200">
        <Button.Style><Style TargetType="Button" BasedOn="{StaticResource IconButton}"><Style.Triggers>
@@ -300,7 +301,11 @@
        </Path>
       </Button>
      </StackPanel>
-     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,-8,0" shell:WindowChrome.IsHitTestVisibleInChrome="True">
+     </Viewbox>
+     <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,-8,0" shell:WindowChrome.IsHitTestVisibleInChrome="True">
+      <TextBlock x:Name="RecordingClock" Visibility="Collapsed" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" FontSize="14"/>
+      <Button x:Name="RecordingModeButton" Visibility="Collapsed" Style="{StaticResource IconButton}" Width="48"
+       FontFamily="Segoe UI, Microsoft YaHei UI" FontSize="13" Foreground="{DynamicResource AccentBrush}" ToolTip="点一下切换录音模式"/>
       <Button x:Name="RecordButton" Visibility="Collapsed" Style="{StaticResource IconButton}" Content="&#xE720;" ToolTip="开始录音" AutomationProperties.Name="开始录音"/>
       <Button x:Name="Pin" ToolTipService.InitialShowDelay="0" Style="{StaticResource PinButton}" Content="&#xE718;" ToolTip="置顶" AutomationProperties.Name="置顶" Click="PinClicked"/>
       <Button x:Name="OpenMain" Style="{StaticResource IconButton}" Content="&#xE8A7;" ToolTip="打开主窗口" AutomationProperties.Name="打开主窗口" Click="OpenClicked"/>

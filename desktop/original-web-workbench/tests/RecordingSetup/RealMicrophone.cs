@@ -176,6 +176,85 @@ internal static class RealMicrophone
         }
     }
 
+    internal static async Task CheckModeSwitch(OriginalUiWindow owner,WidgetRecorder recorder,RecordingLibrary library,string evidence)
+    {
+        await CloseExplorer();
+        owner.Activate();
+        owner.Caption.Widget.IsChecked=true;
+        await Wait(()=>Widget()!=null,30,"挂件没有打开");
+        var widget=Widget()!;
+        var view=(FrameworkElement)widget.Content;
+        var mode=(Button)view.FindName("RecordingModeButton");
+        var record=(Button)view.FindName("RecordButton");
+        var timer=(TextBlock)view.FindName("RecordingClock");
+        var caption=(Button)typeof(OriginalUiWindow).GetField("recordingsButton",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(owner)!;
+        static void Click(Button button)=>button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        async Task Label(string expected){
+            await Wait(()=>mode.IsVisible && Equals(mode.Content,expected) &&
+                caption.ToolTip?.ToString()?.StartsWith("开始录音（"+expected+"）")==true,45,"挂件与主窗口未同步到"+expected);
+        }
+        async Task Snap(string name){
+            widget.Activate();widget.UpdateLayout();await Task.Delay(300);
+            Screen(Path.Combine(evidence,name+".png"),widget);
+        }
+        try{
+            var appearance=widget.GetType().GetMethod("SetAppearance")!;
+            foreach(var skin in new[]{"Light","Dark"}){
+                appearance.Invoke(widget,[Enum.Parse(appearance.GetParameters()[0].ParameterType,skin)]);
+                foreach(var label in new[]{"随手记","日记","长录音"}){
+                    await Label(label);
+                    if(!mode.Focusable || !Equals(mode.ToolTip,"点一下切换录音模式"))throw new IOException("模式标签不能聚焦或缺少切换提示");
+                    await Snap("50-"+skin+"-"+label);
+                    Click(mode);
+                }
+            }
+            await Label("随手记");
+            await owner.Core.ExecuteScriptAsync("document.querySelector('[data-desktop-recordings]').click()");
+            CoreWebView2? Reader()=>Children<WebView2CompositionControl>(owner)
+                .FirstOrDefault(b=>b.CoreWebView2?.Source?.Contains("library.recordings.invalid")==true)?.CoreWebView2;
+            await Wait(()=>Reader()!=null,30,"录音页没打开");
+            var page=Reader()!;
+            async Task Until(string js){
+                for(int i=0;i<300;i++){if(await page.ExecuteScriptAsync(js)=="true")return;await Task.Delay(100);}
+                throw new IOException("录音页未显示："+js);
+            }
+            await Until("document.readyState==='complete' && !!document.getElementById('record').onclick");
+            await page.ExecuteScriptAsync("document.getElementById('record').click()");
+            await Until("document.querySelector('.mode-card[data-mode=note]').getAttribute('aria-checked')==='true'");
+            Click(mode);
+            await Label("日记");
+            await Until("document.querySelector('.mode-card[data-mode=diary]').getAttribute('aria-checked')==='true'");
+            await page.ExecuteScriptAsync("document.getElementById('dayYesterday').click()");
+            await Snap("51-挂件切到日记");
+            var before=library.List().Select(r=>r.Id).ToHashSet();
+            Click(record);
+            await Wait(()=>timer.IsVisible && timer.Text.StartsWith("● 00:0") && recorder.Elapsed.TotalSeconds>=1.5,20,"未见录音计时");
+            if(mode.IsVisible || recorder.RecordingMode!="diary")throw new IOException("录音时还可切换模式或模式错误");
+            await Snap("52-日记录音中");
+            Click(record);
+            await Wait(()=>library.List().Any(r=>!before.Contains(r.Id) && r.HasAudio),30,"日记未存入录音库");
+            var id=library.List().Single(r=>!before.Contains(r.Id)).Id;
+            var job=library.Read(id);
+            if(job.Mode!="diary" || job.BusinessDay!=job.Started.ToOffset(TimeSpan.FromHours(8)).ToString("yyyy-MM-dd") || job.DayBasis!="recording")
+                throw new IOException("挂件日记没有算进录音当天");
+            await Until("document.querySelector('#list button .chip.diary')?.textContent==='日记'");
+            await page.ExecuteScriptAsync("document.querySelector('#list button .chip.diary').closest('button').click()");
+            await Until("document.getElementById('modeChip').textContent==='日记' && document.querySelector('audio').src.includes('"+id+"')");
+            async Task PageShot(string name){
+                await Task.Delay(200);
+                using var image=File.Create(Path.Combine(evidence,name+".png"));
+                await page.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,image);
+            }
+            await PageShot("53-录音列表-今天的日记");
+            await Label("日记");
+            await page.ExecuteScriptAsync("document.getElementById('record').click();document.querySelector('.mode-card[data-mode=long]').click()");
+            await Label("长录音");
+            await PageShot("54-录音页选长录音");
+            await Snap("55-挂件同步长录音");
+            await page.ExecuteScriptAsync("document.getElementById('cancelModes').click();document.getElementById('back').click()");
+        }finally{widget.Close();}
+    }
+
     private static async Task CloseExplorer()
     {
         await Task.Run(()=>{

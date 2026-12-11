@@ -184,6 +184,8 @@ internal static class Program
                 await StatusShots(pending.Status,"07-断网待处理");
                 model.Offline=false;
                 await ModeWalkthrough(owner,recorder,library,model,evidence,Explorer);
+                if(!workspace.EndsWith("preview-recording-walkthrough"))
+                    await RealMicrophone.CheckModeSwitch(owner,recorder,library,evidence);
                 microphone=true;
                 await RealMicrophone.Run(owner,recorder,evidence);
                 await recorder.Shutdown();code=0;
