@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
@@ -278,6 +279,9 @@ internal static class RealMicrophone
         }
     }
 
+    [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr window,int attribute,out DwmFrame frame,int size);
+    [StructLayout(LayoutKind.Sequential)] private struct DwmFrame{public int Left,Top,Right,Bottom;}
+
     /// <summary>截屏：给了窗口就截这个窗口（top 只截最上面这么高，像主人发来的那张），否则截整个主屏。</summary>
     private static void Screen(string path,Window? window,double top=0)
     {
@@ -285,10 +289,16 @@ internal static class RealMicrophone
         if(window==null)area=System.Windows.Forms.Screen.PrimaryScreen!.Bounds;
         else{
             window.UpdateLayout();
-            var origin=window.PointToScreen(new Point(0,0));
-            var scale=PresentationSource.FromVisual(window)!.CompositionTarget!.TransformToDevice.M11;
-            area=new System.Drawing.Rectangle((int)origin.X,(int)origin.Y,(int)Math.Ceiling(window.ActualWidth*scale),
-                (int)Math.Ceiling((top>0?top:window.ActualHeight)*scale));
+            // 说明窗口有标题栏，按 Windows 画出来的整个窗口截（9 是 DWMWA_EXTENDED_FRAME_BOUNDS）；挂件没有标题栏，从内容左上角截。
+            if(window.WindowStyle!=WindowStyle.None && top<=0 &&
+                DwmGetWindowAttribute(new System.Windows.Interop.WindowInteropHelper(window).Handle,9,out var frame,Marshal.SizeOf<DwmFrame>())==0)
+                area=new System.Drawing.Rectangle(frame.Left,frame.Top,frame.Right-frame.Left,frame.Bottom-frame.Top);
+            else{
+                var origin=window.PointToScreen(new Point(0,0));
+                var scale=PresentationSource.FromVisual(window)!.CompositionTarget!.TransformToDevice.M11;
+                area=new System.Drawing.Rectangle((int)origin.X,(int)origin.Y,(int)Math.Ceiling(window.ActualWidth*scale),
+                    (int)Math.Ceiling((top>0?top:window.ActualHeight)*scale));
+            }
         }
         using var image=new System.Drawing.Bitmap(area.Width,area.Height);
         using(var graphics=System.Drawing.Graphics.FromImage(image))
