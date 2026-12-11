@@ -79,8 +79,8 @@ test('production shortcuts share one executable and stable upgrade family outsid
   assert.deepEqual(first.retained_trial_files,[]);
   const wxs=readFileSync(join(a.outputRoot,'SettingsCandidate.wxs'),'utf8');
   assert.match(wxs,/<MajorUpgrade /);
-  assert.equal(first.version,'3.9.9');
-  assert.match(wxs,/<Upgrade Id="83ED3759-2397-5AC6-8A0F-8AE30817D7BF"><UpgradeVersion[^>]+Maximum="3.9.9" IncludeMaximum="yes"/);
+  assert.equal(first.version,'3.9.10');
+  assert.match(wxs,/<Upgrade Id="83ED3759-2397-5AC6-8A0F-8AE30817D7BF"><UpgradeVersion[^>]+Maximum="3.9.10" IncludeMaximum="yes"/);
   assert.equal(first.automatic_sync,true);
   assert.match(wxs,/<StandardDirectory Id="DesktopFolder">/);
   assert.match(wxs,/<Shortcut Id="LaunchDesktop" Name="好多鱼工作台" Target="\[#F_[a-f0-9]+\]"/);

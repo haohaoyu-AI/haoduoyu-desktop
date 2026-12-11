@@ -6,6 +6,9 @@ on:
       - '.github/workflows/release.yml'
       - 'desktop/original-web-workbench/packaging/**'
       - 'desktop/original-web-workbench/src/Host/App.xaml.cs'
+      - 'desktop/original-web-workbench/src/Host/StableUpdate.cs'
+      - 'desktop/original-web-workbench/src/Host/UpdateInstallFailure.cs'
+      - 'desktop/original-web-workbench/tests/StableUpdate/**'
   push:
     tags: ['v*']
   # Auto Release starts this on the new tag (a tag pushed with the workflow token cannot start push workflows).
@@ -53,7 +56,7 @@ jobs:
           }
           ./desktop/original-web-workbench/packaging/Build-ReadOnlyInstaller.ps1 @stamp -Production -Preview:$preview -OutputRoot $build -WixPath "$env:RUNNER_TEMP/wix/wix.exe"
           ./desktop/original-web-workbench/packaging/Prepare-GitHubRelease.ps1 -BuildRoot $build -Bundle "$env:GITHUB_WORKSPACE/release-assets" -Tag $env:RELEASE_TAG
-      - name: Upgrade the published 3.9.8 installation with the stable release asset
+      - name: Upgrade the published 3.9.9 installation with the stable release asset
         if: "!contains(github.ref_name, '-preview')"
         env:
           GH_TOKEN: ${{ github.token }}

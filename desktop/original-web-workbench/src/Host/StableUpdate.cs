@@ -20,20 +20,24 @@ namespace Haoduoyu.OriginalUi;
 internal sealed record StableUpdate(Version Version,string FileName,string Digest)
 {
     private const string Repository="haohaoyu-AI/haoduoyu-desktop";
-    private const string Receipt="pending.bin";
-    internal static async Task<StableUpdate?> Pending(string directory,Version installed,CancellationToken cancel){
-        string receipt=Path.Combine(directory,Receipt);
-        FileSystemTrust.RejectLinksInExistingPath(receipt);
-        if(!File.Exists(receipt))return null;
-        var data=ProtectedData.Unprotect(await File.ReadAllBytesAsync(receipt,cancel),null,DataProtectionScope.CurrentUser);
+    internal const string Receipt="pending.bin";
+    internal static (Version Version,string Digest)? ReadReceipt(string directory){
+        string path=Path.Combine(directory,Receipt);
+        FileSystemTrust.RejectLinksInExistingPath(path);
+        if(!File.Exists(path))return null;
+        var data=ProtectedData.Unprotect(File.ReadAllBytes(path),null,DataProtectionScope.CurrentUser);
         var parts=System.Text.Encoding.ASCII.GetString(data).Split(' ');
-        if(parts.Length!=2 || !Version.TryParse(parts[0],out var version) || version<=installed)return null;
+        return parts.Length==2 && Version.TryParse(parts[0],out var version)?(version,parts[1]):null;
+    }
+    internal static async Task<StableUpdate?> Pending(string directory,Version installed,CancellationToken cancel){
+        if(ReadReceipt(directory) is not {} item || item.Version<=installed)return null;
+        var (version,digest)=item;
         string path=Path.Combine(directory,$"Haoduoyu.Desktop-{version}-win-x64.msi");
         FileSystemTrust.RejectLinksInExistingPath(path);
         if(!File.Exists(path))return null;
         using var file=File.OpenRead(path);
-        return Convert.ToHexString(await SHA256.HashDataAsync(file,cancel)).Equals(parts[1],StringComparison.OrdinalIgnoreCase)
-            ?new(version,path,parts[1]):null;
+        return Convert.ToHexString(await SHA256.HashDataAsync(file,cancel)).Equals(digest,StringComparison.OrdinalIgnoreCase)
+            ?new(version,path,digest):null;
     }
     /// <summary>Follows the Windows system proxy, including PAC, and connects directly when Windows has
     /// none. A bare <see cref="HttpClient"/> would ignore that and can hang with nothing on screen.</summary>
@@ -64,6 +68,7 @@ internal sealed record StableUpdate(Version Version,string FileName,string Diges
         error is TimeoutException or OperationCanceledException or HttpRequestException || BrokeOff(error);
     internal static string Explain(Exception error){
         for(var cursor=error;cursor!=null;cursor=cursor.InnerException){
+            if(cursor is IOException && (cursor.HResult & 0xffff) is 32 or 33)return "安装包正被其他程序占用。请在文件释放后重试。";
             if(cursor is InvalidDataException data)
                 return data.Message.Contains("摘要",StringComparison.Ordinal)
                     ? "安装包校验失败，已丢弃，没有安装。"
@@ -76,12 +81,13 @@ internal sealed record StableUpdate(Version Version,string FileName,string Diges
             if(http.StatusCode is {} code) return $"GitHub 没有给出安装包（{(int)code}）。请稍后再试。";
             return "连不上 GitHub。请确认代理已打开后重试。";
         }
-        if(error is IOException or UnauthorizedAccessException) return "更新文件没有写进本机。请检查磁盘空间后重试。";
+        if(error is UnauthorizedAccessException)return "没有权限读写更新文件。请检查文件夹权限后重试。";
+        if(error is IOException)return "更新文件读写失败。请检查磁盘空间和文件夹权限后重试。";
         if(error is JsonException or KeyNotFoundException or InvalidOperationException)
             return "GitHub 返回的更新信息无法识别，请稍后再试。";
         return "检查更新没有完成，请稍后重试。";
     }
-    internal static async Task<StableUpdate?> Check(HttpClient http,string directory,Version installed,CancellationToken cancel,Action<Version,int>? progress=null){
+    internal static async Task<StableUpdate?> Check(HttpClient http,string directory,Version installed,CancellationToken cancel,Action<Version,int>? progress=null,Version? suppressed=null){
         using var request=new HttpRequestMessage(HttpMethod.Get,$"https://api.github.com/repos/{Repository}/releases/latest");
         request.Headers.UserAgent.ParseAdd("Haoduoyu-Desktop/"+installed);
         using var apiLimit=CancellationTokenSource.CreateLinkedTokenSource(cancel);
@@ -92,7 +98,7 @@ internal sealed record StableUpdate(Version Version,string FileName,string Diges
         var tag=release.GetProperty("tag_name").GetString();
         if(release.GetProperty("draft").GetBoolean() || release.GetProperty("prerelease").GetBoolean() ||
             tag==null || !tag.StartsWith('v') || !Version.TryParse(tag[1..],out var version) ||
-            version.Build<0 || version.Revision>=0 || tag!="v"+version || version<=installed)return null;
+            version.Build<0 || version.Revision>=0 || tag!="v"+version || version<=installed || (suppressed!=null && version<=suppressed))return null;
         var name=$"Haoduoyu.Desktop-{version}-win-x64.msi";
         var asset=release.GetProperty("assets").EnumerateArray().Single(a=>a.GetProperty("name").GetString()==name);
         var digest=asset.GetProperty("digest").GetString();
@@ -109,6 +115,9 @@ internal sealed record StableUpdate(Version Version,string FileName,string Diges
         var temp=Path.Combine(directory,Guid.NewGuid()+".partial");
         try{
             if(!verified){
+                // Remove the invalid destination before downloading: a sharing violation
+                // should not be discovered only after another full MSI has arrived.
+                File.Delete(path);
                 progress?.Invoke(version,0);
                 // A local proxy accepts TCP at once. Give up when GitHub sends nothing for 40 seconds,
                 // instead of leaving the button disabled until the 15-minute overall cap.
@@ -153,6 +162,7 @@ internal sealed record StableUpdate(Version Version,string FileName,string Diges
     }
 
     internal void InstallAfterExit(int pid){
+        new UpdateInstallFailure(Version,"incomplete").Write(Path.GetDirectoryName(FileName)!);
         // Inputs are process environment values, never interpolated into executable script text.
         const string install="""
             $ErrorActionPreference='Stop'
@@ -167,13 +177,20 @@ internal sealed record StableUpdate(Version Version,string FileName,string Diges
               if ($digest -ine $env:HdyUpdateDigest){throw 'Invalid installer digest'}
               $result=Start-Process "$env:SystemRoot/System32/msiexec.exe" -ArgumentList ('/i "'+$path+'" /qn /norestart /l*v "'+$log+'"') -Wait -PassThru
               if($result.ExitCode -notin 0,3010){throw "Installer failed ($($result.ExitCode))"}
-              Remove-Item -LiteralPath $path
+              Remove-Item -LiteralPath $path -ErrorAction SilentlyContinue
+              Remove-Item -LiteralPath ($log+'.error') -ErrorAction SilentlyContinue
             } catch {
-              [IO.File]::WriteAllText(($log+'.error'),$_.Exception.Message)
+              $reason=$_.Exception.Message
+              for($e=$_.Exception; $e; $e=$e.InnerException){
+                if(($e.HResult -band 65535) -in 32,33){$reason='busy';break}
+                if($e -is [UnauthorizedAccessException]){$reason='access';break}
+              }
+              [IO.File]::WriteAllLines(($log+'.error'),[string[]]@($env:HdyUpdateVersion,$reason))
               if(Test-Path -LiteralPath $path){Move-Item -LiteralPath $path -Destination ($path+'.failed') -Force}
             } finally {
               $shortcut=Join-Path ([Environment]::GetFolderPath('Programs')) '好多鱼工作台/好多鱼工作台.lnk'
-              Start-Process -FilePath $shortcut
+              try {Start-Process -FilePath $shortcut}
+              catch {if(Test-Path -LiteralPath $env:HdyOldExe){Start-Process -FilePath $env:HdyOldExe}else{throw}}
             }
             """;
         var start=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe")){
@@ -185,7 +202,9 @@ internal sealed record StableUpdate(Version Version,string FileName,string Diges
         start.Environment["HdyUpdatePid"]=pid.ToString();
         start.Environment["HdyUpdateMsi"]=FileName;
         start.Environment["HdyUpdateDigest"]=Digest;
-        Process.Start(start)?.Dispose();
+        start.Environment["HdyOldExe"]=Environment.ProcessPath;
+        start.Environment["HdyUpdateVersion"]=Version.ToString();
+        using var helper=Process.Start(start)??throw new InvalidOperationException("安装程序没有启动。");
     }
 }
 
@@ -231,7 +250,10 @@ internal sealed partial class OriginalUiWindow
     }
     internal void WatchUpdates(string root,HttpClient? transport=null,Version? installed=null,Action<StableUpdate>? handoff=null){
         var lifetime=new CancellationTokenSource();
+        string directory=Path.Combine(root,"Updates");
         StableUpdate? pending=null;
+        UpdateInstallFailure? failure=null;
+        bool retryCard=false;
         var card=new UpdateCard{Visibility=Visibility.Collapsed};
         card.Resources.MergedDictionaries.Add(caption.Resources);
         Panel.SetZIndex(card,1000);windowSurface.Children.Add(card);
@@ -240,12 +262,26 @@ internal sealed partial class OriginalUiWindow
         string? dismissed=null;
         int presentation=0;
         card.Dismiss.Click+=(_,_)=>{dismissed=pending?.FileName;card.Visibility=Visibility.Collapsed;};
-        bool install=false;
+        StableUpdate? installing=null;
         Closed+=(_,_)=>{
             lifetime.Cancel();
-            if(install && pending!=null){
-                if(handoff!=null)handoff(pending);
-                else pending.InstallAfterExit(Environment.ProcessId);
+            if(installing==null)return;
+            try{
+                if(handoff!=null)handoff(installing);
+                else installing.InstallAfterExit(Environment.ProcessId);
+            }catch(Exception ex){
+                string reason=ex switch{UnauthorizedAccessException=>"access",IOException=>"access",_=>"launch"};
+                var blocked=new UpdateInstallFailure(installing.Version,reason);
+                string help=blocked.Instructions+" 已保存的草稿和录音仍在。安装包："+installing.FileName;
+                try{blocked.Write(directory);}
+                catch(Exception saveError) when(saveError is IOException or UnauthorizedAccessException or InvalidDataException){
+                    MessageBox.Show(help,"自动更新未完成",MessageBoxButton.OK,MessageBoxImage.Warning);
+                }
+                // App.OnExit releases the single-instance mutex before raising Exit.
+                Application.Current.Exit+=(_,_)=>{
+                    try{Process.Start(new ProcessStartInfo(Environment.ProcessPath!){UseShellExecute=false})?.Dispose();}
+                    catch(Exception){MessageBox.Show(help,"请从开始菜单重新打开工作台",MessageBoxButton.OK,MessageBoxImage.Warning);}
+                };
             }
         };
         void Apply(){
@@ -255,15 +291,15 @@ internal sealed partial class OriginalUiWindow
 #endif
             TakeUpdateInstall();
             ForgetUpdateNotification();
-            install=true;exiting=true;Close();
+            if(pending==null)return;
+            installing=pending;exiting=true;Close();
             _=ResetAfterCancelledClose();
         }
         async Task ResetAfterCancelledClose(){
             while(flushingClose && !surfaceClosed)await Task.Delay(50);
-            await Dispatcher.InvokeAsync(()=>{if(!surfaceClosed && !closeAuthorized){install=false;exiting=false;}});
+            await Dispatcher.InvokeAsync(()=>{if(!surfaceClosed && !closeAuthorized){installing=null;exiting=false;}});
 
         }
-        card.Install.Click+=(_,_)=>Apply();
         var systemProxy=transport==null?new WindowsSystemProxy():null;
         HttpClient? owned=null;
         ProxyChoice? ownedChoice=null;
@@ -287,32 +323,63 @@ internal sealed partial class OriginalUiWindow
             if(Dispatcher.CheckAccess())ApplyStatus();
             else if(!Dispatcher.HasShutdownStarted)Dispatcher.Invoke(ApplyStatus);
         }
+        void ShowInstallFailure(UpdateInstallFailure error,bool showCard){
+            pending=null;
+            availableUpdate=null;
+            string detail=error.Instructions+" 日志："+Path.Combine(directory,UpdateInstallFailure.LogName);
+            Status("failed",error.Version.ToString(),detail:detail,stamp:true);
+            if(!showCard)return;
+            presentation++;
+            retryCard=true;
+            card.Message.Text=error.Summary+" ";
+            var download=new System.Windows.Documents.Hyperlink(new System.Windows.Documents.Run("手动下载安装包"));
+            download.Click+=(_,_)=>OpenExternal("https://github.com/haohaoyu-AI/haoduoyu-desktop/releases/latest");
+            card.Message.Inlines.Add(download);
+            card.Message.ToolTip=detail;
+            card.Install.Content="再试一次";
+            card.Install.Visibility=card.Visibility=Visibility.Visible;
+        }
         async Task Check(bool manual,bool first=false){
             await gate.WaitAsync();
             try{
                 if(lifetime.IsCancellationRequested)return;
-                HideBrief();
+                if(first){
+                    failure=UpdateInstallFailure.Read(directory,current);
+                    if(failure!=null){
+                        ForgetUpdateNotification();
+                        ShowInstallFailure(failure,!failure.AlreadyShown(directory));
+                    }
+                }
+                if(manual || failure==null)HideBrief();
                 using var deadline=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
                 deadline.CancelAfter(TimeSpan.FromMinutes(15));
-                var directory=Path.Combine(root,"Updates");
                 StableUpdate? cached=null;
-                if(first){
+                if(first && failure==null){
                     try{cached=await StableUpdate.Pending(directory,current,deadline.Token);}
                     catch(CryptographicException){/* A receipt copied from another profile must be reverified online. */}
                 }
-                if(cached==null)Status("checking");
+                if(cached==null && (manual || failure==null))Status("checking");
                 pending=cached??await StableUpdate.Check(Client(),directory,current,deadline.Token,(version,pct)=>{
                     Status("downloading",version.ToString(),pct);
-                });
+                },manual?null:failure?.Version);
                 if(lifetime.IsCancellationRequested)return;
                 availableUpdate=pending?.Version.ToString();
                 if(pending!=null){
+                    if(failure!=null && pending.Version>=failure.Version){
+                        File.Delete(UpdateInstallFailure.Log(directory));
+                        failure=null;
+                    }
+                    retryCard=false;
+                    card.Install.Content="更新";
+                    card.Message.ToolTip=null;
                     Status("ready",pending.Version.ToString(),100,stamp:true);
                     if(manual || dismissed!=pending.FileName){
                         presentation++;card.Message.Text=$"{current} → {pending.Version}";
                         card.Install.Visibility=card.Visibility=Visibility.Visible;
                     }
                     TryNotify(pending);
+                }else if(failure!=null){
+                    ShowInstallFailure(failure,manual);
                 }else{
                     availableUpdate=null;
                     Status("latest",stamp:true);
@@ -324,6 +391,11 @@ internal sealed partial class OriginalUiWindow
                 if(lifetime.IsCancellationRequested)return;
                 var reason=StableUpdate.Explain(ex);
                 if(StableUpdate.MentionProxy(ex))reason+="（"+ProxyHint()+"）";
+                if(failure!=null){
+                    ShowInstallFailure(failure,manual);
+                    if(manual)Status("failed",detail:failure.Instructions+" "+reason,stamp:true);
+                    return;
+                }
                 Status("failed",detail:reason,stamp:true);
                 if(manual)Brief("检查更新失败，请稍后再试。");
             }finally{gate.Release();}
@@ -363,6 +435,7 @@ internal sealed partial class OriginalUiWindow
             await Task.Delay(3500);
             if(epoch==presentation)card.Visibility=Visibility.Collapsed;
         }
+        card.Install.Click+=async (_,_)=>{if(retryCard)await Check(true);else Apply();};
         checkUpdate=()=>Check(true);
         installUpdate=()=>{
             if(!IsVisible || WindowState==WindowState.Minimized || loadingOffscreen)ShowWorkspace();
