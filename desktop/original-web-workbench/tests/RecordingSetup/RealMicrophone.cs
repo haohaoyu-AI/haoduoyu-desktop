@@ -1,0 +1,223 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using Haoduoyu.OriginalUi;
+using Haoduoyu.OriginalUi.Recorder;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.Wpf;
+using Microsoft.Win32;
+using Windows.Devices.Enumeration;
+
+/// <summary>
+/// 用真麦克风点录音。Actions 的 Windows 机器没有麦克风，正好复现主人电脑上「一点录音就失败」：
+/// 先直接调系统录音接口，记下 Windows 报的错误码（再分别关掉「允许桌面应用访问麦克风」和整台电脑的「麦克风访问权限」各试一次），
+/// 然后像主人那样在挂件上点录音，截下顶栏的提示；最后从主窗口录音页点「开始录音」，看页面上有没有说明。
+/// </summary>
+internal static class RealMicrophone
+{
+    private const string Consent=@"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone";
+    private const string Opening="正在打开麦克风";
+
+    internal static async Task Run(OriginalUiWindow owner,WidgetRecorder recorder,string evidence)
+    {
+        var notes=new List<string>();
+        void Save()=>File.WriteAllLines(Path.Combine(evidence,"40-真麦克风-系统报错.txt"),notes);
+        var devices=await DeviceInformation.FindAllAsync(DeviceClass.AudioCapture);
+        notes.Add($"这台 Windows 的录音设备：{devices.Count} 个，可用 {devices.Count(d=>d.IsEnabled)} 个"+
+            string.Concat(devices.Select(d=>"\n  · "+d.Name+(d.IsEnabled?"":"（已停用）"))));
+        notes.Add("直接调系统录音接口："+await Probe());
+        notes.Add("关掉「允许桌面应用访问麦克风」后："+await Denied(Registry.CurrentUser,Consent+@"\NonPackaged",Probe));
+        notes.Add("关掉整台电脑的「麦克风访问权限」后："+await Denied(Registry.LocalMachine,Consent,Probe));
+        Save();
+
+        owner.Activate();
+        owner.Caption.Widget.IsChecked=true;
+        await Wait(()=>Widget()!=null,30,"挂件没有打开");
+        var widget=Widget()!;
+        var view=(FrameworkElement)widget.Content;
+        T Find<T>(string id) where T:FrameworkElement=>(T)view.FindName(id);
+        var record=Find<Button>("RecordButton");
+        var clock=Find<TextBlock>("RecordingClock");
+        var appearance=widget.GetType().GetMethod("SetAppearance")!;
+        void Appearance(string mode){
+            appearance.Invoke(widget,[Enum.Parse(appearance.GetParameters()[0].ParameterType,mode)]);
+            widget.UpdateLayout();
+        }
+        Appearance("Dark");
+        await Task.Delay(450);
+
+        // 录音器每次刷新都会报一次状态。点下去先是「正在打开麦克风」，打不开时紧跟着报原因。
+        var seen=new List<string>();
+        recorder.StateChanged+=(_,notice)=>seen.Add(notice);
+        async Task Settle(Action start,string what){
+            seen.Clear();
+            start();
+            await Wait(()=>recorder.IsRecording || Problem()!=null ||
+                seen.Contains(Opening) && seen[^1]!=Opening && record.IsEnabled,90,what);
+            await Task.Delay(1500);
+        }
+        async Task<bool> Stopped(string name){
+            if(!recorder.IsRecording)return false;
+            notes.Add(name+"：开始录音了（这台机器有可用的麦克风），没有复现");
+            record.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Wait(()=>!recorder.IsRecording && record.IsEnabled,30,"真麦克风录音没能停下");
+            return true;
+        }
+        async Task Explained(string name){
+            if(Problem() is not {} dialog)return;
+            notes.Add(name+" 说明窗口："+string.Join(" / ",Texts(dialog)));
+            Screen(Path.Combine(evidence,name+"-说明窗口.png"),dialog);
+            dialog.Close();
+            await Wait(()=>Problem()==null,10,"说明窗口没有关上");
+        }
+
+        // 像主人那样点挂件上的麦克风：截整屏、说明窗口（新版才有）和挂件顶栏（深色、浅色）。
+        async Task Attempt(string name){
+            await Settle(()=>record.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)),"挂件点录音后一直没有结果");
+            if(await Stopped(name))return;
+            Screen(Path.Combine(evidence,name+"-整屏.png"),null);
+            await Explained(name);
+            notes.Add($"{name} 挂件顶栏：「{clock.Text}」，{(Trimmed(clock)?"放不下，后半句成了省略号":"完整显示")}；鼠标悬停：「{clock.ToolTip}」");
+            foreach(var mode in new[]{"Dark","Light"}){
+                Appearance(mode);
+                await Task.Delay(450);
+                Screen(Path.Combine(evidence,$"{name}-挂件顶栏-{mode.ToLowerInvariant()}.png"),widget,top:56);
+                Screen(Path.Combine(evidence,$"{name}-挂件-{mode.ToLowerInvariant()}.png"),widget);
+            }
+            Appearance("Dark");
+        }
+        try{
+            await Attempt("41-真麦克风");
+            var skipped=await Denied(Registry.CurrentUser,Consent+@"\NonPackaged",async ()=>{await Attempt("42-关掉桌面应用麦克风权限");return "";});
+            if(skipped.Length>0)notes.Add("42-关掉桌面应用麦克风权限："+skipped);
+
+            // 主窗口录音页：选好随手记点「开始录音」，看页面上有没有说明。
+            owner.Activate();
+            typeof(OriginalUiWindow).GetMethod("ShowRecordings",BindingFlags.NonPublic|BindingFlags.Instance)!.Invoke(owner,[null]);
+            CoreWebView2? Reader()=>Children<WebView2CompositionControl>(owner)
+                .FirstOrDefault(b=>b.CoreWebView2?.Source?.Contains("library.recordings.invalid")==true)?.CoreWebView2;
+            await Wait(()=>Reader()!=null,30,"录音页没有打开");
+            var page=Reader()!;
+            async Task Until(string js){
+                for(int i=0;i<300;i++){if(await page.ExecuteScriptAsync(js)=="true")return;await Task.Delay(100);}
+                throw new IOException("录音页没有到达："+js);
+            }
+            await Until("document.readyState==='complete' && !document.getElementById('record').disabled");
+            await page.ExecuteScriptAsync("document.getElementById('record').click()");
+            await Until("document.getElementById('modes').open");
+            await page.ExecuteScriptAsync("document.querySelector('.mode-card[data-mode=note]').click()");
+            const string pageShot="43-录音页点开始录音";
+            await Settle(()=>_=page.ExecuteScriptAsync("document.getElementById('startModes').click()"),"录音页点开始后一直没有结果");
+            if(!await Stopped(pageShot)){
+                Screen(Path.Combine(evidence,pageShot+"-整屏.png"),null);
+                var text=await page.ExecuteScriptAsync("[document.getElementById('record').textContent,document.getElementById('listNotice').textContent,document.getElementById('notice').textContent].join(' | ')");
+                notes.Add(pageShot+" 页面上：「"+System.Text.Json.JsonSerializer.Deserialize<string>(text)+"」");
+                await Explained(pageShot);
+            }
+            await page.ExecuteScriptAsync("document.getElementById('back').click()");
+        }
+        finally{
+            Save();
+            widget.Close();
+        }
+    }
+
+    private static Window? Widget()=>Application.Current.Windows.OfType<Window>().FirstOrDefault(w=>w.GetType().Name=="GlassTodoWindow" && w.IsVisible);
+    private static Window? Problem()=>Application.Current.Windows.OfType<Window>().FirstOrDefault(w=>w.GetType().Name=="RecordingProblemWindow" && w.IsVisible);
+
+    /// <summary>直接打开一次系统录音接口（和桌面端录音用的同一个），返回 Windows 报的错。</summary>
+    private static async Task<string> Probe()
+    {
+        var dir=Directory.CreateTempSubdirectory("real-microphone-").FullName;
+        MicrophoneCapture? microphone=null;
+        try{
+            microphone=new MicrophoneCapture(()=>{});
+            await microphone.Start(dir).WaitAsync(TimeSpan.FromSeconds(60));
+            await microphone.Stop();
+            return "开始录音了（这台机器有可用的麦克风）";
+        }
+        catch(TimeoutException){return "60 秒没有结果";}
+        catch(Exception e){return Describe(e);}
+        finally{
+            try{microphone?.Dispose();}catch(Exception e){Console.Error.WriteLine("Dispose: "+Describe(e));}
+            try{Directory.Delete(dir,true);}catch(IOException){}
+        }
+    }
+
+    private static string Describe(Exception e)=>
+        $"{e.GetType().FullName} 0x{e.HResult:X8}「{e.Message.Trim()}」"+(e.InnerException is {} inner?" ← "+Describe(inner):"");
+
+    /// <summary>把 Windows 隐私设置里的这个麦克风开关临时关掉（和在设置里点「关」写的是同一个值），做完再恢复。</summary>
+    private static async Task<string> Denied(RegistryKey hive,string path,Func<Task<string>> run)
+    {
+        RegistryKey key;
+        try{key=hive.CreateSubKey(path);}
+        catch(Exception e) when(e is UnauthorizedAccessException or System.Security.SecurityException){return "没有权限改这个开关，跳过";}
+        using(key){
+            var before=key.GetValue("Value");
+            key.SetValue("Value","Deny");
+            try{await Task.Delay(1000);return await run();}
+            finally{
+                if(before is null)key.DeleteValue("Value",false);
+                else key.SetValue("Value",before);
+            }
+        }
+    }
+
+    private static async Task Wait(Func<bool> ready,int seconds,string what)
+    {
+        for(int i=0;i<seconds*20;i++){if(ready())return;await Task.Delay(50);}
+        throw new IOException(what);
+    }
+
+    private static bool Trimmed(TextBlock text)
+    {
+        if(text.Text.Length==0 || double.IsInfinity(text.MaxWidth))return false;
+        var formatted=new FormattedText(text.Text,System.Globalization.CultureInfo.CurrentUICulture,text.FlowDirection,
+            new Typeface(text.FontFamily,text.FontStyle,text.FontWeight,text.FontStretch),text.FontSize,Brushes.Black,
+            VisualTreeHelper.GetDpi(text).PixelsPerDip);
+        return formatted.WidthIncludingTrailingWhitespace>text.MaxWidth;
+    }
+
+    private static IEnumerable<string> Texts(DependencyObject node)
+    {
+        for(int i=0;i<VisualTreeHelper.GetChildrenCount(node);i++){
+            var child=VisualTreeHelper.GetChild(node,i);
+            if(child is TextBlock {Text.Length:>0} text && text.IsVisible)yield return text.Text;
+            foreach(var next in Texts(child))yield return next;
+        }
+    }
+
+    private static IEnumerable<T> Children<T>(DependencyObject node) where T:FrameworkElement
+    {
+        for(int i=0;i<VisualTreeHelper.GetChildrenCount(node);i++){
+            var child=VisualTreeHelper.GetChild(node,i);
+            if(child is T match && match.IsVisible)yield return match;
+            foreach(var next in Children<T>(child))yield return next;
+        }
+    }
+
+    /// <summary>截屏：给了窗口就截这个窗口（top 只截最上面这么高，像主人发来的那张），否则截整个主屏。</summary>
+    private static void Screen(string path,Window? window,double top=0)
+    {
+        System.Drawing.Rectangle area;
+        if(window==null)area=System.Windows.Forms.Screen.PrimaryScreen!.Bounds;
+        else{
+            window.UpdateLayout();
+            var origin=window.PointToScreen(new Point(0,0));
+            var scale=PresentationSource.FromVisual(window)!.CompositionTarget!.TransformToDevice.M11;
+            area=new System.Drawing.Rectangle((int)origin.X,(int)origin.Y,(int)Math.Ceiling(window.ActualWidth*scale),
+                (int)Math.Ceiling((top>0?top:window.ActualHeight)*scale));
+        }
+        using var image=new System.Drawing.Bitmap(area.Width,area.Height);
+        using(var graphics=System.Drawing.Graphics.FromImage(image))
+            graphics.CopyFromScreen(area.Location,System.Drawing.Point.Empty,area.Size);
+        image.Save(path,System.Drawing.Imaging.ImageFormat.Png);
+    }
+}
