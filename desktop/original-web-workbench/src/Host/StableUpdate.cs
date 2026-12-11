@@ -311,8 +311,7 @@ internal sealed partial class OriginalUiWindow
                         presentation++;card.Message.Text=$"{current} → {pending.Version}";
                         card.Install.Visibility=card.Visibility=Visibility.Visible;
                     }
-                    if(first && cached!=null)Apply();
-                    else TryNotify(pending);
+                    TryNotify(pending);
                 }else{
                     availableUpdate=null;
                     Status("latest",stamp:true);
