@@ -6,8 +6,8 @@ $begin = Get-Date
 Add-Type -AssemblyName System.Drawing,System.Windows.Forms
 Start-Transcript "$dir/steps.txt"
 function Msi($v,$verb,$phase) {
-    $msi = "$env:RUNNER_TEMP/Haoduoyu.Desktop-$v-win-x64.msi"
-    $p = Start-Process msiexec -ArgumentList "/$verb `"$msi`" /qn /norestart /l*v `"$dir/$phase.log`"" -Wait -PassThru
+    $msi = Join-Path $env:RUNNER_TEMP "Haoduoyu.Desktop-$v-win-x64.msi"
+    $p = Start-Process msiexec -ArgumentList "/$verb `"$msi`" /qn /norestart /l*v `"$dir\$phase.log`"" -Wait -PassThru
     Write-Host "$phase MSI $($p.ExitCode)"
     if ($p.ExitCode -notin 0,3010) { throw "$phase failed" }
 }
