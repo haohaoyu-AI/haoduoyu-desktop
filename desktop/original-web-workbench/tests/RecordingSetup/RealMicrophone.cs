@@ -17,12 +17,14 @@ using Windows.Devices.Enumeration;
 /// <summary>
 /// 用真麦克风点录音。Actions 的 Windows 机器没有麦克风，正好复现主人电脑上「一点录音就失败」：
 /// 先直接调系统录音接口，记下 Windows 报的错误码（再分别关掉「允许桌面应用访问麦克风」和整台电脑的「麦克风访问权限」各试一次），
-/// 然后像主人那样在挂件上点录音，截下顶栏的提示；最后从主窗口录音页点「开始录音」，看页面上有没有说明。
+/// 然后像主人那样在挂件上点录音，截下顶栏的提示；最后从主窗口录音页点「开始录音」。
+/// 每次没录成都要弹出说明窗口写全原因，挂件顶栏的短话和窗口标题一致、不被截断，原始报错记进 last-start-error.txt。
 /// </summary>
 internal static class RealMicrophone
 {
     private const string Consent=@"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone";
     private const string Opening="正在打开麦克风";
+    private const string OldNotice="无法录音，请检查默认麦克风、隐私权限及媒体功能包";
 
     internal static async Task Run(OriginalUiWindow owner,WidgetRecorder recorder,string evidence)
     {
@@ -69,12 +71,19 @@ internal static class RealMicrophone
             await Wait(()=>!recorder.IsRecording && record.IsEnabled,30,"真麦克风录音没能停下");
             return true;
         }
+        var explained=0;
         async Task Explained(string name){
-            if(Problem() is not {} dialog)return;
-            notes.Add(name+" 说明窗口："+string.Join(" / ",Texts(dialog)));
+            if(seen.Contains(OldNotice))throw new IOException(name+"：挂件还在报原来那句笼统的「无法录音…」");
+            if(Problem() is not {} dialog)throw new IOException(name+"：录音没开始，却没有弹出说明窗口");
+            var texts=Texts(dialog).ToList();
+            notes.Add(name+" 说明窗口："+string.Join(" / ",texts));
             Screen(Path.Combine(evidence,name+"-说明窗口.png"),dialog);
+            // 说明窗口第一行是原因的短话，挂件顶栏报的也该是这句，而且整句放得下。
+            if(!seen.Contains(texts[0]))throw new IOException($"{name}：挂件报的「{string.Join("、",seen.Distinct())}」里没有说明窗口的「{texts[0]}」");
+            if(Trimmed(clock,texts[0]))throw new IOException($"{name}：挂件顶栏放不下「{texts[0]}」");
             dialog.Close();
             await Wait(()=>Problem()==null,10,"说明窗口没有关上");
+            explained++;
         }
 
         // 像主人那样点挂件上的麦克风：截整屏、说明窗口（新版才有）和挂件顶栏（深色、浅色）。
@@ -121,6 +130,11 @@ internal static class RealMicrophone
                 await Explained(pageShot);
             }
             await page.ExecuteScriptAsync("document.getElementById('back').click()");
+
+            // 最近一次没录成的原因和 Windows 原本的报错留在录音文件夹里，排查时让主人发这个文件。
+            var log=Path.Combine(recorder.Store,"last-start-error.txt");
+            if(File.Exists(log))File.Copy(log,Path.Combine(evidence,"44-last-start-error.txt"),true);
+            else if(explained>0)throw new IOException("录音没开始，却没有记下 last-start-error.txt");
         }
         finally{
             Save();
@@ -176,13 +190,15 @@ internal static class RealMicrophone
         throw new IOException(what);
     }
 
-    private static bool Trimmed(TextBlock text)
+    /// <summary>这句话放进挂件顶栏会不会被截成省略号。顶栏有提示时最宽 110。</summary>
+    private static bool Trimmed(TextBlock text,string? value=null)
     {
-        if(text.Text.Length==0 || double.IsInfinity(text.MaxWidth))return false;
-        var formatted=new FormattedText(text.Text,System.Globalization.CultureInfo.CurrentUICulture,text.FlowDirection,
+        value??=text.Text;
+        if(value.Length==0)return false;
+        var formatted=new FormattedText(value,System.Globalization.CultureInfo.CurrentUICulture,text.FlowDirection,
             new Typeface(text.FontFamily,text.FontStyle,text.FontWeight,text.FontStretch),text.FontSize,Brushes.Black,
             VisualTreeHelper.GetDpi(text).PixelsPerDip);
-        return formatted.WidthIncludingTrailingWhitespace>text.MaxWidth;
+        return formatted.WidthIncludingTrailingWhitespace>(double.IsInfinity(text.MaxWidth)?110:text.MaxWidth);
     }
 
     private static IEnumerable<string> Texts(DependencyObject node)
