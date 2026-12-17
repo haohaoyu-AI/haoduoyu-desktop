@@ -52,6 +52,9 @@ internal static class Scenario
         var data=Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"evidence-profile-"+(phase is "reopen" || phase.StartsWith("widget",StringComparison.Ordinal)?"after":phase));
         var profile=FileSystemTrust.PrepareProfile(data);
         if(phase=="legacy-seed")return WebsiteLegacySeed.Run(app,assets,directory);
+#if LOGIN_ACCEPTANCE
+        if(phase.StartsWith("login-",StringComparison.Ordinal))return LoginEvidence.Run(app,assets,profile,directory,phase=="login-widget");
+#endif
         if(phase=="latest-website")return LatestWebsiteEvidence.Run(app,assets,installed,directory);
         if(phase.StartsWith("website-",StringComparison.Ordinal))return WebsiteEvidence.Run(app,assets,phase,directory);
         if(phase=="close")return CloseEvidence.Run(app,assets,profile,directory);

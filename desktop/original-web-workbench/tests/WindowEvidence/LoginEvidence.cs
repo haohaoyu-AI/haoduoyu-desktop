@@ -1,0 +1,124 @@
+#if LOGIN_ACCEPTANCE
+using System;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Reflection;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using Haoduoyu.NativeSticky;
+using Haoduoyu.OriginalUi;
+using Haoduoyu.OriginalUi.Policy;
+using Haoduoyu.OriginalUi.Recorder;
+
+internal static class LoginEvidence
+{
+    internal static int Run(Application app,AssetCatalog assets,string profile,string output,bool widgetOnly)
+    {
+        if(Dns.GetHostAddresses("haoduoyu.xyz").Any(ip=>!IPAddress.IsLoopback(ip)))throw new IOException("Site not isolated");
+        var root=Path.GetDirectoryName(profile)!;
+        var window=new OriginalUiWindow(assets,profile,Path.Combine(profile,"Recovery"),false)
+            {LiveWebsite=true,IsolatedWebsiteFixture=true,Title="好多鱼工作台"};
+        var capture=new LiveCapture(window,output);
+        const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic;
+        object? Field(string name)=>typeof(OriginalUiWindow).GetField(name,flags)!.GetValue(window);
+        var recorder=new WidgetRecorder(root);
+        window.AttachRecorder(recorder);
+        static async Task Wait(Func<bool> done,string name,int seconds=5){
+            for(int i=0;i<seconds*20;i++){if(done())return;await Task.Delay(50);}
+            throw new IOException("Timeout: "+name);
+        }
+        bool LoginVisible()=>window.IsVisible && (bool)Field("loginPage")! && (bool)Field("revealed")! &&
+            Field("websiteError")==null && !(bool)Field("loadingOffscreen")! && !window.Caption.Widget.IsEnabled;
+        GlassTodoWindow? Widget()=>app.Windows.OfType<GlassTodoWindow>().FirstOrDefault();
+        async Task Shot(string name){
+            var widget=Widget()!;
+            widget.Activate();await Task.Delay(400);
+            LatestWebsiteEvidence.ShotAround(widget,Path.Combine(output,name+".png"));
+        }
+        async Task Check(){
+            await Wait(LoginVisible,"visible login");
+            capture.Mark("登录页已揭开");
+            await Task.Delay(350);
+            await capture.Still(widgetOnly?"01-widget-launch":"03-cold-login");
+            var core=window.Core;
+            if(!widgetOnly){
+                await Task.Delay(61000);
+                if(!LoginVisible() || await core.ExecuteScriptAsync("!!document.querySelector('#login-form')")!="true")
+                    throw new IOException("Login was replaced");
+                await capture.Still("04-login-after-61-seconds");
+            }
+            await core.ExecuteScriptAsync("document.querySelector('form').requestSubmit()");
+            await Wait(()=>window.Caption.Widget.IsEnabled,"widget enabled");
+            if(!widgetOnly)window.Caption.Widget.IsChecked=true;
+            await Wait(()=>Widget()?.Model is {CanWrite:true,PendingCount:1},"widget loaded");
+            var widget=Widget()!;
+            var model=widget.Model;
+            await Shot(widgetOnly?"02-widget-auto-open":"05-late-login-widget");
+            if(widgetOnly){widget.Close();return;}
+            model.Draft="合成草稿 · 观察叶脉";
+            await core.ExecuteScriptAsync("logout()");
+            await Wait(LoginVisible,"logout");
+            var view=(GlassTodoView)widget.Content;
+            bool Covered()=>((Button)view.FindName("LoginPrompt")).IsVisible && !((Border)view.FindName("Surface")).IsVisible;
+            if(!Covered() || model.Draft!="合成草稿 · 观察叶脉")throw new IOException("Logout privacy or draft failure");
+            await Shot("06-logout-draft-retained");
+            await core.ExecuteScriptAsync("signIn('a')");
+            await Wait(()=>!Covered() && model.CanWrite,"same workspace");
+            if(model.Draft!="合成草稿 · 观察叶脉")throw new IOException("Lost draft");
+            await Shot("07-restored-draft");
+            // Revoke on server without changing the current page, then write from the widget first.
+            await core.CallDevToolsProtocolMethodAsync("Runtime.evaluate","""{"expression":"fetch('/logout',{method:'POST'}).then(()=>true)","awaitPromise":true}""");
+            await model.AddAsync();
+            if(!model.CanWrite || !model.TryClose() || model.Draft!="合成草稿 · 观察叶脉" || !Covered())
+                throw new IOException("401 left an unknown write or lost input: "+model.Status);
+            await Shot("08-401-close-allowed");
+            await Task.Delay(1800);
+            widget.Close();
+            if(Widget()!=null)throw new IOException("Widget could not close");
+            await Wait(LoginVisible,"401 login");
+            var job=new RecordingJob{Seconds=1,Phase="audio",Mode="note",SyncRoot=Directory.CreateDirectory(Path.Combine(root,"archive")).FullName,
+                RetryAfter=DateTimeOffset.UtcNow.AddHours(1),LibraryRetryAfter=DateTimeOffset.UtcNow.AddMinutes(15),
+                Status="原音已保存，登录网站后自动整理"};
+            var dir=Directory.CreateDirectory(Path.Combine(recorder.Store,job.Id)).FullName;
+            File.Copy(Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"recording-tone.mp3"),Path.Combine(dir,RecordingFiles.Audio));
+            job.Save(dir);
+            await core.ExecuteScriptAsync("signIn('b')");
+            await Wait(()=>(bool)Field("websiteReady")!,"other account");
+            await Task.Delay(1800);
+            async Task Counts(int expected){
+                var result=await core.CallDevToolsProtocolMethodAsync("Runtime.evaluate",System.Text.Json.JsonSerializer.Serialize(new {
+                    expression="fetch('/counts').then(r=>r.json()).then(c=>{document.querySelector('#counts').textContent='转写 '+c.process+' · 碎碎念 '+c.notes+' · 录音库 '+c.library;return Object.values(c).every(n=>n==="+expected+")})",
+                    awaitPromise=true,returnByValue=true}));
+                using var doc=System.Text.Json.JsonDocument.Parse(result);
+                if(!doc.RootElement.GetProperty("result").GetProperty("value").GetBoolean())throw new IOException("Unexpected upload count");
+                await Task.Delay(250);
+            }
+            await Counts(0);
+            await capture.Still("09-other-account-no-replay");
+            await core.ExecuteScriptAsync("logout()");
+            await Wait(LoginVisible,"second logout");
+            await core.ExecuteScriptAsync("signIn('a')");
+            await Wait(()=>new RecordingLibrary(recorder.Store).Read(job.Id).Library=="done","resume within 10 seconds",10);
+            recorder.Resume();
+            await Task.Delay(1200);
+            await Counts(1);
+            await capture.Still("10-same-account-once");
+            window.Caption.Widget.IsChecked=true;
+            await Wait(()=>Widget()?.Model is {CanWrite:true,Draft:"合成草稿 · 观察叶脉"},"draft reopened after 401");
+            await Shot("11-401-draft-reopened");
+            Widget()!.Close();
+        }
+        int code=1;
+        window.Loaded+=async (_,_)=>{
+            try {await Check();code=0;}
+            catch(Exception e){Console.Error.WriteLine(e);File.WriteAllText(Path.Combine(output,"failure.txt"),e.ToString());}
+            typeof(OriginalUiWindow).GetField("closeAuthorized",flags)!.SetValue(window,true);
+            app.Shutdown(code);
+        };
+        if(widgetOnly)window.LaunchForWidget();else window.Show();
+        app.Run();return code;
+    }
+}
+#endif

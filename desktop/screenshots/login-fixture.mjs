@@ -1,0 +1,66 @@
+// Windows runner only. The WebView and native HttpClient both resolve the site to loopback.
+import {createServer} from 'node:https';
+import {readFile, writeFile} from 'node:fs/promises';
+import {resolve} from 'node:path';
+if (process.env.GITHUB_ACTIONS !== 'true') throw Error('CI only');
+const temp = process.env.RUNNER_TEMP;
+const page = `<!doctype html><html lang="zh"><meta charset="utf-8">
+<meta name="haoduoyu-shell-version" content="${'a'.repeat(64)}">
+<style>body{background:#faf8f3;color:#292722;font:17px "Microsoft YaHei"}main{width:330px;margin:14vh auto}
+input,button{box-sizing:border-box;display:block;width:100%;padding:12px;margin:15px 0;font:inherit}
+button{background:#282622;color:white;border:0;border-radius:6px}small{color:#706960}</style>
+<div id="app"></div><script>
+const app=document.querySelector('#app');
+async function api(path,body){
+ const r=await fetch('/api/v1/'+path,body?{method:'POST',body:JSON.stringify(body)}:{});
+ const value=await r.json();
+ if(!r.ok) throw Object.assign(new Error(),{status:r.status,code:value.error.code});
+ return value.data;
+}
+function login(){
+ app.innerHTML='<main id="main" class="minimal-login"><small>好多鱼 · 隔离验收</small><form id="login-form"><h2>登录</h2><input placeholder="用户名"><input type="password" placeholder="密码"><button>登录</button></form></main>';
+ document.querySelector('form').onsubmit=async e=>{e.preventDefault();await signIn("a")};
+}
+async function signIn(user){
+ await fetch('/login/'+user,{method:'POST'});
+ app.innerHTML='<div class="shell" data-user="public-business"><main id="main"><small>好多鱼 · 隔离验收</small><h2>每日待办</h2>整理植物观察册<p id="counts"></p><button onclick="logout()">退出</button></main></div>';
+}
+async function logout(){await fetch('/logout',{method:'POST'});login()}
+window.haoduoyuDesktop={
+ version:1,readTodos:date=>api('todos?date='+date),createTodo:row=>api('todos',row),
+ readNotes:({date,category})=>({date,category,entries:[]}),todoTags:()=>({tags:{}}),
+ widgetTags:()=>({tags:[]}),createNote:row=>api('notes',row),flushDrafts:()=>{},
+ focusCurrent:()=>({today:{date:'',total_seconds:0},session:null})
+};
+login();
+</script></html>`;
+let current='', counts={process:0,notes:0,library:0};
+const server=createServer({pfx:await readFile(resolve(temp,'website-test.pfx')),passphrase:'runner-fixture'},async(req,res)=>{
+ const u=new URL(req.url,'https://haoduoyu.xyz'), path=u.pathname;
+ const chunks=[];for await(const chunk of req)chunks.push(chunk);
+ res.setHeader('Cache-Control','no-store');
+ if(path==='/'){res.setHeader('Content-Type','text/html;charset=utf-8');return res.end(page)}
+ const json=data=>res.end(JSON.stringify({data}));
+ if(/^\/login\/[ab]$/.test(path)){
+   current=path.at(-1).repeat(64);
+   res.setHeader('Set-Cookie','matrix_session='+current+'; Path=/; HttpOnly; Secure; SameSite=Strict');
+   return json(true);
+ }
+ if(path==='/logout'){current='';return json(true)}
+ if(path==='/counts')return json(counts);
+ if(!current||req.headers.cookie!=='matrix_session='+current){
+   res.writeHead(401,{'Content-Type':'application/json'});
+   return res.end(JSON.stringify({error:{code:'LOGIN_REQUIRED'}}));
+ }
+ const date=u.searchParams.get('date');
+ if(path.endsWith('/scope'))return json({scope_only:true,complete:true,scope_id:current});
+ if(path.endsWith('/todos')&&req.method==='GET')return json({date,today:date,items:[
+   {id:'11223344-5566-4788-9900-112233445566',text:'整理植物观察册',version:1,completed:false,deleted_at:null,date}]});
+ if(path.endsWith('/todos'))return json({...JSON.parse(Buffer.concat(chunks)),version:1,completed:false,deleted_at:null});
+ if(path.endsWith('/recording/process')){counts.process++;return json({transcript:'合成随手记',analysis:'观察叶脉'})}
+ if(path.endsWith('/notes')){counts.notes++;return json(JSON.parse(Buffer.concat(chunks)))}
+ if(path.endsWith('/recordings/enabled'))return json({enabled:true});
+ if(path.endsWith('/recordings')){counts.library++;return json({version:1})}
+ res.writeHead(404);res.end();
+});
+server.listen(443,'127.0.0.1',()=>writeFile(resolve(temp,'login-ready.txt'),'ready'));

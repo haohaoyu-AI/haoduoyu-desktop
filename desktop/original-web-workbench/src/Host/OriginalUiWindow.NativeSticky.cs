@@ -105,7 +105,7 @@ internal sealed partial class OriginalUiWindow
         };
         Ready.ContinueWith(task =>
         {
-            if (task.IsCompletedSuccessfully) Dispatcher.InvokeAsync(() => { caption.Widget.IsEnabled = true; UpdateWidgetButton(); });
+            if (task.IsCompletedSuccessfully) Dispatcher.InvokeAsync(() => { caption.Widget.IsEnabled = WidgetDocument(); UpdateWidgetButton(); });
         }, TaskScheduler.Default);
         core.WebMessageReceived += async (_, message) =>
         {
@@ -140,7 +140,7 @@ internal sealed partial class OriginalUiWindow
 
     private bool WidgetDocument() =>
 #if DESKTOP_PRODUCTION
-        LiveWebsite ? websiteReady && IsWebsite(Core.Source) :
+        LiveWebsite ? websiteReady && nativeQueuesReady && IsWebsite(Core.Source) :
 #endif
         RequestPolicy.IsDocumentNavigation(Core.Source);
 
@@ -316,6 +316,7 @@ internal sealed partial class OriginalUiWindow
     /// <summary>A widget-only launch while running: show the widget, leave the workbench as it is.</summary>
     internal void OpenWidgetFromLaunch()
     {
+        if(loginPage){ShowWorkspace();return;}
         if (stickyWindow is not null) stickyWindow.Activate();
         else if (ready.Task.IsCompletedSuccessfully) _ = OpenNativeStickyAsync();
         else if (!ready.Task.IsCompleted) openWidgetWhenReady = true;

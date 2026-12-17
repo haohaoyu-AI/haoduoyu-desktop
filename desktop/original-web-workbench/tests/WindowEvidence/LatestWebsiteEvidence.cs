@@ -319,7 +319,7 @@ internal static class LatestWebsiteEvidence
         return code;
     }
 
-    private static void ShotAround(Window widget, string file)
+    internal static void ShotAround(Window widget, string file)
     {
         var origin = widget.PointToScreen(new Point(0, 0));
         var corner = widget.PointToScreen(new Point(widget.ActualWidth, widget.ActualHeight));

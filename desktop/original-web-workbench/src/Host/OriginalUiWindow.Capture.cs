@@ -35,6 +35,7 @@ internal sealed partial class OriginalUiWindow
     }
     private async Task FocusWidgetNote()
     {
+        if(LiveWebsite && (loginPage || websiteReady && !nativeQueuesReady)){ShowWorkspace();return;}
         if(stickyWindow==null)await OpenNativeStickyAsync(noteOnly:LiveWebsite);
         if(stickyWindow is not {} window)return;
         window.Show();window.SetCollapsed(false);window.Activate();

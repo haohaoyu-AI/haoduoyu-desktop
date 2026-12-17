@@ -31,8 +31,11 @@ public sealed class StickyViewModel(LocalTodoClient client, DateOnly date, bool 
     public Func<string,bool>? PersistNote {private get;set;}
     public bool SavedNoteDraft {get;private set;}
     public void RestoreNote(string text){noteDraft=text;SavedNoteDraft=true;if(notesTab)Changed(nameof(Draft));}
-    public bool HasDraft => todoDraft.Length!=0 || noteDraft.Length!=0 && !SavedNoteDraft;
-    public string Draft { get => draft; set { draft = value; if(notesTab)SavedNoteDraft=PersistNote?.Invoke(value)==true; Changed(); Changed(nameof(HasDraft)); } }
+    public Func<string,bool>? PersistTodo {private get;set;}
+    private bool savedTodoDraft;
+    public void SaveTodoDraft(){if(todoDraft.Length>0)savedTodoDraft=PersistTodo?.Invoke(todoDraft)==true;}
+    public bool HasDraft => todoDraft.Length!=0 && !savedTodoDraft || noteDraft.Length!=0 && !SavedNoteDraft;
+    public string Draft { get => draft; set { draft = value; if(!notesTab && savedTodoDraft)savedTodoDraft=PersistTodo?.Invoke(value)==true; if(notesTab)SavedNoteDraft=PersistNote?.Invoke(value)==true; Changed(); Changed(nameof(HasDraft)); } }
 
     /// <summary>The 待办 | 碎碎念 tabs: the list and the box below follow the tab.</summary>
     public bool NotesTab { get => notesTab; set { if (notesTab == value) return; notesTab = value; Changed(nameof(Draft)); NotifyAll(); } }
@@ -116,7 +119,7 @@ public sealed class StickyViewModel(LocalTodoClient client, DateOnly date, bool 
     {
         var originalDraft = todoDraft;
         var saved = await client.CreateAsync(Date, originalDraft,tag:selectedTag=="全部"?null:selectedTag);
-        if (todoDraft == originalDraft){todoDraft="";Changed(nameof(Draft));Changed(nameof(HasDraft));}
+        if (todoDraft == originalDraft){if(savedTodoDraft)PersistTodo?.Invoke("");savedTodoDraft=false;todoDraft="";Changed(nameof(Draft));Changed(nameof(HasDraft));}
         Merge(saved);
         status = saved.Original.TryGetProperty("tag_error", out var error) && error.ValueKind == JsonValueKind.String
             ? TagNotSavedHint : "";
@@ -199,6 +202,7 @@ public sealed class StickyViewModel(LocalTodoClient client, DateOnly date, bool 
                 "NOTES_TODAY_ONLY" => "日期刚变，请再按一次回车，记到今天。",
                 "NOTES_LIMIT" => "今天的碎碎念或自建标签已到上限，这条没有保存。",
                 "LABEL_UNAVAILABLE" => "选中的标签已归档或删除，请换一个标签再保存。",
+                "LOGIN_REQUIRED" => "请到主窗口重新登录，输入已保留。",
                 "NOT_SENT" or "IMPORT_BUSY" => "主窗口正忙或在重新载入，这次没有保存，请再试一次。",
                 "WORKSPACE_CHANGED" => "主窗口已重新载入或出错，请从主窗口重新打开挂件。",
                 "WRITE_OUTCOME_UNKNOWN" => UnknownHint,

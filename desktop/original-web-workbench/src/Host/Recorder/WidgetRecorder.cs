@@ -70,7 +70,20 @@ internal sealed class WidgetRecorder
         if(!closing)_=Sync(false);
         return warning;
     }
+    internal bool OtherWorkspace {get;set;}
     internal void Resume()=>_=Sync(false);
+    private CancellationTokenSource? session=new();
+    internal void PauseForLogin()
+    {
+        session?.Cancel();
+        session=null;
+    }
+    internal void ResumeAfterLogin()
+    {
+        session??=new();
+        nextWork=DateTimeOffset.UtcNow.AddMinutes(1);
+        _=Sync(false,afterLogin:true);
+    }
     internal Task Retry(string id) => Sync(true,id);
     internal WidgetRecorder(string root, Func<Action,IRecordingCapture>? captureFactory=null,System.Net.Http.HttpClient? modelHttp=null)
     {
@@ -124,6 +137,7 @@ internal sealed class WidgetRecorder
     internal async Task Begin(Window owner,RecordingChoice choice)
     {
         if(changing || closing || settingsOpen || explaining || capture!=null || !RecordingModes.Known(choice.Mode))return;
+        if(OtherWorkspace){message="请登录原工作区再录音";Paint();return;}
         SelectMode(choice.Mode);
         try {
             if((RecordingFolder.Selected(store)==null && RecordingFolder.Find(store)==null && RecorderOAuth.Grant()==null) && !Settings(owner,true))return;
@@ -245,10 +259,12 @@ internal sealed class WidgetRecorder
         finally {job=null;changing=false;elapsed.Reset();Paint();}
         if(!closing)await Sync(false);
     }
-    private async Task Sync(bool retry,string? id=null)
+    private async Task Sync(bool retry,string? id=null,bool afterLogin=false)
     {
-        try {await Task.Run(()=>queue.Run(retry,lifetime.Token,id));if(!changing && capture==null)message=queue.Notice;}
-        catch(OperationCanceledException) when(lifetime.IsCancellationRequested){}
+        if(session==null || closing)return;
+        using var work=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token,session.Token);
+        try {await Task.Run(()=>queue.Run(retry,work.Token,id,afterLogin));if(!changing && capture==null)message=queue.Notice;}
+        catch(OperationCanceledException) when(work.IsCancellationRequested){}
         catch(Exception){message="本机队列需核对";}
         Paint();
     }

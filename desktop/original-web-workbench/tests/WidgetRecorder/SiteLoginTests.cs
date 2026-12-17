@@ -74,9 +74,10 @@ internal static class SiteLoginTests
             SiteLogin.Cookies=()=>throw new InvalidOperationException("window closed");
             using(var response=await http.GetAsync("https://haoduoyu.xyz/api/v1/recordings/enabled"))
                 Expect(response.StatusCode==HttpStatusCode.Unauthorized,"broken cookie source counts as signed out");
-            SiteLogin.Cookies=()=>new TaskCompletionSource<string?>().Task;
+            int waits=0;
+            SiteLogin.Cookies=()=>{waits++;return new TaskCompletionSource<string?>().Task;};
             using(var response=await http.GetAsync("https://haoduoyu.xyz/api/v1/recordings/enabled"))
-                Expect(response.StatusCode==HttpStatusCode.Unauthorized,"stuck cookie source counts as signed out");
+                Expect(waits==1 && response.StatusCode==HttpStatusCode.Unauthorized,"stuck cookie source counts as signed out");
 
             // 录音整理遇到 401：原音留在本机，算暂时的问题，队列隔一阵自动再试（不是「请检查设置」那种停住不动）。
             try

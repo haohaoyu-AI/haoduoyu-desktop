@@ -35,11 +35,12 @@ internal sealed partial class OriginalUiWindow
 
     private async Task PollWebsiteFocus()
     {
-        if(!LiveWebsite || !websiteReady || !await websiteFocusGate.WaitAsync(0))return;
+        if(!LiveWebsite || !websiteReady || !nativeQueuesReady || !await websiteFocusGate.WaitAsync(0))return;
         try {
             await ReadWebsiteFocus();
             bool uploaded=false;
             foreach(var record in pendingFocus.ToArray()){
+                if(!nativeQueuesReady)return;
                 if(record.RetryAt>DateTimeOffset.UtcNow)continue;
                 try {
                     var saved=await WebsiteCallAsync("focusRecord",new {id=record.Id,startedAt=record.StartedAt,endedAt=record.EndedAt,

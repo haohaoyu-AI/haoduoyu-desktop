@@ -31,6 +31,7 @@ internal sealed partial class OriginalUiWindow
     internal void AttachRecorder(WidgetRecorder recorder)
     {
         widgetRecorder=recorder;
+        if(LiveWebsite && !nativeQueuesReady)recorder.PauseForLogin();
         recordingLibrary=new(widgetRecorder.Store);
         // One tap on the microphone starts recording; tap again to stop. Past recordings live in the
         // sidebar's 「录音」 page, so the caption no longer needs a menu.
@@ -291,7 +292,7 @@ internal sealed partial class OriginalUiWindow
     private Task<bool> SaveRecordingNote(RecordingNote note,CancellationToken cancel)
     {
         return Dispatcher.InvokeAsync(async ()=>{
-            if(surfaceClosed || !LiveWebsite || !websiteReady)return false;
+            if(surfaceClosed || !LiveWebsite || !websiteReady || !nativeQueuesReady || cancel.IsCancellationRequested)return false;
             try{
                 var receipt=await WebsiteCallAsync("createNote",new {id=note.Id,date=note.Date,text=note.Text,category="life",labels=Array.Empty<string>()});
                 return receipt.ValueKind==JsonValueKind.Object && receipt.TryGetProperty("id",out var saved) &&

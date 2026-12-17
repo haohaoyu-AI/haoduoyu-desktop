@@ -14,6 +14,7 @@ internal static class SiteLogin
 {
     internal const string CookieName = "matrix_session";
     private static int required;
+    internal static Action? Rejected {get;set;}
 
     /// <summary>主窗口提供：读窗口里网站页面的 cookie，返回 Cookie 请求头；没登录、读不到时返回 null。</summary>
     internal static Func<Task<string?>>? Cookies { get; set; }
@@ -54,15 +55,19 @@ internal sealed class SiteLoginHandler(HttpMessageHandler inner) : DelegatingHan
         if (!SiteLogin.Applies(request.RequestUri)) return await base.SendAsync(request, cancellationToken);
         // 可能要再发一次，请求内容先留在内存里（录音段、文字本来就在内存里）。
         if (request.Content is not null) await request.Content.LoadIntoBufferAsync();
-        bool attached = SiteLogin.Required && await Attach(request, cancellationToken);
+        bool tried = SiteLogin.Required;
+        bool attached = tried && await Attach(request, cancellationToken);
         var response = await base.SendAsync(request, cancellationToken);
-        if (!attached && await ErrorCode(response, HttpStatusCode.Unauthorized, cancellationToken) == "LOGIN_REQUIRED")
+        if (!tried && await ErrorCode(response, HttpStatusCode.Unauthorized, cancellationToken) == "LOGIN_REQUIRED")
         {
             SiteLogin.Required = true;
             if (!await Attach(request, cancellationToken)) return response;
             response.Dispose();
-            return await base.SendAsync(request, cancellationToken);
+            response = await base.SendAsync(request, cancellationToken);
+            attached = true;
         }
+        if (attached && await ErrorCode(response, HttpStatusCode.Unauthorized, cancellationToken) == "LOGIN_REQUIRED")
+            SiteLogin.Rejected?.Invoke();
         if (attached && await ErrorCode(response, HttpStatusCode.Forbidden, cancellationToken) == "CSRF")
         {
             // 网站退回公开模式：登录又算主人本人，写入要页面上的安全码。不带登录，照以前那样再发一次。

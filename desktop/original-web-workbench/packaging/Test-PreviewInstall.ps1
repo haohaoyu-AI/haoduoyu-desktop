@@ -74,6 +74,7 @@ if ($widgetLogin -notmatch '^"([^"]+\\App\\Haoduoyu\.OriginalUi\.exe)" --widget$
 $activation=(Get-Item 'HKCU:\Software\Classes\haoduoyudesktoppreview\shell\open\command').GetValue('')
 if ($activation -notmatch '^"([^"]+)"') {throw 'Installed executable missing'}
 $installedApp=Split-Path -Parent $Matches[1]
+& (Join-Path $PSScriptRoot "Test-Login.ps1") -AppDir $installedApp
 & (Join-Path $PSScriptRoot 'Test-LiveWebsite.ps1') -AppDir $installedApp -Evidence "$env:RUNNER_TEMP/window-evidence/live"
 & (Join-Path $PSScriptRoot 'Test-LatestWebsite.ps1') -AppDir $installedApp -Evidence "$env:RUNNER_TEMP/window-evidence/latest"
 $windowsInstaller=New-Object -ComObject WindowsInstaller.Installer

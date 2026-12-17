@@ -32,6 +32,12 @@ internal sealed partial class OriginalUiWindow
                 view.Feedback("未能保存到本机。请保留输入框中的原文，再试一次。");return false;
             }
         }
+        var todo=Read("widget-todo-draft.txt");
+        view.Model.PersistTodo=text=>Save("widget-todo-draft.txt",text);
+        if(todo.Length>0 && !view.Model.NotesTab && view.Model.Draft.Length==0){
+            view.Model.Draft=todo;
+            view.Model.SaveTodoDraft();
+        }
         view.EnableInlineNotes(Read("widget-note-draft.txt"),text=>Save("widget-note-draft.txt",text),async text=>{
             try {
                 var day=DateTime.UtcNow.AddHours(8).ToString("yyyy-MM-dd");
@@ -138,6 +144,7 @@ internal sealed partial class OriginalUiWindow
 
     private async Task ReplayWidgetNotes()
     {
+        if(!nativeQueuesReady)return;
         replayRequested=true;
         if(replayCompletion is {} running){await running.Task;return;}
         var completion=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -147,6 +154,7 @@ internal sealed partial class OriginalUiWindow
                 replayRequested=false;
                 var failures=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
                 foreach(var path in PendingWidgetPaths()){
+                    if(!nativeQueuesReady)break;
                     try{
                         var row=ReadWidgetDraft(path);
                         await SyncWidgetNote(row,row.GetProperty("id").GetGuid());

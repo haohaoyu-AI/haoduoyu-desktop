@@ -27,6 +27,7 @@ public partial class GlassTodoView : UserControl
         Model = model;
         InitializeComponent();
         DataContext = model;
+        LoginPrompt.Click+=(_,_)=>OpenRequested?.Invoke(this,null);
         Loaded += (_, _) => { model.PropertyChanged += ModelChanged; UpdateHints(); };
         feedbackTimer.Tick+=(_,_)=>Feedback("");
         Unloaded += (_, _) => {model.PropertyChanged -= ModelChanged;feedbackTimer.Stop();};
@@ -391,11 +392,22 @@ public partial class GlassTodoView : UserControl
         if (TodoTab.IsChecked == Model.NotesTab) ShowNotes(Model.NotesTab);
     }
 
+    public void RequireLogin(bool required)
+    {
+        if(required)Model.SaveTodoDraft();
+        LoginPrompt.Visibility=required ? Visibility.Visible : Visibility.Collapsed;
+        LoginPrompt.Content=Collapsed ? "登录" : "请到主窗口登录 · 输入已保留";
+        MoreMenu.IsOpen=TagPopup.IsOpen=false;
+        Surface.Visibility=required || Collapsed ? Visibility.Collapsed : Visibility.Visible;
+        Capsule.Visibility=required || !Collapsed ? Visibility.Collapsed : Visibility.Visible;
+    }
+
     // Capsule
     public void SetCollapsed(bool collapsed)
     {
         Collapsed = collapsed;
         MoreMenu.IsOpen = false; TagPopup.IsOpen = false;
+        if(LoginPrompt.Visibility==Visibility.Visible){RequireLogin(true);return;}
         Surface.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
         Capsule.Visibility = collapsed ? Visibility.Visible : Visibility.Collapsed;
         if (collapsed && IsKeyboardFocusWithin) Capsule.Focus();

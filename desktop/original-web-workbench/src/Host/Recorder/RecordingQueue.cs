@@ -63,12 +63,13 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
         string path=Path.Combine(store,provider+".version");
         return File.Exists(path)?File.ReadAllText(path):"";
     }
-    internal async Task Run(bool retry,CancellationToken cancel,string? onlyId=null)
+    internal async Task Run(bool retry,CancellationToken cancel,string? onlyId=null,bool afterLogin=false)
     {
-        if(retry || onlyId!=null) await gate.WaitAsync(cancel);
+        if(afterLogin || retry || onlyId!=null) await gate.WaitAsync(cancel);
         else if(!await gate.WaitAsync(0,cancel)) return;
         try
         {
+            if(afterLogin)Reporter.ResetLogin();
             foreach(string dir in Directory.EnumerateDirectories(store).Order())
             {
                 cancel.ThrowIfCancellationRequested();
@@ -80,6 +81,7 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
                 catch(JsonException){Notice="本机任务需核对";continue;}
                 if(job.Phase is "done" or "capturing") continue;
 
+                if(afterLogin && job.Status=="原音已保存，登录网站后自动整理")job.RetryAfter=default;
                 var driveVersion=Version("Drive");
                 var geminiVersion=Version("Gemini");
                 // Jobs created by the first preview only carried a generic status.
@@ -162,13 +164,13 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
                     Report(job,dir,job.Status);
                 }
             }
-            if(online())await Publish(onlyId,cancel);
+            if(online())await Publish(onlyId,cancel,afterLogin);
         }
         finally {gate.Release();}
     }
 
     // 录完的随手记存进碎碎念、各模式报给网站录音库。失败只记下次再试，不改录音本身的状态。
-    private async Task Publish(string? onlyId,CancellationToken cancel)
+    private async Task Publish(string? onlyId,CancellationToken cancel,bool afterLogin)
     {
         try{await Reporter.FlushDeletions(cancel);}
         catch(OperationCanceledException) when(cancel.IsCancellationRequested){throw;}
@@ -183,6 +185,7 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
             try {job=JsonSerializer.Deserialize<RecordingJob>(File.ReadAllText(path))!;}
             catch(Exception ex) when(ex is JsonException or IOException){continue;}
             if(!RecordingReporter.Pending(job)) continue;
+            if(afterLogin)job.LibraryRetryAfter=default;
             var before=(job.NoteSaved,job.Library);
             try{await Reporter.Publish(job,dir,cancel);}
             catch(OperationCanceledException) when(cancel.IsCancellationRequested){throw;}

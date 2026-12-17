@@ -19,6 +19,7 @@ internal sealed class RecordingReporter(string store,HttpClient http)
     private static readonly Regex Unsafe=new(@"[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]");
     private DateTimeOffset checkedAt=DateTimeOffset.MinValue;
     private bool enabled;
+    internal void ResetLogin()=>checkedAt=DateTimeOffset.MinValue;
 
     /// <summary>主窗口提供：经网站页面存一条碎碎念。true 表示网站已经有这一条（含之前已存好的），false 表示稍后再试。</summary>
     internal Func<RecordingNote,CancellationToken,Task<bool>>? SaveNote { get; set; }
