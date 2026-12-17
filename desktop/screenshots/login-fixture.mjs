@@ -11,6 +11,7 @@ input,button{box-sizing:border-box;display:block;width:100%;padding:12px;margin:
 button{background:#282622;color:white;border:0;border-radius:6px}small{color:#706960}</style>
 <div id="app"></div><script>
 const app=document.querySelector('#app');
+const elapsed=()=> (performance.now()/1000).toFixed(1)+' 秒';
 async function api(path,body){
  const r=await fetch('/api/v1/'+path,body?{method:'POST',body:JSON.stringify(body)}:{});
  const value=await r.json();
@@ -18,12 +19,18 @@ async function api(path,body){
  return value.data;
 }
 function login(){
- app.innerHTML='<main id="main" class="minimal-login"><small>好多鱼 · 隔离验收</small><form id="login-form"><h2>登录</h2><input placeholder="用户名"><input type="password" placeholder="密码"><button>登录</button></form></main>';
+ app.innerHTML='<main id="main" class="minimal-login"><small>好多鱼 · 隔离验收</small><p id="timing"></p><form id="login-form"><h2>登录</h2><input placeholder="用户名"><input type="password" placeholder="密码"><button>登录</button></form></main>';
+ const timing=document.querySelector('#timing');
+ const timer=setInterval(()=>{if(timing.isConnected)timing.textContent='打开登录页后 '+elapsed();else clearInterval(timer)},100);
+ fetch('/rejected').then(r=>r.json()).then(({data})=>{
+   if(data) timing.insertAdjacentText('afterend','待办写入返回 '+data);
+ });
  document.querySelector('form').onsubmit=async e=>{e.preventDefault();await signIn("a")};
 }
 async function signIn(user){
+ window.loginStart=performance.now();
  await fetch('/login/'+user,{method:'POST'});
- app.innerHTML='<div class="shell" data-user="public-business"><main id="main"><small>好多鱼 · 隔离验收</small><h2>每日待办</h2>整理植物观察册<p id="counts"></p><button onclick="logout()">退出</button></main></div>';
+ app.innerHTML='<div class="shell" data-user="public-business"><main id="main"><small>好多鱼 · 隔离验收 · 账号 '+user.toUpperCase()+'</small><h2>每日待办</h2>整理植物观察册<p id="counts"></p><p id="duration"></p><button onclick="logout()">退出</button></main></div>';
 }
 async function logout(){await fetch('/logout',{method:'POST'});login()}
 window.haoduoyuDesktop={
@@ -34,7 +41,7 @@ window.haoduoyuDesktop={
 };
 login();
 </script></html>`;
-let current='', counts={process:0,notes:0,library:0};
+let current='', rejected=0, counts={process:0,notes:0,library:0};
 const server=createServer({pfx:await readFile(resolve(temp,'website-test.pfx')),passphrase:'runner-fixture'},async(req,res)=>{
  const u=new URL(req.url,'https://haoduoyu.xyz'), path=u.pathname;
  const chunks=[];for await(const chunk of req)chunks.push(chunk);
@@ -47,8 +54,10 @@ const server=createServer({pfx:await readFile(resolve(temp,'website-test.pfx')),
    return json(true);
  }
  if(path==='/logout'){current='';return json(true)}
+ if(path==='/rejected')return json(rejected);
  if(path==='/counts')return json(counts);
  if(!current||req.headers.cookie!=='matrix_session='+current){
+   if(path.endsWith('/todos')&&req.method==='POST')rejected=401;
    res.writeHead(401,{'Content-Type':'application/json'});
    return res.end(JSON.stringify({error:{code:'LOGIN_REQUIRED'}}));
  }

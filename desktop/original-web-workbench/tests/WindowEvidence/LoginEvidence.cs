@@ -1,6 +1,7 @@
 #if LOGIN_ACCEPTANCE
 using System;
 using System.IO;
+using System.Diagnostics;
 using System.Linq;
 using System.Net;
 using System.Reflection;
@@ -21,6 +22,7 @@ internal static class LoginEvidence
         var window=new OriginalUiWindow(assets,profile,Path.Combine(profile,"Recovery"),false)
             {LiveWebsite=true,IsolatedWebsiteFixture=true,Title="好多鱼工作台"};
         var capture=new LiveCapture(window,output);
+        var clock=Stopwatch.StartNew();
         const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic;
         object? Field(string name)=>typeof(OriginalUiWindow).GetField(name,flags)!.GetValue(window);
         var recorder=new WidgetRecorder(root);
@@ -39,15 +41,22 @@ internal static class LoginEvidence
         }
         async Task Check(){
             await Wait(LoginVisible,"visible login");
-            capture.Mark("登录页已揭开");
-            await Task.Delay(350);
-            await capture.Still(widgetOnly?"01-widget-launch":"03-cold-login");
+            await Task.Delay(500);
+            if(clock.ElapsedMilliseconds>5000)throw new IOException("Login took over five seconds");
+            capture.Mark((widgetOnly?"只开挂件":"冷启动")+" 登录页已揭开");
+            // Capture actual desktop pixels even before the workbench Ready task completes.
+            void LoginShot(string name){
+                if(((Grid)window.Content).Children.Contains((Border)Field("splash")!))
+                    throw new IOException("Splash still covering login");
+                LatestWebsiteEvidence.ShotAround(window,Path.Combine(output,name+".png"));
+            }
+            LoginShot(widgetOnly?"01-widget-launch":"03-cold-login");
             var core=window.Core;
             if(!widgetOnly){
                 await Task.Delay(61000);
                 if(!LoginVisible() || await core.ExecuteScriptAsync("!!document.querySelector('#login-form')")!="true")
                     throw new IOException("Login was replaced");
-                await capture.Still("04-login-after-61-seconds");
+                LoginShot("04-login-after-61-seconds");
             }
             await core.ExecuteScriptAsync("document.querySelector('form').requestSubmit()");
             await Wait(()=>window.Caption.Widget.IsEnabled,"widget enabled");
@@ -78,6 +87,10 @@ internal static class LoginEvidence
             widget.Close();
             if(Widget()!=null)throw new IOException("Widget could not close");
             await Wait(LoginVisible,"401 login");
+            await Task.Delay(400);
+            if(await core.ExecuteScriptAsync("document.body.innerText.includes('401')")!="true")
+                throw new IOException("Missing server rejection");
+            LoginShot("08b-401-widget-closed");
             var job=new RecordingJob{Seconds=1,Phase="audio",Mode="note",SyncRoot=Directory.CreateDirectory(Path.Combine(root,"archive")).FullName,
                 RetryAfter=DateTimeOffset.UtcNow.AddHours(1),LibraryRetryAfter=DateTimeOffset.UtcNow.AddMinutes(15),
                 Status="原音已保存，登录网站后自动整理"};
@@ -89,7 +102,7 @@ internal static class LoginEvidence
             await Task.Delay(1800);
             async Task Counts(int expected){
                 var result=await core.CallDevToolsProtocolMethodAsync("Runtime.evaluate",System.Text.Json.JsonSerializer.Serialize(new {
-                    expression="fetch('/counts').then(r=>r.json()).then(c=>{document.querySelector('#counts').textContent='转写 '+c.process+' · 碎碎念 '+c.notes+' · 录音库 '+c.library;return Object.values(c).every(n=>n==="+expected+")})",
+                    expression="fetch('/counts').then(r=>r.json()).then(({data:c})=>{document.querySelector('#duration').textContent='登录后 '+((performance.now()-loginStart)/1000).toFixed(1)+' 秒';document.querySelector('#counts').textContent='转写 '+c.process+' · 碎碎念 '+c.notes+' · 录音库 '+c.library;return Object.values(c).every(n=>n==="+expected+")})",
                     awaitPromise=true,returnByValue=true}));
                 using var doc=System.Text.Json.JsonDocument.Parse(result);
                 if(!doc.RootElement.GetProperty("result").GetProperty("value").GetBoolean())throw new IOException("Unexpected upload count");
@@ -108,7 +121,12 @@ internal static class LoginEvidence
             window.Caption.Widget.IsChecked=true;
             await Wait(()=>Widget()?.Model is {CanWrite:true,Draft:"合成草稿 · 观察叶脉"},"draft reopened after 401");
             await Shot("11-401-draft-reopened");
-            Widget()!.Close();
+            var reopened=Widget()!;
+            await reopened.Model.AddAsync();
+            if(!reopened.Model.CanWrite || reopened.Model.Draft!="" || reopened.Model.PendingCount!=2)
+                throw new IOException("Write after login failed: "+reopened.Model.Status);
+            await Shot("12-401-retry-saved");
+            reopened.Close();
         }
         int code=1;
         window.Loaded+=async (_,_)=>{
@@ -117,7 +135,8 @@ internal static class LoginEvidence
             typeof(OriginalUiWindow).GetField("closeAuthorized",flags)!.SetValue(window,true);
             app.Shutdown(code);
         };
-        if(widgetOnly)window.LaunchForWidget();else window.Show();
+        if(widgetOnly)window.LaunchForWidget();
+        window.Show();
         app.Run();return code;
     }
 }
