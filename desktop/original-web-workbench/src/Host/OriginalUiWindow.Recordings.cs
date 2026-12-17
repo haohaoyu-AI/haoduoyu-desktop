@@ -22,7 +22,7 @@ internal sealed partial class OriginalUiWindow
     {
         if(surfaceClosed || widgetRecorder is not {} recorder || browser.CoreWebView2 is not {} core || !IsWebsite(core.Source))return;
         var time=recorder.Elapsed;
-        core.PostWebMessageAsJson(JsonSerializer.Serialize(new {kind="desktop-record",active=recorder.IsRecording,
+        core.PostWebMessageAsJson(JsonSerializer.Serialize(new {kind="desktop-record",locked=recorder.Reporter.Identity==RecordingIdentity.Locked,active=recorder.IsRecording,
             busy=recorder.Changing,clock=$"{(int)time.TotalMinutes:00}:{time.Seconds:00}"}));
     }
     private string? requestedRecording;
@@ -334,23 +334,21 @@ internal sealed partial class OriginalUiWindow
         }
     }
 
-    /// <summary>
-    /// 随手记转好的文字经网站页面存进今天的碎碎念（和网站录音库补记碎碎念同一个接口）。
-    /// 网站这会儿没打开或没确认，就返回 false，录音队列过一会儿再试；同一个编号网站只记一次。
-    /// </summary>
-    private Task<bool> SaveRecordingNote(RecordingNote note,CancellationToken cancel)
+    // The page bridge resolves a cookie when invoked. Use the guarded native transport so
+    // a delayed note cannot be saved under the login that happened to replace its owner.
+    private static async Task<bool> SaveRecordingNote(RecordingNote note,CancellationToken cancel)
     {
-        return Dispatcher.InvokeAsync(async ()=>{
-            if(surfaceClosed || !LiveWebsite || !websiteReady || !nativeQueuesReady || cancel.IsCancellationRequested)return false;
-            try{
-                var receipt=await WebsiteCallAsync("createNote",new {id=note.Id,date=note.Date,text=note.Text,category="life",labels=Array.Empty<string>()});
-                return receipt.ValueKind==JsonValueKind.Object && receipt.TryGetProperty("id",out var saved) &&
-                    Guid.TryParse(saved.GetString(),out var savedId) && savedId==Guid.Parse(note.Id);
-            }
-            // 之前已经存过这一条（回执丢了），网站认出同一个编号。
-            catch(WebsiteRequestException ex) when(ex.Code is "IDEMPOTENCY_CONFLICT" or "VERSION_CONFLICT"){return true;}
-            catch(Exception ex) when(ex is InvalidOperationException or JsonException or KeyNotFoundException or FormatException or System.Runtime.InteropServices.COMException){return false;}
-        }).Task.Unwrap().WaitAsync(cancel);
+        if(note.RecordingScope==null || !Guid.TryParse(note.Id,out var id))return false;
+        using var request=RecordingWebsite.Request(System.Net.Http.HttpMethod.Put,"note-entries/"+id.ToString("D"),note.RecordingScope);
+        request.Headers.Add("X-Note-Labels-Version","3");
+        request.Content=new System.Net.Http.StringContent(JsonSerializer.Serialize(new {
+            date=note.Date,category="life",text=note.Text,labels=Array.Empty<string>(),version=0,save_id=note.Id
+        }),System.Text.Encoding.UTF8,"application/json");
+        using var response=await RecorderOAuth.Http.SendAsync(request,cancel);
+        if(!response.IsSuccessStatusCode)return false;
+        using var doc=JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancel));
+        return doc.RootElement.GetProperty("data").TryGetProperty("id",out var saved) &&
+            Guid.TryParse(saved.GetString(),out var savedId) && savedId==id;
     }
 
     private async Task RestoreRecording(RecordingJob job,string[] files)

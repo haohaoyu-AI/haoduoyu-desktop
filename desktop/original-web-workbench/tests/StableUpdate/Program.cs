@@ -30,7 +30,7 @@ internal static class Program
         NativeLibrary.Load(Path.Combine(args[0],"WebView2Loader.dll"));
         AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY",args[0]+Path.DirectorySeparatorChar);
         if (args[1] is "seed-recording" or "verify-recording"){
-            int result=CheckRecordingUpgrade(args[1],args[2],args[3]);
+            int result=CheckRecordingUpgrade(args[0],args[1],args[2],args[3]);
             if(result==0 && args[1]=="verify-recording")CheckFailedUpdateRelaunch(args[0],args[2]);
             return result;
         }
@@ -38,8 +38,12 @@ internal static class Program
             return RunPublishedUpdater(args[0],args[1],args[3]);
         return Run(args[0],args[1],args[2],args[3]);
     }
-    static int CheckRecordingUpgrade(string phase,string workspace,string tone)
+    static int CheckRecordingUpgrade(string installed,string phase,string workspace,string tone)
     {
+        // Load from the installed product in both phases, never the candidate reference DLL.
+        if(!string.Equals(Path.GetFullPath(typeof(RecordingLibrary).Assembly.Location),
+            Path.GetFullPath(Path.Combine(installed,"Haoduoyu.OriginalUi.dll")),StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Recording check loaded the wrong installer");
         const string id="39200000000040008000000000000001";
         const string name="升级验收合成钥匙";
         // Generated only in the isolated runner. The model endpoint resolves to loopback.

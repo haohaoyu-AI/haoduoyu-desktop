@@ -46,7 +46,7 @@ public static class RunnerMotion {
             if($LASTEXITCODE){throw "Splash MP4 failed to decode: $mode"}
         }
     }finally{[RunnerMotion]::Write($originalMotion)}
-    foreach($phase in 'login-widget','login-cold','login-change','login-setup','login-offline'){
+    foreach($phase in 'login-widget','login-cold','login-expired','login-change','login-setup','login-offline','login-expired-offline'){
         if($phase -eq 'login-setup'){Invoke-WebRequest https://127.0.0.1/setup -SkipCertificateCheck -NoProxy | Out-Null}
         if($phase -eq 'login-offline'){Stop-Process -Id $p.Id -Force; $p.WaitForExit()}
         dotnet run --project "$PSScriptRoot/../tests/WindowEvidence" -c Release "-p:AppDir=$AppDir" -p:LoginAcceptance=true -- $AppDir $phase $evidence "$temp/window-seed.js"

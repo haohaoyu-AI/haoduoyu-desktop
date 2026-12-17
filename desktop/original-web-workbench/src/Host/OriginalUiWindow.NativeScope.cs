@@ -22,32 +22,45 @@ internal sealed partial class OriginalUiWindow
     private RecordingIdentity recordingIdentity=RecordingIdentity.Locked;
     private string RecordingSessionFile=>Path.Combine(ProfileRoot,"recording-session.txt");
 
-    // Only the id leaves the page. A DOM marker can veto a mismatch but cannot authorize a login.
-    private async Task<(string? User,bool Offline,bool Rejected)> RecordingUser()
+    private sealed record RecordingSession(string? Owner,string CookieHash,bool Offline=false,bool Rejected=false);
+    private sealed record OfflinePermit(string Owner,string CookieHash,long Verified);
+
+    // The alias and workspace can both stay identical across logins. A cached shell may
+    // only resume the same verified session, never grant a new identity from DOM data.
+    private async Task<RecordingSession> RecordingUser()
     {
-        var response=await Core.CallDevToolsProtocolMethodAsync("Runtime.evaluate",JsonSerializer.Serialize(new {
-            expression="""
-                (async()=>{
-                  const marker=()=>document.querySelector('.shell[data-user]')?.dataset.user;
-                  const user=marker();
-                  if(location.origin!=='https://haoduoyu.xyz'||!user)return null;
-                  let r;
-                  try{r=await fetch('/api/v1/auth/me',{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(8000)})}
-                  catch{
-                    return navigator.serviceWorker.controller && user===marker() ? [user,true] : null;
-                  }
-                  if(r.status===401)return [null,false,true];
-                  if(!r.ok)return null;
-                  const me=(await r.json()).data;
-                  if(me?.id!==user || marker()!==user || (user==='public-business' && !me.publicBusiness))return null;
-                  return [user,false];
+        if(SiteLogin.Cookies is not {} cookies || await cookies() is not {} cookie)return new(null,"");
+        string fingerprint=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes("desktop-offline-v2:"+cookie)));
+        string? owner;
+        bool offline=false;
+        using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        using var check=RecordingWebsite.Request(System.Net.Http.HttpMethod.Get,"auth/me");
+        check.Headers.TryAddWithoutValidation("Cookie",cookie);
+        try{
+            // This HttpClient never follows redirects or uses a cookie jar. Only the native
+            // WebView profile supplies the credential. The page cannot assert an online owner.
+            using var response=await RecorderOAuth.UploadHttp.SendAsync(check,deadline.Token);
+            if((int)response.StatusCode is 401 or 403)return new(null,"",Rejected:true);
+            if(!response.IsSuccessStatusCode)return new(null,"");
+            using var doc=JsonDocument.Parse(await response.Content.ReadAsStringAsync(deadline.Token));
+            var data=doc.RootElement.GetProperty("data");
+            if(!data.TryGetProperty("login",out var login) || login.ValueKind!=JsonValueKind.True ||
+                !data.TryGetProperty("recordingScope",out var scope))return new(null,"");
+            owner=scope.GetString();
+        }catch(Exception ex) when(ex is System.Net.Http.HttpRequestException or OperationCanceledException){
+            offline=true;
+            var saved=await Core.ExecuteScriptAsync("""
+                (()=>{
+                  if(!navigator.serviceWorker.controller || document.querySelector('#app[aria-hidden=true]'))return null;
+                  const me=JSON.parse(localStorage.getItem('haoduoyu.session.v1')||'null')?.me;
+                  return me?.login===true?me.recordingScope:null;
                 })()
-                """,awaitPromise=true,returnByValue=true}));
-        using var doc=JsonDocument.Parse(response);
-        if(!doc.RootElement.GetProperty("result").TryGetProperty("value",out var value) || value.ValueKind!=JsonValueKind.Array)return default;
-        if(value.GetArrayLength()==3)return (null,false,true);
-        string? user=value[0].GetString();
-        return user=="public-business" || Guid.TryParseExact(user,"D",out _) ? (user,value[1].GetBoolean(),false) : default;
+                """);
+            owner=JsonSerializer.Deserialize<string>(saved);
+        }
+        if(!IsShellVersion(owner) || cookie!=await cookies())return new(null,"");
+        return new(owner,fingerprint,offline);
     }
 
     private void ForgetRecordingSession()
@@ -60,24 +73,22 @@ internal sealed partial class OriginalUiWindow
         }
     }
 
-    private void UseRecordingSession(string user,string scope,bool offline)
+    private bool UseRecordingSession(RecordingSession session,string workspace)
     {
-        // Public mode has no personal id. Its shared workspace must never match a signed-in owner.
-        string key=user=="public-business" ? "public:"+scope : "user:"+user;
-        string owner=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
-            System.Text.Encoding.UTF8.GetBytes("desktop-recordings-v1:"+key)));
-        var identity=new RecordingIdentity(owner,scope);
+        if(session.Owner is not {} owner || session.CookieHash.Length==0)return false;
         FileSystemTrust.RejectLinksInExistingPath(RecordingSessionFile);
-        if(offline){
-            if(!File.Exists(RecordingSessionFile) || File.ReadAllText(RecordingSessionFile)!=owner+scope){
-                PauseNativeQueues();
-                return;
-            }
+        long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        if(session.Offline){
+            if(!File.Exists(RecordingSessionFile) || nativeScope!=owner)return false;
+            var permit=JsonSerializer.Deserialize<OfflinePermit>(File.ReadAllText(RecordingSessionFile));
+            if(permit==null || permit.Owner!=owner || permit.CookieHash!=session.CookieHash ||
+                permit.Verified>now+60 || now-permit.Verified>=7*86400)return false;
         }else{
             FileSystemTrust.RejectLinksInExistingPath(RecordingSessionFile+".tmp");
-            Disk.Write(RecordingSessionFile,owner+scope);
+            Disk.Write(RecordingSessionFile,JsonSerializer.Serialize(new OfflinePermit(owner,session.CookieHash,now)));
         }
-        if(recordingIdentity==identity)return;
+        var identity=new RecordingIdentity(owner,workspace);
+        if(recordingIdentity==identity)return true;
         if(recordingIdentity!=RecordingIdentity.Locked)CloseRecordings();
         recordingIdentity=identity;
         if(widgetRecorder!=null){
@@ -85,6 +96,7 @@ internal sealed partial class OriginalUiWindow
             recordingLibrary=new(widgetRecorder.Store,identity);
             OpenRecordingActions();
         }
+        return true;
     }
 
     private void ReadNativeScope()
@@ -176,8 +188,7 @@ internal sealed partial class OriginalUiWindow
                 if(Directory.Exists(deletions)){
                     foreach(var path in Directory.EnumerateFiles(deletions,"*.json")){
                         using var doc=JsonDocument.Parse(File.ReadAllText(path));
-                        if(!reader.Owns(doc.RootElement.TryGetProperty("owner",out var owner)?owner.GetString():null,
-                            doc.RootElement.TryGetProperty("scope",out var value)?value.GetString():null))skipped++;
+                        if(!reader.Owns(doc.RootElement.TryGetProperty("recordingScope",out var owner)?owner.GetString():null))skipped++;
                     }
                 }
                 return skipped;

@@ -21,7 +21,7 @@ internal static class LoginEvidence
     internal static int Run(Application app,AssetCatalog assets,string profile,string output,string phase)
     {
         if(Dns.GetHostAddresses("haoduoyu.xyz").Any(ip=>!IPAddress.IsLoopback(ip)))throw new IOException("Site not isolated");
-        bool widgetOnly=phase=="login-widget";
+        bool widgetOnly=phase is "login-widget" or "login-expired";
         var root=Path.GetDirectoryName(profile)!;
         var window=new OriginalUiWindow(assets,profile,Path.Combine(profile,"Recovery"),false)
             {LiveWebsite=true,IsolatedWebsiteFixture=true,Title="好多鱼工作台"};
@@ -73,13 +73,13 @@ internal static class LoginEvidence
         }
         void SeedA(){
             if(recorder.Reporter.Identity is not {Owner.Length:64} who)throw new IOException("Missing A identity");
-            Seed(new RecordingJob{Id=audioA,Phase="done",Seconds=1,Owner=who.Owner,Scope=who.Scope},"银杏");
-            Seed(new RecordingJob{Id=audioB,Phase="done",Seconds=1,Scope=new string('b',64)},"水杉");
+            Seed(new RecordingJob{Id=audioA,Phase="done",Seconds=1,RecordingScope=who.Owner,Scope=who.Scope},"银杏");
+            Seed(new RecordingJob{Id=audioB,Phase="done",Seconds=1,Scope=who.Scope,RecordingScope=new string('2',64)},"水杉");
             Seed(new RecordingJob{Phase="done",Seconds=1},"无归属");
         }
         RecordingLibrary Reader()=>(RecordingLibrary?)Field("recordingLibrary")??throw new IOException("Missing reader");
         void Locked(){
-            if(Field("recordingPage")!=null || Field("recordingLibrary")!=null || recorder.Reporter.Identity!=RecordingIdentity.Locked)
+            if(File.Exists(Path.Combine(root,"recording-session.txt")) || Field("recordingPage")!=null || Field("recordingLibrary")!=null || recorder.Reporter.Identity!=RecordingIdentity.Locked)
                 throw new IOException("Loaded media or recording access survived logout");
         }
         async Task Library(string id,string own,string other,string name){
@@ -109,6 +109,12 @@ internal static class LoginEvidence
             var forbidden=id==audioA?audioB:audioA;
             await page.ExecuteScriptAsync($"window.probe=new Audio(document.querySelector('audio').currentSrc.replace('{id}','{forbidden}'));probe.load()");
             await Until("!!probe.error && !(probe.duration>0)");
+            // Exercise a real, loaded player before logout, 401 and a same-alias account switch.
+            await page.CallDevToolsProtocolMethodAsync("Runtime.evaluate",System.Text.Json.JsonSerializer.Serialize(new {
+                expression="(()=>{const a=document.querySelector('audio');a.loop=true;a.muted=true;return a.play()})()",
+                userGesture=true,awaitPromise=true
+            }));
+            await Until("!document.querySelector('audio').paused && document.querySelector('audio').currentTime>0");
         }
         async Task Offline(){
             await Wait(()=>!window.IsVisible && window.WidgetOpen,"cached widget-only launch",25);
@@ -129,15 +135,15 @@ internal static class LoginEvidence
             // console can remain the Windows foreground window during an offscreen launch.
             input.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice,PresentationSource.FromVisual(input)!,0,Key.Return)
                 {RoutedEvent=Keyboard.PreviewKeyDownEvent});
-            var pending=Path.Combine(root,"挂件待确认");
-            await Wait(()=>input.Text=="" && Directory.Exists(pending) && Directory.GetFiles(pending,"*.json").Length==1,"queued offline note");
-            using var saved=System.Text.Json.JsonDocument.Parse(File.ReadAllText(Directory.GetFiles(pending,"*.json").Single()));
+            var pendingFolder=Path.Combine(root,"挂件待确认");
+            await Wait(()=>input.Text=="" && Directory.Exists(pendingFolder) && Directory.GetFiles(pendingFolder,"*.json").Length==1,"queued offline note");
+            using var saved=System.Text.Json.JsonDocument.Parse(File.ReadAllText(Directory.GetFiles(pendingFolder,"*.json").Single()));
             if(saved.RootElement.GetProperty("text").GetString()!="断网碎碎念 · 观察叶脉")throw new IOException("Offline text changed");
             if(window.IsVisible || (bool)Field("nativeQueuesReady")!)throw new IOException("Unexpected workspace or replay");
             capture.Mark("断网缓存启动只显示挂件，Ctrl+Alt+N 保存了一条待传碎碎念");
             await Shot("17-offline-saved");
             var identity=recorder.Reporter.Identity!;
-            var pending=new RecordingJob{Scope=identity.Scope,Owner=identity.Owner,Seconds=1,NeedsClassification=true};
+            var pending=new RecordingJob{Scope=identity.Scope,RecordingScope=identity.Owner,Seconds=1,NeedsClassification=true};
             pending.AwaitChoice();
             Seed(pending,"断网归类");
             await recorder.Classify(pending.Id,"diary",false,"");
@@ -149,6 +155,20 @@ internal static class LoginEvidence
         async Task Check(){
             if(phase.StartsWith("login-splash-",StringComparison.Ordinal)){
                 await SplashEvidence.Record(window,(Border)Field("splash")!,phase["login-splash-".Length..],LoginVisible);
+                return;
+            }
+            if(phase=="login-expired-offline"){
+                await window.Ready.WaitAsync(TimeSpan.FromSeconds(30));
+                if(await window.Core.ExecuteScriptAsync("!!navigator.serviceWorker.controller && !!document.querySelector('#main[data-cached]')")!="true")
+                    throw new IOException("Expired profile did not reopen its actual cached shell");
+                typeof(OriginalUiWindow).GetMethod("ShowRecordings",flags)!.Invoke(window,[audioA]);
+                await recorder.Toggle(window);
+                await Task.Delay(400);
+                Locked();
+                if(recorder.IsRecording || !File.ReadAllBytes(Original(audioA)).SequenceEqual(File.ReadAllBytes(tone)))
+                    throw new IOException("401 offline access or data loss");
+                await Screen(window,"23-expired-offline");
+                capture.Mark("已撤销账号的同一缓存、同一登录 cookie 断网重开，无法打开音源或开录，原声仍一致");
                 return;
             }
             if(phase=="login-offline"){await Offline();return;}
@@ -171,16 +191,16 @@ internal static class LoginEvidence
             if(phase=="login-change"){
                 var file=Path.Combine(root,"native-queue-scope.txt");
                 await core.ExecuteScriptAsync("signIn('a')");
-                await Wait(()=>window.Caption.Widget.IsEnabled && File.ReadAllText(file)==new string('a',64),"initial scope");
+                await Wait(()=>window.Caption.Widget.IsEnabled && File.ReadAllText(file)==new string('1',64),"initial scope");
                 SeedA();
                 await Library(audioA,"银杏","水杉","21-A-before-switch");
                 await core.ExecuteScriptAsync("signIn('b')");
-                await Wait(()=>recorder.Reporter.Scope==new string('b',64),"in-page account change");
+                await Wait(()=>recorder.Reporter.Identity?.Owner==new string('2',64) && recorder.Reporter.Scope==new string('a',64),"in-page account change");
                 if(Field("recordingPage")!=null || Reader().List().Single().Id!=audioB)throw new IOException("Previous account still loaded");
                 await core.ExecuteScriptAsync("fetch('/rotate').then(logout)");
                 await Wait(LoginVisible,"rotate");
                 await core.ExecuteScriptAsync("signIn('a')");
-                await Wait(()=>window.Caption.Widget.IsEnabled && File.ReadAllText(file)==new string('c',64),"scope updated");
+                await Wait(()=>window.Caption.Widget.IsEnabled && File.ReadAllText(file)==new string('1',64) && recorder.Reporter.Scope==new string('c',64),"scope updated");
                 if(Reader().List().Single().Id!=audioA)throw new IOException("A lost its recording when scope changed");
                 window.Caption.Widget.IsChecked=true;
                 await Wait(()=>Widget()?.Model is {CanWrite:true,PendingCount:1},"widget after scope change");
@@ -194,7 +214,7 @@ internal static class LoginEvidence
                 await recorder.Toggle(Widget()!);
                 return;
             }
-            await LoginShot(widgetOnly?"01-widget-launch":"03-cold-login");
+            await LoginShot(phase=="login-expired"?"22-before-expiry":widgetOnly?"01-widget-launch":"03-cold-login");
             if(!widgetOnly){
                 await Task.Delay(61000);
                 if(!LoginVisible() || await core.ExecuteScriptAsync("!!document.querySelector('#login-form')")!="true")
@@ -207,7 +227,7 @@ internal static class LoginEvidence
             await Wait(()=>Widget()?.Model is {CanWrite:true,PendingCount:1},"widget loaded");
             var widget=Widget()!;
             var model=widget.Model;
-            await Shot(widgetOnly?"02-widget-auto-open":"05-late-login-widget");
+            if(phase!="login-expired")await Shot(widgetOnly?"02-widget-auto-open":"05-late-login-widget");
             SeedA();
             if(widgetOnly){
                 // Wait for the worker to install its shell before this profile is closed.
@@ -217,6 +237,12 @@ internal static class LoginEvidence
                 using var registration=System.Text.Json.JsonDocument.Parse(ready);
                 if(!registration.RootElement.GetProperty("result").GetProperty("value").GetBoolean())
                     throw new IOException("Missing cached page");
+                if(phase=="login-expired"){
+                    if(!File.Exists(Path.Combine(root,"recording-session.txt")))throw new IOException("Offline permit was never granted");
+                    await core.ExecuteScriptAsync("fetch('/logout',{method:'POST'}).then(()=>fetch('/api/v1/auth/me'))");
+                    await Wait(()=>(bool)Field("loginPage")!,"browser 401 before offline restart");
+                    Locked();
+                }
                 widget.Close();return;
             }
             model.Draft="合成草稿 · 观察叶脉";
@@ -256,7 +282,7 @@ internal static class LoginEvidence
             if(await core.ExecuteScriptAsync("document.body.innerText.includes('401')")!="true")
                 throw new IOException("Missing server rejection");
             await LoginShot("08b-401-widget-closed");
-            var job=new RecordingJob{Scope=new string('a',64),Seconds=1,Phase="audio",Mode="note",SyncRoot=Directory.CreateDirectory(Path.Combine(root,"archive")).FullName,
+            var job=new RecordingJob{RecordingScope=new string('1',64),Scope=new string('a',64),Seconds=1,Phase="audio",Mode="note",SyncRoot=Directory.CreateDirectory(Path.Combine(root,"archive")).FullName,
                 RetryAfter=DateTimeOffset.UtcNow.AddHours(1),LibraryRetryAfter=DateTimeOffset.UtcNow.AddMinutes(15),
                 Status="原音已保存，登录网站后自动整理"};
             var dir=Directory.CreateDirectory(Path.Combine(recorder.Store,job.Id)).FullName;
@@ -277,7 +303,7 @@ internal static class LoginEvidence
             await Counts(0);
             await capture.Still("09-other-account-no-replay");
             await Library(audioB,"水杉","银杏","20-B-local-audio");
-            var pendingA=new RecordingJob{Scope=new string('a',64),Seconds=1,NeedsClassification=true};
+            var pendingA=new RecordingJob{RecordingScope=new string('1',64),Scope=new string('a',64),Seconds=1,NeedsClassification=true};
             pendingA.AwaitChoice();
             Seed(pendingA,"待归类");
             try{Reader().Read(audioA);throw new IOException("B read A's transcript");}catch(RecordingIssue){}

@@ -207,7 +207,7 @@ internal sealed class WidgetRecorder
             IRecordingCapture? current=null;
             current=makeCapture(()=>Application.Current.Dispatcher.InvokeAsync(async ()=>{if(!closing && ReferenceEquals(current,capture))await Stop();}));
             capture=current;
-            job=new RecordingJob{Scope=Reporter.Scope,Owner=Reporter.Identity!.Owner};Directory.CreateDirectory(Dir);
+            job=new RecordingJob{Scope=Reporter.Scope,RecordingScope=Reporter.Identity!.Owner};Directory.CreateDirectory(Dir);
             job.Started=DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8));
             job.NeedsClassification=true;
             job.PreferredMode=LastMode;

@@ -11,8 +11,10 @@ internal sealed record RecordingEntry(string Id,string Title,string Date,string 
 /// <summary>录音去了哪儿：碎碎念、哪天的日记、Drive 文件夹、网站录音库。Done 为 false 时还在等。</summary>
 internal sealed record RecordingPlace(string Text,bool Done);
 
-internal sealed class RecordingLibrary(string store,RecordingIdentity? identity=null)
+internal sealed class RecordingLibrary(string store,RecordingIdentity? identity)
 {
+    // The installer verifier runs this same call against the original 3.10.0 binary.
+    internal RecordingLibrary(string store):this(store,null){}
     internal string DirectoryFor(string id)
     {
         if (!Guid.TryParseExact(id,"N",out _)) throw new RecordingIssue("录音编号无效");

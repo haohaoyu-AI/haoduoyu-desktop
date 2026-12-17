@@ -9,9 +9,10 @@ internal sealed record SegmentResult(string transcript,string analysis,string? n
 internal sealed class RecordingWebsite(HttpClient http)
 {
     internal const string LoginRequired="原音已保存，登录网站后自动整理";
-    internal static HttpRequestMessage Request(HttpMethod method,string path)
+    internal static HttpRequestMessage Request(HttpMethod method,string path,string? owner=null)
     {
         var request=new HttpRequestMessage(method,"https://haoduoyu.xyz/api/v1/"+path);
+        if(owner!=null)request.Headers.Add("X-Recording-Owner",owner);
         request.Headers.Add("X-Public-Business","1");
         request.Headers.Add("Origin","https://haoduoyu.xyz");
         request.Headers.CacheControl=new(){NoStore=true};
@@ -43,11 +44,12 @@ internal sealed class RecordingWebsite(HttpClient http)
             if(System.IO.File.Exists(path)) result=System.Text.Json.JsonSerializer.Deserialize<SegmentResult>(await System.IO.File.ReadAllTextAsync(path,cancel))!;
             else
             {
-                using var request=Request(HttpMethod.Post,"recording/process");
+                using var request=Request(HttpMethod.Post,"recording/process",job.RecordingScope);
                 request.Content=new ByteArrayContent(chunks[i].ToArray());
                 request.Content.Headers.ContentType=new("audio/mpeg");
                 request.Headers.Add("X-Recording-Start-Minute",(i*8).ToString(System.Globalization.CultureInfo.InvariantCulture));
                 using var data=await Send(http,request,cancel);
+                cancel.ThrowIfCancellationRequested();
                 result=data.RootElement.GetProperty("data").Deserialize<SegmentResult>() ?? throw new JsonException();
                 if(string.IsNullOrWhiteSpace(result.transcript) || string.IsNullOrWhiteSpace(result.analysis))
                     throw new RecordingIssue("原音已存 · 转写或整理为空");

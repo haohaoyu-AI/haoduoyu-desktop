@@ -59,6 +59,7 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
             var local=library.DirectoryFor(id);
             FileSystemTrust.RejectLinksInExistingPath(local);
             var job=library.Read(id);
+            if(!Reporter.Owns(job))throw new RecordingIssue("请核对录音和当前账号。");
             if(job.Phase=="capturing")throw new RecordingIssue("请先停止录音");
             var tombstone=Path.Combine(store,"removed",id);
             FileSystemTrust.RejectLinksInExistingPath(tombstone);
@@ -156,7 +157,9 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
                     if(job.Phase=="queued")
                     {
                         Report(job,dir,"上传中");
-                        if(await Archive(false))
+                        bool archived=await Archive(false);
+                        cancel.ThrowIfCancellationRequested();
+                        if(archived)
                         {
                             job.Progress();job.Phase="done";Report(job,dir,job.WebsiteNotice.Length==0?"整理好了":"整理好了 · "+job.WebsiteNotice,true);
                             continue;
@@ -168,10 +171,12 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
                         if(!online()){Report(job,dir,"原音已保存，联网后自动整理");continue;}
                         Report(job,dir,"转写中");
                         await new RecordingWebsite(http).Generate(job,dir,cancel);
+                        cancel.ThrowIfCancellationRequested();
                         job.Progress();job.Phase="text";job.Save(dir);
                     }
                     Report(job,dir,"正在保存整理结果");
                     await Archive(true);
+                    cancel.ThrowIfCancellationRequested();
                     job.Progress();job.Phase="done";Report(job,dir,job.WebsiteNotice.Length==0?"整理好了":"整理好了 · "+job.WebsiteNotice,true);
                     foreach(var file in Directory.EnumerateFiles(dir,"segment-*.json")) File.Delete(file);
 
@@ -179,6 +184,7 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
                 catch(OperationCanceledException) when(cancel.IsCancellationRequested){throw;}
                 catch(Exception ex)
                 {
+                    cancel.ThrowIfCancellationRequested();
                     System.Diagnostics.Trace.TraceWarning($"Recording queue {job.Phase}: {ex.GetType().Name} 0x{ex.HResult:X8} at {ex.TargetSite?.Name}");
                     job.Attempts++;
                     var issue=ex as RecordingIssue;

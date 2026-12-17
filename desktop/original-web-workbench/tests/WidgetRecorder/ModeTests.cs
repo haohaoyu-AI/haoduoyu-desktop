@@ -10,11 +10,12 @@ using Haoduoyu.OriginalUi.Recorder;
 /// </summary>
 internal static class ModeTests
 {
+    internal static readonly RecordingIdentity Session=new(new string('4',64),"fixture");
     private static void Expect(bool ok,string what){if(!ok)throw new Exception(what);}
 
     private static (RecordingJob Job,string Dir) Done(string store,string mount,string mode,DateTimeOffset started,string day,string transcript,string analysis,byte[] mp3,string title="",double seconds=61.4)
     {
-        var job=new RecordingJob{Phase="done",Status="整理好了",Mode=mode,Started=started,BusinessDay=day,
+        var job=new RecordingJob{RecordingScope=Session.Owner,Phase="done",Status="整理好了",Mode=mode,Started=started,BusinessDay=day,
             DayBasis=day==started.ToString("yyyy-MM-dd")?"recording":"manual",Title=title,Seconds=seconds,SyncRoot=mount};
         var dir=Directory.CreateDirectory(Path.Combine(store,job.Id)).FullName;
         File.WriteAllBytes(Path.Combine(dir,RecordingFiles.Audio),mp3);
@@ -34,10 +35,10 @@ internal static class ModeTests
         using var http=new HttpClient(new GoogleFixture());
         var queue=new RecordingQueue(store,http,_=>throw new Exception("Unexpected cloud access"),()=>false);
         var local=new RecordingLibrary(store);
-        var pending=new RecordingJob{Owner=a.Owner,Scope=a.Scope,NeedsClassification=true,Seconds=1};
+        var pending=new RecordingJob{RecordingScope=a.Owner,Scope=a.Scope,NeedsClassification=true,Seconds=1};
         pending.AwaitChoice();
-        var other=new RecordingJob{Owner=b.Owner,Scope=a.Scope,Phase="done",Mode="diary"};
-        var old=new RecordingJob{Scope=a.Scope,Phase="done"};
+        var other=new RecordingJob{RecordingScope=b.Owner,Scope=a.Scope,Phase="done",Mode="diary"};
+        var old=new RecordingJob{Scope=a.Scope,Owner=a.Owner,Phase="done"};
         var orphan=new RecordingJob{Phase="done"};
         foreach(var item in new[]{pending,other,old,orphan}){
             var dir=Directory.CreateDirectory(local.DirectoryFor(item.Id)).FullName;
@@ -47,7 +48,7 @@ internal static class ModeTests
         }
         Expect(local.List().Count==4 && new RecordingLibrary(store,RecordingIdentity.Locked).List().Count==0,"Shared index or lock");
         var rows=new RecordingLibrary(store,a).List();
-        Expect(rows.Count==2 && rows.Any(r=>r.Id==old.Id) && rows.Any(r=>r.Id==pending.Id),"Explicit legacy scope only");
+        Expect(rows.Count==1 && rows.Single().Id==pending.Id,"Never claim old alias hashes or legacy workspace jobs");
         Expect(new RecordingLibrary(store,b).List().Single().Id==other.Id,"Stable owner must override even a matching legacy scope");
         Expect(new RecordingLibrary(store,a with {Scope="rotated"}).List().Single().Id==pending.Id,"Account survived workspace rotation");
         queue.Reporter.Identity=b;
@@ -58,7 +59,7 @@ internal static class ModeTests
         try{await queue.Classify(pending.Id,"diary",false,"",default);throw new Exception("Cross-account classification");}catch(RecordingIssue){}
         queue.Reporter.Identity=a;
         await queue.Classify(pending.Id,"diary",false,"",default);
-        Expect(local.Read(pending.Id).Owner==a.Owner && local.Read(pending.Id).Phase=="queued","Owner could not classify");
+        Expect(local.Read(pending.Id).RecordingScope==a.Owner && local.Read(pending.Id).Phase=="queued","Owner could not classify");
         Expect(!RecordingLibrary.Places(other).Any(p=>p.Text.Contains("算进")),"Missing diary date produced a fragment");
         other.BusinessDay="2026-12-02";
         Expect(RecordingLibrary.Places(other).Any(p=>p.Text=="算进 12月2日 的日记"),"Diary day missing");
@@ -70,7 +71,8 @@ internal static class ModeTests
         var library=new RecordingLibrary(store);
         using var http=new HttpClient(new GoogleFixture());
         var queue=new RecordingQueue(store,http,_=>throw new Exception("Access before classification"),()=>false);
-        var job=new RecordingJob{NeedsClassification=true,Seconds=601,Started=new DateTimeOffset(2026,12,16,16,1,0,TimeSpan.Zero)};
+        queue.Reporter.Identity=Session;
+        var job=new RecordingJob{RecordingScope=Session.Owner,NeedsClassification=true,Seconds=601,Started=new DateTimeOffset(2026,12,16,16,1,0,TimeSpan.Zero)};
         var dir=Directory.CreateDirectory(library.DirectoryFor(job.Id)).FullName;
         var path=Path.Combine(dir,RecordingFiles.Audio);
         File.WriteAllBytes(path,mp3);
@@ -154,7 +156,7 @@ internal static class ModeTests
         var site=new LibraryFixture{Enabled=false};
         using var web=new HttpClient(site);
         var clock=new DateTimeOffset(2026,12,10,9,0,0,TimeSpan.FromHours(8));
-        var reporter=new RecordingReporter(store,web){Now=()=>clock};
+        var reporter=new RecordingReporter(store,web){Identity=Session,Now=()=>clock};
         var (diary,diaryDir)=Done(store,mount,"diary",new DateTimeOffset(2026,12,10,0,40,0,TimeSpan.FromHours(8)),"2026-12-09",
             "【0:00 起】\n0:00 今天把绿萝换了大盆。\n\n【8:00 起】\n8:00 晚上想早点睡。","## 给绿萝换盆\n\n换了大盆。",mp3);
         await reporter.Publish(diary,diaryDir,default);
@@ -237,6 +239,7 @@ internal static class ModeTests
 
         // 本机删掉报过的：联网时把网站那条放进「最近删除」。开关关着时先记着，开了再删。
         var queue=new RecordingQueue(store,web,_=>Task.FromResult<string?>(null),()=>true,syncFolder:()=>mount);
+        queue.Reporter.Identity=Session;
         var queueClock=clock;
         queue.Reporter.Now=()=>queueClock;
         await queue.Delete(saved.Id,false,default);
@@ -291,7 +294,7 @@ sealed class LibraryFixture:HttpMessageHandler
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken cancel)
     {
         var uri=request.RequestUri!;
-        if(uri.Host!="haoduoyu.xyz" || request.Headers.GetValues("X-Public-Business").Single()!="1" ||
+        if(uri.Host!="haoduoyu.xyz" || request.Headers.GetValues("X-Recording-Owner").Single()!=ModeTests.Session.Owner || request.Headers.GetValues("X-Public-Business").Single()!="1" ||
             request.Headers.GetValues("Origin").Single()!="https://haoduoyu.xyz")throw new Exception("Library request without website headers");
         HttpResponseMessage Json(int status,object value)=>new((HttpStatusCode)status){Content=new StringContent(JsonSerializer.Serialize(value))};
         if(uri.AbsolutePath=="/api/v1/recordings/enabled" && request.Method==HttpMethod.Get){
