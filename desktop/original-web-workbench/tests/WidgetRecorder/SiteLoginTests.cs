@@ -39,7 +39,7 @@ internal static class SiteLoginTests
         using var http=new HttpClient(new SiteLoginHandler(site));
         int reads=0;
         string? windowCookie=site.Session;
-        Func<Task<string?>> window=()=>{reads++;return Task.FromResult(windowCookie);};
+        Func<Task<string?>> window=()=>{reads++;return Task.FromResult<string?>(windowCookie);};
         SiteLogin.Required=false;
         SiteLogin.Cookies=window;
         try
