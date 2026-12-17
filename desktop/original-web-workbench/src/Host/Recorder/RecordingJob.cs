@@ -5,8 +5,19 @@ using System.Text.Json;
 
 namespace Haoduoyu.OriginalUi.Recorder;
 
+// 账号编号来自已验证的 /auth/me。工作区成员变化会改变 scope，不能把它当长期账号编号。
+// 旧格式只接受明确写入的同一 scope。无标记的原声留在磁盘，不能由下次登录者认领。
+internal sealed record RecordingIdentity(string Owner,string Scope)
+{
+    internal static readonly RecordingIdentity Locked=new("","");
+    internal bool Owns(string? owner,string? scope)=>Owner.Length>0 &&
+        (owner!=null ? owner==Owner : scope==Scope && Scope.Length>0);
+    internal bool Owns(RecordingJob job)=>Owns(job.Owner,job.Scope);
+}
+
 internal sealed class RecordingJob
 {
+    public string? Owner {get;init;}
     public string? Scope {get;init;}
     public string Id { get; init; } = Guid.NewGuid().ToString("N");
     public DateTimeOffset Started { get; set; } = DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8));

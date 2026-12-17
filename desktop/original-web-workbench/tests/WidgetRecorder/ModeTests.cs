@@ -26,6 +26,44 @@ internal static class ModeTests
 
     private static JsonObject Manifest(string text)=>JsonNode.Parse(text.Split("```json\n")[1].Split("\n```")[0])!.AsObject();
 
+    private static async Task AccountIsolation(string root,byte[] mp3)
+    {
+        string store=Directory.CreateDirectory(Path.Combine(root,"shared-profile")).FullName;
+        var a=new RecordingIdentity("a","first");
+        var b=new RecordingIdentity("b","second");
+        using var http=new HttpClient(new GoogleFixture());
+        var queue=new RecordingQueue(store,http,_=>throw new Exception("Unexpected cloud access"),()=>false);
+        var local=new RecordingLibrary(store);
+        var pending=new RecordingJob{Owner=a.Owner,Scope=a.Scope,NeedsClassification=true,Seconds=1};
+        pending.AwaitChoice();
+        var other=new RecordingJob{Owner=b.Owner,Scope=a.Scope,Phase="done",Mode="diary"};
+        var old=new RecordingJob{Scope=a.Scope,Phase="done"};
+        var orphan=new RecordingJob{Phase="done"};
+        foreach(var item in new[]{pending,other,old,orphan}){
+            var dir=Directory.CreateDirectory(local.DirectoryFor(item.Id)).FullName;
+            item.Save(dir);
+            File.WriteAllText(Path.Combine(dir,RecordingFiles.Transcript),item.Id);
+            File.WriteAllBytes(Path.Combine(dir,RecordingFiles.Audio),mp3);
+        }
+        Expect(local.List().Count==4 && new RecordingLibrary(store,RecordingIdentity.Locked).List().Count==0,"Shared index or lock");
+        var rows=new RecordingLibrary(store,a).List();
+        Expect(rows.Count==2 && rows.Any(r=>r.Id==old.Id) && rows.Any(r=>r.Id==pending.Id),"Explicit legacy scope only");
+        Expect(new RecordingLibrary(store,b).List().Single().Id==other.Id,"Stable owner must override even a matching legacy scope");
+        Expect(new RecordingLibrary(store,a with {Scope="rotated"}).List().Single().Id==pending.Id,"Account survived workspace rotation");
+        queue.Reporter.Identity=b;
+        foreach(var denied in new[]{old,orphan,pending}){
+            try{await queue.Delete(denied.Id,true,default);throw new Exception("Cross-account deletion");}catch(RecordingIssue){}
+            Expect(File.ReadAllBytes(Path.Combine(local.DirectoryFor(denied.Id),RecordingFiles.Audio)).SequenceEqual(mp3),"Original changed");
+        }
+        try{await queue.Classify(pending.Id,"diary",false,"",default);throw new Exception("Cross-account classification");}catch(RecordingIssue){}
+        queue.Reporter.Identity=a;
+        await queue.Classify(pending.Id,"diary",false,"",default);
+        Expect(local.Read(pending.Id).Owner==a.Owner && local.Read(pending.Id).Phase=="queued","Owner could not classify");
+        Expect(!RecordingLibrary.Places(other).Any(p=>p.Text.Contains("算进")),"Missing diary date produced a fragment");
+        other.BusinessDay="2026-12-02";
+        Expect(RecordingLibrary.Places(other).Any(p=>p.Text=="算进 12月2日 的日记"),"Diary day missing");
+    }
+
     private static async Task PendingChoice(string root,byte[] mp3)
     {
         var store=Directory.CreateDirectory(Path.Combine(root,"pending-choice")).FullName;
@@ -55,6 +93,7 @@ internal static class ModeTests
 
     internal static async Task Run(string root,byte[] mp3)
     {
+        await AccountIsolation(root,mp3);
         await PendingChoice(root,mp3);
         // 日记和随手记的正文去掉时间点和分段标记，长录音保留。
         var plain=RecordingFiles.Plain("【0:00 起】\n0:00 第一段。\n\n[0:31] 第二段 （1:02） 继续。\n\n【8:00 起】\n8:00：第三段\r\n");

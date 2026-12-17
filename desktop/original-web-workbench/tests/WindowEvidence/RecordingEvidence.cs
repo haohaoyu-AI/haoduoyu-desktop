@@ -21,10 +21,12 @@ internal static class RecordingEvidence
         const string newest="66660000000040008000000000000001";
         var store=Directory.CreateDirectory(Path.Combine(root,"WidgetRecordings")).FullName;
         var tone=Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"recording-tone.mp3");
+        var scope=(string?)typeof(OriginalUiWindow).GetField("nativeScope",flags)?.GetValue(window)
+            ??throw new IOException("No verified workspace for recording fixture");
         void Seed(string id,string day,string title,string text)
         {
             var dir=Directory.CreateDirectory(Path.Combine(store,id)).FullName;
-            File.WriteAllText(Path.Combine(dir,"job.json"),JsonSerializer.Serialize(new {Id=id,Mode=id==newest?"long":"diary",Started=day,Seconds=1,Phase="done",
+            File.WriteAllText(Path.Combine(dir,"job.json"),JsonSerializer.Serialize(new {Id=id,Scope=scope,BusinessDay=day[..10],Mode=id==newest?"long":"diary",Started=day,Seconds=1,Phase="done",
                 DriveIds=new System.Collections.Generic.Dictionary<string,string>{{id,"synthetic-folder"}}}));
             File.Copy(tone,Path.Combine(dir,"音频.mp3"),true);
             File.WriteAllText(Path.Combine(dir,"AI整理.md"),"## "+title+"\n\n"+text);
@@ -130,13 +132,14 @@ internal static class RecordingEvidence
             await Shot("transcript");
             await core.ExecuteScriptAsync("document.querySelector('#search').value='展品';document.querySelector('#search').dispatchEvent(new Event('input'))");
             await Check("document.querySelectorAll('#list button').length===1 && document.querySelector('#title').textContent==='周末展台安排'");
+            await Check("document.querySelector('#places').textContent.includes('算进 12月2日 的日记')");
             await Shot("list-search");
             for(int n=0;n<50 && await core.ExecuteScriptAsync("document.querySelector('audio').duration>0")!="true";n++)await Task.Delay(100);
             await Check("document.querySelector('audio').duration>0 && (document.querySelector('audio').currentTime=.4)>0");
             const string broken="66660000000040008000000000000009";
             string failedDir=Directory.CreateDirectory(Path.Combine(store,broken)).FullName;
             string syncRoot=Directory.CreateDirectory(Path.Combine(root,"synthetic-drive")).FullName;
-            File.WriteAllText(Path.Combine(failedDir,"job.json"),JsonSerializer.Serialize(new {Id=broken,Started="2026-12-03T15:00:00+08:00",Seconds=1,Phase="audio",Paused=true,Attempts=1,
+            File.WriteAllText(Path.Combine(failedDir,"job.json"),JsonSerializer.Serialize(new {Id=broken,Scope=scope,Started="2026-12-03T15:00:00+08:00",Seconds=1,Phase="audio",Paused=true,Attempts=1,
                 Status="录音文件不完整，没法转成文字。",SyncRoot=""}));
             Call("ShowRecordings",broken);
             for(int i=0;i<80 && await core.ExecuteScriptAsync("!document.querySelector('#retry').hidden")!="true";i++)await Task.Delay(100);

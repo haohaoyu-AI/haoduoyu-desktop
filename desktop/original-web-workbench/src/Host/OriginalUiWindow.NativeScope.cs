@@ -9,7 +9,7 @@ namespace Haoduoyu.OriginalUi;
 
 internal sealed partial class OriginalUiWindow
 {
-    // Untagged jobs and the original draft paths keep their first owner, including after restart.
+    // Only original draft paths inherit the first scope. Untagged audio stays quarantined.
     private string? nativeScope, originalScope;
     private bool scopeLoaded;
     private string ProfileRoot=>Path.GetDirectoryName(profileDirectory)!;
@@ -18,6 +18,74 @@ internal sealed partial class OriginalUiWindow
     private string WorkspaceFolders=>Path.Combine(ProfileRoot,"工作区");
     private string WidgetRoot=>nativeScope==null || nativeScope==originalScope ? ProfileRoot : Path.Combine(WorkspaceFolders,nativeScope);
     private bool Owns(string? scope)=>(scope??originalScope)==nativeScope;
+
+    private RecordingIdentity recordingIdentity=RecordingIdentity.Locked;
+    private string RecordingSessionFile=>Path.Combine(ProfileRoot,"recording-session.txt");
+
+    // Only the id leaves the page. A DOM marker can veto a mismatch but cannot authorize a login.
+    private async Task<(string? User,bool Offline,bool Rejected)> RecordingUser()
+    {
+        var response=await Core.CallDevToolsProtocolMethodAsync("Runtime.evaluate",JsonSerializer.Serialize(new {
+            expression="""
+                (async()=>{
+                  const marker=()=>document.querySelector('.shell[data-user]')?.dataset.user;
+                  const user=marker();
+                  if(location.origin!=='https://haoduoyu.xyz'||!user)return null;
+                  let r;
+                  try{r=await fetch('/api/v1/auth/me',{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(8000)})}
+                  catch{
+                    return navigator.serviceWorker.controller && user===marker() ? [user,true] : null;
+                  }
+                  if(r.status===401)return [null,false,true];
+                  if(!r.ok)return null;
+                  const me=(await r.json()).data;
+                  if(me?.id!==user || marker()!==user || (user==='public-business' && !me.publicBusiness))return null;
+                  return [user,false];
+                })()
+                """,awaitPromise=true,returnByValue=true}));
+        using var doc=JsonDocument.Parse(response);
+        if(!doc.RootElement.GetProperty("result").TryGetProperty("value",out var value) || value.ValueKind!=JsonValueKind.Array)return default;
+        if(value.GetArrayLength()==3)return (null,false,true);
+        string? user=value[0].GetString();
+        return user=="public-business" || Guid.TryParseExact(user,"D",out _) ? (user,value[1].GetBoolean(),false) : default;
+    }
+
+    private void ForgetRecordingSession()
+    {
+        try{
+            FileSystemTrust.RejectLinksInExistingPath(RecordingSessionFile);
+            File.Delete(RecordingSessionFile);
+        }catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or InvalidDataException){
+            caption.QueueNotice=" · 本机账号记录未能清除";
+        }
+    }
+
+    private void UseRecordingSession(string user,string scope,bool offline)
+    {
+        // Public mode has no personal id. Its shared workspace must never match a signed-in owner.
+        string key=user=="public-business" ? "public:"+scope : "user:"+user;
+        string owner=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes("desktop-recordings-v1:"+key)));
+        var identity=new RecordingIdentity(owner,scope);
+        FileSystemTrust.RejectLinksInExistingPath(RecordingSessionFile);
+        if(offline){
+            if(!File.Exists(RecordingSessionFile) || File.ReadAllText(RecordingSessionFile)!=owner+scope){
+                PauseNativeQueues();
+                return;
+            }
+        }else{
+            FileSystemTrust.RejectLinksInExistingPath(RecordingSessionFile+".tmp");
+            Disk.Write(RecordingSessionFile,owner+scope);
+        }
+        if(recordingIdentity==identity)return;
+        if(recordingIdentity!=RecordingIdentity.Locked)CloseRecordings();
+        recordingIdentity=identity;
+        if(widgetRecorder!=null){
+            widgetRecorder.Unlock(identity);
+            recordingLibrary=new(widgetRecorder.Store,identity);
+            OpenRecordingActions();
+        }
+    }
 
     private void ReadNativeScope()
     {
@@ -32,10 +100,6 @@ internal sealed partial class OriginalUiWindow
         originalScope=Read(OriginFile)??nativeScope;
         FileSystemTrust.RejectLinksInExistingPath(WidgetRoot);
         scopeLoaded=true;
-        if(widgetRecorder!=null){
-            widgetRecorder.Reporter.Scope=nativeScope;
-            widgetRecorder.Reporter.OriginalScope=originalScope;
-        }
     }
 
     private bool UseNativeScope(string scope)
@@ -72,12 +136,7 @@ internal sealed partial class OriginalUiWindow
             nativeScope=scope;
             widgetFailures.Clear();
             caption.QueueNotice="";
-            if(widgetRecorder!=null){
-                widgetRecorder.Reporter.OriginalScope=originalScope;
-                widgetRecorder.Reporter.Scope=scope;
-            }
         }
-        if(File.Exists(OriginFile))_=ShowSkippedItems(scope,websiteGeneration);
         return true;
     }
 
@@ -85,7 +144,7 @@ internal sealed partial class OriginalUiWindow
     {
         var store=widgetRecorder?.Store;
         var active=WidgetRoot;
-        var origin=originalScope;
+        var reader=recordingIdentity;
         int count=pendingFocus.Count(item=>!Owns(item.Scope));
         try{
             count+=await Task.Run(()=>{
@@ -111,13 +170,14 @@ internal sealed partial class OriginalUiWindow
                     var file=Path.Combine(dir,"job.json");
                     if(!File.Exists(file))continue;
                     var job=RecordingJob.Read(file);
-                    if(job!=null && (job.Scope??origin)!=scope && (job.Phase!="done" || RecordingReporter.Pending(job)))skipped++;
+                    if(job!=null && !reader.Owns(job) && (job.Phase!="done" || RecordingReporter.Pending(job)))skipped++;
                 }
                 var deletions=Path.Combine(store,"library-deletes");
                 if(Directory.Exists(deletions)){
                     foreach(var path in Directory.EnumerateFiles(deletions,"*.json")){
                         using var doc=JsonDocument.Parse(File.ReadAllText(path));
-                        if(((doc.RootElement.TryGetProperty("scope",out var value)?value.GetString():null)??origin)!=scope)skipped++;
+                        if(!reader.Owns(doc.RootElement.TryGetProperty("owner",out var owner)?owner.GetString():null,
+                            doc.RootElement.TryGetProperty("scope",out var value)?value.GetString():null))skipped++;
                     }
                 }
                 return skipped;

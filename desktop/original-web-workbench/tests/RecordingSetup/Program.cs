@@ -118,6 +118,7 @@ internal static class Program
                     throw new IOException("Settings control did not reach expected state");
                 }
                 await Until("document.querySelectorAll('[data-desktop-record]').length===1 && !!document.querySelector('[data-desktop-record]+[data-nav=settings]')");
+                await Wait(()=>owner.Caption.Widget.IsEnabled && recorder.Reporter.Scope?.Length==64,20,"Recording identity was not verified");
                 await owner.Core.ExecuteScriptAsync("document.querySelector('[data-desktop-record]').click()");
                 await Task.Delay(200);
                 if(recorder.IsRecording)throw new IOException("Synthetic script started the microphone");
@@ -353,11 +354,13 @@ internal static class Program
             return core;
         }
 
-        // 升级后打开录音页：3.9.7 录的还在，没有模式标签，照旧显示。
+        // 旧安装包写入的无归属原音仍在磁盘，登录后不自动认领，也不能按已知编号打开。
         const string legacy="39200000000040008000000000000001";
         var opened=await Open(Jobs().Contains(legacy)?legacy:null);
-        if(Jobs().Contains(legacy))
-            await Until(opened,"document.getElementById('modeChip').hidden && document.getElementById('status').textContent==='整理好了'");
+        if(Jobs().Contains(legacy)){
+            await Until(opened,"!document.querySelector('[data-recording-id=\""+legacy+"\"]') && !document.querySelector('audio').src.includes('"+legacy+"')");
+            if(!library.List().Any(row=>row.Id==legacy && row.HasAudio))throw new IOException("Legacy original lost");
+        }
         await Shot(opened,"20-升级后的录音页");
 
         // ① 随手记：存进今天的碎碎念，再报给网站录音库（带上碎碎念编号，网站就不会再记一遍）。

@@ -11,7 +11,7 @@ internal sealed record RecordingEntry(string Id,string Title,string Date,string 
 /// <summary>录音去了哪儿：碎碎念、哪天的日记、Drive 文件夹、网站录音库。Done 为 false 时还在等。</summary>
 internal sealed record RecordingPlace(string Text,bool Done);
 
-internal sealed class RecordingLibrary(string store)
+internal sealed class RecordingLibrary(string store,RecordingIdentity? identity=null)
 {
     internal string DirectoryFor(string id)
     {
@@ -23,7 +23,7 @@ internal sealed class RecordingLibrary(string store)
     {
         var path=Path.Combine(DirectoryFor(id),"job.json");
         var job=RecordingJob.Read(path);
-        return job?.Id==id ? job : throw new RecordingIssue("本机录音索引需核对");
+        return job?.Id==id && (identity==null || identity.Owns(job)) ? job : throw new RecordingIssue("本机录音索引需核对");
     }
 
     internal static string Title(RecordingJob job,string analysis)
@@ -43,9 +43,12 @@ internal sealed class RecordingLibrary(string store)
         if(!RecordingModes.Known(job.Mode))return [];
         bool done=job.Phase=="done";
         var places=new List<RecordingPlace>();
-        if(job.Mode=="note")
-            places.Add(job.NoteSaved?new RecordingPlace($"已存进 {Day(job.NoteDate)} 的碎碎念",true):new RecordingPlace(done?"等网站打开后存进碎碎念":"转好后存进碎碎念",false));
-        if(job.Mode=="diary")places.Add(new RecordingPlace($"算进 {Day(job.BusinessDay)} 的日记",false));
+        if(job.Mode=="note"){
+            var saved=DateOnly.TryParseExact(job.NoteDate,"yyyy-MM-dd",out _)?$"已存进 {Day(job.NoteDate)} 的碎碎念":"已存进碎碎念";
+            places.Add(job.NoteSaved?new RecordingPlace(saved,true):new RecordingPlace(done?"等网站打开后存进碎碎念":"转好后存进碎碎念",false));
+        }
+        if(job.Mode=="diary" && DateOnly.TryParseExact(job.BusinessDay,"yyyy-MM-dd",out _))
+            places.Add(new RecordingPlace($"算进 {Day(job.BusinessDay)} 的日记",false));
         if(done)places.Add(new RecordingPlace($"已存 Drive：好多鱼录音 / {job.Classification} / {job.Started:yyyy-MM}",true));
         if(job.Library=="done")places.Add(new RecordingPlace("网站和手机也能看到",true));
         return places.ToArray();

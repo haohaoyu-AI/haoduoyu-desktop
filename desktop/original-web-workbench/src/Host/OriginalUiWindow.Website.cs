@@ -108,6 +108,16 @@ internal sealed partial class OriginalUiWindow
             var raw = e.WebMessageAsJson;
             if(raw=="\"desktop-page\""){ _=CheckWebsitePage(); return; }
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
+            if(raw=="\"desktop-switch\"" && websiteReady){
+                ++websiteGeneration;
+                websiteReady=false;
+                PauseNativeQueues();
+                ForgetRecordingSession();
+                caption.Widget.IsEnabled=false;
+                if(stickyWindow?.Content is Haoduoyu.NativeSticky.GlassTodoView pane)pane.RequireLogin(true);
+                _=CheckWebsitePage();
+                return;
+            }
             if(raw.Length<120 && raw.StartsWith("\"desktop-settings/",StringComparison.Ordinal)){
                 DesktopSetting(JsonSerializer.Deserialize<string>(raw)!["desktop-settings/".Length..]);return;
             }
@@ -139,10 +149,13 @@ internal sealed partial class OriginalUiWindow
         await core.AddScriptToExecuteOnDocumentCreatedAsync($$"""
             if(self===top && location.origin==='https://haoduoyu.xyz'){
               document.addEventListener('DOMContentLoaded',()=>{
-                let previous=0;
+                let previous=0,account;
                 const check=()=>{
                   const state={{PageState}};
-                  if(state && state!==previous)chrome.webview.postMessage('desktop-page');
+                  const next=state===1?document.querySelector('.shell[data-user]').dataset.user:null;
+                  if(next && account && account!==next)chrome.webview.postMessage('desktop-switch');
+                  else if(state && state!==previous)chrome.webview.postMessage('desktop-page');
+                  if(state)account=next;
                   previous=state;
                 };
                 new MutationObserver(check).observe(document.querySelector('#app')||document.body,
@@ -313,7 +326,17 @@ internal sealed partial class OriginalUiWindow
     private async void VerifyExpiredSession()
     {
         if(surfaceClosed || !websiteReady)return;
+#if DESKTOP_NATIVE_STICKY_CANDIDATE
+        int generation=websiteGeneration;
+#endif
         try {await WebsiteCallAsync("focusCurrent",null);} catch(Exception) { }
+#if DESKTOP_NATIVE_STICKY_CANDIDATE
+        if(generation!=websiteGeneration || surfaceClosed || !websiteReady)return;
+        try{
+            var account=await RecordingUser();
+            if(account.Rejected && generation==websiteGeneration && !surfaceClosed && websiteReady)_=ReturnToLogin();
+        }catch(Exception){ /* A late network failure is not proof of logout. */ }
+#endif
     }
 
     private async Task ReturnToLogin()
@@ -337,10 +360,10 @@ internal sealed partial class OriginalUiWindow
         websiteWorkReminders=[];workRemindersDay=null;
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
         PauseNativeQueues();
+        ForgetRecordingSession();
         websiteFocusSession=default;websiteFocusKnown=false;focusReadAt=default;
         caption.Widget.IsEnabled=false;
         if(stickyWindow?.Content is Haoduoyu.NativeSticky.GlassTodoView view)view.RequireLogin(true);
-        CloseRecordings();
 #endif
         if(websiteError!=null)windowSurface.Children.Remove(websiteError);
         websiteError=null;
@@ -353,6 +376,9 @@ internal sealed partial class OriginalUiWindow
     private void PauseNativeQueues()
     {
         nativeQueuesReady=false;
+        recordingIdentity=Haoduoyu.OriginalUi.Recorder.RecordingIdentity.Locked;
+        recordingLibrary=null;
+        CloseRecordings();
         widgetRecorder?.PauseForLogin();
     }
 
@@ -361,16 +387,42 @@ internal sealed partial class OriginalUiWindow
         bool first=true;
         while(!surfaceClosed && websiteReady && generation==websiteGeneration){
             string? scope=null;
-            try {scope=await CurrentWebsiteScope();} catch(Exception) { /* Offline. Keep local files. */ }
+            (string? User,bool Offline,bool Rejected) account=default;
+            try {
+                scope=await CurrentWebsiteScope();
+                if(surfaceClosed || !websiteReady || generation!=websiteGeneration)return;
+                account=await RecordingUser();
+            } catch(Exception) { /* No verified reader. Leave audio untouched. */ }
             if(surfaceClosed || !websiteReady || generation!=websiteGeneration)return;
+            if(account.Rejected){_=ReturnToLogin();return;}
+            // Never pair an old cached account with a scope returned under a different login.
+            if(scope!=null && (account.User==null || account.Offline)){
+                PauseNativeQueues();
+                caption.Widget.IsEnabled=false;
+                if(stickyWindow?.Content is Haoduoyu.NativeSticky.GlassTodoView locked)locked.RequireLogin(true);
+                await Task.Delay(TimeSpan.FromSeconds(10));
+                continue;
+            }
             if(scope!=null){
                 try {nativeQueuesReady=UseNativeScope(scope);}
                 catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException){
                     caption.QueueNotice=" · 工作区记录未能保存，已暂停补传";
                 }
             }
-            // A cached workbench can take notes even when the scope endpoint is unreachable.
-            if((first && scope==null && scopeLoaded) || nativeQueuesReady){
+            if(account.User!=null && (nativeQueuesReady && !account.Offline || scope==null && account.Offline && scopeLoaded) && nativeScope!=null){
+                try{UseRecordingSession(account.User,nativeScope,account.Offline);}
+                catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException){
+                    caption.QueueNotice=" · 录音账号未能核实，原音仍在本机";
+                }
+            }else if(recordingLibrary!=null){
+                PauseNativeQueues();
+                caption.Widget.IsEnabled=false;
+                if(stickyWindow?.Content is Haoduoyu.NativeSticky.GlassTodoView covered)covered.RequireLogin(true);
+                first=true;
+            }
+            if(scope==null && scopeLoaded)ready.TrySetResult();
+            // A cached workbench may reopen the local editor only for the last verified session.
+            if((first && scope==null && scopeLoaded && recordingIdentity!=Haoduoyu.OriginalUi.Recorder.RecordingIdentity.Locked) || nativeQueuesReady){
                 first=false;
                 caption.Widget.IsEnabled=true;
                 ready.TrySetResult();
@@ -379,6 +431,7 @@ internal sealed partial class OriginalUiWindow
                 _=OpenWidgetWhenReadyAsync();
             }
             if(nativeQueuesReady){
+                if(File.Exists(OriginFile))_=ShowSkippedItems(scope!,generation);
                 widgetRecorder?.ResumeAfterLogin();
                 _=ReplayWidgetNotes();
                 for(int i=0;i<pendingFocus.Count;i++)
@@ -479,6 +532,9 @@ internal sealed partial class OriginalUiWindow
     {
         if (surfaceClosed || websiteError != null) return;
         websiteReady = false;
+#if DESKTOP_NATIVE_STICKY_CANDIDATE
+        PauseNativeQueues();
+#endif
         RevealContent();
         var panel = new StackPanel { Margin = new Thickness(32), MaxWidth = 600 };
         panel.Children.Add(new TextBlock { Text = "网站暂时打不开", FontSize = 24 });

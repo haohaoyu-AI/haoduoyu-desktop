@@ -30,7 +30,7 @@ function login(){
 async function signIn(user){
  window.loginStart=performance.now();
  await fetch('/login/'+user,{method:'POST'});
- app.innerHTML='<div class="shell" data-user="public-business"><main id="main"><small>好多鱼 · 隔离验收 · 账号 '+user.toUpperCase()+'</small><h2>每日待办</h2>整理植物观察册<p id="counts"></p><p id="duration"></p><button onclick="logout()">退出</button></main></div>';
+ app.innerHTML='<div class="shell" data-user="'+user.repeat(8)+'-0000-4000-8000-000000000001"><main id="main"><small>好多鱼 · 隔离验收 · 账号 '+user.toUpperCase()+'</small><h2>每日待办</h2>整理植物观察册<p id="counts"></p><p id="duration"></p><button onclick="logout()">退出</button></main></div>';
 }
 async function logout(){await fetch('/logout',{method:'POST'});login()}
 window.haoduoyuDesktop={
@@ -66,7 +66,7 @@ const server=createServer({pfx:await readFile(resolve(temp,'website-test.pfx')),
    res.setHeader('Content-Type','text/html;charset=utf-8');
    return res.end(`<!doctype html><meta charset="utf-8">
      <meta name="haoduoyu-shell-version" content="${'a'.repeat(64)}">
-     <div id="app"><div class="shell" data-user="public-business"><main id="main" data-cached>离线工作台</main></div></div>
+     <div id="app"><div class="shell" data-user="aaaaaaaa-0000-4000-8000-000000000001"><main id="main" data-cached>离线工作台</main></div></div>
      <script>window.haoduoyuDesktop={version:1,readTodos:date=>({date,today:date,items:[]}),
        readNotes:({date,category})=>({date,category,entries:[]}),widgetTags:()=>({tags:[]})}</script>`);
  }
@@ -87,6 +87,7 @@ const server=createServer({pfx:await readFile(resolve(temp,'website-test.pfx')),
    return res.end(JSON.stringify({error:{code:'LOGIN_REQUIRED'}}));
  }
  const date=u.searchParams.get('date');
+ if(path==='/api/v1/auth/me')return json({id:current.slice(0,8)+'-0000-4000-8000-000000000001'});
  if(path.endsWith('/scope'))return json({scope_only:true,complete:true,scope_id:rotated?'c'.repeat(64):current});
  if(path.endsWith('/todos')&&req.method==='GET')return json({date,today:date,items:[
    {id:'11223344-5566-4788-9900-112233445566',text:'整理植物观察册',version:1,completed:false,deleted_at:null,date}]});

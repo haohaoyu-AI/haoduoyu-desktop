@@ -19,9 +19,9 @@ internal sealed class RecordingReporter(string store,HttpClient http)
     private static readonly Regex Unsafe=new(@"[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]");
     private DateTimeOffset checkedAt=DateTimeOffset.MinValue;
     private bool enabled;
-    internal string? Scope {get;set;}
-    internal string? OriginalScope {get;set;}
-    internal bool Owns(string? scope)=>Scope==null || (scope??OriginalScope)==Scope;
+    internal volatile RecordingIdentity? Identity;
+    internal string? Scope=>Identity?.Scope;
+    internal bool Owns(RecordingJob job)=>Identity?.Owns(job)??(job.Owner==null && job.Scope==null);
     internal void ResetLogin()=>checkedAt=DateTimeOffset.MinValue;
 
     /// <summary>主窗口提供：经网站页面存一条碎碎念。true 表示网站已经有这一条（含之前已存好的），false 表示稍后再试。</summary>
@@ -39,7 +39,7 @@ internal sealed class RecordingReporter(string store,HttpClient http)
 
     internal async Task Publish(RecordingJob job,string dir,CancellationToken cancel)
     {
-        if(!Pending(job))return;
+        if(!Owns(job) || !Pending(job))return;
         if(job.Mode=="note" && !job.NoteSaved){
             await SaveToNotes(job,dir,cancel);
             // 先存好碎碎念再报网站，网站就不会再替这一条记一遍碎碎念。
@@ -140,7 +140,7 @@ internal sealed class RecordingReporter(string store,HttpClient http)
     {
         if(job.Library!="done")return;
         Directory.CreateDirectory(Deletions);
-        Disk.Write(Path.Combine(Deletions,job.Id+".json"),JsonSerializer.Serialize(new {id=job.RecordingUuid,scope=job.Scope}));
+        Disk.Write(Path.Combine(Deletions,job.Id+".json"),JsonSerializer.Serialize(new {id=job.RecordingUuid,scope=job.Scope,owner=job.Owner}));
     }
 
     internal async Task FlushDeletions(CancellationToken cancel)
@@ -158,7 +158,9 @@ internal sealed class RecordingReporter(string store,HttpClient http)
     {
         string id;
         using(var saved=JsonDocument.Parse(await File.ReadAllTextAsync(path,cancel))){
-            if(!Owns(saved.RootElement.TryGetProperty("scope",out var scope)?scope.GetString():null))return;
+            var account=saved.RootElement.TryGetProperty("owner",out var owner)?owner.GetString():null;
+            var workspace=saved.RootElement.TryGetProperty("scope",out var scope)?scope.GetString():null;
+            if(!(Identity?.Owns(account,workspace)??(account==null && workspace==null)))return;
             id=saved.RootElement.GetProperty("id").GetString()!;
         }
         if(!Guid.TryParseExact(id,"D",out _)){File.Delete(path);return;}

@@ -11,7 +11,7 @@ namespace Haoduoyu.OriginalUi.Recorder;
 internal sealed class RecorderSettings : RecordingDialog
 {
     internal bool Retry,Changed;
-    internal RecorderSettings(string store,string status,Action ready,RecordingKeys keys)
+    internal RecorderSettings(string store,string status,Action ready,RecordingKeys keys,RecordingIdentity identity)
     {
         Title="录音设置";Width=440;SizeToContent=SizeToContent.Height;
         WindowStartupLocation=WindowStartupLocation.CenterOwner;
@@ -49,9 +49,8 @@ internal sealed class RecorderSettings : RecordingDialog
         try{var usage=RecordingUsage.ReadUsage(store);
             Label(details,$"本月本机 Gemini 历史用量约 {usage.Minutes:F1} 分钟 · 约 {usage.Dollars:F3} 美元");}
         catch(System.Text.Json.JsonException){Label(details,"本月用量暂时读不出来，原记录已保留。");}
-        var rows=new RecordingLibrary(store).List();
+        var rows=new RecordingLibrary(store,identity).List();
         Label(details,$"待处理 {rows.Count(r=>!r.Archived)} 条 · {status}");
-        Command(details,"打开本机录音",()=>Process.Start(new ProcessStartInfo(store){UseShellExecute=true}));
         Command(details,"重试待处理录音",()=>{
             if(rows.Any(r=>r.Status.Contains("计费")) && MessageBox.Show(this,"再次提交可能重复计费，继续？","重试录音",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
             Retry=true;Close();
