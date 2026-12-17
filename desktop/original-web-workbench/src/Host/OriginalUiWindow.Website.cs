@@ -74,6 +74,7 @@ internal sealed partial class OriginalUiWindow
         core.NavigationStarting += (_, e) => {
             if (!IsWebsite(e.Uri)) { e.Cancel = true; return; }
             websiteReady = false;
+            loginPage=false;
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
             PauseNativeQueues();
             caption.Widget.IsEnabled=false;

@@ -59,7 +59,10 @@ internal sealed partial class OriginalUiWindow
             }
             originalScope??=scope;
             if(scope!=originalScope){
-                if(!File.Exists(OriginFile))Disk.Write(OriginFile,originalScope);
+                if(!File.Exists(OriginFile)){
+                    FileSystemTrust.RejectLinksInExistingPath(OriginFile+".tmp");
+                    Disk.Write(OriginFile,originalScope);
+                }
                 var path=Path.Combine(WorkspaceFolders,scope);
                 FileSystemTrust.RejectLinksInExistingPath(path);
                 Directory.CreateDirectory(path);
@@ -97,7 +100,10 @@ internal sealed partial class OriginalUiWindow
                     foreach(var name in new[]{"widget-note-draft.txt","widget-todo-draft.txt","断网草稿.json"}){
                         var file=Path.Combine(root,name);
                         FileSystemTrust.RejectLinksInExistingPath(file);
-                        if(File.Exists(file) && !string.IsNullOrWhiteSpace(File.ReadAllText(file)))skipped++;
+                        if(!File.Exists(file))continue;
+                        var text=File.ReadAllText(file);
+                        if(name=="断网草稿.json")text=JsonSerializer.Deserialize<OfflineDraft>(text)?.Text??"";
+                        if(!string.IsNullOrWhiteSpace(text))skipped++;
                     }
                 }
                 if(store==null)return skipped;

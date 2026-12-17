@@ -80,9 +80,9 @@ internal static class LoginEvidence
         async Task Check(){
             if(phase=="login-offline"){await Offline();return;}
             await Wait(LoginVisible,"visible login");
-            await Task.Delay(500);
             if(clock.ElapsedMilliseconds>5000)throw new IOException("Login took over five seconds");
             capture.Mark(phase=="login-setup"?"首次设置页已揭开":(widgetOnly?"只开挂件":"冷启动")+" 登录页已揭开");
+            await Task.Delay(500);
             // Capture actual desktop pixels even before the workbench Ready task completes.
             async Task LoginShot(string name){
                 if(((Grid)window.Content).Children.Contains((Border)Field("splash")!))
@@ -202,7 +202,15 @@ internal static class LoginEvidence
         int code=1;
         window.Loaded+=async (_,_)=>{
             try {await Check();code=0;}
-            catch(Exception e){Console.Error.WriteLine(e);File.WriteAllText(Path.Combine(output,"failure.txt"),e.ToString());}
+            catch(Exception e){
+                Console.Error.WriteLine(e);
+                File.WriteAllText(Path.Combine(output,"failure.txt"),e.ToString());
+                capture.Mark($"{phase} failure={window.LastFailure} login={Field("loginPage")} revealed={Field("revealed")} offscreen={Field("loadingOffscreen")} recovery={Field("websiteError")!=null} enabled={window.Caption.Widget.IsEnabled}");
+                if(window.Core is {} core){
+                    capture.Mark(await core.ExecuteScriptAsync("[document.readyState,!!document.querySelector('#login-form'),!!document.querySelector('#setup-form'),!!window.haoduoyuDesktop]"));
+                }
+                if(window.IsVisible && !(bool)Field("loadingOffscreen")!)LatestWebsiteEvidence.ShotAround(window,Path.Combine(output,"failure.png"));
+            }
             typeof(OriginalUiWindow).GetField("closeAuthorized",flags)!.SetValue(window,true);
             app.Shutdown(code);
         };
