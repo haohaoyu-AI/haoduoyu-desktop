@@ -7,18 +7,18 @@ using Microsoft.Web.WebView2.Core;
 namespace Haoduoyu.OriginalUi;
 
 /// <summary>跟上网站：网站发版后，网站自己的 Service Worker 在后台装好新版；桌面端在开屏时或主人没在看时
-/// 重新载入页面，打开就是新版。正在输入的字、打开的对话框、没存的草稿和录音都会让它等下一次。</summary>
+/// 重新载入页面，打开就是新版。正在输入的字、打开的面板和对话框、没存的草稿、录音和正在放的声音都会让它等下一次。</summary>
 internal sealed partial class OriginalUiWindow
 {
     private static readonly TimeSpan FollowProbeInterval = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan FollowAwayDelay = TimeSpan.FromMinutes(2);
-    private static readonly TimeSpan FollowStartupGrace = TimeSpan.FromSeconds(30);
     private readonly DispatcherTimer followTimer = new() { Interval = TimeSpan.FromMinutes(1) };
     private DateTime nextFollowProbe = DateTime.MinValue;
-    private DateTime firstRevealAt = DateTime.MinValue;
     private DateTime? deactivatedAt;
     private string? followTarget, followedTarget;
-    private bool followInstalling, followBusy;
+    // 这次运行里没能打开、退回了上次缓存的网站版本：不再自动换回它，等网站发更新的版本，或主人自己重新打开了它。
+    private string? brokenShell;
+    private bool pageFromCache, followInstalling, followBusy;
     private int websiteCalls;
 
     private sealed record WebsiteShell(string Page, string Active, bool Installing)
@@ -53,16 +53,23 @@ internal sealed partial class OriginalUiWindow
         })
         """;
 
-    // 网站拦离开的地方（没存的日记、录音、浮窗便签）都挂在 beforeunload 上；这里先问一遍，再看输入框和对话框。
+    // 换页前看一遍页面：录音（网站给正在录、正在收尾的每一条录音拿一把 haoduoyu-recording: 锁，收尾到最后一段写进本机、
+    // 交给网站为止）、录音面板（收起、暂停也算）、录完选种类、删除确认和别的打开着的弹层、正在放的声音、输入框里的字、
+    // 没存的草稿；网站拦离开的地方（没存的日记、录音、浮窗便签）都挂在 beforeunload 上，最后再问一遍。
     private const string FollowSafety = """
-        (untouched => {
+        (async () => {
           if (location.origin !== 'https://haoduoyu.xyz' || self !== top || !window.haoduoyuDesktop) return 'page';
-          if (untouched && window.__haoduoyuDesktopTouched?.()) return 'touched';
+          if (window.__haoduoyuDesktopAsking?.()) return 'recording';
+          const locks = await navigator.locks?.query?.().catch(() => null);
+          if ([...(locks?.held || []), ...(locks?.pending || [])].some(lock => String(lock.name).startsWith('haoduoyu-recording:'))) return 'recording';
+          if (document.querySelector('#rl-rec-layer,#rl-sheet-layer,#rl-dialog-layer,.is-recording,.is-transcribing') ||
+              document.querySelector('#overlay')?.childElementCount ||
+              [...document.querySelectorAll('[aria-modal="true"],dialog[open],.popover')].some(node => node.getClientRects().length)) return 'dialog';
+          if ([...document.querySelectorAll('audio,video')].some(media => !media.paused && !media.ended)) return 'playing';
           const field = document.activeElement;
           const typed = field?.isContentEditable ? field.textContent
             : field?.matches?.('textarea,input:not([type]),input[type=text],input[type=search],input[type=url],input[type=email],input[type=tel],input[type=number]') ? field.value : '';
           if (String(typed || '').trim()) return 'typing';
-          if (document.querySelector('#overlay')?.childElementCount) return 'dialog';
           if (window.haoduoyuDesktop.snapshot?.()?.length) return 'draft';
           const leave = new Event('beforeunload', { cancelable: true });
           dispatchEvent(leave);
@@ -72,14 +79,28 @@ internal sealed partial class OriginalUiWindow
 
     private async Task InstallWebsiteFollowAsync(CoreWebView2 core)
     {
-        // 记下主人有没有碰过这一页：开屏刚显示、还没碰过时，可以直接换成新版。
+        // 点了录音、还在等麦克风时网站还没拿录音锁：数一下还没答复的 getUserMedia，这时也不换页。
         await core.AddScriptToExecuteOnDocumentCreatedAsync("""
             if(self===top && location.origin==='https://haoduoyu.xyz'){
-              let touched=false;
-              for(const type of ['pointerdown','keydown','wheel'])addEventListener(type,()=>{touched=true},{capture:true,passive:true});
-              Object.defineProperty(window,'__haoduoyuDesktopTouched',{value:()=>touched});
+              const devices=navigator.mediaDevices, ask=devices?.getUserMedia;
+              let asking=0;
+              if(typeof ask==='function')devices.getUserMedia=function(...args){
+                asking++;
+                let request;
+                try{request=ask.apply(devices,args);}catch(error){asking--;throw error;}
+                const done=()=>{asking--};
+                Promise.resolve(request).then(done,done);
+                return request;
+              };
+              Object.defineProperty(window,'__haoduoyuDesktopAsking',{value:()=>asking>0});
             }
             """);
+        core.NavigationStarting += (_, e) => {
+            if (!IsWebsite(e.Uri)) return;
+            // 要换的版本跟着每一页重新核对：退回缓存时手里还拿着刚打不开的那一版，不能拿它去换。
+            followTarget = null;
+            pageFromCache = e.Uri == cachedNavigation;
+        };
         followTimer.Tick += async (_, _) => await FollowTickAsync();
         Activated += (_, _) => {
             deactivatedAt = null;
@@ -92,27 +113,34 @@ internal sealed partial class OriginalUiWindow
         followTimer.Start();
     }
 
+    private async Task<JsonElement?> EvaluateWebsiteAsync(string expression)
+    {
+        var result = await Core.CallDevToolsProtocolMethodAsync("Runtime.evaluate",
+            JsonSerializer.Serialize(new { expression, awaitPromise = true, returnByValue = true }));
+        using var doc = JsonDocument.Parse(result);
+        if (doc.RootElement.TryGetProperty("exceptionDetails", out _) ||
+            !doc.RootElement.GetProperty("result").TryGetProperty("value", out var value)) return null;
+        return value.Clone();
+    }
+
     private async Task<WebsiteShell?> ProbeWebsiteShellAsync(bool update, int waitMilliseconds)
     {
         if (!LiveWebsite || surfaceClosed || !IsWebsite(Core.Source)) return null;
         var generation = websiteGeneration;
-        var expression = "(" + ShellProbe + ")(" + (update ? "true" : "false") + "," + waitMilliseconds + ")";
-        var result = await Core.CallDevToolsProtocolMethodAsync("Runtime.evaluate",
-            JsonSerializer.Serialize(new { expression, awaitPromise = true, returnByValue = true }));
-        if (generation != websiteGeneration || surfaceClosed) return null;
-        using var doc = JsonDocument.Parse(result);
-        if (doc.RootElement.TryGetProperty("exceptionDetails", out _) ||
-            !doc.RootElement.GetProperty("result").TryGetProperty("value", out var shell) || shell.ValueKind != JsonValueKind.Object) return null;
-        return new WebsiteShell(shell.GetProperty("page").GetString() ?? "", shell.GetProperty("active").GetString() ?? "",
-            shell.GetProperty("installing").GetBoolean());
+        var shell = await EvaluateWebsiteAsync("(" + ShellProbe + ")(" + (update ? "true" : "false") + "," + waitMilliseconds + ")");
+        if (generation != websiteGeneration || surfaceClosed || shell is not { ValueKind: JsonValueKind.Object } value) return null;
+        return new WebsiteShell(value.GetProperty("page").GetString() ?? "", value.GetProperty("active").GetString() ?? "",
+            value.GetProperty("installing").GetBoolean());
     }
 
     private void NoteWebsiteShell(WebsiteShell? shell)
     {
         if (shell == null) return;
         followInstalling = shell.Installing;
+        // 没能打开的那一版这次正常打开了（主人自己重试）：不再躲着它。
+        if (shell.Page == brokenShell) brokenShell = null;
         // 已经为这一版重新载入过还没换上，就不再反复载入，等网站发下一版或下次启动。
-        followTarget = shell.Newer && shell.Active != followedTarget ? shell.Active : null;
+        followTarget = shell.Newer && shell.Active != followedTarget && shell.Active != brokenShell ? shell.Active : null;
     }
 
     private bool CanFollowWebsite() =>
@@ -128,10 +156,13 @@ internal sealed partial class OriginalUiWindow
         loadingOffscreen || !IsVisible || WindowState == WindowState.Minimized ||
         !IsActive && deactivatedAt is { } since && DateTime.UtcNow - since >= FollowAwayDelay;
 
-    private async Task<string> WebsiteFollowBlockerAsync(bool untouched)
+    /// <summary>空串表示可以换页；否则是要等的原因（recording、dialog、playing、typing、draft、busy、page）。</summary>
+    private async Task<string> WebsiteFollowBlockerAsync()
     {
-        var raw = await Core.ExecuteScriptAsync("(" + FollowSafety + ")(" + (untouched ? "true" : "false") + ")");
-        return JsonSerializer.Deserialize<string>(raw) ?? "page";
+        if (Core.IsDocumentPlayingAudio) return "playing";
+        var reason = await EvaluateWebsiteAsync("(" + FollowSafety + ")()");
+        if (reason is not { ValueKind: JsonValueKind.String } text) return "page";
+        return text.GetString() ?? "page";
     }
 
     private void ReloadWebsiteForUpdate(string target)
@@ -146,27 +177,30 @@ internal sealed partial class OriginalUiWindow
     /// 返回 true 表示正在换新版。</summary>
     private async Task<bool> FollowAtStartupAsync(int generation)
     {
+        // 网站新版没能打开、刚退回上次的缓存：开屏不再换，免得又换回打不开的那一版。
+        if (pageFromCache) return false;
         try {
             var shell = await ProbeWebsiteShellAsync(false, 0);
             // 只在已有旧版、正在装新版时多等；第一次安装（还没有可用版本）不拖慢开屏。
             if (shell is { Installing: true, Newer: false } && IsShellVersion(shell.Active)) shell = await ProbeWebsiteShellAsync(false, 5000);
-            if (shell is not { Newer: true } || shell.Active == followedTarget || generation != websiteGeneration) return false;
-            if (await WebsiteFollowBlockerAsync(false) != "" || generation != websiteGeneration || surfaceClosed || websiteCalls != 0) return false;
+            if (shell is not { Newer: true } || shell.Active == followedTarget || shell.Active == brokenShell || generation != websiteGeneration) return false;
+            if (await WebsiteFollowBlockerAsync() != "" || generation != websiteGeneration || surfaceClosed || websiteCalls != 0) return false;
             ReloadWebsiteForUpdate(shell.Active);
             return true;
         } catch (Exception ex) when (ex is not OutOfMemoryException) { return false; }
     }
 
-    /// <summary>每次页面就绪后核对一次网站有没有新版；刚开屏、主人还没碰页面时，新版装好就直接换上。</summary>
+    /// <summary>每次页面就绪后核对一次网站有没有新版；主人没在看时就换上。</summary>
     private async Task FollowAfterLoadAsync(int generation)
     {
-        if (firstRevealAt == DateTime.MinValue) firstRevealAt = DateTime.UtcNow;
         nextFollowProbe = DateTime.UtcNow + FollowProbeInterval;
-        try { NoteWebsiteShell(await ProbeWebsiteShellAsync(true, 15000)); }
-        catch (Exception ex) when (ex is not OutOfMemoryException) { return; }
+        try {
+            // 退回了上次的缓存：网站此刻给的那一版刚才没能打开。先记下它（这时还不让网站去核对新版），之后不再自动换回它。
+            if (pageFromCache && await ProbeWebsiteShellAsync(false, 0) is { Newer: true } failedShell) brokenShell = failedShell.Active;
+            NoteWebsiteShell(await ProbeWebsiteShellAsync(true, 15000));
+        } catch (Exception ex) when (ex is not OutOfMemoryException) { return; }
         if (generation != websiteGeneration || followTarget == null) return;
-        var startup = IsVisible && !loadingOffscreen && DateTime.UtcNow - firstRevealAt < FollowStartupGrace;
-        await TryFollowWebsiteAsync(startup);
+        await TryFollowWebsiteAsync();
     }
 
     private async Task FollowTickAsync()
@@ -178,28 +212,28 @@ internal sealed partial class OriginalUiWindow
             try { NoteWebsiteShell(await ProbeWebsiteShellAsync(due, 0)); }
             catch (Exception ex) when (ex is not OutOfMemoryException) { return; }
         }
-        await TryFollowWebsiteAsync(false);
+        await TryFollowWebsiteAsync();
     }
 
     private async Task FollowSoonAsync()
     {
         await Task.Delay(TimeSpan.FromSeconds(2));
-        await TryFollowWebsiteAsync(false);
+        await TryFollowWebsiteAsync();
     }
 
-    /// <summary>有新版且此刻不打扰主人时，先让网站存好草稿，再重新载入。startup：开屏后主人还没碰过页面。</summary>
-    private async Task TryFollowWebsiteAsync(bool startup)
+    /// <summary>有新版且主人没在看、页面上没有要等的事时，先让网站存好草稿，再重新载入。开屏消失后窗口在眼前就不换。</summary>
+    private async Task TryFollowWebsiteAsync()
     {
-        bool Allowed() => CanFollowWebsite() && (startup ? IsVisible : WebsiteOutOfSight());
+        bool Allowed() => CanFollowWebsite() && WebsiteOutOfSight();
         if (followBusy || followTarget is not { } target) return;
         followBusy = true;
         var generation = websiteGeneration;
         try {
-            if (!Allowed() || await WebsiteFollowBlockerAsync(startup) != "") return;
+            if (!Allowed() || await WebsiteFollowBlockerAsync() != "") return;
             // 与网站自己的「有新版本」按钮一样，先让各页把草稿存好；网站没确认就不载入。
             await WebsiteCallAsync("flushDrafts", null);
             if (generation != websiteGeneration || followTarget != target || !Allowed() ||
-                await WebsiteFollowBlockerAsync(startup) != "" || generation != websiteGeneration || !Allowed()) return;
+                await WebsiteFollowBlockerAsync() != "" || generation != websiteGeneration || !Allowed()) return;
             ReloadWebsiteForUpdate(target);
         } catch (Exception ex) when (ex is not OutOfMemoryException) {
             // 页面正在换或网站没确认：留到下次。

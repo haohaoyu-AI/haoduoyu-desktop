@@ -1,10 +1,11 @@
 // 只在临时 Windows runner 上用：最新网站的 Worker 接合成 D1，本机 HTTPS 提供页面。
-// website-version.txt 为 A 时给旧网站外壳（素描皮肤之前），否则给最新网站，用来验收桌面端自动跟上网站新版。
+// website-version.txt：A 给旧网站外壳（素描皮肤之前），B 给最新网站；C 是最新网站换了版本号的下一版（能正常打开），
+// X 也换了版本号，但首页不再加载 app.js（Service Worker 能装上，却画不出主界面）。用来验收桌面端自动跟上网站新版。
 import {createServer} from 'node:https';
 import {readFile, writeFile} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
 import {resolve, basename} from 'node:path';
-import {randomUUID} from 'node:crypto';
+import {randomUUID, createHash} from 'node:crypto';
 
 const [site, oldPublic, temp] = process.argv.slice(2);
 if (process.env.GITHUB_ACTIONS !== 'true') throw Error('Windows CI fixture only');
@@ -40,6 +41,27 @@ await api('/note-entries/' + randomUUID(), 'PUT', {version: 0, save_id: randomUU
 
 const types = {js: 'text/javascript', html: 'text/html', css: 'text/css', json: 'application/json',
   webmanifest: 'application/manifest+json', svg: 'image/svg+xml', png: 'image/png'};
+const latest = resolve(site, 'public'), sha = data => createHash('sha256').update(data).digest('hex');
+const index = await readFile(resolve(latest, 'index.html'), 'utf8'), sw = await readFile(resolve(latest, 'sw.js'), 'utf8');
+const shell = index.match(/name="haoduoyu-shell-version" content="([a-f0-9]{64})"/)[1];
+function release(tag, broken) {
+  const version = sha(tag + shell);
+  let page = index.replaceAll(shell, version);
+  if (broken) page = page.replace(/<script type="module" src="\/app\.js\?__shell=[a-f0-9]{64}"><\/script>/, '<script type="module" src="/app-missing.js"></script>');
+  if (broken === page.includes('/app.js?')) throw Error('Cannot prepare release ' + tag);
+  const start = sw.indexOf('/* HAODUOYU_SHELL_START */') + 26, end = sw.indexOf('/* HAODUOYU_SHELL_END */');
+  const config = JSON.parse(sw.slice(start, end));
+  config.version = version;
+  config.assets.find(asset => asset.url === '/').sha256 = sha(page);
+  return {'index.html': Buffer.from(page), 'sw.js': Buffer.from(sw.slice(0, start) + ' ' + JSON.stringify(config) + ' ' + sw.slice(end))};
+}
+const releases = {C: release('desktop-ci-next', false), X: release('desktop-ci-broken', true)};
+// 90 秒 440 Hz 合成音（8 kHz 单声道 16 位 WAV），验「正在放原声时不换页」。
+const tone = Buffer.alloc(44 + 90 * 8000 * 2);
+tone.write('RIFF', 0); tone.writeUInt32LE(tone.length - 8, 4); tone.write('WAVEfmt ', 8); tone.writeUInt32LE(16, 16);
+tone.writeUInt16LE(1, 20); tone.writeUInt16LE(1, 22); tone.writeUInt32LE(8000, 24); tone.writeUInt32LE(16000, 28);
+tone.writeUInt16LE(2, 32); tone.writeUInt16LE(16, 34); tone.write('data', 36); tone.writeUInt32LE(tone.length - 44, 40);
+for (let i = 0; i < 90 * 8000; i++) tone.writeInt16LE(Math.round(Math.sin(2 * Math.PI * 440 * i / 8000) * 6000), 44 + i * 2);
 const server = createServer({pfx: await readFile(resolve(temp, 'website-test.pfx')), passphrase: 'runner-fixture'}, async (req, res) => {
   try {
     const url = new URL(req.url, 'https://haoduoyu.xyz');
@@ -53,10 +75,11 @@ const server = createServer({pfx: await readFile(resolve(temp, 'website-test.pfx
         .end(Buffer.from(await result.arrayBuffer()));
       return;
     }
+    if (url.pathname === '/__fixture/tone.wav') {res.writeHead(200, {'content-type': 'audio/wav', 'cache-control': 'no-store'}).end(tone); return;}
     const name = url.pathname === '/' ? 'index.html' : basename(url.pathname);
     if (url.pathname !== '/' && url.pathname !== '/' + name) {res.writeHead(404).end(); return;}
     const version = (await readFile(resolve(temp, 'website-version.txt'), 'utf8')).trim();
-    const bytes = await readFile(resolve(version === 'A' ? oldPublic : resolve(site, 'public'), name));
+    const bytes = releases[version]?.[name] ?? await readFile(resolve(version === 'A' ? oldPublic : latest, name));
     res.writeHead(200, {'content-type': types[name.split('.').pop()] || 'text/plain', 'cache-control': 'no-store'}).end(bytes);
   } catch {res.writeHead(503).end();}
 });
