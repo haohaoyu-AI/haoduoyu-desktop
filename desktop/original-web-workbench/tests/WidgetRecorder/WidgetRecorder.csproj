@@ -16,5 +16,6 @@
     <Compile Include="../../src/Host/Recorder/RecordingKeys.cs"/>
     <Compile Include="../../src/Host/Recorder/RecorderSecrets.cs"/>
     <Compile Include="../../src/Host/Recorder/RecordingStartProblem.cs"/>
+    <Compile Include="../../src/Host/SiteLogin.cs"/>
   </ItemGroup>
 </Project>

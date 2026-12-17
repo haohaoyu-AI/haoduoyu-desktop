@@ -41,6 +41,9 @@ internal sealed partial class OriginalUiWindow
         core.Settings.AreBrowserAcceleratorKeysEnabled = false;
         core.Settings.IsStatusBarEnabled = false;
         core.Settings.AreDefaultContextMenusEnabled = true;
+        // 网站打开登录以后，录音整理、语音转写这些电脑端自己发的网站请求借这里的登录（见 SiteLogin）。
+        SiteLogin.Cookies = () => Dispatcher.InvokeAsync(async () => surfaceClosed ? null :
+            SiteLogin.Header((await core.CookieManager.GetCookiesAsync(WebsiteHome)).Select(c => (c.Name, c.Value)))).Task.Unwrap();
         try {
             await BackupLegacyAsync(core, environment);
 #if DESKTOP_NATIVE_STICKY_CANDIDATE

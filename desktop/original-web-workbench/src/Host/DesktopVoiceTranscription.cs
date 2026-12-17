@@ -14,12 +14,13 @@ internal sealed class DesktopVoiceTranscription(HttpMessageHandler? handler = nu
     private const string Origin = "https://haoduoyu.xyz";
     private const string Endpoint = Origin + "/api/v1/speech/transcribe";
 
-    private readonly HttpClient client = new(handler ?? new HttpClientHandler
+    // 网站打开登录以后借窗口里的登录（SiteLoginHandler）。
+    private readonly HttpClient client = new(new SiteLoginHandler(handler ?? new HttpClientHandler
     {
         AllowAutoRedirect = false,
         UseCookies = false,
         UseDefaultCredentials = false
-    }) { Timeout = TimeSpan.FromSeconds(45) };
+    })) { Timeout = TimeSpan.FromSeconds(45) };
 
     internal static string? AudioType(string? mime)
     {
