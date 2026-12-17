@@ -34,10 +34,28 @@ internal static class LoginEvidence
         bool LoginVisible()=>window.IsVisible && (bool)Field("loginPage")! && (bool)Field("revealed")! &&
             Field("websiteError")==null && !(bool)Field("loadingOffscreen")! && !window.Caption.Widget.IsEnabled;
         GlassTodoWindow? Widget()=>app.Windows.OfType<GlassTodoWindow>().FirstOrDefault();
+        async Task Screen(Window target,string name){
+            // A runner display mode change can leave CopyFromScreen with an all-black frame.
+            // Give the actual surface time to paint and reject blank evidence.
+            var file=Path.Combine(output,name+".png");
+            for(int attempt=0;attempt<8;attempt++){
+                LatestWebsiteEvidence.ShotAround(target,file);
+                using var frame=new System.Drawing.Bitmap(file);
+                int low=255,high=0;
+                for(int y=24;y<frame.Height-24;y+=2)
+                    for(int x=24;x<frame.Width-24;x+=2){
+                        var pixel=frame.GetPixel(x,y).G;
+                        low=Math.Min(low,pixel);high=Math.Max(high,pixel);
+                        if(high-low>65)return;
+                    }
+                await Task.Delay(300);
+            }
+            throw new IOException("Blank screen: "+name);
+        }
         async Task Shot(string name){
             var widget=Widget()!;
             widget.Activate();await Task.Delay(400);
-            LatestWebsiteEvidence.ShotAround(widget,Path.Combine(output,name+".png"));
+            await Screen(widget,name);
         }
         async Task Check(){
             await Wait(LoginVisible,"visible login");
@@ -45,18 +63,18 @@ internal static class LoginEvidence
             if(clock.ElapsedMilliseconds>5000)throw new IOException("Login took over five seconds");
             capture.Mark((widgetOnly?"只开挂件":"冷启动")+" 登录页已揭开");
             // Capture actual desktop pixels even before the workbench Ready task completes.
-            void LoginShot(string name){
+            async Task LoginShot(string name){
                 if(((Grid)window.Content).Children.Contains((Border)Field("splash")!))
                     throw new IOException("Splash still covering login");
-                LatestWebsiteEvidence.ShotAround(window,Path.Combine(output,name+".png"));
+                await Screen(window,name);
             }
-            LoginShot(widgetOnly?"01-widget-launch":"03-cold-login");
+            await LoginShot(widgetOnly?"01-widget-launch":"03-cold-login");
             var core=window.Core;
             if(!widgetOnly){
                 await Task.Delay(61000);
                 if(!LoginVisible() || await core.ExecuteScriptAsync("!!document.querySelector('#login-form')")!="true")
                     throw new IOException("Login was replaced");
-                LoginShot("04-login-after-61-seconds");
+                await LoginShot("04-login-after-61-seconds");
             }
             await core.ExecuteScriptAsync("document.querySelector('form').requestSubmit()");
             await Wait(()=>window.Caption.Widget.IsEnabled,"widget enabled");
@@ -90,7 +108,7 @@ internal static class LoginEvidence
             await Task.Delay(400);
             if(await core.ExecuteScriptAsync("document.body.innerText.includes('401')")!="true")
                 throw new IOException("Missing server rejection");
-            LoginShot("08b-401-widget-closed");
+            await LoginShot("08b-401-widget-closed");
             var job=new RecordingJob{Seconds=1,Phase="audio",Mode="note",SyncRoot=Directory.CreateDirectory(Path.Combine(root,"archive")).FullName,
                 RetryAfter=DateTimeOffset.UtcNow.AddHours(1),LibraryRetryAfter=DateTimeOffset.UtcNow.AddMinutes(15),
                 Status="原音已保存，登录网站后自动整理"};

@@ -230,9 +230,10 @@ internal sealed partial class OriginalUiWindow
             websiteError = null;
             RevealContent();
             PublishUpdateState();
-            ready.TrySetResult();
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
             _=ResumeNativeQueues(generation);
+#else
+            ready.TrySetResult();
 #endif
             _ = CarryPendingTodosAsync();
             _ = FollowAfterLoadAsync(generation);
@@ -295,6 +296,8 @@ internal sealed partial class OriginalUiWindow
             string? scope=null;
             try {scope=await CurrentWebsiteScope();} catch(Exception) { /* Offline. Keep local files. */ }
             if(surfaceClosed || !websiteReady || generation!=websiteGeneration)return;
+            // The page is already visible. Publish initial readiness after the first
+            // scope probe so an immediate widget request cannot race the check.
             if(scope!=null){
                 try {
                     var path=Path.Combine(Path.GetDirectoryName(profileDirectory)!,"native-queue-scope.txt");
@@ -302,6 +305,7 @@ internal sealed partial class OriginalUiWindow
                     FileSystemTrust.RejectLinksInExistingPath(path+".tmp");
                     if(!File.Exists(path))Recorder.Disk.Write(path,scope);
                     if(File.ReadAllText(path)!=scope){
+                        ready.TrySetResult();
                         if(widgetRecorder!=null)widgetRecorder.OtherWorkspace=true;
                         if(stickyWindow?.Content is Haoduoyu.NativeSticky.GlassTodoView locked)locked.RequireLogin(true);
                         if(loadingOffscreen)ShowWorkspace();
@@ -313,6 +317,7 @@ internal sealed partial class OriginalUiWindow
             if(nativeQueuesReady){
                 if(widgetRecorder!=null)widgetRecorder.OtherWorkspace=false;
                 caption.Widget.IsEnabled=true;
+                ready.TrySetResult();
                 if(stickyWindow?.Content is Haoduoyu.NativeSticky.GlassTodoView view)view.RequireLogin(false);
                 refreshWidget?.Invoke();
                 _=OpenWidgetWhenReadyAsync();
@@ -321,6 +326,8 @@ internal sealed partial class OriginalUiWindow
                 _=PollWebsiteFocus();
                 return;
             }
+            // Offline: the page is usable but replay still needs a verified scope.
+            ready.TrySetResult();
             if(loadingOffscreen)ShowWorkspace();
             await Task.Delay(TimeSpan.FromSeconds(10));
         }
