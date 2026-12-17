@@ -8,6 +8,7 @@ using System.Reflection;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using Haoduoyu.NativeSticky;
 using Haoduoyu.OriginalUi;
 using Haoduoyu.OriginalUi.Policy;
@@ -71,9 +72,14 @@ internal static class LoginEvidence
             await Wait(()=>input.IsKeyboardFocusWithin && pane.Model.NotesTab,"offline Ctrl+Alt+N");
             input.Text="断网碎碎念 · 观察叶脉";
             await Shot("16-offline-shortcut");
-            System.Windows.Forms.SendKeys.SendWait("{ENTER}");
+            // Deliver Return to the WPF editor, as in WidgetEvidence.LiveWebsite. The runner's
+            // console can remain the Windows foreground window during an offscreen launch.
+            input.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice,PresentationSource.FromVisual(input)!,0,Key.Return)
+                {RoutedEvent=Keyboard.PreviewKeyDownEvent});
             var pending=Path.Combine(root,"挂件待确认");
             await Wait(()=>input.Text=="" && Directory.Exists(pending) && Directory.GetFiles(pending,"*.json").Length==1,"queued offline note");
+            using var saved=System.Text.Json.JsonDocument.Parse(File.ReadAllText(Directory.GetFiles(pending,"*.json").Single()));
+            if(saved.RootElement.GetProperty("text").GetString()!="断网碎碎念 · 观察叶脉")throw new IOException("Offline text changed");
             if(window.IsVisible || (bool)Field("nativeQueuesReady")!)throw new IOException("Unexpected workspace or replay");
             capture.Mark("断网缓存启动只显示挂件，Ctrl+Alt+N 保存了一条待传碎碎念");
             await Shot("17-offline-saved");
@@ -210,6 +216,10 @@ internal static class LoginEvidence
                 Console.Error.WriteLine(e);
                 File.WriteAllText(Path.Combine(output,"failure.txt"),e.ToString());
                 capture.Mark($"{phase} failure={window.LastFailure} login={Field("loginPage")} revealed={Field("revealed")} offscreen={Field("loadingOffscreen")} recovery={Field("websiteError")!=null} enabled={window.Caption.Widget.IsEnabled}");
+                if(Widget() is {} pane){
+                    capture.Mark($"widget notes={pane.Model.NotesTab} draft={pane.Model.Draft.Length} status={pane.Model.Status} canWrite={pane.Model.CanWrite}");
+                    await Shot("failure-widget");
+                }
                 if(window.Core is {} core){
                     capture.Mark(await core.ExecuteScriptAsync("[document.readyState,!!document.querySelector('#login-form'),!!document.querySelector('#setup-form'),!!window.haoduoyuDesktop]"));
                 }
