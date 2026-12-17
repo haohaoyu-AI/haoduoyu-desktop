@@ -61,7 +61,8 @@ internal static class LoginEvidence
         async Task Offline(){
             await Wait(()=>!window.IsVisible && window.WidgetOpen,"cached widget-only launch",25);
             var pane=(GlassTodoView)Widget()!.Content;
-            if(!window.Core.Source.Contains("/__desktop-cache/") || (bool)Field("nativeQueuesReady")! ||
+            if(await window.Core.ExecuteScriptAsync("!!navigator.serviceWorker.controller && !!document.querySelector('#main[data-cached]')")!="true" ||
+               (bool)Field("nativeQueuesReady")! ||
                !window.Caption.Widget.IsEnabled || ((Button)pane.FindName("LoginPrompt")).IsVisible)
                 throw new IOException("Offline gate or cache failed");
             await Shot("15-cached-widget");
@@ -130,10 +131,13 @@ internal static class LoginEvidence
             var model=widget.Model;
             await Shot(widgetOnly?"02-widget-auto-open":"05-late-login-widget");
             if(widgetOnly){
-                // Save a real CacheStorage entry. Reopen this profile in a new process after the HTTPS fixture stops.
-                await core.CallDevToolsProtocolMethodAsync("Runtime.evaluate","""
-                    {"expression":"caches.open('haoduoyu-shell-v1-'+ 'a'.repeat(64)).then(c=>c.put('/',new Response(document.documentElement.outerHTML)))","awaitPromise":true}
+                // Wait for the worker to install its shell before this profile is closed.
+                var ready=await core.CallDevToolsProtocolMethodAsync("Runtime.evaluate","""
+                    {"expression":"navigator.serviceWorker.register('/sw.js').then(()=>navigator.serviceWorker.ready).then(()=>caches.match('/cached')).then(r=>!!r)","awaitPromise":true,"returnByValue":true}
                     """);
+                using var registration=System.Text.Json.JsonDocument.Parse(ready);
+                if(!registration.RootElement.GetProperty("result").GetProperty("value").GetBoolean())
+                    throw new IOException("Missing cached page");
                 widget.Close();return;
             }
             model.Draft="合成草稿 · 观察叶脉";

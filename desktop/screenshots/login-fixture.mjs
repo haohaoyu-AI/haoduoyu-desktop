@@ -49,6 +49,24 @@ const server=createServer({pfx:await readFile(resolve(temp,'website-test.pfx')),
  if(path==='/'){res.setHeader('Content-Type','text/html;charset=utf-8');return res.end(setup?page
    .replace('id="login-form"','id="setup-form"').replace('<h2>登录</h2>','<h2>首次设置</h2>')
    .replace('>登录</button>','>创建账号</button>').replace('打开登录页后','打开设置页后'):page)}
+ // Only the widget-only profile registers this worker. The server stops before offline reopening.
+ if(path==='/sw.js'){
+   res.setHeader('Content-Type','text/javascript');
+   return res.end(`
+     self.addEventListener('install',e=>e.waitUntil(caches.open('offline-workbench').then(c=>c.add('/cached'))));
+     self.addEventListener('fetch',e=>{
+       if(e.request.mode==='navigate')e.respondWith(caches.match('/cached'));
+     });
+   `);
+ }
+ if(path==='/cached'){
+   res.setHeader('Content-Type','text/html;charset=utf-8');
+   return res.end(`<!doctype html><meta charset="utf-8">
+     <meta name="haoduoyu-shell-version" content="${'a'.repeat(64)}">
+     <div id="app"><div class="shell" data-user="public-business"><main id="main" data-cached>离线工作台</main></div></div>
+     <script>window.haoduoyuDesktop={version:1,readTodos:date=>({date,today:date,items:[]}),
+       readNotes:({date,category})=>({date,category,entries:[]}),widgetTags:()=>({tags:[]})}</script>`);
+ }
  const json=data=>res.end(JSON.stringify({data}));
  if(/^\/login\/[ab]$/.test(path)){
    current=path.at(-1).repeat(64);
