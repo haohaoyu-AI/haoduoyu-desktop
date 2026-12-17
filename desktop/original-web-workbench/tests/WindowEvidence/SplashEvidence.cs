@@ -31,6 +31,7 @@ internal static class SplashEvidence
             (int)origin.X,(int)origin.Y,(int)corner.X,(int)corner.Y));
         int x0=(int)pos.X-crop.X,y0=(int)pos.Y-crop.Y;
         var times=new List<long>();
+        var changed=new List<int>();
         var samples=new HashSet<int>();
         var clock=Stopwatch.StartNew();
         long ready=-1;
@@ -38,7 +39,8 @@ internal static class SplashEvidence
             await Task.Delay(32);
             long now=clock.ElapsedMilliseconds;
             if(loginVisible() && ready<0){
-                if(((Grid)window.Content).Children.Contains(splash))throw new IOException("Splash covered login");
+                if(((Grid)window.Content).Children.Contains(splash) && splash.IsHitTestVisible)
+                    throw new IOException("Splash blocked login");
                 ready=now;
             }
             using var frame=new Drawing.Bitmap(crop.Width,crop.Height,Drawing.Imaging.PixelFormat.Format24bppRgb);
@@ -52,14 +54,23 @@ internal static class SplashEvidence
                         hash=unchecked(hash*31+v);
                     }
                 if(ink>10 && ink<1500 && Math.Abs(frame.GetPixel(x0+5,y0+5).G-246)<4){
-                    samples.Add(hash);
+                    if(samples.Add(hash))changed.Add(times.Count);
                     if(times.Count==0)frame.Save(Path.Combine(output,mode+"-first.png"));
                 }else if(times.Count==0)continue;
             }
-            frame.Save(Path.Combine(frames,$"{times.Count}.png"),Drawing.Imaging.ImageFormat.Png);
+            // Exclude the caption. Both the sketch and the login fixture have visible ink here.
+            if(ready>=0){
+                bool visible=false;
+                for(int y=y0;y<y0+(int)(180*scale.DpiScaleY) && !visible;y+=2)
+                    for(int x=x0;x<x0+(int)(300*scale.DpiScaleX);x+=2)
+                        if(frame.GetPixel(x,y).G<214){visible=true;break;}
+                if(!visible)throw new IOException("Blank frame between splash and login");
+            }
+            await Task.Run(()=>frame.Save(Path.Combine(frames,$"{times.Count}.png"),Drawing.Imaging.ImageFormat.Png));
             times.Add(now);
             if(ready>=0 && now-ready>=600)break;
         }
+        if(((Grid)window.Content).Children.Contains(splash))throw new IOException("Splash remained after login");
         var summary=$"{mode} first={times.FirstOrDefault()}ms login={ready}ms frames={times.Count} fishVariants={samples.Count}";
         File.AppendAllText(Path.Combine(output,"timing.txt"),summary+Environment.NewLine);
         Console.WriteLine(summary);
@@ -77,8 +88,8 @@ internal static class SplashEvidence
         }
         Save("login",ready+500);
         if(mode!="slow")return;
-        Save("line",times[0]+230);
-        Save("eye",times[0]+500);
+        Save("line",times[changed[1]]);
+        Save("eye",times[changed[4]]);
         Save("detail",times[0]+950);
         Save("tail",times[0]+1900);
         Save("water",times[0]+2900);

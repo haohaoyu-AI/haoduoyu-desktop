@@ -8,7 +8,8 @@ namespace Haoduoyu.OriginalUi;
 /// <summary>One continuous pencil outline, then the eye and a few lighter strokes.</summary>
 internal sealed class PencilFish : FrameworkElement
 {
-    private readonly Stopwatch age=new();
+    private readonly Stopwatch step=new();
+    private double seconds;
     private readonly DispatcherTimer timer=new(DispatcherPriority.Background){Interval=TimeSpan.FromMilliseconds(33)};
     private readonly Brush graphite=SystemParameters.HighContrast?SystemColors.WindowTextBrush:
         new SolidColorBrush(Color.FromRgb(47,45,41));
@@ -25,13 +26,18 @@ internal sealed class PencilFish : FrameworkElement
             pen.Freeze();return pen;
         }
         fine=Pencil(1.05,188);shade=Pencil(.83,115);grain=Pencil(.65,65);
-        timer.Tick+=(_,_)=>InvalidateVisual();
+        timer.Tick+=(_,_)=>{
+            // A busy WebView startup must not skip the whole contour in a single frame.
+            seconds+=Math.Min(.085,step.Elapsed.TotalSeconds);
+            step.Restart();
+            InvalidateVisual();
+        };
         Loaded+=(_,_)=>{
             if(SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast){
-                age.Start();timer.Start();
+                step.Start();timer.Start();
             }
         };
-        Unloaded+=(_,_)=>{timer.Stop();age.Stop();};
+        Unloaded+=(_,_)=>{timer.Stop();step.Stop();};
     }
 
     // Sample once in travel order. Pressure and the paper grain stay put between frames.
@@ -62,7 +68,7 @@ internal sealed class PencilFish : FrameworkElement
     {
         bool motion=SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast;
         if(!motion)timer.Stop();
-        double t=motion?age.Elapsed.TotalSeconds:1;
+        double t=motion?seconds:1;
         double wave=motion?Ease((t-1)/.7):0, phase=(t-1)*2.9;
         Point Swim(Point p){
             // The tail tip follows the base with a small delay. The head stays steady.
@@ -85,7 +91,7 @@ internal sealed class PencilFish : FrameworkElement
             dc.DrawLine(grain,Swim(outline[i-2].Position+outline[i-2].Radius*1.65),
                 Swim(outline[i].Position+outline[i].Radius*(1.65+.35*Math.Sin(i))));
 
-        double eye=Ease((t-.32)/.10);
+        double eye=Ease((t-.23)/.09);
         dc.DrawEllipse(graphite,null,new(215,64),3.35*eye,3.25*eye);
         dc.DrawEllipse(paper,null,new(216,63),.86*eye,.86*eye);
         if(SystemParameters.HighContrast)return;

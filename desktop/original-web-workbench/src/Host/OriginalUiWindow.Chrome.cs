@@ -6,6 +6,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using Haoduoyu.OriginalUi.Policy;
 using Microsoft.Web.WebView2.Core;
 
@@ -168,7 +169,16 @@ internal sealed partial class OriginalUiWindow
         if(revealed || failed)return;
         revealed=true;
         _=ShowWidgetTipSoonAsync();
-        windowSurface.Children.Remove(splash);
+        // WebView2 can report a ready DOM one composition frame before it paints. Let input
+        // through immediately and start the existing crossfade now, even mid-stroke.
+        splash.IsHitTestVisible=false;
+        if(!SystemParameters.ClientAreaAnimation || SystemParameters.HighContrast){
+            windowSurface.Children.Remove(splash);
+            return;
+        }
+        var fade=new DoubleAnimation(1,0,TimeSpan.FromMilliseconds(160));
+        fade.Completed+=(_,_)=>windowSurface.Children.Remove(splash);
+        splash.BeginAnimation(OpacityProperty,fade);
     }
     private async Task ShowWidgetTipSoonAsync(){
         // Let the page settle on screen first; a widget-only launch shows it on the first ShowWorkspace.
