@@ -10,8 +10,8 @@ try {
         if($p.HasExited -or [DateTime]::UtcNow -gt $deadline){throw ('Login fixture failed: '+(Get-Content "$temp/login-fixture-errors.txt" -Raw))}
         Start-Sleep -Milliseconds 200
     }
-    $home=Invoke-WebRequest https://127.0.0.1/ -SkipCertificateCheck -NoProxy
-    if($home.Content -notmatch 'id="login-form"'){throw 'Missing loopback login fixture'}
+    $fixturePage=Invoke-WebRequest https://127.0.0.1/ -SkipCertificateCheck -NoProxy
+    if($fixturePage.Content -notmatch 'id="login-form"'){throw 'Missing loopback login fixture'}
     foreach($phase in 'login-widget','login-cold','login-change','login-setup','login-offline'){
         if($phase -eq 'login-setup'){Invoke-WebRequest https://127.0.0.1/setup -SkipCertificateCheck -NoProxy | Out-Null}
         if($phase -eq 'login-offline'){Stop-Process -Id $p.Id -Force; $p.WaitForExit()}
