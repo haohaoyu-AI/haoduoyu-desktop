@@ -30,6 +30,7 @@ internal sealed partial class OriginalUiWindow
             if(s.phase==='checking')line.textContent='正在向 GitHub 核对版本…';
             else if(s.phase==='downloading')line.textContent='发现 '+(s.found||'')+'，下载中 '+(s.percent>=0?s.percent+'%':'…');
             else if(s.phase==='failed')line.textContent=(s.detail||'检查更新没有完成，请稍后重试。')+when;
+            else if(s.phase==='note')line.textContent=s.detail;
             else if(s.version)line.textContent='当前 '+s.current+' · 有可用更新 '+s.version+when;
             else if(s.phase==='latest')line.textContent='已是最新（'+s.current+'）'+when;
             else line.textContent=s.current?('当前版本 '+s.current):'';
@@ -51,10 +52,12 @@ internal sealed partial class OriginalUiWindow
                 const spin=document.createElement('span');spin.id='desktop-update-spin';spin.setAttribute('aria-hidden','true');spin.textContent='⟳';
                 const label=document.createElement('span');label.id='desktop-update-label';label.textContent=' 检查更新';
                 check.append(spin,label);
-                check.onclick=e=>{if(e.isTrusted&&!check.disabled)send('check-update')};
+                // 点下去先在页面上转起来，不等桌面端回话。
+                const checkNow=()=>{updateState={...updateState,phase:'checking'};paintUpdate();send('check-update')};
+                check.onclick=e=>{if(e.isTrusted&&!check.disabled)checkNow()};
                 const retry=document.createElement('button');retry.className='btn small';retry.textContent='重试';retry.id='desktop-update-retry';
                 retry.hidden=true;retry.style.display='none';
-                retry.onclick=e=>{if(e.isTrusted&&!retry.disabled)send('check-update')};
+                retry.onclick=e=>{if(e.isTrusted&&!retry.disabled)checkNow()};
                 const install=document.createElement('button');install.className='btn small primary';install.textContent='立即更新';install.id='desktop-update-install';
                 install.style.display='none';install.onclick=e=>{if(e.isTrusted)send('update-install')};
                 actions.append(check,retry,install);section.append(heading,line,actions);
@@ -152,7 +155,10 @@ internal sealed partial class OriginalUiWindow
             }
             switch(command){
                 case "read":break;
-                case "check-update":if(checkUpdate!=null)_=checkUpdate();break;
+                case "check-update":
+                    if(checkUpdate!=null)_=checkUpdate();
+                    else SetUpdateStatus("note",detail:"体验版不检查更新，正式版请到 GitHub Releases 下载。");
+                    break;
                 case "update-read":PublishUpdateState();return;
                 case "update-install":installUpdate?.Invoke();PublishUpdateState();return;
                 case "key-list":case "import-keys":_=PublishRecordingKeys(command=="import-keys");return;

@@ -149,6 +149,18 @@ jobs:
         run: |
           npm ci
           npm run build
+      - uses: actions/checkout@v4
+        with:
+          repository: haohaoyu-AI/haoduoyu-web
+          ref: e9ba18bde118deedaa39c6c2ca1933aba6419862 # Website main, build 161: sketch skin, one-stroke fish, new diary page
+          path: latest-website
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build the latest website for the 3.10 follow-the-website walkthrough
+        working-directory: latest-website
+        run: |
+          npm ci
+          npm run build
       - name: Trust the isolated runner HTTPS fixture and resolve the website only to loopback
         run: |
           $temp=$env:RUNNER_TEMP
@@ -184,6 +196,15 @@ jobs:
             ${{ runner.temp }}/window-evidence/**/*.txt
             ${{ runner.temp }}/window-evidence/**/focus-*-toast.xml
             !${{ runner.temp }}/window-evidence/**/frames/**
+          if-no-files-found: warn
+      - name: Upload the 3.10 latest-website walkthrough
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: desktop-live-site-walkthrough
+          path: |
+            ${{ runner.temp }}/window-evidence/latest/*.png
+            ${{ runner.temp }}/window-evidence/latest/*.txt
           if-no-files-found: warn
       - name: Upload recording setup and widget recovery screenshots
         uses: actions/upload-artifact@v4

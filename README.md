@@ -2,7 +2,7 @@
 
 在 Windows 上记录待办和碎碎念、整理想法、查看日报与内容复盘。桌面端使用 C#、WPF 和 WebView2 加载好多鱼网站，保留本机挂件、听写和录音。
 
-**Windows 3.9.0 正式版可直接覆盖 3.8 体验版。** 从发布页的 Assets 下载 x64 MSI 和校验文件。[下载正式版](https://github.com/haohaoyu-AI/haoduoyu-desktop/releases/tag/v3.9.0) · [安装与回退](docs/install-preview.md) · [更新日志](CHANGELOG.md)
+**Windows 正式版可直接覆盖旧版安装，装好后自动跟上网站的新版。** 从发布页的 Assets 下载 x64 MSI 和校验文件。[下载正式版](https://github.com/haohaoyu-AI/haoduoyu-desktop/releases/latest) · [安装与回退](docs/install-preview.md) · [更新日志](CHANGELOG.md)
 
 ## 项目入口
 

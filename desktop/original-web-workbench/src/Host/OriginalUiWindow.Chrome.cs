@@ -16,13 +16,14 @@ internal sealed partial class OriginalUiWindow
 {
     // The system owns the entire non-client area, including resize, drag, snap and caption buttons.
     private readonly Grid windowSurface = new();
-    private readonly Border splash = new() { Background=new SolidColorBrush(Color.FromRgb(238,231,226)),
-        Child=new TextBlock { Text="好多鱼工作台",FontSize=22,Foreground=new SolidColorBrush(Color.FromRgb(36,50,63)),
+    // 开屏和标题栏先用网站默认「素描」皮肤的底色和墨色，页面画好后标题栏再跟随所选皮肤。
+    private readonly Border splash = new() { Background=new SolidColorBrush(Color.FromRgb(247,246,242)),
+        Child=new TextBlock { Text="好多鱼工作台",FontSize=22,Foreground=new SolidColorBrush(Color.FromRgb(35,33,30)),
             VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Center } };
     private bool revealed;
     private bool surfaceClosed;
     private int userZoom=100;
-    private int pageRgb=0xEEE7E2; // Website --color-background until its stylesheet has loaded.
+    private int pageRgb=0xF7F6F2; // Website --color-background (sketch skin) until its stylesheet has loaded.
     private static readonly int[] ZoomLevels=[75,85,100,110,125,150,175,200];
     private string WindowFile => Path.Combine(Path.GetDirectoryName(profileDirectory)!,"window-placement.json");
     [StructLayout(LayoutKind.Sequential)] private struct Pt { public int X,Y; }
@@ -93,7 +94,7 @@ internal sealed partial class OriginalUiWindow
         }
         Background=splash.Background;
         browser.DefaultBackgroundColor=SystemParameters.HighContrast
-            ? System.Drawing.SystemColors.Window : System.Drawing.Color.FromArgb(255,238,231,226);
+            ? System.Drawing.SystemColors.Window : System.Drawing.Color.FromArgb(255,247,246,242);
         SourceInitialized+=(_,_)=>{
             ApplyCaptionMaterial();
             var source = HwndSource.FromHwnd(new WindowInteropHelper(this).Handle);

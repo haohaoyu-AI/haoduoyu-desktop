@@ -104,7 +104,9 @@ internal sealed partial class OriginalUiWindow
         try {
             preferences=LoadSystem("preferences.json",preferences);
             notices=LoadSystem("notices.json",notices);
-            var icon=System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!) ?? System.Drawing.SystemIcons.Application;
+            // 托盘取程序图标里的小尺寸那张（一笔鱼），不把 32 像素的大图硬缩，免得发糊。
+            var icon=System.Drawing.Icon.ExtractIcon(Environment.ProcessPath!,0,Forms.SystemInformation.SmallIconSize.Width)
+                ?? System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!) ?? System.Drawing.SystemIcons.Application;
             tray=new Forms.NotifyIcon {Icon=icon, Text=App.ProductTitle, Visible=preferences.Resident};
             tray.MouseUp+=async (_,args)=>{
                 if(args.Button==Forms.MouseButtons.Left){ShowWorkspace();return;}

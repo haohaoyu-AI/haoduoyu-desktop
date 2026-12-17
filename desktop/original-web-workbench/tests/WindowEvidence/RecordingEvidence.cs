@@ -37,27 +37,27 @@ internal static class RecordingEvidence
         UpdateReleaseFixture? fixture=null;
         using var release=showUpdate?new HttpClient(fixture=new UpdateReleaseFixture(
             Directory.GetFiles(Path.Combine(Environment.GetEnvironmentVariable("GITHUB_WORKSPACE")!,"release-assets"),"*.msi").Single(),
-            "3.9.9","3.9.10"){Newer=true}):null;
+            "3.9.10","3.10.0"){Newer=true}):null;
         using var menu=new System.Windows.Forms.ContextMenuStrip();
         FrameworkElement? card=null;
         if(release!=null){
             // WindowEvidence also compiles against historical installers without an updater.
             var updateRoot=Directory.CreateTempSubdirectory().FullName;
             var cache=Directory.CreateDirectory(Path.Combine(updateRoot,"Updates")).FullName;
-            File.WriteAllLines(Path.Combine(cache,"install.log.error"),new[]{"3.9.10","Installer failed (1625)"});
-            File.WriteAllText(Path.Combine(cache,"Haoduoyu.Desktop-3.9.10-win-x64.msi.failed"),"rejected package");
-            // The published 3.9.9 updater in this same job leaves an ungrouped toast.
+            File.WriteAllLines(Path.Combine(cache,"install.log.error"),new[]{"3.10.0","Installer failed (1625)"});
+            File.WriteAllText(Path.Combine(cache,"Haoduoyu.Desktop-3.10.0-win-x64.msi.failed"),"rejected package");
+            // An older published updater in this same job can leave an ungrouped toast.
             // Win32 cannot remove that old entry by tag. Check its original identity and
             // separately seed a candidate toast that failure handling must withdraw.
             var history=Windows.UI.Notifications.ToastNotificationManager.History;
             string Identity(Windows.UI.Notifications.ToastNotification t)=>t.Group+"|"+t.ExpirationTime?.UtcTicks+"|"+t.Content.GetXml();
             var oldToasts=history.GetHistory(App.ProductionWorkspaceName)
                 .Where(t=>t.Tag=="desktop-update" && t.Group!="updates").Select(Identity).ToHashSet();
-            Call("ShowUpdateNotification",new Version(3,9,10));
+            Call("ShowUpdateNotification",new Version(3,10,0));
             for(int i=0;i<50 && !history.GetHistory(App.ProductionWorkspaceName).Any(t=>t.Tag=="desktop-update" && t.Group=="updates");i++)await Task.Delay(100);
             if(!history.GetHistory(App.ProductionWorkspaceName).Any(t=>t.Tag=="desktop-update" && t.Group=="updates"))
                 throw new IOException("Windows did not store the candidate installation notification");
-            Call("WatchUpdates",updateRoot,release,new Version(3,9,9),null!);
+            Call("WatchUpdates",updateRoot,release,new Version(3,9,10),null!);
             Call("AddUpdateMenuItem",menu);
             var surface=(Panel)typeof(OriginalUiWindow).GetField("windowSurface",flags)!.GetValue(window)!;
             card=surface.Children.OfType<FrameworkElement>().Single(c=>c.GetType().Name=="UpdateCard");
@@ -194,8 +194,9 @@ internal static class RecordingEvidence
             }
             if(card!=null){
                 menu.Items[0].PerformClick();
-                for(int i=0;i<200 && !card.IsVisible;i++)await Task.Delay(100);
-                if(!card.IsVisible || ((TextBlock)card.FindName("Message")).Text!="3.9.9 → 3.9.10")
+                // 卡片会先显示「正在检查更新…」，等到检查结果出来。
+                for(int i=0;i<200 && (!card.IsVisible || ((TextBlock)card.FindName("Message")).Text!="3.9.10 → 3.10.0");i++)await Task.Delay(100);
+                if(!card.IsVisible || ((TextBlock)card.FindName("Message")).Text!="3.9.10 → 3.10.0")
                     throw new IOException("The upgraded application did not offer the simulated next version");
                 await Task.Delay(450);
                 if((((System.Windows.Media.SolidColorBrush)((Border)card).Background).Color.R<128)!=(mode=="dark"))
@@ -234,19 +235,19 @@ internal static class RecordingEvidence
             await Until("document.querySelector('#desktop-update')?.classList.contains('is-checking')===true && document.querySelector('#desktop-update-label')?.textContent.includes('正在检查')");
             await Shot("update-checking");
             fixture.HoldApi.TrySetResult(true);
-            await Until("(document.querySelector('#desktop-update-line')?.textContent||'').includes('已是最新（3.9.9）')");
+            await Until("(document.querySelector('#desktop-update-line')?.textContent||'').includes('已是最新（3.9.10）')");
             await Shot("update-latest");
             fixture.Newer=true;fixture.RejectDigest=true;
             fixture.StallDownload=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             menu.Items[0].PerformClick();
-            await Until("(()=>{const t=document.querySelector('#desktop-update-line')?.textContent||'';const m=t.match(/下载中\\s+(\\d+)%/);return !!(m&&Number(m[1])>=20&&t.includes('3.9.10'));})()");
+            await Until("(()=>{const t=document.querySelector('#desktop-update-line')?.textContent||'';const m=t.match(/下载中\\s+(\\d+)%/);return !!(m&&Number(m[1])>=20&&t.includes('3.10.0'));})()");
             await Shot("update-downloading");
             fixture.StallDownload.TrySetResult(true);
             await Until("(document.querySelector('#desktop-update-line')?.textContent||'').includes('校验失败') && document.querySelector('#desktop-update-retry')?.style.display!=='none'");
             await Shot("update-failed-retry");
             fixture.RejectDigest=false;
             menu.Items[0].PerformClick();
-            await Until("(document.querySelector('#desktop-update-line')?.textContent||'').includes('有可用更新 3.9.10')");
+            await Until("(document.querySelector('#desktop-update-line')?.textContent||'').includes('有可用更新 3.10.0')");
             await Shot("update-ready");
         }finally{
             fixture.HoldApi?.TrySetResult(true);
