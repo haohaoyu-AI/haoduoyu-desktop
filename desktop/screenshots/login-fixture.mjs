@@ -41,12 +41,15 @@ window.haoduoyuDesktop={
 };
 login();
 </script></html>`;
-let setup=false, rotated=false, current='', rejected=0, counts={process:0,notes:0,library:0};
+let delay=false, setup=false, rotated=false, current='', rejected=0, counts={process:0,notes:0,library:0};
 const server=createServer({pfx:await readFile(resolve(temp,'website-test.pfx')),passphrase:'runner-fixture'},async(req,res)=>{
  const u=new URL(req.url,'https://haoduoyu.xyz'), path=u.pathname;
  const chunks=[];for await(const chunk of req)chunks.push(chunk);
  res.setHeader('Cache-Control','no-store');
- if(path==='/'){res.setHeader('Content-Type','text/html;charset=utf-8');return res.end(setup?page
+ if(path==='/delay-next'){delay=true;return res.end('ok')}
+ if(path==='/'){
+   if(delay){delay=false;await new Promise(resolve=>setTimeout(resolve,3400))}
+   res.setHeader('Content-Type','text/html;charset=utf-8');return res.end(setup?page
    .replace('id="login-form"','id="setup-form"').replace('<h2>登录</h2>','<h2>首次设置</h2>')
    .replace('>登录</button>','>创建账号</button>').replace('打开登录页后','打开设置页后'):page)}
  // Only the widget-only profile registers this worker. The server stops before offline reopening.

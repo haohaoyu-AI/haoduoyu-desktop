@@ -85,6 +85,10 @@ internal static class LoginEvidence
             await Shot("17-offline-saved");
         }
         async Task Check(){
+            if(phase.StartsWith("login-splash-",StringComparison.Ordinal)){
+                await SplashEvidence.Record(window,(Border)Field("splash")!,phase["login-splash-".Length..],LoginVisible);
+                return;
+            }
             if(phase=="login-offline"){await Offline();return;}
             await Wait(LoginVisible,"visible login");
             if(clock.ElapsedMilliseconds>5000)throw new IOException("Login took over five seconds");

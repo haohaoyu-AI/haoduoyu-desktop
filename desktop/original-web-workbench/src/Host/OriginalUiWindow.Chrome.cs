@@ -6,7 +6,6 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
-using System.Windows.Media.Animation;
 using Haoduoyu.OriginalUi.Policy;
 using Microsoft.Web.WebView2.Core;
 
@@ -17,9 +16,17 @@ internal sealed partial class OriginalUiWindow
     // The system owns the entire non-client area, including resize, drag, snap and caption buttons.
     private readonly Grid windowSurface = new();
     // 开屏和标题栏先用网站默认「素描」皮肤的底色和墨色，页面画好后标题栏再跟随所选皮肤。
-    private readonly Border splash = new() { Background=new SolidColorBrush(Color.FromRgb(247,246,242)),
-        Child=new TextBlock { Text="好多鱼工作台",FontSize=22,Foreground=new SolidColorBrush(Color.FromRgb(35,33,30)),
-            VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Center } };
+    private readonly Border splash = CreateSplash();
+    private static Border CreateSplash()
+    {
+        Brush paper=SystemParameters.HighContrast?SystemColors.WindowBrush:new SolidColorBrush(Color.FromRgb(247,246,242));
+        var brand=new StackPanel { HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center,
+            Margin=new Thickness(0,-16,0,0) };
+        brand.Children.Add(new PencilFish(paper));
+        brand.Children.Add(new TextBlock { Text="好多鱼工作台",FontSize=22,HorizontalAlignment=HorizontalAlignment.Center,
+            Foreground=SystemParameters.HighContrast?SystemColors.WindowTextBrush:new SolidColorBrush(Color.FromRgb(35,33,30)) });
+        return new Border {Background=paper,Child=brand};
+    }
     private bool revealed;
     private bool surfaceClosed;
     private int userZoom=100;
@@ -88,10 +95,6 @@ internal sealed partial class OriginalUiWindow
         splash.Margin = new Thickness(0, WorkbenchCaption.RowHeight, 0, 0);
         windowSurface.Children.Add(content);windowSurface.Children.Add(splash);Content=windowSurface;
         InstallCaption();
-        if (SystemParameters.HighContrast) {
-            splash.Background = SystemColors.WindowBrush;
-            ((TextBlock)splash.Child).Foreground = SystemColors.WindowTextBrush;
-        }
         Background=splash.Background;
         browser.DefaultBackgroundColor=SystemParameters.HighContrast
             ? System.Drawing.SystemColors.Window : System.Drawing.Color.FromArgb(255,247,246,242);
@@ -165,13 +168,7 @@ internal sealed partial class OriginalUiWindow
         if(revealed || failed)return;
         revealed=true;
         _=ShowWidgetTipSoonAsync();
-        if (!SystemParameters.ClientAreaAnimation) {
-            windowSurface.Children.Remove(splash);
-            return;
-        }
-        var fade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(160));
-        fade.Completed += (_, _) => windowSurface.Children.Remove(splash);
-        splash.BeginAnimation(OpacityProperty, fade);
+        windowSurface.Children.Remove(splash);
     }
     private async Task ShowWidgetTipSoonAsync(){
         // Let the page settle on screen first; a widget-only launch shows it on the first ShowWorkspace.
