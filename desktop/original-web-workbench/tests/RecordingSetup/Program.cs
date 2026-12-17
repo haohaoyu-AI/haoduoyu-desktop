@@ -121,10 +121,21 @@ internal static class Program
                 await owner.Core.ExecuteScriptAsync("document.querySelector('[data-desktop-record]').click()");
                 await Task.Delay(200);
                 if(recorder.IsRecording)throw new IOException("Synthetic script started the microphone");
+                const string fitsSidebar="""
+                    (()=>{
+                      const b=document.querySelector('[data-desktop-record]'),box=b.getBoundingClientRect();
+                      return box.width>0 && [...b.children].every(child=>{
+                        const r=child.getBoundingClientRect();
+                        return !r.width || (r.left>=box.left && r.right<=box.right);
+                      });
+                    })()
+                    """;
+                await Until(fitsSidebar);
                 await PageShot(owner.Core,"00-first-launch");
                 if(fresh){
                     await Sidebar(owner);
                     await Until("document.querySelector('[data-desktop-record]').textContent.includes('00:01')");
+                    await Until(fitsSidebar+" && document.querySelector('[data-desktop-record] time').offsetWidth>0");
                     await PageShot(owner.Core,"01-first-recording");
                     RecordHotKey(owner);
                     await Wait(()=>library.List().Any(r=>r.HasAudio && r.Unclassified));

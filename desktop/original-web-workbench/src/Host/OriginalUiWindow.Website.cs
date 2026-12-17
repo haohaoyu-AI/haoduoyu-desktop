@@ -162,13 +162,15 @@ internal sealed partial class OriginalUiWindow
               const paint=()=>{
                 const button=document.querySelector('[data-desktop-record]');
                 if(!button)return;
-                const label=state.busy?'请稍候':state.active?'停止 '+state.clock:'开始录音';
+                const label=state.busy?'请稍候':state.active?'停止':'开始录音';
                 button.disabled=!!state.busy;
                 button.dataset.active=String(!!state.active);
                 button.title=state.active?'停止并保存录音':'开始录音 · 录完再归类';
                 button.setAttribute('aria-label',state.active?'停止录音 '+state.clock:label);
                 const text=button.querySelector('span');
                 if(text.textContent!==label)text.textContent=label;
+                const clock=button.querySelector('time'),value=state.active?state.clock:'';
+                if(clock.textContent!==value)clock.textContent=value;
               };
               const attach=()=>{
                 const nav=document.querySelector('#site-nav .nav-list');
@@ -177,7 +179,7 @@ internal sealed partial class OriginalUiWindow
                 if(settings && !settings.parentNode.querySelector('[data-desktop-record]')){
                   const button=document.createElement('button');
                   button.type='button';button.dataset.desktopRecord='';
-                  button.innerHTML='<svg viewBox="0 0 32 32" width="28" height="28" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g stroke-width="1.7"><path d="M11 14C10 6 12 3 16 3Q22 3 21 14C21 22 11 22 11 14ZM7 13Q7 23 16 23T25 13M16 23L15.7 28M10 29L22 28"/><path stroke-width="1" d="M12 8l4-1m-4 4 5-1m-5 4 3-.5M8 17q3 8 12 5M4 7l2 2m20-1 2-3"/></g><rect x="7" y="7" width="18" height="18" rx="4" fill="currentColor"/></svg><span></span>';
+                  button.innerHTML='<svg viewBox="0 0 32 32" width="28" height="28" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g stroke-width="1.7"><path d="M11 14C10 6 12 3 16 3Q22 3 21 14C21 22 11 22 11 14ZM7 13Q7 23 16 23T25 13M16 23L15.7 28M10 29L22 28"/><path stroke-width="1" d="M12 8l4-1m-4 4 5-1m-5 4 3-.5M8 17q3 8 12 5M4 7l2 2m20-1 2-3"/></g><rect x="7" y="7" width="18" height="18" rx="4" fill="currentColor"/></svg><span></span><time></time>';
                   button.addEventListener('click',e=>{if(e.isTrusted){e.stopPropagation();toggle();}});
                   settings.before(button);paint();chrome.webview.postMessage('record-state');
                 }
@@ -241,6 +243,13 @@ internal sealed partial class OriginalUiWindow
                   [data-desktop-record][data-active=true] g,[data-desktop-record][data-active=false] rect{display:none}
                   [data-desktop-record] svg{flex:none}
                   [data-desktop-record] span{white-space:nowrap}
+                  [data-desktop-record] time:empty{display:none}
+                  #site-nav .sidebar-bottom{container-type:inline-size}
+                  @container (max-width:132px){
+                    #site-nav [data-desktop-record]{flex-direction:column;gap:1px;padding:3px 0;font-size:min(12px,20cqi);line-height:1.2}
+                    #site-nav [data-desktop-record] svg{width:22px;height:22px}
+                    #site-nav [data-desktop-record][data-active=true] span{display:none}
+                  }
                 `;
                 document.head.append(style);
                 attach();new MutationObserver(attach).observe(document.querySelector('#app') || document.body,{childList:true,subtree:true});

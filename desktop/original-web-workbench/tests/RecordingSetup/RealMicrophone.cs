@@ -19,7 +19,7 @@ using Windows.Devices.Enumeration;
 /// <summary>
 /// 用真麦克风点录音。Actions 的 Windows 机器没有麦克风，正好复现主人电脑上「一点录音就失败」：
 /// 先直接调系统录音接口，记下 Windows 报的错误码（照原样、三个麦克风隐私开关都打开、关掉「让桌面应用访问你的麦克风」、
-/// 关掉整台电脑的「麦克风访问权限」各试一次），然后像主人那样在挂件上点录音，截下顶栏的提示；最后从主窗口录音页点「开始录音」。
+/// 关掉整台电脑的「麦克风访问权限」各试一次），然后像主人那样在挂件上点录音，截下顶栏的提示；最后从主窗口侧栏点「开始录音」。
 /// 每次没录成都要弹出说明窗口，原因和同样设置下 Windows 报的错对得上；挂件顶栏的短话和窗口标题一致、不被截断，
 /// 原始报错记进 last-start-error.txt。
 /// </summary>
@@ -203,9 +203,11 @@ internal static class RealMicrophone
             Click(mode);
             await Label("日记");
             await Snap("51-挂件切到日记");
-            var before=library.List().Select(r=>r.Id).ToHashSet();
+            var existing=library.List();
+            var previousDiary=existing.First(r=>r.Mode=="diary" && r.HasAudio).Id;
+            var before=existing.Select(r=>r.Id).ToHashSet();
             Click(record);
-            await Wait(()=>timer.IsVisible && timer.Text.StartsWith("● 00:0") && recorder.Elapsed.TotalSeconds>=1.5,20,"未见录音计时");
+            await Wait(()=>timer.IsVisible && timer.Text.StartsWith("● 00:") && timer.Text!="● 00:00" && recorder.Elapsed.TotalSeconds>=1.5,20,"未见录音计时");
             if(mode.IsVisible || recorder.LastMode!="diary")throw new IOException("录音时还可切换模式或模式错误");
             await Snap("52-日记录音中");
             if(await owner.Core.ExecuteScriptAsync("document.querySelector('[data-desktop-record]').dataset.active==='true'")!="true")
@@ -218,9 +220,22 @@ internal static class RealMicrophone
             var job=library.Read(id);
             if(job.Mode!="diary" || job.BusinessDay!=job.Started.ToOffset(TimeSpan.FromHours(8)).ToString("yyyy-MM-dd") || job.DayBasis!="recording")
                 throw new IOException("挂件日记没有算进录音当天");
-            await Until("document.querySelector('#list button .chip.diary')?.textContent==='日记'");
-            await page.ExecuteScriptAsync("document.querySelector('#list button .chip.diary').closest('button').click()");
-            await Until("document.getElementById('modeChip').textContent==='日记' && document.querySelector('audio').src.includes('"+id+"')");
+            // 归类先落盘，WebView2 随后才刷新。另一条日记早已存在，不能用首个日记标签判断刷新完成。
+            async Task SelectDiary(string recordingId){
+                var row=$"#list button[data-recording-id='{recordingId}']";
+                await Until($"document.querySelector(\"{row} .chip.diary\")?.textContent==='日记'");
+                await page.ExecuteScriptAsync($"document.querySelector(\"{row}\").click()");
+                await Until($$"""
+                    (()=>{
+                      const audio=document.querySelector('#player');
+                      return document.querySelector("{{row}}[aria-current=true]")!==null &&
+                        document.getElementById('modeChip').textContent==='日记' &&
+                        audio.src.includes('/{{recordingId}}/') && audio.currentSrc===audio.src && audio.duration>0;
+                    })()
+                    """);
+            }
+            await SelectDiary(previousDiary);
+            await SelectDiary(id);
             async Task PageShot(string name){
                 await Task.Delay(200);
                 using var image=File.Create(Path.Combine(evidence,name+".png"));

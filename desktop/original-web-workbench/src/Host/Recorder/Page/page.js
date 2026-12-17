@@ -42,6 +42,7 @@ function render() {
   selected = row?.id || '';
   el('list').replaceChildren(...matches.map(r => {
     const button = document.createElement('button');
+    button.dataset.recordingId = r.id;
     button.classList.toggle('failed',r.failed);
     button.setAttribute('aria-current',String(r.id === selected));
     for (const [tag,text] of [['strong',r.title],['small',r.date+' · '+r.duration],['small',r.status]]) {
