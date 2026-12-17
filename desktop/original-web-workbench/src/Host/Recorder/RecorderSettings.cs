@@ -10,7 +10,7 @@ namespace Haoduoyu.OriginalUi.Recorder;
 
 internal sealed class RecorderSettings : RecordingDialog
 {
-    internal bool Retry,Changed,StartRequested;
+    internal bool Retry,Changed;
     internal RecorderSettings(string store,string status,Action ready,RecordingKeys keys)
     {
         Title="录音设置";Width=440;SizeToContent=SizeToContent.Height;
@@ -32,7 +32,6 @@ internal sealed class RecorderSettings : RecordingDialog
         }
         string? folder=RecordingFolder.Find(store);
 
-        Button start=null!;
         var first=Label(panel,"",19);
         var location=Label(panel,"");
         Command(panel,folder==null?"选择文件夹":"更换文件夹",()=>{
@@ -43,7 +42,7 @@ internal sealed class RecorderSettings : RecordingDialog
         });
         Label(panel,"② 由网站转写和整理",19);
         Command(panel,"录音 API",()=>new RecordingKeysWindow(keys){Owner=this}.ShowDialog());
-        start=Command(panel,"开始录音",()=>{StartRequested=true;Close();},true);
+        Command(panel,"完成",Close,true);
         panel.Children.Add(notice);
         var details=new StackPanel();
         panel.Children.Add(new Expander{Header=new TextBlock{Text="更多",Foreground=Foreground},Foreground=Foreground,Content=details,Margin=new Thickness(0,12,0,0)});
@@ -57,12 +56,10 @@ internal sealed class RecorderSettings : RecordingDialog
             if(rows.Any(r=>r.Status.Contains("计费")) && MessageBox.Show(this,"再次提交可能重复计费，继续？","重试录音",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
             Retry=true;Close();
         });
-        Command(details,"仅录到本机",()=>{StartRequested=true;Close();});
         Draw();
         void Draw(){
             first.Text="① 录音保存到哪"+(folder==null?"":"  ✓");
             location.Text=folder??"没找到 Google 云端硬盘。点击「选择文件夹」，选电脑上的「我的云端硬盘」。没安装的话，也可以选其他文件夹。";
-            start.Visibility=folder!=null?Visibility.Visible:Visibility.Collapsed;
         }
     }
 

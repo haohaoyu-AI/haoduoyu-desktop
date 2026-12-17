@@ -100,6 +100,9 @@ internal sealed partial class OriginalUiWindow
         core.ServerCertificateErrorDetected += (_, e) => e.Action = CoreWebView2ServerCertificateErrorAction.Cancel;
         core.BasicAuthenticationRequested += (_, e) => e.Cancel = true;
         core.ClientCertificateRequested += (_, e) => { e.Cancel = true; e.Handled = true; };
+#if DESKTOP_NATIVE_STICKY_CANDIDATE
+        var toggleToken=Guid.NewGuid().ToString("N");
+#endif
         core.WebMessageReceived += (_, e) => {
             if (!IsWebsite(e.Source) || core.Source != e.Source) return;
             var raw = e.WebMessageAsJson;
@@ -108,6 +111,11 @@ internal sealed partial class OriginalUiWindow
             if(raw.Length<120 && raw.StartsWith("\"desktop-settings/",StringComparison.Ordinal)){
                 DesktopSetting(JsonSerializer.Deserialize<string>(raw)!["desktop-settings/".Length..]);return;
             }
+            if (raw == JsonSerializer.Serialize(toggleToken)) {
+                if(websiteReady && !loginPage && widgetRecorder!=null)_=widgetRecorder.Toggle(this);
+                return;
+            }
+            if (raw == "\"record-state\"") { PaintSidebarRecorder(); return; }
             if (raw == "\"open-recordings\"") { ShowRecordings(null); return; }
             if (raw == "\"close-recordings\"") { CloseRecordings(); return; }
             if (raw == "\"widget-changed\"") { refreshWidget?.Invoke(); return; }
@@ -148,17 +156,44 @@ internal sealed partial class OriginalUiWindow
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
         await core.AddScriptToExecuteOnDocumentCreatedAsync("""
             if(self===top && location.origin==='https://haoduoyu.xyz') {
+              // Bind before site scripts run. A synthetic click or a plain web message cannot open the native mic.
+              const toggle=chrome.webview.postMessage.bind(chrome.webview,'__TOGGLE__');
+              let state={};
+              const paint=()=>{
+                const button=document.querySelector('[data-desktop-record]');
+                if(!button)return;
+                const label=state.busy?'请稍候':state.active?'停止 '+state.clock:'开始录音';
+                button.disabled=!!state.busy;
+                button.dataset.active=String(!!state.active);
+                button.title=state.active?'停止并保存录音':'开始录音 · 录完再归类';
+                button.setAttribute('aria-label',state.active?'停止录音 '+state.clock:label);
+                const text=button.querySelector('span');
+                if(text.textContent!==label)text.textContent=label;
+              };
               const attach=()=>{
                 const nav=document.querySelector('#site-nav .nav-list');
-                if(!nav || nav.querySelector('[data-desktop-recordings]'))return;
+                if(!nav)return;
+                const settings=document.querySelector('#site-nav .sidebar-bottom [data-nav=settings]');
+                if(settings && !settings.parentNode.querySelector('[data-desktop-record]')){
+                  const button=document.createElement('button');
+                  button.type='button';button.dataset.desktopRecord='';
+                  button.innerHTML='<svg viewBox="0 0 32 32" width="28" height="28" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g stroke-width="1.7"><path d="M11 14C10 6 12 3 16 3Q22 3 21 14C21 22 11 22 11 14ZM7 13Q7 23 16 23T25 13M16 23L15.7 28M10 29L22 28"/><path stroke-width="1" d="M12 8l4-1m-4 4 5-1m-5 4 3-.5M8 17q3 8 12 5M4 7l2 2m20-1 2-3"/></g><rect x="7" y="7" width="18" height="18" rx="4" fill="currentColor"/></svg><span></span>';
+                  button.addEventListener('click',e=>{if(e.isTrusted){e.stopPropagation();toggle();}});
+                  settings.before(button);paint();chrome.webview.postMessage('record-state');
+                }
+                const existing=nav.querySelector('[data-desktop-recordings]');
+                const diary=nav.querySelector('[data-nav=diary],[data-nav=ideas]');
+                if(existing){
+                  if(diary && diary.nextElementSibling!==existing)diary.after(existing);
+                  return;
+                }
                 const link=document.createElement('a');
                 link.className='nav-item';
-                link.dataset.desktopRecordings='';link.href='#recordings';link.title='录音';link.setAttribute('aria-label','录音');
-                link.innerHTML='<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5m-4 0h8"/></svg><span class="nav-label">录音</span>';
+                link.dataset.desktopRecordings='';link.href='#recordings';link.title='录音库';link.setAttribute('aria-label','录音库');
+                link.innerHTML='<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4"/></svg><span class="nav-label">录音库</span>';
                 link.onclick=e=>{e.preventDefault();e.stopPropagation();chrome.webview.postMessage('open-recordings')};
                 link.classList.toggle('active',document.documentElement.hasAttribute('data-desktop-recordings-open'));
-                nav.append(link);
-                // 有新版时，录音下面多出一个「有可用更新」，点一下就关窗安装、装好自动重开。
+                if(diary)diary.after(link);else nav.append(link);
                 const update=document.createElement('a');
                 update.className='nav-item';update.dataset.desktopUpdate='';update.href='#update';
                 update.innerHTML='<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M5 21h14"/></svg><span class="nav-label"></span>';
@@ -175,10 +210,11 @@ internal sealed partial class OriginalUiWindow
                 update.style.color='var(--accent, var(--color-primary))';
               };
               chrome.webview.addEventListener('message',({data})=>{
+                if(data?.kind==='desktop-record'){state=data;paint();return;}
                 if(data?.kind!=='desktop-update')return;
                 updateVersion=typeof data.version==='string' && data.version?data.version:null;paintUpdate();
               });
-              // 录音页打开时，侧栏只高亮「录音」；点侧栏其他模块就收起录音页。
+              // 录音库打开时，侧栏只高亮「录音库」；点侧栏其他模块就收起录音页。
               document.addEventListener('click',e=>{
                 if(!document.documentElement)return;
                 const item=e.target.closest?.('#site-nav .nav-item, #site-nav .brand');
@@ -193,12 +229,25 @@ internal sealed partial class OriginalUiWindow
                 }).observe(document.documentElement,{attributes:true,attributeFilter:['data-desktop-recordings-open']});
                 const style=document.createElement('style');
                 style.textContent='html[data-desktop-recordings-open] #site-nav .nav-item.active:not([data-desktop-recordings]){background:transparent;color:var(--ink-2)}html[data-desktop-recordings-open] #site-nav .nav-item.active:not([data-desktop-recordings])>svg{color:inherit}';
+                style.textContent+=`
+                  #site-nav .sidebar-brand .brand,#app .rl-new[data-rl-action=record]{display:none}
+                  @media(min-width:768px){#site-nav .sidebar-brand{display:none}}
+                  #app #main>.page-tabs:has([data-action=settings-tab]){display:flex;margin-inline:auto;width:100%;max-width:980px;box-sizing:border-box}
+                  #site-nav [data-desktop-record]{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:46px;margin:0 0 8px;
+                    color:var(--color-text,currentColor);background:transparent;border:1.5px solid currentColor;border-radius:16px 12px 17px 11px / 12px 16px 11px 15px;
+                    font:inherit;font-weight:600;font-variant-numeric:tabular-nums;cursor:pointer}
+                  #site-nav [data-desktop-record]:hover{background:var(--color-surface-muted,rgba(128,128,128,.1))}
+                  #site-nav [data-desktop-record][data-active=true]{color:var(--color-danger,#ad4132)}
+                  [data-desktop-record][data-active=true] g,[data-desktop-record][data-active=false] rect{display:none}
+                  [data-desktop-record] svg{flex:none}
+                  [data-desktop-record] span{white-space:nowrap}
+                `;
                 document.head.append(style);
                 attach();new MutationObserver(attach).observe(document.querySelector('#app') || document.body,{childList:true,subtree:true});
                 chrome.webview.postMessage('desktop-settings/update-read');
               },{once:true});
             }
-            """);
+            """.Replace("__TOGGLE__",toggleToken));
         await core.AddScriptToExecuteOnDocumentCreatedAsync(SettingsScript);
         EnableNativeStickyEntry(core);
 #endif

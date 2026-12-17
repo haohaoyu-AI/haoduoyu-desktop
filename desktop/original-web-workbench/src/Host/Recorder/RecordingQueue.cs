@@ -22,6 +22,32 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
     internal static void CredentialsChanged(string store,string provider) =>
         Disk.Write(Path.Combine(store,provider+".version"),Guid.NewGuid().ToString("N"));
 
+    internal async Task Classify(string id,string mode,bool yesterday,string title,CancellationToken cancel)
+    {
+        await gate.WaitAsync(cancel);
+        try{
+            var library=new RecordingLibrary(store);
+            var dir=library.DirectoryFor(id);
+            FileSystemTrust.RejectLinksInExistingPath(dir);
+            var job=library.Read(id);
+            if(job.Phase!="unclassified" || !job.NeedsClassification || !Reporter.Owns(job.Scope))
+                throw new RecordingIssue("请核对录音和当前工作区。");
+            if(!RecordingModes.Known(mode) || (mode!="long" && job.Seconds>RecordingModes.Minutes(mode)*60))
+                throw new RecordingIssue("请选择适合这段时长的分类。");
+            var day=job.Started.ToOffset(TimeSpan.FromHours(8));
+            bool previous=mode=="diary" && yesterday;
+            job.Mode=mode;
+            job.BusinessDay=(previous?day.AddDays(-1):day).ToString("yyyy-MM-dd");
+            job.DayBasis=previous?"manual":"recording";
+            job.Title=mode=="long"?RecordingReporter.Clip(title,40):"";
+            job.NeedsClassification=false;
+            job.Phase="queued";
+            job.Paused=false;
+            Report(job,dir,"已存本机 · 等待同步");
+        }
+        finally{gate.Release();}
+    }
+
     internal async Task<string?> Delete(string id,bool includeDrive,CancellationToken cancel)
     {
         await gate.WaitAsync(cancel);
@@ -79,7 +105,7 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
                 RecordingJob job;
                 try {job=RecordingJob.Read(path)!;}
                 catch(JsonException){Notice="本机任务需核对";continue;}
-                if(!Reporter.Owns(job.Scope) || job.Phase is "done" or "capturing") continue;
+                if(!Reporter.Owns(job.Scope) || job.NeedsClassification || job.Phase is "done" or "capturing" or "unclassified") continue;
 
                 if(afterLogin && job.Status==RecordingWebsite.LoginRequired)job.RetryAfter=default;
                 var driveVersion=Version("Drive");

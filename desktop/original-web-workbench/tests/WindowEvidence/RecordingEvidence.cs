@@ -24,7 +24,7 @@ internal static class RecordingEvidence
         void Seed(string id,string day,string title,string text)
         {
             var dir=Directory.CreateDirectory(Path.Combine(store,id)).FullName;
-            File.WriteAllText(Path.Combine(dir,"job.json"),JsonSerializer.Serialize(new {Id=id,Started=day,Seconds=1,Phase="done",
+            File.WriteAllText(Path.Combine(dir,"job.json"),JsonSerializer.Serialize(new {Id=id,Mode=id==newest?"long":"diary",Started=day,Seconds=1,Phase="done",
                 DriveIds=new System.Collections.Generic.Dictionary<string,string>{{id,"synthetic-folder"}}}));
             File.Copy(tone,Path.Combine(dir,"音频.mp3"),true);
             File.WriteAllText(Path.Combine(dir,"AI整理.md"),"## "+title+"\n\n"+text);
@@ -84,8 +84,8 @@ internal static class RecordingEvidence
             await window.Core.ExecuteScriptAsync(mode=="dark" ? "document.documentElement.dataset.skin='night'" : "delete document.documentElement.dataset.skin");
             Call("RecordingChanged",newest,"整理好了",true);
             await Task.Delay(250);
-            var caption=(Button)typeof(OriginalUiWindow).GetField("recordingsButton",flags)!.GetValue(window)!;
-            if((string)caption.Content!="\uE720")throw new IOException("Missing recording completion in workbench");
+            if(await window.Core.ExecuteScriptAsync("document.querySelectorAll('[data-desktop-record]').length===1 && !!document.querySelector('[data-desktop-record]+[data-nav=settings]')")!="true")
+                throw new IOException("Missing unique sidebar recorder");
             if(mode=="light")await new LiveCapture(window,target).Still("completion-"+mode);
             if(mode=="light")await window.Core.ExecuteScriptAsync("document.querySelector('[data-desktop-recordings]').click()");
             else {
@@ -119,6 +119,11 @@ internal static class RecordingEvidence
                 var page=(WebView2CompositionControl)typeof(OriginalUiWindow).GetField("recordingPage",flags)!.GetValue(window)!;
                 await new LiveCapture(window,target).Still("completion-"+mode,page);
             }
+            await Check("!document.querySelector('#record') && document.querySelector('h1').textContent==='录音库'");
+            await core.ExecuteScriptAsync("document.querySelector('[data-filter=long]').click()");
+            await Check("document.querySelectorAll('#list button').length===1 && document.querySelector('#title').textContent==='植物观察册的第一页'");
+            await Shot("long-filter");
+            await core.ExecuteScriptAsync("document.querySelector('[data-filter]').click()");
             await Shot("analysis");
             await core.ExecuteScriptAsync("document.querySelector('#full').click()");
             await Check("document.querySelector('article').textContent.includes('放大镜')");

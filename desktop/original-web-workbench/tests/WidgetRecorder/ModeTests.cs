@@ -26,8 +26,36 @@ internal static class ModeTests
 
     private static JsonObject Manifest(string text)=>JsonNode.Parse(text.Split("```json\n")[1].Split("\n```")[0])!.AsObject();
 
+    private static async Task PendingChoice(string root,byte[] mp3)
+    {
+        var store=Directory.CreateDirectory(Path.Combine(root,"pending-choice")).FullName;
+        var library=new RecordingLibrary(store);
+        using var http=new HttpClient(new GoogleFixture());
+        var queue=new RecordingQueue(store,http,_=>throw new Exception("Access before classification"),()=>false);
+        var job=new RecordingJob{NeedsClassification=true,Seconds=601,Started=new DateTimeOffset(2026,12,16,16,1,0,TimeSpan.Zero)};
+        var dir=Directory.CreateDirectory(library.DirectoryFor(job.Id)).FullName;
+        var path=Path.Combine(dir,RecordingFiles.Audio);
+        File.WriteAllBytes(path,mp3);
+        job.AwaitChoice();
+        job.Save(dir);
+        await queue.Run(true,default,job.Id);
+        Expect(library.List().Single() is {Unclassified:true,CanRetry:false,HasAudio:true,Failed:false},"Retry consumed local audio");
+        try{
+            await queue.Classify(job.Id,"note",false,"",default);
+            throw new Exception("Overlong note accepted");
+        }catch(RecordingIssue){}
+        await queue.Classify(job.Id,"diary",true,"",default);
+        try{
+            await queue.Classify(job.Id,"long",false,"",default);
+            throw new Exception("Reclassified a queued job");
+        }catch(RecordingIssue){}
+        Expect(library.Read(job.Id) is {Mode:"diary",BusinessDay:"2026-12-16",DayBasis:"manual",Phase:"queued",Paused:false} &&
+            File.ReadAllBytes(path).SequenceEqual(mp3),"Classification changed the original or used the wrong day");
+    }
+
     internal static async Task Run(string root,byte[] mp3)
     {
+        await PendingChoice(root,mp3);
         // 日记和随手记的正文去掉时间点和分段标记，长录音保留。
         var plain=RecordingFiles.Plain("【0:00 起】\n0:00 第一段。\n\n[0:31] 第二段 （1:02） 继续。\n\n【8:00 起】\n8:00：第三段\r\n");
         Expect(plain=="第一段。\n\n第二段 继续。\n\n第三段","Timestamps not removed: "+plain);

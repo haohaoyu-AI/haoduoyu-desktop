@@ -17,7 +17,14 @@ internal sealed partial class OriginalUiWindow
     private const string RecordingsHome="https://library.recordings.invalid/index.html";
     private WebView2CompositionControl? recordingPage;
     private RecordingLibrary? recordingLibrary;
-    private Button? recordingsButton;
+    private string? classifyRecording;
+    private void PaintSidebarRecorder()
+    {
+        if(surfaceClosed || widgetRecorder is not {} recorder || browser.CoreWebView2 is not {} core || !IsWebsite(core.Source))return;
+        var time=recorder.Elapsed;
+        core.PostWebMessageAsJson(JsonSerializer.Serialize(new {kind="desktop-record",active=recorder.IsRecording,
+            busy=recorder.Changing,clock=$"{(int)time.TotalMinutes:00}:{time.Seconds:00}"}));
+    }
     private string? requestedRecording;
     private bool recordingPageReady;
     private int indexRevision;
@@ -35,29 +42,13 @@ internal sealed partial class OriginalUiWindow
         recorder.Reporter.OriginalScope=originalScope;
         if(LiveWebsite && !nativeQueuesReady)recorder.PauseForLogin();
         recordingLibrary=new(widgetRecorder.Store);
-        // One tap on the microphone starts recording; tap again to stop. Past recordings live in the
-        // sidebar's 「录音」 page, so the caption no longer needs a menu.
-        const string MicGlyph="";
-        var iconFont=new System.Windows.Media.FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets");
-        var textFont=new System.Windows.Media.FontFamily("Segoe UI, Microsoft YaHei UI");
-        recordingsButton=caption.AddDesktopCommand(MicGlyph,async ()=>await recorder.Toggle(this));
-        recordingsButton.FontFamily=iconFont;recordingsButton.FontSize=15;
-        recordingsButton.ToolTip="开始录音（"+RecordingModes.Label(recorder.LastMode)+"）";
-        System.Windows.Automation.AutomationProperties.SetName(recordingsButton,"开始录音");
         recorder.Reporter.SaveNote=SaveRecordingNote;
-        recorder.ModeChanged+=mode=>PostRecording(new {lastMode=mode});
-        widgetRecorder.StateChanged+=(active,notice)=>{
-            if(active){
-                recordingsButton.FontFamily=textFont;recordingsButton.FontSize=12;
-                recordingsButton.Content=$"● {recorder.Elapsed:mm\\:ss} 停止";
-            }else if(!Equals(recordingsButton.Content,MicGlyph)){
-                recordingsButton.FontFamily=iconFont;recordingsButton.FontSize=15;
-                recordingsButton.Content=MicGlyph;
-            }
-            string start=active?"":"开始录音（"+RecordingModes.Label(recorder.LastMode)+"）";
-            recordingsButton.ToolTip=active?"点击停止并保存录音":string.IsNullOrEmpty(notice)||notice=="可以录音"?start:start+" · "+notice;
-            PostRecording(new {recording=active,elapsed=active?recorder.Elapsed.ToString(@"mm\:ss"):"",mode=recorder.RecordingMode});
-            System.Windows.Automation.AutomationProperties.SetName(recordingsButton,active?"停止录音":"开始录音");
+        recorder.StateChanged+=(_,_)=>PaintSidebarRecorder();
+        recorder.ClassificationRequested+=id=>{
+            if(surfaceClosed || loginPage || !websiteReady)return;
+            classifyRecording=id;
+            ShowWorkspace();
+            ShowRecordings(id);
         };
         widgetRecorder.Changed+=RecordingChanged;
         if (stickyWindow is not null) recorder.Attach(stickyWindow);
@@ -68,7 +59,7 @@ internal sealed partial class OriginalUiWindow
 
     private void RecordingChanged(string id,string status,bool complete)
     {
-        if(recordingsButton==null || surfaceClosed)return;
+        if(recordingLibrary==null || surfaceClosed)return;
         if(status is "上传中" or "转写中" or "正在保存整理结果")processing.Add(id);
         else processing.Remove(id);
         _=RefreshRecordingIndex();
@@ -85,7 +76,7 @@ internal sealed partial class OriginalUiWindow
             doc.LoadXml(xml.ToString());
             ToastNotificationManager.CreateToastNotifier(App.ProductionWorkspaceName).Show(new ToastNotification(doc));
         }
-        catch(Exception){recordingsButton.ToolTip="整理好了 · Windows 通知暂不可用";}
+        catch(Exception){PostRecording(new {notice="整理好了 · Windows 通知暂不可用"});}
     }
 
     private void OpenRecordingActions()
@@ -146,7 +137,7 @@ internal sealed partial class OriginalUiWindow
     {
         if(recordingPage==null)return;
         var page=recordingPage;
-        recordingPage=null;recordingPageReady=false;
+        recordingPage=null;recordingPageReady=false;classifyRecording=null;
         windowSurface.Children.Remove(page);page.Dispose();
         _=MarkRecordingsNav(false);
         if(!surfaceClosed)ApplyCaptionMaterial();
@@ -201,7 +192,8 @@ internal sealed partial class OriginalUiWindow
         {
             var rows=await Task.Run(recordingLibrary.List);
             if(revision!=indexRevision || !recordingPageReady)return;
-            PostRecording(new {rows=rows.Select(r=>processing.Contains(r.Id)?r with {Status="转写中",CanRetry=false,Failed=false,SetupHint=null}:r),select=requestedRecording});
+            PostRecording(new {rows=rows.Select(r=>processing.Contains(r.Id)?r with {Status="转写中",CanRetry=false,Failed=false,SetupHint=null}:r),select=requestedRecording,classify=classifyRecording});
+            classifyRecording=null;
             requestedRecording=null;
         }
         catch(IOException){PostRecording(new {notice="本机录音索引暂时无法读取，请重新打开录音页。"});}
@@ -229,18 +221,17 @@ internal sealed partial class OriginalUiWindow
     private async Task RecordingAction(string? action,string id,JsonElement message=default)
     {
         if(action=="settings"){widgetRecorder!.Settings(this);return;}
-        if(action=="record"){await widgetRecorder!.Toggle(this);return;}
-        if(action=="selectMode"){widgetRecorder!.SelectMode(id);return;}
-        if(action=="begin"){
+        if(action=="classify"){
             string Text(string name)=>message.ValueKind==JsonValueKind.Object && message.TryGetProperty(name,out var value) && value.ValueKind==JsonValueKind.String ? value.GetString()! : "";
             bool yesterday=message.ValueKind==JsonValueKind.Object && message.TryGetProperty("yesterday",out var day) && day.ValueKind==JsonValueKind.True;
-            await widgetRecorder!.Begin(this,new RecordingChoice(Text("mode"),yesterday,Text("title")));
+            await widgetRecorder!.Classify(id,Text("mode"),yesterday,Text("title"));
+            await RefreshRecordingIndex();
             return;
         }
         if(action=="back"){CloseRecordings();return;}
         if(action=="ready"){
             recordingPageReady=true;
-            PostRecording(new {recording=widgetRecorder!.IsRecording,elapsed="",mode=widgetRecorder!.RecordingMode,lastMode=widgetRecorder!.LastMode,sidebar=recordingPage?.Margin.Left>0});
+            PostRecording(new {sidebar=recordingPage?.Margin.Left>0});
             await RefreshRecordingIndex();
             await ApplyRecordingTheme();
             await CacheHistoricalText();

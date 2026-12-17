@@ -199,6 +199,8 @@ internal static class WebsiteEvidence
                         try {
                             await WidgetEvidence.Upgraded(window,evidence);
                             var saved = new Haoduoyu.OriginalUi.Recorder.RecordingLibrary(recorder.Store).List().Single();
+                            if(!saved.Unclassified)throw new IOException("Widget audio must wait for classification");
+                            typeof(OriginalUiWindow).GetMethod("CloseRecordings",BindingFlags.NonPublic|BindingFlags.Instance)!.Invoke(window,null);
                             await recorder.Delete(saved.Id,false);
                         } finally {
                             recorder.Keys.Delete(key);

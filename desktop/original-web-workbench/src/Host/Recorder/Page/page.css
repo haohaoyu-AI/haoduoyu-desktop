@@ -65,7 +65,13 @@ dialog input{width:auto;min-height:0}
 dialog footer{display:flex;justify-content:flex-end;gap:10px;margin-top:20px}
 #confirmButton{background:var(--danger);border-color:var(--danger);color:var(--surface)}
 @media(max-width:680px){body{padding:12px}main{grid-template-columns:1fr;grid-template-rows:minmax(120px,34%) 1fr;gap:10px}header{margin-bottom:10px}h1{font-size:21px}header .lead p{display:none}}
-/* 3.9.8：「录一段」选模式，样式照录音库效果图（电脑-5）。颜色沿用网站皮肤传进来的变量。 */
+/* 选分类只筛选索引，原音留在原处。 */
+.filters{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+.filters button{min-height:30px;padding:3px 9px;border-radius:18px}
+.filters [data-filter=long]{color:var(--long);background:var(--long-muted);font-weight:650}
+.filters [aria-pressed=true]{border-color:currentColor;box-shadow:inset 0 0 0 1px currentColor}
+.mode-card:disabled{opacity:.45}
+.row-actions{flex-wrap:wrap}
 .meta-line{display:flex;align-items:center;gap:8px;min-width:0}
 .chip{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 8px;border-radius:999px;font-size:12px;font-weight:600;flex:none;white-space:nowrap}
 .chip.note{background:var(--primary-muted);color:var(--primary)}
@@ -110,3 +116,10 @@ button.round{width:34px;height:34px;min-height:0;padding:0;border-radius:50%;col
 .modes-foot button{min-height:40px;padding:0 18px;font-size:14px}
 .modes-foot .primary{min-height:44px;padding:0 22px;font-size:15px}
 @media(max-width:680px){.mode-row{grid-template-columns:1fr}.modes-foot{flex-wrap:wrap}#modes{width:calc(100vw - 24px);padding:18px}}
+
+@media(max-width:680px){
+  aside{padding:10px}
+  .filters{overflow-x:auto;flex-wrap:nowrap;flex:none;margin-bottom:6px}
+  #list{margin-top:6px}
+  main{grid-template-rows:minmax(166px,38%) 1fr}
+}

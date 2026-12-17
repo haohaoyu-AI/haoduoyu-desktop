@@ -12,6 +12,15 @@ internal sealed class RecordingJob
     public DateTimeOffset Started { get; set; } = DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8));
     public double Seconds { get; set; }
     public string Phase { get; set; } = "capturing";
+    // 旧版中断任务没有这个标记，恢复时仍按原来的模式处理。
+    public bool NeedsClassification {get;set;}
+    public string PreferredMode {get;set;}="";
+    internal void AwaitChoice()
+    {
+        Phase="unclassified";
+        Paused=true;
+        Status="已存本机 · 待归类";
+    }
     public string WebsiteNotice { get; set; } = "";
     public string Status { get; set; } = "等待联网";
     public bool Paused { get; set; }
