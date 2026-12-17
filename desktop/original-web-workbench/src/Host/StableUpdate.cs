@@ -347,8 +347,19 @@ internal sealed partial class OriginalUiWindow
             card.Install.Content="再试一次";
             card.Install.Visibility=card.Visibility=Visibility.Visible;
         }
+        // 手动检查立刻有反馈：后台检查或下载占着时也先亮出「正在检查更新…」，不等它结束。
+        int manualWaiting=0;
+        void ShowChecking(){
+            if(updatePhase!="downloading")Status("checking");
+            if(card.Visibility==Visibility.Visible && card.Install.Visibility==Visibility.Visible)return;
+            presentation++;
+            card.Message.Text="正在检查更新…";card.Message.ToolTip=null;
+            card.Install.Visibility=Visibility.Collapsed;card.Visibility=Visibility.Visible;
+        }
         async Task Check(bool manual,bool first=false){
-            await gate.WaitAsync();
+            if(manual){ShowChecking();manualWaiting++;}
+            try{await gate.WaitAsync();}
+            finally{if(manual)manualWaiting--;}
             try{
                 if(lifetime.IsCancellationRequested)return;
                 using var deadline=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
@@ -363,7 +374,7 @@ internal sealed partial class OriginalUiWindow
                         ShowInstallFailure(failure,!failure.AlreadyShown(directory));
                     }
                 }
-                if(manual || failure==null)HideBrief();
+                if(!manual && failure==null && manualWaiting==0)HideBrief();
                 // A manual retry can leave a verified package ready for the install button.
                 // Background checks still skip that failed version and look for a newer one.
                 bool keepPrepared=!manual && failure!=null && pending?.Version==failure.Version;
@@ -394,7 +405,7 @@ internal sealed partial class OriginalUiWindow
                     Status("latest",stamp:true);
                     ForgetUpdateNotification();
                     if(manual)Brief("已是最新版");
-                    else card.Visibility=Visibility.Collapsed;
+                    else if(manualWaiting==0)card.Visibility=Visibility.Collapsed;
                 }
             }catch(Exception ex){
                 if(lifetime.IsCancellationRequested)return;

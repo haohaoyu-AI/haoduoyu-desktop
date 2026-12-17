@@ -109,6 +109,9 @@ internal sealed partial class OriginalUiWindow
                     if (await core.ExecuteScriptAsync("!!document.querySelector('.shell[data-user] #main') && !!document.querySelector('meta[name=haoduoyu-shell-version]')") == "true")
                     {
                         if (generation != websiteGeneration || surfaceClosed || offlineDraftUnsaved) return;
+                        // 开屏时网站已有装好的新版：先换上，主人看到的第一页就是新版。
+                        if (!revealed && await FollowAtStartupAsync(generation)) return;
+                        if (generation != websiteGeneration || surfaceClosed || offlineDraftUnsaved) return;
                         websiteReady = true;
                         try { await RememberWebsiteVersion(generation); } catch (IOException) { /* The live page remains usable. */ }
                         if (generation!=websiteGeneration || surfaceClosed)return;
@@ -125,6 +128,7 @@ internal sealed partial class OriginalUiWindow
                         _=ReplayWidgetNotes();
 #endif
                         _ = CarryPendingTodosAsync();
+                        _ = FollowAfterLoadAsync(generation);
                         await OfferWebsiteDraftAsync();
                         return;
                     }
@@ -196,6 +200,7 @@ internal sealed partial class OriginalUiWindow
         await core.AddScriptToExecuteOnDocumentCreatedAsync(SettingsScript);
         EnableNativeStickyEntry(core);
 #endif
+        await InstallWebsiteFollowAsync(core);
         core.Navigate(WebsiteHome);
     }
     private async Task WatchWebsiteAsync(int generation)
@@ -221,6 +226,14 @@ internal sealed partial class OriginalUiWindow
     private async Task<JsonElement> WebsiteCallAsync(string method, object? input)
     {
         if (!IsWebsite(Core.Source) || !websiteReady) throw new InvalidOperationException("网站尚未就绪");
+        // 有调用在等网站回话时不重新载入页面（见 OriginalUiWindow.WebsiteFollow.cs）。
+        websiteCalls++;
+        try { return await CallWebsiteAsync(method, input); }
+        finally { websiteCalls--; }
+    }
+
+    private async Task<JsonElement> CallWebsiteAsync(string method, object? input)
+    {
         var generation = websiteGeneration;
         var call = "location.origin==='https://haoduoyu.xyz' && self===top && window.haoduoyuDesktop[" +
             JsonSerializer.Serialize(method) + "](" + JsonSerializer.Serialize(input) + ")";
@@ -302,15 +315,21 @@ internal sealed partial class OriginalUiWindow
                 status.Text = await NavigateLastCacheAsync() ? "正在打开上次可用的网站缓存。" : "此设备还没有可用的网站缓存，可继续写草稿。";
             } catch (Exception) { status.Text = "上次缓存暂不可用，可重试联网或继续写草稿。"; }
         };
+        // 素描皮肤：墨色主按钮，次要按钮只留细线框。
+        var ink=new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(35,33,30));
         foreach(var button in new[]{retry,cache}){
-            button.Background=SystemParameters.HighContrast?SystemColors.HighlightBrush:new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(147,71,49));
-            button.Foreground=SystemParameters.HighContrast?SystemColors.HighlightTextBrush:System.Windows.Media.Brushes.White;
-            button.BorderThickness=new Thickness(0);button.Padding=new Thickness(18,9,18,9);
+            var primary=button==retry;
+            button.Background=SystemParameters.HighContrast?SystemColors.HighlightBrush:primary?ink:System.Windows.Media.Brushes.Transparent;
+            button.Foreground=SystemParameters.HighContrast?SystemColors.HighlightTextBrush:primary
+                ?new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(251,250,247)):ink;
+            button.BorderBrush=new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(201,196,186));
+            button.BorderThickness=new Thickness(primary || SystemParameters.HighContrast?0:1);button.Padding=new Thickness(18,9,18,9);
             button.HorizontalAlignment=HorizontalAlignment.Left;
         }
+        if(!SystemParameters.HighContrast)System.Windows.Documents.TextElement.SetForeground(panel,ink);
         panel.Children.Add(retry);
         panel.Children.Add(cache);
-        websiteError = new Border { Margin = new Thickness(0,WorkbenchCaption.RowHeight,0,0), Background = SystemParameters.HighContrast?SystemColors.WindowBrush:new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(249,246,241)), Child = panel };
+        websiteError = new Border { Margin = new Thickness(0,WorkbenchCaption.RowHeight,0,0), Background = SystemParameters.HighContrast?SystemColors.WindowBrush:new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(247,246,242)), Child = panel };
         windowSurface.Children.Add(websiteError);
     }
 }

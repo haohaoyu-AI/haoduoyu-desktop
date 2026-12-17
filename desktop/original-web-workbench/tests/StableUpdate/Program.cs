@@ -61,20 +61,20 @@ internal static class Program
             throw new IOException("Recording or current Windows credential did not survive the upgrade");
         if (phase=="verify-recording") {
             if(Environment.GetEnvironmentVariable("GITHUB_EVENT_NAME")!="pull_request")keys.Delete(list.Current);
-            Console.WriteLine("3.9.10 read back the 3.9.9 recording, identical MP3 and selected Windows credential.");
+            Console.WriteLine("3.10.0 read back the 3.9.10 recording, identical MP3 and selected Windows credential.");
         }
         return 0;
     }
     static void CheckFailedUpdateRelaunch(string installedDirectory,string workspace){
         string directory=Directory.CreateDirectory(Path.Combine(workspace,"Updates")).FullName;
-        string msi=Path.Combine(directory,"Haoduoyu.Desktop-3.9.11-win-x64.msi");
+        string msi=Path.Combine(directory,"Haoduoyu.Desktop-3.10.1-win-x64.msi");
         string evidence=Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"update-evidence");
         string exe=Path.Combine(installedDirectory,"Haoduoyu.OriginalUi.exe");
         foreach(bool locked in new[]{false,true}){
             File.WriteAllText(msi,"synthetic invalid MSI");
             using var held=locked?File.OpenRead(msi):null;
             var digest=locked?new string('0',64):Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(msi)));
-            new StableUpdate(new Version(3,9,11),msi,digest).InstallAfterExit(int.MaxValue);
+            new StableUpdate(new Version(3,10,1),msi,digest).InstallAfterExit(int.MaxValue);
             Process? reopened=null;
             try{
                 var deadline=Stopwatch.StartNew();
@@ -88,23 +88,23 @@ internal static class Program
                     var ui=AutomationElement.FromHandle(reopened.MainWindowHandle);
                     if(ui.FindFirst(TreeScope.Descendants,new PropertyCondition(AutomationElement.NameProperty,"再试一次"))!=null)break;
                 }
-                var error=UpdateInstallFailure.Read(directory,new Version(3,9,10));
-                if(reopened==null || deadline.Elapsed>=TimeSpan.FromSeconds(60) || error?.Version!=new Version(3,9,11) ||
+                var error=UpdateInstallFailure.Read(directory,new Version(3,10,0));
+                if(reopened==null || deadline.Elapsed>=TimeSpan.FromSeconds(60) || error?.Version!=new Version(3,10,1) ||
                     (locked?error.Reason!="Invalid installer digest":!error.Reason.StartsWith("Installer failed (")) ||
                     File.Exists(msi)!=locked || (!locked && !File.Exists(msi+".failed")))
                     throw new IOException("Installed workspace did not reopen with a retry action and matching failure: "+error);
                 Shot(evidence,locked?"10-failed-locked-reopened":"10-failed-msi-reopened");
-                Console.WriteLine("Installed 3.9.10 reopened with 再试一次: "+error);
+                Console.WriteLine("Installed 3.10.0 reopened with 再试一次: "+error);
             }finally{if(reopened is {HasExited:false}){reopened.Kill();reopened.WaitForExit();}reopened?.Dispose();}
         }
         File.Delete(msi);
         File.Delete(msi+".failed");
         File.Delete(UpdateInstallFailure.Log(directory));
     }
-    // Load and execute the actual updater assembly from the published 3.9.9 MSI. Only
+    // Load and execute the actual updater assembly from the published 3.9.10 MSI. Only
     // GitHub transport is substituted because the candidate is not a public release yet.
     static int RunPublishedUpdater(string installedDir,string msi,string evidence){
-        if(WorkbenchCaption.ProductVersion!="3.9.9")throw new IOException("Expected the published updater");
+        if(WorkbenchCaption.ProductVersion!="3.9.10")throw new IOException("Expected the published updater");
         string root=Directory.CreateTempSubdirectory().FullName;
         using var manifest=typeof(App).Assembly.GetManifestResourceStream("HostAssetManifest")!;
         using var bytes=new MemoryStream();
@@ -113,16 +113,16 @@ internal static class Program
         var app=new Application{ShutdownMode=ShutdownMode.OnLastWindowClose};
         var window=new OriginalUiWindow(assets,FileSystemTrust.PrepareProfile(root),Path.Combine(root,"Recovery"),false)
             {Title="好多鱼工作台",LiveWebsite=true,IsolatedWebsiteFixture=true};
-        var fixture=new UpdateReleaseFixture(msi,"3.9.9","3.9.10"){Newer=true};
+        var fixture=new UpdateReleaseFixture(msi,"3.9.10","3.10.0"){Newer=true};
         using var http=new HttpClient(fixture);
         window.Loaded+=async (_,_)=>{
             try{
                 window.WatchUpdates(root,http);
                 var surface=(Panel)typeof(OriginalUiWindow).GetField("windowSurface",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(window)!;
                 var card=surface.Children.OfType<UpdateCard>().Single();
-                await Wait(()=>card.Install.IsVisible && card.Message.Text=="3.9.9 → 3.9.10");
+                await Wait(()=>card.Install.IsVisible && card.Message.Text=="3.9.10 → 3.10.0");
                 if(fixture.Downloads!=1)throw new IOException("Published updater download count: "+fixture.Downloads);
-                Shot(evidence,"10-published-399-ready");
+                Shot(evidence,"10-published-3910-ready");
                 File.WriteAllText(Path.Combine(evidence,"update-directory.txt"),Path.Combine(root,"Updates"));
                 card.Install.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             }catch(Exception ex){Console.Error.WriteLine(ex);app.Shutdown(1);}

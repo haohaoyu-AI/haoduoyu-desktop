@@ -73,7 +73,9 @@ if ($widgetLogin -notmatch '^"([^"]+\\App\\Haoduoyu\.OriginalUi\.exe)" --widget$
 & (Join-Path $PSScriptRoot 'Capture-WindowEvidence.ps1') -Phase after -Evidence "$env:RUNNER_TEMP/window-evidence" -Link $link
 $activation=(Get-Item 'HKCU:\Software\Classes\haoduoyudesktoppreview\shell\open\command').GetValue('')
 if ($activation -notmatch '^"([^"]+)"') {throw 'Installed executable missing'}
-& (Join-Path $PSScriptRoot 'Test-LiveWebsite.ps1') -AppDir (Split-Path -Parent $Matches[1]) -Evidence "$env:RUNNER_TEMP/window-evidence/live"
+$installedApp=Split-Path -Parent $Matches[1]
+& (Join-Path $PSScriptRoot 'Test-LiveWebsite.ps1') -AppDir $installedApp -Evidence "$env:RUNNER_TEMP/window-evidence/live"
+& (Join-Path $PSScriptRoot 'Test-LatestWebsite.ps1') -AppDir $installedApp -Evidence "$env:RUNNER_TEMP/window-evidence/latest"
 $windowsInstaller=New-Object -ComObject WindowsInstaller.Installer
 $related=@($windowsInstaller.RelatedProducts('{'+$info.upgrade_code.Trim('{}').ToUpperInvariant()+'}'))
 if ($related.Count -ne 1 -or $windowsInstaller.ProductInfo($related[0],'VersionString') -ne $info.version) {
