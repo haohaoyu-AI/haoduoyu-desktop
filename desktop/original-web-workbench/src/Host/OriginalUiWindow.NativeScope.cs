@@ -110,7 +110,7 @@ internal sealed partial class OriginalUiWindow
                 foreach(var dir in Directory.EnumerateDirectories(store)){
                     var file=Path.Combine(dir,"job.json");
                     if(!File.Exists(file))continue;
-                    var job=JsonSerializer.Deserialize<RecordingJob>(File.ReadAllText(file));
+                    var job=RecordingJob.Read(file);
                     if(job!=null && (job.Scope??origin)!=scope && (job.Phase!="done" || RecordingReporter.Pending(job)))skipped++;
                 }
                 var deletions=Path.Combine(store,"library-deletes");

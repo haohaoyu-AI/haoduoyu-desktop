@@ -110,7 +110,7 @@ internal sealed class WidgetRecorder
                     if(!File.Exists(original))continue;
                     File.Copy(original,path);
                 }
-                var saved=JsonSerializer.Deserialize<RecordingJob>(File.ReadAllText(path));
+                var saved=RecordingJob.Read(path);
                 if(saved?.Phase!="capturing") continue;
                 var audio=new FileInfo(Path.Combine(dir,RecordingFiles.Audio));
                 if(!audio.Exists || audio.Length==0)continue;

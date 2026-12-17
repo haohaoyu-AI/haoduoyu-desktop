@@ -50,7 +50,21 @@ internal sealed class RecordingJob
         RetryAfter=default;
         Credential=CredentialVersion="";
     }
-    public void Save(string dir) => Disk.Write(Path.Combine(dir,"job.json"), JsonSerializer.Serialize(this));
+    // Keep the library and workspace counter from opening the index while Windows replaces it.
+    // The lock covers only job.json, never a network call or audio processing.
+    private static readonly object IndexLock=new();
+    internal static RecordingJob? Read(string path)
+    {
+        lock(IndexLock){
+            using var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete);
+            return JsonSerializer.Deserialize<RecordingJob>(stream);
+        }
+    }
+    public void Save(string dir)
+    {
+        var json=JsonSerializer.Serialize(this);
+        lock(IndexLock)Disk.Write(Path.Combine(dir,"job.json"),json);
+    }
 }
 
 internal static class Disk

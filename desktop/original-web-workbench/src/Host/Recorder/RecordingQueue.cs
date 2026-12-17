@@ -77,7 +77,7 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
                 string path=Path.Combine(dir,"job.json");
                 if(!File.Exists(path)) continue;
                 RecordingJob job;
-                try {job=JsonSerializer.Deserialize<RecordingJob>(File.ReadAllText(path))!;}
+                try {job=RecordingJob.Read(path)!;}
                 catch(JsonException){Notice="本机任务需核对";continue;}
                 if(!Reporter.Owns(job.Scope) || job.Phase is "done" or "capturing") continue;
 
@@ -149,6 +149,7 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
                 catch(OperationCanceledException) when(cancel.IsCancellationRequested){throw;}
                 catch(Exception ex)
                 {
+                    System.Diagnostics.Trace.TraceWarning($"Recording queue {job.Phase}: {ex.GetType().Name} 0x{ex.HResult:X8} at {ex.TargetSite?.Name}");
                     job.Attempts++;
                     var issue=ex as RecordingIssue;
                     if(ex is IOException && job.SyncRoot.Length>0 && !Directory.Exists(job.SyncRoot))issue=new RecordingIssue(RecordingFolder.Waiting,true);
@@ -182,7 +183,7 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
             string path=Path.Combine(dir,"job.json");
             if(!File.Exists(path)) continue;
             RecordingJob job;
-            try {job=JsonSerializer.Deserialize<RecordingJob>(File.ReadAllText(path))!;}
+            try {job=RecordingJob.Read(path)!;}
             catch(Exception ex) when(ex is JsonException or IOException){continue;}
             if(!Reporter.Owns(job.Scope) || !RecordingReporter.Pending(job)) continue;
             if(afterLogin)job.LibraryRetryAfter=default;

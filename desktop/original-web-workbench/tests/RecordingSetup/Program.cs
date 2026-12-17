@@ -30,6 +30,7 @@ internal static class Program
             var file=Path.Combine(args[0],name.Name+".dll");
             return File.Exists(file)?AssemblyLoadContext.Default.LoadFromAssemblyPath(file):null;
         };
+        System.Diagnostics.Trace.Listeners.Add(new System.Diagnostics.ConsoleTraceListener());
         NativeLibrary.Load(Path.Combine(args[0],"WebView2Loader.dll"));
         AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY",args[0]+Path.DirectorySeparatorChar);
         return Run(args[0],args[1],args[2]);

@@ -22,8 +22,7 @@ internal sealed class RecordingLibrary(string store)
     internal RecordingJob Read(string id)
     {
         var path=Path.Combine(DirectoryFor(id),"job.json");
-        using var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete);
-        var job=JsonSerializer.Deserialize<RecordingJob>(stream);
+        var job=RecordingJob.Read(path);
         return job?.Id==id ? job : throw new RecordingIssue("本机录音索引需核对");
     }
 
