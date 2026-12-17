@@ -70,7 +70,6 @@ internal sealed class WidgetRecorder
         if(!closing)_=Sync(false);
         return warning;
     }
-    internal bool OtherWorkspace {get;set;}
     internal void Resume()=>_=Sync(false);
     private CancellationTokenSource? session=new();
     internal void PauseForLogin()
@@ -137,7 +136,6 @@ internal sealed class WidgetRecorder
     internal async Task Begin(Window owner,RecordingChoice choice)
     {
         if(changing || closing || settingsOpen || explaining || capture!=null || !RecordingModes.Known(choice.Mode))return;
-        if(OtherWorkspace){message="请登录原工作区再录音";Paint();return;}
         SelectMode(choice.Mode);
         try {
             if((RecordingFolder.Selected(store)==null && RecordingFolder.Find(store)==null && RecorderOAuth.Grant()==null) && !Settings(owner,true))return;
@@ -189,7 +187,7 @@ internal sealed class WidgetRecorder
             IRecordingCapture? current=null;
             current=makeCapture(()=>Application.Current.Dispatcher.InvokeAsync(async ()=>{if(!closing && ReferenceEquals(current,capture))await Stop();}));
             capture=current;
-            job=new RecordingJob();Directory.CreateDirectory(Dir);
+            job=new RecordingJob{Scope=Reporter.Scope};Directory.CreateDirectory(Dir);
             job.Started=DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8));
             // 算进哪天按开始录的北京时间；日记点了「昨天」就记在前一天。
             bool yesterday=choice.Mode=="diary" && choice.Yesterday;

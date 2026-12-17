@@ -31,6 +31,8 @@ internal sealed partial class OriginalUiWindow
     internal void AttachRecorder(WidgetRecorder recorder)
     {
         widgetRecorder=recorder;
+        recorder.Reporter.Scope=nativeScope;
+        recorder.Reporter.OriginalScope=originalScope;
         if(LiveWebsite && !nativeQueuesReady)recorder.PauseForLogin();
         recordingLibrary=new(widgetRecorder.Store);
         // One tap on the microphone starts recording; tap again to stop. Past recordings live in the

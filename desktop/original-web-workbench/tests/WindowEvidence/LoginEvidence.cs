@@ -15,9 +15,10 @@ using Haoduoyu.OriginalUi.Recorder;
 
 internal static class LoginEvidence
 {
-    internal static int Run(Application app,AssetCatalog assets,string profile,string output,bool widgetOnly)
+    internal static int Run(Application app,AssetCatalog assets,string profile,string output,string phase)
     {
         if(Dns.GetHostAddresses("haoduoyu.xyz").Any(ip=>!IPAddress.IsLoopback(ip)))throw new IOException("Site not isolated");
+        bool widgetOnly=phase=="login-widget";
         var root=Path.GetDirectoryName(profile)!;
         var window=new OriginalUiWindow(assets,profile,Path.Combine(profile,"Recovery"),false)
             {LiveWebsite=true,IsolatedWebsiteFixture=true,Title="好多鱼工作台"};
@@ -25,7 +26,7 @@ internal static class LoginEvidence
         var clock=Stopwatch.StartNew();
         const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic;
         object? Field(string name)=>typeof(OriginalUiWindow).GetField(name,flags)!.GetValue(window);
-        var recorder=new WidgetRecorder(root);
+        var recorder=new WidgetRecorder(root,_=>new WebsiteEvidence.AcceptanceTone());
         window.AttachRecorder(recorder);
         static async Task Wait(Func<bool> done,string name,int seconds=5){
             for(int i=0;i<seconds*20;i++){if(done())return;await Task.Delay(50);}
@@ -57,19 +58,64 @@ internal static class LoginEvidence
             widget.Activate();await Task.Delay(400);
             await Screen(widget,name);
         }
+        async Task Offline(){
+            await Wait(()=>!window.IsVisible && window.WidgetOpen,"cached widget-only launch",25);
+            var pane=(GlassTodoView)Widget()!.Content;
+            if(!window.Core.Source.Contains("/__desktop-cache/") || (bool)Field("nativeQueuesReady")! ||
+               !window.Caption.Widget.IsEnabled || ((Button)pane.FindName("LoginPrompt")).IsVisible)
+                throw new IOException("Offline gate or cache failed");
+            await Shot("15-cached-widget");
+            System.Windows.Forms.SendKeys.SendWait("^%n");
+            var input=(TextBox)pane.FindName("DraftBox");
+            await Wait(()=>input.IsKeyboardFocusWithin && pane.Model.NotesTab,"offline Ctrl+Alt+N");
+            input.Text="断网碎碎念 · 观察叶脉";
+            await Shot("16-offline-shortcut");
+            System.Windows.Forms.SendKeys.SendWait("{ENTER}");
+            var pending=Path.Combine(root,"挂件待确认");
+            await Wait(()=>input.Text=="" && Directory.Exists(pending) && Directory.GetFiles(pending,"*.json").Length==1,"queued offline note");
+            if(window.IsVisible || (bool)Field("nativeQueuesReady")!)throw new IOException("Unexpected workspace or replay");
+            capture.Mark("断网缓存启动只显示挂件，Ctrl+Alt+N 保存了一条待传碎碎念");
+            await Shot("17-offline-saved");
+        }
         async Task Check(){
+            if(phase=="login-offline"){await Offline();return;}
             await Wait(LoginVisible,"visible login");
             await Task.Delay(500);
             if(clock.ElapsedMilliseconds>5000)throw new IOException("Login took over five seconds");
-            capture.Mark((widgetOnly?"只开挂件":"冷启动")+" 登录页已揭开");
+            capture.Mark(phase=="login-setup"?"首次设置页已揭开":(widgetOnly?"只开挂件":"冷启动")+" 登录页已揭开");
             // Capture actual desktop pixels even before the workbench Ready task completes.
             async Task LoginShot(string name){
                 if(((Grid)window.Content).Children.Contains((Border)Field("splash")!))
                     throw new IOException("Splash still covering login");
                 await Screen(window,name);
             }
-            await LoginShot(widgetOnly?"01-widget-launch":"03-cold-login");
             var core=window.Core;
+            if(phase=="login-setup"){
+                if(await core.ExecuteScriptAsync("!!document.querySelector('#setup-form')")!="true")throw new IOException("Missing setup");
+                await LoginShot("14-setup");
+                return;
+            }
+            if(phase=="login-change"){
+                var file=Path.Combine(root,"native-queue-scope.txt");
+                await core.ExecuteScriptAsync("signIn('a')");
+                await Wait(()=>window.Caption.Widget.IsEnabled && File.ReadAllText(file)==new string('a',64),"initial scope");
+                await core.ExecuteScriptAsync("fetch('/rotate').then(logout)");
+                await Wait(LoginVisible,"rotate");
+                await core.ExecuteScriptAsync("signIn('a')");
+                await Wait(()=>window.Caption.Widget.IsEnabled && File.ReadAllText(file)==new string('c',64),"scope updated");
+                window.Caption.Widget.IsChecked=true;
+                await Wait(()=>Widget()?.Model is {CanWrite:true,PendingCount:1},"widget after scope change");
+                RecordingFolder.Select(recorder.Store,Path.Combine(root,"archive"));
+                await recorder.Toggle(Widget()!);
+                await Task.Delay(1200);
+                if(!recorder.IsRecording || recorder.Reporter.Scope!=new string('c',64) || window.Caption.QueueNotice!="")
+                    throw new IOException("Empty workspace blocked");
+                capture.Mark("同账号工作区编号变化，空队列自动切换，挂件可写，已开始录音");
+                await Shot("13-new-scope-recording");
+                await recorder.Toggle(Widget()!);
+                return;
+            }
+            await LoginShot(widgetOnly?"01-widget-launch":"03-cold-login");
             if(!widgetOnly){
                 await Task.Delay(61000);
                 if(!LoginVisible() || await core.ExecuteScriptAsync("!!document.querySelector('#login-form')")!="true")
@@ -83,7 +129,13 @@ internal static class LoginEvidence
             var widget=Widget()!;
             var model=widget.Model;
             await Shot(widgetOnly?"02-widget-auto-open":"05-late-login-widget");
-            if(widgetOnly){widget.Close();return;}
+            if(widgetOnly){
+                // Save a real CacheStorage entry. Reopen this profile in a new process after the HTTPS fixture stops.
+                await core.CallDevToolsProtocolMethodAsync("Runtime.evaluate","""
+                    {"expression":"caches.open('haoduoyu-shell-v1-'+ 'a'.repeat(64)).then(c=>c.put('/',new Response(document.documentElement.outerHTML)))","awaitPromise":true}
+                    """);
+                widget.Close();return;
+            }
             model.Draft="合成草稿 · 观察叶脉";
             await core.ExecuteScriptAsync("logout()");
             await Wait(LoginVisible,"logout");
@@ -126,6 +178,7 @@ internal static class LoginEvidence
                 if(!doc.RootElement.GetProperty("result").GetProperty("value").GetBoolean())throw new IOException("Unexpected upload count");
                 await Task.Delay(250);
             }
+            await Wait(()=>window.Caption.Widget.IsEnabled && window.Caption.QueueNotice.Contains("2 条"),"skipped recording and draft");
             await Counts(0);
             await capture.Still("09-other-account-no-replay");
             await core.ExecuteScriptAsync("logout()");
@@ -153,7 +206,7 @@ internal static class LoginEvidence
             typeof(OriginalUiWindow).GetField("closeAuthorized",flags)!.SetValue(window,true);
             app.Shutdown(code);
         };
-        if(widgetOnly)window.LaunchForWidget();
+        if(widgetOnly || phase=="login-offline")window.LaunchForWidget();
         window.Show();
         app.Run();return code;
     }

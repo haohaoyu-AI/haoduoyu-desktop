@@ -7,6 +7,7 @@ namespace Haoduoyu.OriginalUi.Recorder;
 
 internal sealed class RecordingJob
 {
+    public string? Scope {get;init;}
     public string Id { get; init; } = Guid.NewGuid().ToString("N");
     public DateTimeOffset Started { get; set; } = DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8));
     public double Seconds { get; set; }

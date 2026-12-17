@@ -19,6 +19,9 @@ internal sealed class RecordingReporter(string store,HttpClient http)
     private static readonly Regex Unsafe=new(@"[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]");
     private DateTimeOffset checkedAt=DateTimeOffset.MinValue;
     private bool enabled;
+    internal string? Scope {get;set;}
+    internal string? OriginalScope {get;set;}
+    internal bool Owns(string? scope)=>Scope==null || (scope??OriginalScope)==Scope;
     internal void ResetLogin()=>checkedAt=DateTimeOffset.MinValue;
 
     /// <summary>主窗口提供：经网站页面存一条碎碎念。true 表示网站已经有这一条（含之前已存好的），false 表示稍后再试。</summary>
@@ -137,7 +140,7 @@ internal sealed class RecordingReporter(string store,HttpClient http)
     {
         if(job.Library!="done")return;
         Directory.CreateDirectory(Deletions);
-        Disk.Write(Path.Combine(Deletions,job.Id+".json"),JsonSerializer.Serialize(new {id=job.RecordingUuid}));
+        Disk.Write(Path.Combine(Deletions,job.Id+".json"),JsonSerializer.Serialize(new {id=job.RecordingUuid,scope=job.Scope}));
     }
 
     internal async Task FlushDeletions(CancellationToken cancel)
@@ -154,7 +157,10 @@ internal sealed class RecordingReporter(string store,HttpClient http)
     private async Task Forget(string path,CancellationToken cancel)
     {
         string id;
-        using(var saved=JsonDocument.Parse(await File.ReadAllTextAsync(path,cancel)))id=saved.RootElement.GetProperty("id").GetString()!;
+        using(var saved=JsonDocument.Parse(await File.ReadAllTextAsync(path,cancel))){
+            if(!Owns(saved.RootElement.TryGetProperty("scope",out var scope)?scope.GetString():null))return;
+            id=saved.RootElement.GetProperty("id").GetString()!;
+        }
         if(!Guid.TryParseExact(id,"D",out _)){File.Delete(path);return;}
         if(!await Enabled(cancel))return;
         using var read=RecordingWebsite.Request(HttpMethod.Get,"recordings/"+id);

@@ -8,6 +8,7 @@ internal sealed record SegmentResult(string transcript,string analysis,string? n
 
 internal sealed class RecordingWebsite(HttpClient http)
 {
+    internal const string LoginRequired="原音已保存，登录网站后自动整理";
     internal static HttpRequestMessage Request(HttpMethod method,string path)
     {
         var request=new HttpRequestMessage(method,"https://haoduoyu.xyz/api/v1/"+path);
@@ -22,7 +23,7 @@ internal sealed class RecordingWebsite(HttpClient http)
         using var response=await http.SendAsync(request,cancel);
         var status=(int)response.StatusCode;
         // 网站打开登录后、窗口里还没登录（或登录已退出）：原音留在本机，隔一阵自动再试，登录以后就接着整理。
-        if(status==401)throw new RecordingIssue("原音已保存，登录网站后自动整理",true);
+        if(status==401)throw new RecordingIssue(LoginRequired,true);
         if(status!=200)throw new RecordingIssue(status is >=500 or 408 or 429 ?
             "原音已保存，网站暂不可用，稍后自动整理":"网站未接受请求，请检查设置后重试",status is >=500 or 408 or 429);
         using var stream=await response.Content.ReadAsStreamAsync(cancel);

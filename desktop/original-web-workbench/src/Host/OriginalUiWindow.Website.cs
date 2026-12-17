@@ -17,7 +17,11 @@ internal sealed partial class OriginalUiWindow
     private bool websiteReady;
     private int websiteGeneration;
     private Border? websiteError;
+#if DESKTOP_NATIVE_STICKY_CANDIDATE
+    private string WebsiteDraft => Path.Combine(WidgetRoot, "断网草稿.json");
+#else
     private string WebsiteDraft => Path.Combine(Path.GetDirectoryName(profileDirectory)!, "断网草稿.json");
+#endif
     private sealed record OfflineDraft(Guid Id, string Date, string Text);
 
     private static bool IsWebsite(string? source) =>
@@ -56,6 +60,10 @@ internal sealed partial class OriginalUiWindow
 
         }
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
+        try {ReadNativeScope();}
+        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or InvalidDataException){
+            caption.QueueNotice=" · 工作区记录未能读取，已暂停补传";
+        }
         var noteTimer=new DispatcherTimer {Interval=TimeSpan.FromMinutes(1)};
         noteTimer.Tick+=async (_,_)=>await ReplayWidgetNotes();
         Closed+=(_,_)=>noteTimer.Stop();
@@ -66,10 +74,8 @@ internal sealed partial class OriginalUiWindow
         core.NavigationStarting += (_, e) => {
             if (!IsWebsite(e.Uri)) { e.Cancel = true; return; }
             websiteReady = false;
-            loginPage=false;
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
             PauseNativeQueues();
-            if(stickyWindow?.Content is Haoduoyu.NativeSticky.GlassTodoView view)view.RequireLogin(true);
             caption.Widget.IsEnabled=false;
 #endif
             if(e.Uri!=cachedNavigation)cacheTried=false;
@@ -237,7 +243,9 @@ internal sealed partial class OriginalUiWindow
 #endif
             _ = CarryPendingTodosAsync();
             _ = FollowAfterLoadAsync(generation);
+#if !DESKTOP_NATIVE_STICKY_CANDIDATE
             await OfferWebsiteDraftAsync();
+#endif
         } catch(Exception ex) when(ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
     }
 
@@ -282,7 +290,6 @@ internal sealed partial class OriginalUiWindow
     }
 
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
-    // Native queues share one local profile. Bind it once and never transfer it on account change.
     private bool nativeQueuesReady;
     private void PauseNativeQueues()
     {
@@ -292,43 +299,35 @@ internal sealed partial class OriginalUiWindow
 
     private async Task ResumeNativeQueues(int generation)
     {
+        bool first=true;
         while(!surfaceClosed && websiteReady && generation==websiteGeneration){
             string? scope=null;
             try {scope=await CurrentWebsiteScope();} catch(Exception) { /* Offline. Keep local files. */ }
             if(surfaceClosed || !websiteReady || generation!=websiteGeneration)return;
-            // The page is already visible. Publish initial readiness after the first
-            // scope probe so an immediate widget request cannot race the check.
             if(scope!=null){
-                try {
-                    var path=Path.Combine(Path.GetDirectoryName(profileDirectory)!,"native-queue-scope.txt");
-                    FileSystemTrust.RejectLinksInExistingPath(path);
-                    FileSystemTrust.RejectLinksInExistingPath(path+".tmp");
-                    if(!File.Exists(path))Recorder.Disk.Write(path,scope);
-                    if(File.ReadAllText(path)!=scope){
-                        ready.TrySetResult();
-                        if(widgetRecorder!=null)widgetRecorder.OtherWorkspace=true;
-                        if(stickyWindow?.Content is Haoduoyu.NativeSticky.GlassTodoView locked)locked.RequireLogin(true);
-                        if(loadingOffscreen)ShowWorkspace();
-                        return;
-                    }
-                    nativeQueuesReady=true;
-                } catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or InvalidDataException) { }
+                try {nativeQueuesReady=UseNativeScope(scope);}
+                catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException){
+                    caption.QueueNotice=" · 工作区记录未能保存，已暂停补传";
+                }
             }
-            if(nativeQueuesReady){
-                if(widgetRecorder!=null)widgetRecorder.OtherWorkspace=false;
+            // A cached workbench can take notes even when the scope endpoint is unreachable.
+            if((first && scope==null && scopeLoaded) || nativeQueuesReady){
+                first=false;
                 caption.Widget.IsEnabled=true;
                 ready.TrySetResult();
                 if(stickyWindow?.Content is Haoduoyu.NativeSticky.GlassTodoView view)view.RequireLogin(false);
                 refreshWidget?.Invoke();
                 _=OpenWidgetWhenReadyAsync();
+            }
+            if(nativeQueuesReady){
                 widgetRecorder?.ResumeAfterLogin();
                 _=ReplayWidgetNotes();
+                for(int i=0;i<pendingFocus.Count;i++)
+                    if(Owns(pendingFocus[i].Scope))pendingFocus[i]=pendingFocus[i] with {RetryAt=default};
                 _=PollWebsiteFocus();
+                _=OfferWebsiteDraftAsync();
                 return;
             }
-            // Offline: the page is usable but replay still needs a verified scope.
-            ready.TrySetResult();
-            if(loadingOffscreen)ShowWorkspace();
             await Task.Delay(TimeSpan.FromSeconds(10));
         }
     }

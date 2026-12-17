@@ -200,6 +200,7 @@ internal sealed partial class OriginalUiWindow
                 rows=list.Rows.Length>0?string.Join("\n",list.Rows):list.Default?"当前使用网站默认钥匙":"网站还没有添加钥匙";
                 if(import){local=keys.List().Keys.Count>0;notice="已搬到网站，本机对应副本已删除。";}
             }catch(Exception e){
+                if(e is Recorder.RecordingIssue {Message:Recorder.RecordingWebsite.LoginRequired})rows="请先在主窗口登录网站";
                 if(import)notice=e is Recorder.RecordingIssue && e.Message.Contains("变动")?e.Message:"搬迁未完成，本机钥匙已保留，请稍后重试。";
             }
             if(!surfaceClosed && IsWebsite(Core.Source))

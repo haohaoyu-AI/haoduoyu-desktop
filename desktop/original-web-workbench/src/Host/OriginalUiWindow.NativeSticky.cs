@@ -140,7 +140,7 @@ internal sealed partial class OriginalUiWindow
 
     private bool WidgetDocument() =>
 #if DESKTOP_PRODUCTION
-        LiveWebsite ? websiteReady && nativeQueuesReady && IsWebsite(Core.Source) :
+        LiveWebsite ? websiteReady && !loginPage && IsWebsite(Core.Source) :
 #endif
         RequestPolicy.IsDocumentNavigation(Core.Source);
 

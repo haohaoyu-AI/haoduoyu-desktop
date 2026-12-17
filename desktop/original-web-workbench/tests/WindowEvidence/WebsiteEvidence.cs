@@ -28,8 +28,8 @@ internal static class WebsiteEvidence
         return null;
     }
 
-#if WIDGET_ACCEPTANCE
-    private sealed class AcceptanceTone : Haoduoyu.OriginalUi.Recorder.IRecordingCapture
+#if WIDGET_ACCEPTANCE || LOGIN_ACCEPTANCE
+    internal sealed class AcceptanceTone : Haoduoyu.OriginalUi.Recorder.IRecordingCapture
     {
         public Task Start(string directory)
         {

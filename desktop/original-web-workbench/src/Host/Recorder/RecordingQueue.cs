@@ -79,9 +79,9 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
                 RecordingJob job;
                 try {job=JsonSerializer.Deserialize<RecordingJob>(File.ReadAllText(path))!;}
                 catch(JsonException){Notice="本机任务需核对";continue;}
-                if(job.Phase is "done" or "capturing") continue;
+                if(!Reporter.Owns(job.Scope) || job.Phase is "done" or "capturing") continue;
 
-                if(afterLogin && job.Status=="原音已保存，登录网站后自动整理")job.RetryAfter=default;
+                if(afterLogin && job.Status==RecordingWebsite.LoginRequired)job.RetryAfter=default;
                 var driveVersion=Version("Drive");
                 var geminiVersion=Version("Gemini");
                 // Jobs created by the first preview only carried a generic status.
@@ -184,7 +184,7 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
             RecordingJob job;
             try {job=JsonSerializer.Deserialize<RecordingJob>(File.ReadAllText(path))!;}
             catch(Exception ex) when(ex is JsonException or IOException){continue;}
-            if(!RecordingReporter.Pending(job)) continue;
+            if(!Reporter.Owns(job.Scope) || !RecordingReporter.Pending(job)) continue;
             if(afterLogin)job.LibraryRetryAfter=default;
             var before=(job.NoteSaved,job.Library);
             try{await Reporter.Publish(job,dir,cancel);}

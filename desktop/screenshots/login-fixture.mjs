@@ -41,18 +41,22 @@ window.haoduoyuDesktop={
 };
 login();
 </script></html>`;
-let current='', rejected=0, counts={process:0,notes:0,library:0};
+let setup=false, rotated=false, current='', rejected=0, counts={process:0,notes:0,library:0};
 const server=createServer({pfx:await readFile(resolve(temp,'website-test.pfx')),passphrase:'runner-fixture'},async(req,res)=>{
  const u=new URL(req.url,'https://haoduoyu.xyz'), path=u.pathname;
  const chunks=[];for await(const chunk of req)chunks.push(chunk);
  res.setHeader('Cache-Control','no-store');
- if(path==='/'){res.setHeader('Content-Type','text/html;charset=utf-8');return res.end(page)}
+ if(path==='/'){res.setHeader('Content-Type','text/html;charset=utf-8');return res.end(setup?page
+   .replace('id="login-form"','id="setup-form"').replace('<h2>登录</h2>','<h2>首次设置</h2>')
+   .replace('>登录</button>','>创建账号</button>').replace('打开登录页后','打开设置页后'):page)}
  const json=data=>res.end(JSON.stringify({data}));
  if(/^\/login\/[ab]$/.test(path)){
    current=path.at(-1).repeat(64);
    res.setHeader('Set-Cookie','matrix_session='+current+'; Path=/; HttpOnly; Secure; SameSite=Strict');
    return json(true);
  }
+ if(path==='/setup'){setup=true;rejected=0;return json(true)}
+ if(path==='/rotate'){rotated=true;return json(true)}
  if(path==='/logout'){current='';return json(true)}
  if(path==='/rejected')return json(rejected);
  if(path==='/counts')return json(counts);
@@ -62,7 +66,7 @@ const server=createServer({pfx:await readFile(resolve(temp,'website-test.pfx')),
    return res.end(JSON.stringify({error:{code:'LOGIN_REQUIRED'}}));
  }
  const date=u.searchParams.get('date');
- if(path.endsWith('/scope'))return json({scope_only:true,complete:true,scope_id:current});
+ if(path.endsWith('/scope'))return json({scope_only:true,complete:true,scope_id:rotated?'c'.repeat(64):current});
  if(path.endsWith('/todos')&&req.method==='GET')return json({date,today:date,items:[
    {id:'11223344-5566-4788-9900-112233445566',text:'整理植物观察册',version:1,completed:false,deleted_at:null,date}]});
  if(path.endsWith('/todos'))return json({...JSON.parse(Buffer.concat(chunks)),version:1,completed:false,deleted_at:null});
