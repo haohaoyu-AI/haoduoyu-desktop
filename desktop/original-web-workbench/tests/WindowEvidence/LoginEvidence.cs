@@ -205,9 +205,13 @@ internal static class LoginEvidence
                     if(!result.RootElement.GetProperty("result").GetProperty("value").GetBoolean())throw new IOException("Sign-out response was not lost");
                     await Wait(()=>!window.Caption.Widget.IsEnabled,"dropped sign-out reply");
                     Locked();
-                    if(await core.ExecuteScriptAsync("!!document.querySelector('.shell[data-user]')")!="true")throw new IOException("Expected stale workbench");
+                    if((bool)Field("loginPage")! || await core.ExecuteScriptAsync("!!document.querySelector('.shell[data-user]')")!="true")
+                        throw new IOException("Sign-out must lock before any login page or 401");
                     capture.Mark(endpoint+" 丢回执，页面仍是旧工作台，播放已关闭，离线许可已撤销");
                 }
+                await Wait(()=>(bool)Field("loginPage")!,"committed logout must recheck and receive 401",15);
+                Locked();
+                capture.Mark("退出已生效，滞留的工作台经 auth/me 401 转回登录");
                 return;
             }
             if(phase=="login-change"){
@@ -215,6 +219,20 @@ internal static class LoginEvidence
                 await core.ExecuteScriptAsync("signIn('a')");
                 await Wait(()=>window.Caption.Widget.IsEnabled && File.ReadAllText(file)==new string('1',64),"initial scope");
                 SeedA();
+                await core.ExecuteScriptAsync("fetch('/api/v1/auth/sign-out?drop-before-commit',{method:'POST'}).catch(()=>{})");
+                await Wait(()=>!window.Caption.Widget.IsEnabled,"uncommitted logout locked");
+                Locked();
+                await Wait(()=>window.Caption.QueueNotice.Contains("退出未完成，请联网后重试"),"offline logout message",18);
+                Locked();
+                if((bool)Field("loginPage")!)throw new IOException("Network failure became a rejected login");
+                await core.ExecuteScriptAsync("fetch('/reconnect')");
+                await Wait(()=>window.Caption.Widget.IsEnabled && (bool)Field("nativeQueuesReady")! &&
+                    recorder.Reporter.Identity.Owner==new string('1',64) &&
+                    File.Exists(Path.Combine(root,"recording-session.txt")),"online revalidation without navigation",20);
+                if(window.Caption.QueueNotice.Contains("退出未完成") || Reader().List().Single().Id!=audioA ||
+                    !File.ReadAllBytes(Original(audioA)).SequenceEqual(File.ReadAllBytes(tone)))
+                    throw new IOException("Failed sign-out did not restore A cleanly");
+                capture.Mark("退出未送达，离线保持锁定并提示，联网核实同号后恢复挂件、许可和原声");
                 var folderA=Path.Combine(root,"archive-A");
                 var folderB=Path.Combine(root,"archive-B");
                 var ownerA=recorder.Reporter.Identity.Owner;

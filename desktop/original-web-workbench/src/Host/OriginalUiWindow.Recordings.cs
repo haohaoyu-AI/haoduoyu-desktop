@@ -43,7 +43,7 @@ internal sealed partial class OriginalUiWindow
             recordingLibrary=new(recorder.Store,recordingIdentity);
             if(nativeQueuesReady)recorder.ResumeAfterLogin();
         }
-        recorder.Reporter.SaveNote=SaveRecordingNote;
+        recorder.Reporter.UseNotes(RecorderOAuth.Http);
         recorder.StateChanged+=(_,_)=>PaintSidebarRecorder();
         recorder.ClassificationRequested+=id=>{
             if(surfaceClosed || loginPage || !websiteReady || recordingLibrary==null)return;
@@ -332,29 +332,6 @@ internal sealed partial class OriginalUiWindow
                 await RestoreRecording(job,action=="download"?[RecordingFiles.Audio]:[RecordingFiles.Analysis,RecordingFiles.Transcript]);
                 await RefreshRecordingIndex();cancel.ThrowIfCancellationRequested();PostRecording(new {notice="已缓存到本机",forId=id});break;
         }
-    }
-
-    // The page bridge resolves a cookie when invoked. Use the guarded native transport so
-    // a delayed note cannot be saved under the login that happened to replace its owner.
-    private static async Task<bool> SaveRecordingNote(RecordingNote note,CancellationToken cancel)
-    {
-        if(note.RecordingScope==null || !Guid.TryParse(note.Id,out var id))return false;
-        using var request=RecordingWebsite.Request(System.Net.Http.HttpMethod.Put,"note-entries/"+id.ToString("D"),note.RecordingScope);
-        request.Headers.Add("X-Note-Labels-Version","3");
-        request.Content=new System.Net.Http.StringContent(JsonSerializer.Serialize(new {
-            date=note.Date,category="life",text=note.Text,labels=Array.Empty<string>(),version=0,save_id=note.Id
-        }),System.Text.Encoding.UTF8,"application/json");
-        using var response=await RecorderOAuth.Http.SendAsync(request,cancel);
-        if((int)response.StatusCode==400){
-            using var error=JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancel));
-            if(error.RootElement.TryGetProperty("error",out var detail) &&
-                detail.TryGetProperty("code",out var code) && code.GetString()=="NOTES_TODAY_ONLY")
-                throw new NoteDayRejected();
-        }
-        if(!response.IsSuccessStatusCode)return false;
-        using var doc=JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancel));
-        return doc.RootElement.GetProperty("data").TryGetProperty("id",out var saved) &&
-            Guid.TryParse(saved.GetString(),out var savedId) && savedId==id;
     }
 
     private async Task RestoreRecording(RecordingJob job,string[] files)

@@ -145,9 +145,12 @@ internal static class RecordingEvidence
             // Never carry a WebView reference over a reader open. Only accept the requested
             // row in the current reader of the same verified account.
             Call("ShowRecordings",broken);
+            int reopenCount=0;
+            bool reopening=false;
             for(int i=0;;i++){
                 if(i==120)throw new IOException("The active recording reader never selected the failed job");
                 var current=(WebView2CompositionControl?)typeof(OriginalUiWindow).GetField("recordingPage",flags)!.GetValue(window);
+                if(current!=null)reopening=false;
                 if(current?.CoreWebView2 is {} live){
                     try{
                         if(await live.ExecuteScriptAsync($"document.querySelector('[data-recording-id=\"{broken}\"]')?.getAttribute('aria-current')==='true' && !document.querySelector('#retry').hidden")=="true"){
@@ -157,7 +160,13 @@ internal static class RecordingEvidence
                     }catch(InvalidOperationException) when(!ReferenceEquals(current,typeof(OriginalUiWindow).GetField("recordingPage",flags)!.GetValue(window))){}
                 }else if(current==null){
                     var active=typeof(OriginalUiWindow).GetField("recordingIdentity",flags)!.GetValue(window);
-                    if(Equals(active,identity))Call("ShowRecordings",broken);
+                    if(!Equals(active,identity))throw new IOException("Reader owner changed during selection");
+                    // SidebarWidth is asynchronous. Count reopen attempts, not polls of the same open.
+                    if(!reopening){
+                        if(++reopenCount>1)throw new IOException("Recording reader closed repeatedly");
+                        reopening=true;
+                        Call("ShowRecordings",broken);
+                    }
                 }
                 await Task.Delay(100);
             }

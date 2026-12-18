@@ -47,7 +47,9 @@ internal sealed class RecordingLibrary(string store,RecordingIdentity? identity)
         var places=new List<RecordingPlace>();
         if(job.Mode=="note"){
             var saved=DateOnly.TryParseExact(job.NoteDate,"yyyy-MM-dd",out _)?$"已存进 {Day(job.NoteDate)} 的碎碎念":"已存进碎碎念";
-            places.Add(job.NoteSaved?new RecordingPlace(saved,true):new RecordingPlace(done?"等网站打开后存进碎碎念":"转好后存进碎碎念",false));
+            places.Add(job.NoteNeedsCheck?new RecordingPlace("原声已保留，点重试只核对网站记录",false):
+                job.NoteSaved?new RecordingPlace(job.NoteDeleted?"网站上的碎碎念已删除":saved,true):
+                new RecordingPlace(done?"等网站打开后存进碎碎念":"转好后存进碎碎念",false));
         }
         if(job.Mode=="diary" && DateOnly.TryParseExact(job.BusinessDay,"yyyy-MM-dd",out _))
             places.Add(new RecordingPlace($"算进 {Day(job.BusinessDay)} 的日记",false));
@@ -92,11 +94,11 @@ internal sealed class RecordingLibrary(string store,RecordingIdentity? identity)
                 bool unclassified=job.Phase=="unclassified";
                 bool failed=!done && !unclassified && (!pending || job.Blocked || job.Paused || job.Attempts>0);
                 string reason=pending?"上次整理中断，请重试。":setupHint??Status(job);
-                string status=unclassified?job.Status:done?(job.WebsiteNotice.Length==0?"整理好了":"整理好了 · "+job.WebsiteNotice):failed?"失败 · "+reason:"转写中";
+                string status=job.NoteNeedsCheck?"碎碎念保存冲突，已暂停补传":unclassified?job.Status:done?(job.WebsiteNotice.Length==0?"整理好了":"整理好了 · "+job.WebsiteNotice):failed?"失败 · "+reason:"转写中";
                 items.Add((time,new(id,Title(job,summary),time.ToString("yyyy-MM-dd HH:mm"),
                     $"{(int)duration.TotalMinutes}:{duration.Seconds:00}",status,
                     summary,Text(RecordingFiles.Transcript),File.Exists(Path.Combine(dir,RecordingFiles.Audio)),
-                    job.SyncRoot.Length>0 || job.DriveIds.ContainsKey(id),failed,done,failed,setupHint,
+                    job.SyncRoot.Length>0 || job.DriveIds.ContainsKey(id),failed || job.NoteNeedsCheck,done,failed,setupHint,
                     RecordingModes.Known(job.Mode)?job.Mode:"",Places(job),job.Library=="done",unclassified,job.PreferredMode,job.Seconds)));
             }
             catch(Exception ex) when(ex is JsonException or IOException or RecordingIssue or UnauthorizedAccessException)

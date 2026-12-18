@@ -203,13 +203,13 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
                     Report(job,dir,job.Status);
                 }
             }
-            if(online())await Publish(onlyId,cancel,afterLogin);
+            if(online())await Publish(onlyId,cancel,afterLogin,retry);
         }
         finally {gate.Release();}
     }
 
     // 录完的随手记存进碎碎念、各模式报给网站录音库。失败只记下次再试，不改录音本身的状态。
-    private async Task Publish(string? onlyId,CancellationToken cancel,bool afterLogin)
+    private async Task Publish(string? onlyId,CancellationToken cancel,bool afterLogin,bool retry)
     {
         try{await Reporter.FlushDeletions(cancel);}
         catch(OperationCanceledException) when(cancel.IsCancellationRequested){throw;}
@@ -223,13 +223,14 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
             RecordingJob job;
             try {job=RecordingJob.Read(path)!;}
             catch(Exception ex) when(ex is JsonException or IOException){continue;}
-            if(!Reporter.Owns(job) || !RecordingReporter.Pending(job)) continue;
+            bool manual=retry && onlyId==job.Id;
+            if(!Reporter.Owns(job) || !RecordingReporter.Pending(job,manual)) continue;
             if(afterLogin)job.LibraryRetryAfter=default;
-            var before=(job.NoteSaved,job.Library);
-            try{await Reporter.Publish(job,dir,cancel);}
+            var before=(job.NoteSaved,job.Library,job.NoteNeedsCheck);
+            try{await Reporter.Publish(job,dir,cancel,manual);}
             catch(OperationCanceledException) when(cancel.IsCancellationRequested){throw;}
             catch(Exception){}
-            if(before!=(job.NoteSaved,job.Library))Changed?.Invoke(job.Id,job.Status,false);
+            if(before!=(job.NoteSaved,job.Library,job.NoteNeedsCheck))Changed?.Invoke(job.Id,job.Status,false);
         }
     }
 }

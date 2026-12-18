@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Haoduoyu.OriginalUi;
 using Haoduoyu.OriginalUi.Recorder;
 
 /// <summary>
@@ -131,6 +132,91 @@ internal static class ModeTests
             sent[1].Text=="12月17日 23:59 的录音\n另一条","Explicit today-only rejection stuck");
     }
 
+    private sealed class NoteApi(string scenario):HttpMessageHandler
+    {
+        internal readonly List<JsonElement> Puts=new();
+        internal int Reads;
+        internal bool Recovered;
+        internal string? Reported;
+        private string owner=Session.Owner;
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken cancel)
+        {
+            static HttpResponseMessage Json(int status,object value)=>new((HttpStatusCode)status){Content=new StringContent(JsonSerializer.Serialize(value))};
+            var path=request.RequestUri!.AbsolutePath;
+            Expect(request.Headers.GetValues("Cookie").Single()=="matrix_session="+new string('a',64),"Unpinned note cookie");
+            if(path=="/api/v1/auth/me")return Json(200,new {data=new {login=true,recordingScope=owner}});
+            Expect(request.Headers.GetValues("X-Recording-Owner").Single()==Session.Owner,"Missing recording owner");
+            if(path=="/api/v1/recordings/enabled")return Json(200,new {data=new {enabled=true}});
+            if(path=="/api/v1/recordings" && request.Method==HttpMethod.Post){
+                var report=JsonSerializer.Deserialize<JsonElement>(await request.Content!.ReadAsStringAsync(cancel));
+                Reported=report.GetProperty("note_entry_id").GetString();
+                return Json(200,new {data=new {version=1}});
+            }
+            Expect(path.StartsWith("/api/v1/note-entries/") && request.Headers.GetValues("X-Note-Labels-Version").Single()=="3","Note contract");
+            var id=path.Split('/').Last();
+            if(request.Method==HttpMethod.Put){
+                var put=JsonSerializer.Deserialize<JsonElement>(await request.Content!.ReadAsStringAsync(cancel));
+                Puts.Add(put);
+                Expect(put.GetProperty("save_id").GetString()==id && put.GetProperty("version").GetInt32()==0,"Overwriting existing note");
+                if(scenario=="midnight")return Puts.Count==1
+                    ?Json(400,new {error=new {code="NOTES_TODAY_ONLY"}}):Json(200,new {data=new {id}});
+                if(scenario=="switch")owner=new string('6',64);
+                return Json(409,new {error=new {code=scenario=="legacy"?"IDEMPOTENCY_CONFLICT":"VERSION_CONFLICT"}});
+            }
+            Expect(request.Method==HttpMethod.Get,"Unexpected note mutation");
+            Reads++;
+            if(!Recovered && scenario=="missing")return Json(404,new {error=new {code="NOT_FOUND"}});
+            if(!Recovered && scenario=="mismatch")id=Guid.NewGuid().ToString("D");
+            return Json(200,new {data=new {id,category="life",version=2,can_edit=Recovered || scenario!="readonly",date="2026-12-17",
+                deleted=scenario=="deleted",text="网页上后来修改的原文"}});
+        }
+    }
+
+    private static async Task NoteReplay(string root,byte[] mp3)
+    {
+        var cookies=SiteLogin.Cookies;
+        SiteLogin.Cookies=()=>Task.FromResult<string?>("matrix_session="+new string('a',64));
+        try{
+            foreach(string scenario in new[]{"midnight","edited","deleted","legacy","missing","mismatch","readonly","switch"}){
+                string store=Directory.CreateDirectory(Path.Combine(root,"replay-"+scenario)).FullName;
+                var api=new NoteApi(scenario);
+                using var http=new HttpClient(new SiteLoginHandler(api));
+                var queue=new RecordingQueue(store,http,_=>throw new Exception("Unexpected Drive call"),()=>true);
+                queue.Reporter.Identity=Session;
+                queue.Reporter.UseNotes(http);
+                var start=new DateTimeOffset(2026,12,17,23,59,59,TimeSpan.FromHours(8));
+                queue.Reporter.Now=()=>start.AddSeconds(2);
+                var (job,dir)=Done(store,store,"note",start,"2026-12-17","0:00 原文","## 摘要",mp3);
+                job.NoteEntryId=Guid.NewGuid().ToString("D");
+                job.NoteDate=scenario=="legacy"?"2026-12-18":"2026-12-17";
+                job.Save(dir);
+                RecordingJob Read()=>RecordingJob.Read(Path.Combine(dir,"job.json"))!;
+                await queue.Run(false,default);
+                if(scenario=="midnight"){
+                    Expect(api.Puts.Count==2 && api.Reads==0 && api.Puts[0].GetProperty("date").GetString()=="2026-12-17" &&
+                        api.Puts[1].GetProperty("date").GetString()=="2026-12-18" &&
+                        api.Puts.All(p=>p.GetProperty("save_id").GetString()==job.NoteEntryId) &&
+                        api.Puts[1].GetProperty("text").GetString()=="12月17日 23:59 的录音\n原文","Real today-only HTTP response did not advance the note");
+                }else if(scenario is "missing" or "mismatch" or "readonly" or "switch"){
+                    await queue.Run(false,default);
+                    await queue.Run(true,default);
+                    var row=new RecordingLibrary(store,Session).List().Single();
+                    Expect(Read() is {NoteSaved:false,NoteNeedsCheck:true,PendingNoteText:"原文"} && row.CanRetry &&
+                        row.Status.Contains("暂停补传") && api.Puts.Count==1 && api.Reads==(scenario=="switch"?0:1) &&
+                        api.Reported==null && File.ReadAllBytes(Path.Combine(dir,RecordingFiles.Audio)).SequenceEqual(mp3),"Unverified conflict retried or lost audio: "+scenario);
+                    if(scenario=="switch")continue;
+                    api.Recovered=true;
+                    await queue.Run(true,default,job.Id);
+                    Expect(api.Puts.Count==1 && api.Reads==2,"Manual retry must only read the note");
+                }else Expect(api.Reads==1 && api.Puts.Count==1,"Conflict replay wrote the note twice");
+                var saved=Read();
+                Expect(saved.NoteSaved && !saved.NoteNeedsCheck && saved.PendingNoteText==null &&
+                    saved.NoteDate==(scenario=="midnight"?"2026-12-18":"2026-12-17") && saved.NoteDeleted==(scenario=="deleted") &&
+                    saved.Library=="done" && api.Reported==job.NoteEntryId,"Note confirmation failed: "+scenario);
+            }
+        }finally{SiteLogin.Cookies=cookies;}
+    }
+
     private static async Task PendingChoice(string root,byte[] mp3)
     {
         var store=Directory.CreateDirectory(Path.Combine(root,"pending-choice")).FullName;
@@ -164,6 +250,7 @@ internal static class ModeTests
         await AccountIsolation(root,mp3);
         await ArchiveOwners(root,mp3);
         await MidnightReply(root,mp3);
+        await NoteReplay(root,mp3);
         await PendingChoice(root,mp3);
         // 日记和随手记的正文去掉时间点和分段标记，长录音保留。
         var plain=RecordingFiles.Plain("【0:00 起】\n0:00 第一段。\n\n[0:31] 第二段 （1:02） 继续。\n\n【8:00 起】\n8:00：第三段\r\n");

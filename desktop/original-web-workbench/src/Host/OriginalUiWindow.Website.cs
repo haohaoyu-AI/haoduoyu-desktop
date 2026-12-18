@@ -109,8 +109,11 @@ internal sealed partial class OriginalUiWindow
         core.AddWebResourceRequestedFilter(WebsiteHome+"api/v1/auth/*",CoreWebView2WebResourceContext.All,CoreWebView2WebResourceRequestSourceKinds.All);
         core.WebResourceRequested+=(_,e)=>{
             if(!surfaceClosed && e.Request.Method=="POST" && IsWebsite(e.Request.Uri) &&
-                new Uri(e.Request.Uri).AbsolutePath is "/api/v1/auth/logout" or "/api/v1/auth/sign-out" or "/api/v1/auth/sign-out-everywhere")
+                new Uri(e.Request.Uri).AbsolutePath is "/api/v1/auth/logout" or "/api/v1/auth/sign-out" or "/api/v1/auth/sign-out-everywhere"){
                 LockNativeLogin();
+                logoutGeneration=websiteGeneration;
+                _=RecheckLogoutAsync(websiteGeneration);
+            }
         };
         var toggleToken=Guid.NewGuid().ToString("N");
 #endif
@@ -164,13 +167,19 @@ internal sealed partial class OriginalUiWindow
             if(self===top && location.origin==='https://haoduoyu.xyz'){
               // Observe the site's session transition before an old reader can survive a 401
               // or the logout veil. A reply from an earlier page generation cannot revoke a new one.
-              let generation=0;
+              let generation=0, signingOut=0;
+              Object.defineProperty(window,'__desktopSigningOut',{get:()=>signingOut>0});
               const original=window.fetch;
               window.fetch=async function(input,...args){
                 const url=new URL(input instanceof Request?input.url:input,location.href);
                 const api=url.origin===location.origin && url.pathname.startsWith('/api/v1/');
                 const mine=generation;
-                const response=await original.call(this,input,...args);
+                const logout=api && ['/api/v1/auth/logout','/api/v1/auth/sign-out','/api/v1/auth/sign-out-everywhere'].includes(url.pathname)
+                  && (args[0]?.method??input.method??'GET').toUpperCase()==='POST';
+                if(logout)++signingOut;
+                let response;
+                try{response=await original.call(this,input,...args);}
+                finally{if(logout)--signingOut;}
                 if(api && response.status===401 && mine===generation && document.querySelector('.shell[data-user]'))
                   chrome.webview.postMessage('desktop-rejected');
                 return response;
@@ -328,6 +337,21 @@ internal sealed partial class OriginalUiWindow
                 return;
             }
             if(state!="1" || websiteReady)return;
+#if DESKTOP_NATIVE_STICKY_CANDIDATE
+            if(logoutGeneration==generation){
+                // A stale shell cannot restore a permit. Even an online 200 while
+                // the sign-out POST is in flight is not a final login decision.
+                if(await Core.ExecuteScriptAsync("window.__desktopSigningOut===true")!="false")return;
+                if(surfaceClosed || generation!=websiteGeneration || probe!=pageProbe)return;
+                RecordingSession user;
+                try{user=await RecordingUser();}
+                catch(Exception){user=new(null,"");}
+                if(surfaceClosed || generation!=websiteGeneration || probe!=pageProbe)return;
+                if(user.Rejected){_=ReturnToLogin();return;}
+                if(user.Offline || user.Owner==null){caption.QueueNotice=LogoutNotice;return;}
+                ClearLogoutNotice();
+            }
+#endif
             loginPage=false;
             // 开屏时网站已有装好的新版：先换上，主人看到的第一页就是新版。
             if (!revealed && await FollowAtStartupAsync(generation)) return;
@@ -378,6 +402,7 @@ internal sealed partial class OriginalUiWindow
         ++websiteGeneration; // Cancel recovery and invalidate replies from the old workbench.
         websiteWorkReminders=[];workRemindersDay=null;
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
+        ClearLogoutNotice();
         PauseNativeQueues();
         ForgetRecordingSession();
         websiteFocusSession=default;websiteFocusKnown=false;focusReadAt=default;
@@ -391,8 +416,24 @@ internal sealed partial class OriginalUiWindow
     }
 
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
+    private const string LogoutNotice=" · 退出未完成，请联网后重试";
+    private int logoutGeneration=-1;
+    private void ClearLogoutNotice()
+    {
+        if(caption.QueueNotice==LogoutNotice)caption.QueueNotice="";
+    }
+    private async Task RecheckLogoutAsync(int generation)
+    {
+        while(!surfaceClosed && generation==websiteGeneration && !websiteReady){
+            await Task.Delay(TimeSpan.FromSeconds(3));
+            if(surfaceClosed || generation!=websiteGeneration || websiteReady)return;
+            await CheckWebsitePage();
+        }
+    }
+
     private void LockNativeLogin()
     {
+        ClearLogoutNotice();
         ++websiteGeneration;
         websiteReady=false;
         ForgetRecordingSession();
@@ -425,6 +466,12 @@ internal sealed partial class OriginalUiWindow
             } catch(Exception) { /* No verified reader. Leave audio untouched. */ }
             if(surfaceClosed || !websiteReady || generation!=websiteGeneration)return;
             if(account.Rejected){_=ReturnToLogin();return;}
+            if(generation==logoutGeneration && (account.Offline || account.Owner==null || scope==null)){
+                caption.QueueNotice=LogoutNotice;
+                await Task.Delay(TimeSpan.FromSeconds(3));
+                continue;
+            }
+            ClearLogoutNotice();
             if(account.Owner==null)ForgetRecordingSession();
             bool granted=false;
             try{

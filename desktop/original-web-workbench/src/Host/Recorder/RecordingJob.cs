@@ -54,6 +54,8 @@ internal sealed class RecordingJob
     public string NoteEntryId { get; set; } = "";
     public string NoteDate { get; set; } = "";
     public string? PendingNoteText { get; set; }
+    public bool NoteNeedsCheck { get; set; }
+    public bool NoteDeleted { get; set; }
     public bool NoteSaved { get; set; }
     // 报给网站录音库的结果：空 = 还没报，done = 网站收下了，rejected = 网站不收（不再重试）。
     public string Library { get; set; } = "";

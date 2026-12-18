@@ -44,7 +44,7 @@ window.haoduoyuDesktop={
 };
 login();
 </script></html>`;
-let delay=false, setup=false, rotated=false, current='', rejected=0, counts={process:0,notes:0,library:0};
+let authOffline=false, delay=false, setup=false, rotated=false, current='', rejected=0, counts={process:0,notes:0,library:0};
 const server=createServer({pfx:await readFile(resolve(temp,'website-test.pfx')),passphrase:'runner-fixture'},async(req,res)=>{
  const u=new URL(req.url,'https://haoduoyu.xyz'), path=u.pathname;
  const chunks=[];for await(const chunk of req)chunks.push(chunk);
@@ -82,6 +82,13 @@ const server=createServer({pfx:await readFile(resolve(temp,'website-test.pfx')),
  if(path==='/setup'){setup=true;rejected=0;return json(true)}
  if(path==='/rotate'){rotated=true;return json(true)}
  if(path==='/logout'){current='';return json(true)}
+ // Drop the connection before logout can change the session. Keep the native
+ // auth probe offline until the scenario reconnects this isolated account.
+ if(path==='/reconnect'){authOffline=false;return json(true)}
+ if(req.method==='POST' && path==='/api/v1/auth/sign-out' && u.searchParams.has('drop-before-commit')){
+   authOffline=true;req.socket.destroy();return;
+ }
+ if(authOffline && path==='/api/v1/auth/me'){req.socket.destroy();return}
  // The server committed logout, but no response, cookie clearing or page transition reached the client.
  if(req.method==='POST' && ['/api/v1/auth/sign-out','/api/v1/auth/sign-out-everywhere','/api/v1/auth/logout'].includes(path)){
    current='';req.socket.destroy();return;

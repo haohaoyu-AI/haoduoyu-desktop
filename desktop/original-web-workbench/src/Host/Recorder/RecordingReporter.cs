@@ -7,6 +7,8 @@ using System.Text.RegularExpressions;
 
 namespace Haoduoyu.OriginalUi.Recorder;
 
+internal sealed class NoteConflict : Exception { }
+internal sealed record NoteReceipt(string Date,bool Deleted);
 internal sealed class NoteDayRejected : Exception { }
 internal sealed record RecordingNote(string Id,string Date,string Text,string? RecordingScope=null);
 
@@ -27,6 +29,12 @@ internal sealed class RecordingReporter(string store,HttpClient http)
 
     /// <summary>使用与录音归属匹配的会话存一条碎碎念。true 表示网站已经有这一条（含之前已存好的），false 表示稍后再试。</summary>
     internal Func<RecordingNote,CancellationToken,Task<bool>>? SaveNote { get; set; }
+    private RecordingWebsite? noteSite;
+    internal void UseNotes(HttpClient client)
+    {
+        noteSite=new RecordingWebsite(client);
+        SaveNote=noteSite.SaveNote;
+    }
     internal Func<DateTimeOffset> Now { get; set; }=()=>DateTimeOffset.UtcNow;
     /// <summary>网站页面卡住时，存碎碎念最多等这么久，免得录音队列一直等着。</summary>
     internal TimeSpan NoteTimeout { get; set; }=TimeSpan.FromMinutes(1);
@@ -35,12 +43,12 @@ internal sealed class RecordingReporter(string store,HttpClient http)
     internal static string Today(DateTimeOffset now)=>now.ToOffset(TimeSpan.FromHours(8)).ToString("yyyy-MM-dd");
 
     /// <summary>录完的一条还差什么：随手记的碎碎念，或报给网站录音库。</summary>
-    internal static bool Pending(RecordingJob job)=>job.Phase=="done" && RecordingModes.Known(job.Mode) &&
+    internal static bool Pending(RecordingJob job,bool manual=false)=>(manual || !job.NoteNeedsCheck) && job.Phase=="done" && RecordingModes.Known(job.Mode) &&
         (job.Mode=="note" && !job.NoteSaved || job.Library.Length==0);
 
-    internal async Task Publish(RecordingJob job,string dir,CancellationToken cancel)
+    internal async Task Publish(RecordingJob job,string dir,CancellationToken cancel,bool manual=false)
     {
-        if(!Owns(job) || !Pending(job))return;
+        if(!Owns(job) || !Pending(job,manual))return;
         if(job.Mode=="note" && !job.NoteSaved){
             await SaveToNotes(job,dir,cancel);
             // 先存好碎碎念再报网站，网站就不会再替这一条记一遍碎碎念。
@@ -80,12 +88,31 @@ internal sealed class RecordingReporter(string store,HttpClient http)
             using var timeout=CancellationTokenSource.CreateLinkedTokenSource(cancel);
             timeout.CancelAfter(NoteTimeout);
             try{
-                if(!await SaveNote(note,timeout.Token).WaitAsync(timeout.Token))return;
+                if(!job.NoteNeedsCheck){
+                    try{if(!await SaveNote(note,timeout.Token).WaitAsync(timeout.Token))return;}
+                    catch(NoteConflict){
+                        cancel.ThrowIfCancellationRequested();
+                        if(!Owns(job))return;
+                        // Persist before GET: even a crash or another lost response
+                        // must not send this PUT again. Manual retries only read.
+                        job.NoteNeedsCheck=true;
+                        job.Save(dir);
+                    }
+                }
+                NoteReceipt? receipt=null;
+                if(job.NoteNeedsCheck){
+                    if(noteSite==null)return;
+                    receipt=await noteSite.VerifyNote(note,timeout.Token).WaitAsync(timeout.Token);
+                    if(receipt==null)return;
+                }
                 cancel.ThrowIfCancellationRequested();
-                if(Owns(job)){job.NoteSaved=true;job.PendingNoteText=null;job.Save(dir);}
+                if(!Owns(job))return;
+                if(receipt!=null){job.NoteDate=receipt.Date;job.NoteDeleted=receipt.Deleted;}
+                job.NoteSaved=true;job.NoteNeedsCheck=false;job.PendingNoteText=null;job.Save(dir);
                 return;
             }
             catch(OperationCanceledException) when(!cancel.IsCancellationRequested){return;}
+            catch(Exception ex) when(job.NoteNeedsCheck && ex is HttpRequestException or JsonException or KeyNotFoundException or InvalidOperationException or FormatException){return;}
             catch(NoteDayRejected){
                 // NOTES_TODAY_ONLY is an explicit non-commit. No timeout, conflict or
                 // transport failure permits rewriting the pending request.

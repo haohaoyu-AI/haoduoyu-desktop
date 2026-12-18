@@ -31,6 +31,54 @@ internal sealed class RecordingWebsite(HttpClient http)
         return await JsonDocument.ParseAsync(stream,cancellationToken:cancel);
     }
 
+    // The page bridge resolves a cookie when invoked. Use the guarded native transport so
+    // a delayed note cannot be saved under the login that happened to replace its owner.
+    internal async Task<bool> SaveNote(RecordingNote note,CancellationToken cancel)
+    {
+        if(note.RecordingScope==null || !Guid.TryParse(note.Id,out var id))return false;
+        using var request=RecordingWebsite.Request(System.Net.Http.HttpMethod.Put,"note-entries/"+id.ToString("D"),note.RecordingScope);
+        request.Headers.Add("X-Note-Labels-Version","3");
+        request.Content=new System.Net.Http.StringContent(JsonSerializer.Serialize(new {
+            date=note.Date,category="life",text=note.Text,labels=Array.Empty<string>(),version=0,save_id=note.Id
+        }),System.Text.Encoding.UTF8,"application/json");
+        using var response=await http.SendAsync(request,cancel);
+        if((int)response.StatusCode==409)throw new NoteConflict();
+        if((int)response.StatusCode==400){
+            using var error=JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancel));
+            if(error.RootElement.TryGetProperty("error",out var detail) &&
+                detail.TryGetProperty("code",out var code) && code.GetString()=="NOTES_TODAY_ONLY")
+                throw new NoteDayRejected();
+        }
+        if(!response.IsSuccessStatusCode)return false;
+        using var doc=JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancel));
+        return doc.RootElement.GetProperty("data").TryGetProperty("id",out var saved) &&
+            Guid.TryParse(saved.GetString(),out var savedId) && savedId==id;
+    }
+
+    internal async Task<NoteReceipt?> VerifyNote(RecordingNote note,CancellationToken cancel)
+    {
+        if(note.RecordingScope==null || !Guid.TryParse(note.Id,out var id))return null;
+        // The note endpoint does not echo an owner. SiteLoginHandler checks auth/me
+        // against the pinned login for each call. The recording flag additionally
+        // enforces that the login owns the notes workspace, even if the flag is off.
+        using var owner=Request(HttpMethod.Get,"recordings/enabled",note.RecordingScope);
+        using var verified=await http.SendAsync(owner,cancel);
+        if(verified.StatusCode!=System.Net.HttpStatusCode.OK)return null;
+        using var flag=JsonDocument.Parse(await verified.Content.ReadAsStringAsync(cancel));
+        if(flag.RootElement.GetProperty("data").GetProperty("enabled").ValueKind is not (JsonValueKind.True or JsonValueKind.False))return null;
+        using var request=Request(HttpMethod.Get,"note-entries/"+id.ToString("D"),note.RecordingScope);
+        request.Headers.Add("X-Note-Labels-Version","3");
+        using var response=await http.SendAsync(request,cancel);
+        if(response.StatusCode!=System.Net.HttpStatusCode.OK)return null;
+        using var doc=JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancel));
+        var row=doc.RootElement.GetProperty("data");
+        if(!Guid.TryParse(row.GetProperty("id").GetString(),out var actual) || actual!=id ||
+            row.GetProperty("can_edit").ValueKind!=JsonValueKind.True || row.GetProperty("category").GetString()!="life" ||
+            row.GetProperty("version").GetInt32()<1 ||
+            !DateOnly.TryParseExact(row.GetProperty("date").GetString(),"yyyy-MM-dd",out var date))return null;
+        return new(date.ToString("yyyy-MM-dd"),row.GetProperty("deleted").GetBoolean());
+    }
+
     internal async Task Generate(RecordingJob job,string dir,CancellationToken cancel)
     {
         var bytes=await System.IO.File.ReadAllBytesAsync(Path.Combine(dir,RecordingFiles.Audio),cancel);
