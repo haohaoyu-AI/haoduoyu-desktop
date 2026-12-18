@@ -34,7 +34,7 @@ jobs:
           Push-Location widget-baseline/desktop/native-sticky-prototype
           dotnet run --project Renderer -c Release -- --baseline "$env:RUNNER_TEMP/widget-design/baseline"
       - uses: actions/upload-artifact@v4
-        if: always() && !contains(github.event.pull_request.body, 'desktop-evidence-key:')
+        if: always() && github.event_name != 'push' && !contains(github.event.pull_request.body, 'desktop-evidence-key:')
         with:
           name: windows-widget-design
           path: ${{ runner.temp }}/widget-design/
@@ -102,7 +102,7 @@ jobs:
         working-directory: desktop/original-web-workbench
         run: dotnet run --project tests/QuickCapturePreview -c Release -- "$env:RUNNER_TEMP/capture-preview"
       - uses: actions/upload-artifact@v4
-        if: success() && !contains(github.event.pull_request.body, 'desktop-evidence-key:')
+        if: success() && github.event_name != 'push' && !contains(github.event.pull_request.body, 'desktop-evidence-key:')
         with:
           name: windows-quick-capture
           path: ${{ runner.temp }}/capture-preview/
@@ -165,7 +165,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: haohaoyu-AI/haoduoyu-web
-          ref: 4002f1a09b39e0354d2fc3f13f4e17692e94e578
+          ref: 247fa7ae0ae1f3759fcf02ef71fd44b5d5935445 # Deployed website, PR #436
           path: feedback-website
           fetch-depth: 0
           persist-credentials: false
@@ -191,19 +191,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: ./desktop/original-web-workbench/packaging/Test-PreviewInstall.ps1 -Package "$env:RUNNER_TEMP/desktop-package/msi" -Evidence "$env:RUNNER_TEMP/install-evidence" -ToastXml "$env:RUNNER_TEMP/capture-preview/light/toast-todo.xml"
       - uses: actions/upload-artifact@v4
-        if: always() && !contains(github.event.pull_request.body, 'desktop-evidence-key:')
+        if: always() && github.event_name != 'push' && !contains(github.event.pull_request.body, 'desktop-evidence-key:')
         with:
           name: desktop-splash
           path: ${{ runner.temp }}/splash-evidence/
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
-        if: always() && !contains(github.event.pull_request.body, 'desktop-evidence-key:')
+        if: always() && github.event_name != 'push' && !contains(github.event.pull_request.body, 'desktop-evidence-key:')
         with:
           name: desktop-login
           path: ${{ runner.temp }}/login-evidence/
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
-        if: always() && !contains(github.event.pull_request.body, 'desktop-evidence-key:')
+        if: always() && github.event_name != 'push' && !contains(github.event.pull_request.body, 'desktop-evidence-key:')
         with:
           name: windows-install-toast-evidence
           path: |
@@ -212,7 +212,7 @@ jobs:
             ${{ runner.temp }}/install-evidence/*.xml
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
-        if: always() && !contains(github.event.pull_request.body, 'desktop-evidence-key:')
+        if: always() && github.event_name != 'push' && !contains(github.event.pull_request.body, 'desktop-evidence-key:')
         with:
           name: windows-app-feel
           path: |
@@ -224,7 +224,7 @@ jobs:
           if-no-files-found: warn
       - name: Upload the 3.10 latest-website walkthrough
         uses: actions/upload-artifact@v4
-        if: always() && !contains(github.event.pull_request.body, 'desktop-evidence-key:')
+        if: always() && github.event_name != 'push' && !contains(github.event.pull_request.body, 'desktop-evidence-key:')
         with:
           name: desktop-live-site-walkthrough
           path: |
@@ -233,7 +233,7 @@ jobs:
           if-no-files-found: warn
       - name: Upload recording setup and widget recovery screenshots
         uses: actions/upload-artifact@v4
-        if: always() && !contains(github.event.pull_request.body, 'desktop-evidence-key:')
+        if: always() && github.event_name != 'push' && !contains(github.event.pull_request.body, 'desktop-evidence-key:')
         with:
           name: desktop-392-walkthrough
           path: |
@@ -316,7 +316,7 @@ jobs:
       - name: Compare five pages and editing states against the unmodified website
         run: node desktop/screenshots/capture.mjs "$RUNNER_TEMP/current/site" website-fixture screenshots
       - uses: actions/upload-artifact@v4
-        if: always() && !contains(github.event.pull_request.body, 'desktop-evidence-key:')
+        if: always() && github.event_name != 'push' && !contains(github.event.pull_request.body, 'desktop-evidence-key:')
         with:
           name: desktop-website-parity
           path: screenshots/

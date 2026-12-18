@@ -20,7 +20,7 @@ internal static class LayoutEvidence
         if(Dns.GetHostAddresses("haoduoyu.xyz").Any(ip=>!IPAddress.IsLoopback(ip)))throw new IOException("Fixture not isolated");
         bool before=phase=="layout-before";
         var profile=FileSystemTrust.PrepareProfile(data);
-        var window=new OriginalUiWindow(assets,profile,Path.Combine(data,"Recovery"),false){Title=before?"好多鱼工作台":"好多鱼工作台 体验版"};
+        var window=new OriginalUiWindow(assets,profile,Path.Combine(data,"Recovery"),false){Title=before || phase=="layout-stable"?"好多鱼工作台":"好多鱼工作台 体验版"};
         var host=typeof(OriginalUiWindow);
         host.GetProperty("LiveWebsite",Members)!.SetValue(window,true);
         host.GetProperty("IsolatedWebsiteFixture",Members)!.SetValue(window,true);
