@@ -35,6 +35,7 @@ internal sealed partial class OriginalUiWindow
     }
     private async Task FocusWidgetNote()
     {
+        if(LiveWebsite && loginPage){ShowWorkspace();return;}
         if(stickyWindow==null)await OpenNativeStickyAsync(noteOnly:LiveWebsite);
         if(stickyWindow is not {} window)return;
         window.Show();window.SetCollapsed(false);window.Activate();
@@ -89,6 +90,7 @@ internal sealed partial class OriginalUiWindow
     }
     private void OpenCapture()
     {
+        if(LiveWebsite && (loginPage || !websiteReady)){ShowWorkspace();return;}
         if (failed || flushingClose || !ready.Task.IsCompletedSuccessfully) return;
         captureWindow ??= new QuickCaptureWindow(SaveCaptureAsync);
         captureWindow.ShowEditor();

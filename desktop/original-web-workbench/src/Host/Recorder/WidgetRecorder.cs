@@ -8,9 +8,6 @@ using Haoduoyu.NativeSticky;
 
 namespace Haoduoyu.OriginalUi.Recorder;
 
-/// <summary>录音页「录一段」里选的模式。日记可以算进昨天；长录音可以先起名字。</summary>
-internal sealed record RecordingChoice(string Mode,bool Yesterday=false,string Title="");
-
 internal sealed class WidgetRecorder
 {
     private readonly string store;
@@ -24,7 +21,7 @@ internal sealed class WidgetRecorder
     private GlassTodoView? view;
     private bool changing,closing,settingsOpen,explaining;
     private DateTimeOffset nextWork;
-    private TimeSpan limit=TimeSpan.FromMinutes(60);
+    private readonly TimeSpan limit=TimeSpan.FromMinutes(60);
     private string message="";
     internal event Action<string,string,bool>? Changed;
     internal TimeSpan Elapsed=>elapsed.Elapsed;
@@ -32,10 +29,9 @@ internal sealed class WidgetRecorder
     internal RecordingKeys Keys {get;}
     internal string Store => store;
     internal RecordingReporter Reporter => queue.Reporter;
-    /// <summary>正在录的这一条的模式和上限；没在录时为空。</summary>
-    internal string RecordingMode => capture!=null ? job?.Mode ?? "" : "";
-    internal TimeSpan Limit => limit;
-    /// <summary>右上角麦克风、挂件和快捷键一点就录，用录音页上次选的模式；第一次是随手记。</summary>
+    internal bool Changing=>changing;
+    internal event Action<string>? ClassificationRequested;
+    // 挂件标签只设置录后默认选项，不提前限制时长或上传。
     private string? lastMode;
     internal string LastMode
     {
@@ -54,23 +50,59 @@ internal sealed class WidgetRecorder
             catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){}
         }
     }
-    internal event Action<string>? ModeChanged;
     internal void SelectMode(string mode)
     {
         if(changing || closing || capture!=null || !RecordingModes.Known(mode) || LastMode==mode)return;
         LastMode=mode;
-        ModeChanged?.Invoke(mode);
         Paint();
     }
 
     internal async Task<string?> Delete(string id,bool includeDrive){
-        var warning=await queue.Delete(id,includeDrive,lifetime.Token);
+        using var work=LocalWork();
+        var warning=await queue.Delete(id,includeDrive,work.Token);
+        work.Token.ThrowIfCancellationRequested();
         if(!changing && capture==null){message=queue.Notice;Paint();}
         // 已经报给网站录音库的，趁现在把网站那条也放进「最近删除」。
         if(!closing)_=Sync(false);
         return warning;
     }
     internal void Resume()=>_=Sync(false);
+    private CancellationTokenSource? session,access;
+    private RecorderSettings? settingsDialog;
+    private CancellationTokenSource LocalWork()
+    {
+        if(access==null)throw new RecordingIssue("请先确认当前录音账号。");
+        return CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token,access.Token);
+    }
+    internal void Unlock(RecordingIdentity identity)
+    {
+        if(Reporter.Identity==identity)return;
+        PauseForLogin();
+        Reporter.Identity=identity;
+        access=new();
+        message="可以录音";
+        RecoverInterrupted(identity);
+        Paint();
+    }
+    internal void PauseForLogin()
+    {
+        session?.Cancel();
+        session=null;
+        access?.Cancel();
+        access=null;
+        Reporter.Identity=RecordingIdentity.Locked;
+        settingsDialog?.Close();
+        if(capture!=null && !changing)_=Stop();
+        message="请先确认录音账号";
+        Paint();
+    }
+    internal void ResumeAfterLogin()
+    {
+        if(access==null)return;
+        session??=new();
+        nextWork=DateTimeOffset.UtcNow.AddMinutes(1);
+        _=Sync(false,afterLogin:true);
+    }
     internal Task Retry(string id) => Sync(true,id);
     internal WidgetRecorder(string root, Func<Action,IRecordingCapture>? captureFactory=null,System.Net.Http.HttpClient? modelHttp=null)
     {
@@ -80,32 +112,15 @@ internal sealed class WidgetRecorder
         Keys=new RecordingKeys(store,modelHttp??RecorderOAuth.Http);
         queue=new(store,modelHttp??RecorderOAuth.Http,async cancel=>RecorderOAuth.Grant() is {} grant ?
             await RecorderOAuth.Access(grant,cancel) : null,
-            System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable,RecorderOAuth.UploadHttp,()=>RecordingFolder.Find(store));
+            System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable,RecorderOAuth.UploadHttp,owner=>RecordingFolder.Selected(store,owner));
+        Reporter.Identity=RecordingIdentity.Locked;
         queue.Changed+=(id,status,done)=>timer.Dispatcher.InvokeAsync(()=>{
-            if(closing)return;
+            if(closing || access==null)return;
+            try{new RecordingLibrary(store,Reporter.Identity).Read(id);}
+            catch(Exception){return;}
             if(!changing && capture==null){message=status;Paint();}
             Changed?.Invoke(id,status,done);
         });
-        // The app is single-instance per profile. Recover an interrupted capture before starting the worker.
-        foreach(var dir in Directory.EnumerateDirectories(store))
-        {
-            try
-            {
-                string path=Path.Combine(dir,"job.json");
-                if(!File.Exists(path))
-                {
-                    var original=Path.Combine(dir,"capture.json");
-                    if(!File.Exists(original))continue;
-                    File.Copy(original,path);
-                }
-                var saved=JsonSerializer.Deserialize<RecordingJob>(File.ReadAllText(path));
-                if(saved?.Phase!="capturing") continue;
-                var audio=new FileInfo(Path.Combine(dir,RecordingFiles.Audio));
-                if(!audio.Exists || audio.Length==0)continue;
-                saved.Seconds=Math.Min(RecordingModes.Minutes(saved.Mode)*60,audio.Length/8000.0);saved.Phase="queued";saved.Status="已恢复中断的录音";saved.Save(dir);
-            }
-            catch(Exception){message="部分本机录音需核对";}
-        }
         timer.Tick+=async (_,_)=>{
             if(elapsed.Elapsed>=limit && !changing) await Stop();
             Paint();
@@ -113,30 +128,46 @@ internal sealed class WidgetRecorder
         };
         timer.Start();
     }
+    private void RecoverInterrupted(RecordingIdentity identity)
+    {
+        // The app is single-instance per profile. Recover an interrupted capture before starting the worker.
+        foreach(var dir in Directory.EnumerateDirectories(store))
+        {
+            try
+            {
+                string path=Path.Combine(dir,"job.json");
+                if(!File.Exists(path))path=Path.Combine(dir,"capture.json");
+                if(!File.Exists(path))continue;
+                var saved=RecordingJob.Read(path);
+                if(saved?.Phase!="capturing" || saved.Id==job?.Id || !identity.Owns(saved))continue;
+                var audio=new FileInfo(Path.Combine(dir,RecordingFiles.Audio));
+                if(!audio.Exists || audio.Length==0)continue;
+                saved.Seconds=Math.Min(RecordingModes.Minutes(saved.Mode)*60,audio.Length/8000.0);
+                if(saved.NeedsClassification)saved.AwaitChoice();
+                else {saved.Phase="queued";saved.Status="已恢复中断的录音";}
+                saved.Save(dir);
+            }
+            catch(Exception){message="部分本机录音需核对";}
+        }
+    }
     internal event Action<bool,string>? StateChanged;
     internal async Task Toggle(Window owner)
     {
-        if(changing || closing || settingsOpen || explaining)return;
+        if(changing || closing || explaining)return;
         if(capture!=null){await Stop();return;}
-        await Begin(owner,new RecordingChoice(LastMode));
+        if(!settingsOpen && access!=null)await StartExplained(owner);
     }
-    /// <summary>录音页选好模式后开始录。正在录时不做任何事，免得误停。</summary>
-    internal async Task Begin(Window owner,RecordingChoice choice)
+    internal async Task Classify(string id,string mode,bool yesterday,string title)
     {
-        if(changing || closing || settingsOpen || explaining || capture!=null || !RecordingModes.Known(choice.Mode))return;
-        SelectMode(choice.Mode);
-        try {
-            if((RecordingFolder.Selected(store)==null && RecordingFolder.Find(store)==null && RecorderOAuth.Grant()==null) && !Settings(owner,true))return;
-        } catch(Exception ex) when(ex is RecordingIssue or JsonException){message="录音设置未能读取，请检查保存文件夹。";Paint();return;}
-        if(!closing)await StartExplained(owner,choice);
+        using var work=LocalWork();
+        await queue.Classify(id,mode,yesterday,title,work.Token);
+        work.Token.ThrowIfCancellationRequested();
+        SelectMode(mode);
+        _=Sync(false,id);
     }
-    /// <summary>
-    /// 开始录音。麦克风打不开时，挂件顶栏写一句放得下的短话，同时弹出说明窗口写全原因和下一步，
-    /// 能直接打开对应的 Windows 设置页。快捷键、挂件、右上角麦克风和录音页都走这里。
-    /// </summary>
-    private async Task StartExplained(Window owner,RecordingChoice choice)
+    private async Task StartExplained(Window owner)
     {
-        if(await Start(choice) is not {} problem || closing || explaining)return;
+        if(await Start() is not {} problem || closing || explaining)return;
         explaining=true;
         try
         {
@@ -165,8 +196,9 @@ internal sealed class WidgetRecorder
     private string Dir=>Path.Combine(store,job!.Id);
     private void Paint() { StateChanged?.Invoke(capture!=null && elapsed.IsRunning,message); view?.RecorderState(capture!=null && elapsed.IsRunning,changing,
         elapsed.Elapsed,message.Length==0?queue.Notice:message,RecordingModes.Label(LastMode)); }
-    private async Task<RecordingStartProblem?> Start(RecordingChoice choice)
+    private async Task<RecordingStartProblem?> Start()
     {
+        var startedBy=access;
         changing=true;message="正在打开麦克风";Paint();
         RecordingStartProblem? problem=null;
         bool opening=false;
@@ -175,15 +207,10 @@ internal sealed class WidgetRecorder
             IRecordingCapture? current=null;
             current=makeCapture(()=>Application.Current.Dispatcher.InvokeAsync(async ()=>{if(!closing && ReferenceEquals(current,capture))await Stop();}));
             capture=current;
-            job=new RecordingJob();Directory.CreateDirectory(Dir);
+            job=new RecordingJob{Scope=Reporter.Scope,RecordingScope=Reporter.Identity!.Owner};Directory.CreateDirectory(Dir);
             job.Started=DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8));
-            // 算进哪天按开始录的北京时间；日记点了「昨天」就记在前一天。
-            bool yesterday=choice.Mode=="diary" && choice.Yesterday;
-            job.Mode=choice.Mode;
-            job.BusinessDay=(yesterday?job.Started.AddDays(-1):job.Started).ToString("yyyy-MM-dd");
-            job.DayBasis=yesterday?"manual":"recording";
-            job.Title=choice.Mode=="long"?RecordingReporter.Clip(choice.Title,40):"";
-            limit=TimeSpan.FromMinutes(RecordingModes.Minutes(choice.Mode));
+            job.NeedsClassification=true;
+            job.PreferredMode=LastMode;
             job.Save(Dir);
             Disk.Write(Path.Combine(Dir,"capture.json"),JsonSerializer.Serialize(job));
             opening=true;
@@ -198,6 +225,7 @@ internal sealed class WidgetRecorder
             Remember(problem,error);
         }
         finally {changing=false;Paint();}
+        if(startedBy!=access && capture!=null)await Stop();
         if(closing && capture!=null)await Stop();
         return problem;
     }
@@ -228,7 +256,9 @@ internal sealed class WidgetRecorder
     private async Task Stop()
     {
         if(changing || job==null || capture==null)return;
-        changing=true;elapsed.Stop();Paint();
+        var startedBy=access;
+        changing=true;elapsed.Stop();message="正在保存原音";Paint();
+        string? savedId=null;
         try
         {
             try {await capture.Stop();} finally {capture.Dispose();capture=null;}
@@ -239,34 +269,40 @@ internal sealed class WidgetRecorder
             job.Seconds=elapsed.Elapsed.TotalSeconds;
             var audio=new FileInfo(Path.Combine(Dir,RecordingFiles.Audio));
             if(!audio.Exists || audio.Length==0)throw new IOException();
-            job.Phase="queued";job.Status="已存本机 · 等待同步";job.Save(Dir);message=job.Status;Changed?.Invoke(job.Id,message,false);
+            job.AwaitChoice();
+            job.Save(Dir);
+            message=job.Status;
+            if(startedBy==access && access!=null && Reporter.Owns(job))savedId=job.Id;
         }
         catch(Exception){message="录音未完整写入，请检查本机存储";}
         finally {job=null;changing=false;elapsed.Reset();Paint();}
-        if(!closing)await Sync(false);
+        if(!closing && savedId!=null){
+            Changed?.Invoke(savedId,message,false);
+            ClassificationRequested?.Invoke(savedId);
+        }
     }
-    private async Task Sync(bool retry,string? id=null)
+    private async Task Sync(bool retry,string? id=null,bool afterLogin=false)
     {
-        try {await Task.Run(()=>queue.Run(retry,lifetime.Token,id));if(!changing && capture==null)message=queue.Notice;}
-        catch(OperationCanceledException) when(lifetime.IsCancellationRequested){}
+        if(session==null || closing)return;
+        using var work=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token,session.Token);
+        try {await Task.Run(()=>queue.Run(retry,work.Token,id,afterLogin));work.Token.ThrowIfCancellationRequested();if(!changing && capture==null)message=queue.Notice;}
+        catch(OperationCanceledException) when(work.IsCancellationRequested){}
         catch(Exception){message="本机队列需核对";}
         Paint();
     }
-    internal bool Settings(Window owner,bool onboarding=false)
+    internal void Settings(Window owner)
     {
-        if(settingsOpen)return false;
+        if(settingsOpen || access==null)return;
         settingsOpen=true;
         try
         {
-            var dialog=new RecorderSettings(store,queue.Notice,()=>_=Sync(false),Keys);
+            var dialog=settingsDialog=new RecorderSettings(store,message,()=>_=Sync(false),Keys,Reporter.Identity!);
             if(owner.IsVisible)dialog.Owner=owner;else dialog.WindowStartupLocation=WindowStartupLocation.CenterScreen;
             dialog.ShowDialog();
             if(dialog.Retry || dialog.Changed)_=Sync(dialog.Retry);
-            if(dialog.StartRequested && !onboarding && capture==null && !changing)_=StartExplained(owner,new RecordingChoice(LastMode));
-            return dialog.StartRequested;
         }
-        catch(Exception){message="暂时无法打开录音设置";Paint();return false;}
-        finally {settingsOpen=false;}
+        catch(Exception){message="暂时无法打开录音设置";Paint();}
+        finally {settingsOpen=false;settingsDialog=null;}
     }
 }
 #endif

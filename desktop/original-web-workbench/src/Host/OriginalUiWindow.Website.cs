@@ -17,7 +17,11 @@ internal sealed partial class OriginalUiWindow
     private bool websiteReady;
     private int websiteGeneration;
     private Border? websiteError;
+#if DESKTOP_NATIVE_STICKY_CANDIDATE
+    private string WebsiteDraft => Path.Combine(WidgetRoot, "断网草稿.json");
+#else
     private string WebsiteDraft => Path.Combine(Path.GetDirectoryName(profileDirectory)!, "断网草稿.json");
+#endif
     private sealed record OfflineDraft(Guid Id, string Date, string Text);
 
     private static bool IsWebsite(string? source) =>
@@ -41,6 +45,13 @@ internal sealed partial class OriginalUiWindow
         core.Settings.AreBrowserAcceleratorKeysEnabled = false;
         core.Settings.IsStatusBarEnabled = false;
         core.Settings.AreDefaultContextMenusEnabled = true;
+        // 网站打开登录以后，录音整理、语音转写这些电脑端自己发的网站请求借这里的登录（见 SiteLogin）。
+        SiteLogin.Cookies = () => Dispatcher.InvokeAsync(async () => surfaceClosed ? null :
+            SiteLogin.Header((await core.CookieManager.GetCookiesAsync(WebsiteHome)).Select(c => (c.Name, c.Value)))).Task.Unwrap();
+        SiteLogin.Rejected = () => Dispatcher.InvokeAsync(VerifyExpiredSession);
+        SiteLogin.RecordingRejected=epoch=>Dispatcher.InvokeAsync(()=>{
+            if(epoch==Interlocked.Read(ref SiteLogin.RecordingEpoch))VerifyExpiredSession();
+        });
         try {
             await BackupLegacyAsync(core, environment);
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
@@ -52,6 +63,10 @@ internal sealed partial class OriginalUiWindow
 
         }
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
+        try {ReadNativeScope();}
+        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or InvalidDataException){
+            caption.QueueNotice=" · 工作区记录未能读取，已暂停补传";
+        }
         var noteTimer=new DispatcherTimer {Interval=TimeSpan.FromMinutes(1)};
         noteTimer.Tick+=async (_,_)=>await ReplayWidgetNotes();
         Closed+=(_,_)=>noteTimer.Stop();
@@ -62,6 +77,11 @@ internal sealed partial class OriginalUiWindow
         core.NavigationStarting += (_, e) => {
             if (!IsWebsite(e.Uri)) { e.Cancel = true; return; }
             websiteReady = false;
+            loginPage=false;
+#if DESKTOP_NATIVE_STICKY_CANDIDATE
+            PauseNativeQueues();
+            caption.Widget.IsEnabled=false;
+#endif
             if(e.Uri!=cachedNavigation)cacheTried=false;
             _ = WatchWebsiteAsync(++websiteGeneration);
         };
@@ -83,14 +103,47 @@ internal sealed partial class OriginalUiWindow
         core.ServerCertificateErrorDetected += (_, e) => e.Action = CoreWebView2ServerCertificateErrorAction.Cancel;
         core.BasicAuthenticationRequested += (_, e) => e.Cancel = true;
         core.ClientCertificateRequested += (_, e) => { e.Cancel = true; e.Handled = true; };
+#if DESKTOP_NATIVE_STICKY_CANDIDATE
+        // Revoke before the POST leaves WebView2. The site can sign out successfully
+        // and then lose the response without changing the DOM or clearing its cookie.
+        core.AddWebResourceRequestedFilter(WebsiteHome+"api/v1/auth/*",CoreWebView2WebResourceContext.All,CoreWebView2WebResourceRequestSourceKinds.All);
+        core.WebResourceRequested+=(_,e)=>{
+            if(!surfaceClosed && e.Request.Method=="POST" && IsWebsite(e.Request.Uri) &&
+                new Uri(e.Request.Uri).AbsolutePath is "/api/v1/auth/logout" or "/api/v1/auth/sign-out" or "/api/v1/auth/sign-out-everywhere"){
+                LockNativeLogin();
+                logoutGeneration=websiteGeneration;
+                _=RecheckLogoutAsync(websiteGeneration);
+            }
+        };
+        var toggleToken=Guid.NewGuid().ToString("N");
+#endif
         core.WebMessageReceived += (_, e) => {
             if (!IsWebsite(e.Source) || core.Source != e.Source) return;
             var raw = e.WebMessageAsJson;
+            if(raw=="\"desktop-page\""){ _=CheckWebsitePage(); return; }
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
+            if(raw=="\"desktop-rejected\""){
+                if(!loginPage)_=ReturnToLogin();
+                return;
+            }
+            if(raw=="\"desktop-switch\"" || raw=="\"desktop-lock\""){
+                LockNativeLogin();
+                if(raw=="\"desktop-switch\"")_=CheckWebsitePage();
+                return;
+            }
             if(raw.Length<120 && raw.StartsWith("\"desktop-settings/",StringComparison.Ordinal)){
                 DesktopSetting(JsonSerializer.Deserialize<string>(raw)!["desktop-settings/".Length..]);return;
             }
-            if (raw == "\"open-recordings\"") { ShowRecordings(null); return; }
+            if (raw == JsonSerializer.Serialize(toggleToken)) {
+                if(websiteReady && !loginPage && widgetRecorder!=null)_=widgetRecorder.Toggle(this);
+                return;
+            }
+            if (raw == "\"record-state\"") { PaintSidebarRecorder(); return; }
+            if (raw == "\"open-recordings\"") {
+                if(recordingLibrary==null)caption.QueueNotice=" · 请先登录并核实录音账号";
+                else ShowRecordings(null);
+                return;
+            }
             if (raw == "\"close-recordings\"") { CloseRecordings(); return; }
             if (raw == "\"widget-changed\"") { refreshWidget?.Invoke(); return; }
 #endif
@@ -103,60 +156,99 @@ internal sealed partial class OriginalUiWindow
         core.NavigationCompleted += async (_, e) => {
             if (e.WebErrorStatus == CoreWebView2WebErrorStatus.OperationCanceled) return;
             if (!e.IsSuccess) { await TryWebsiteRecovery(websiteGeneration); return; }
-            var generation = websiteGeneration;
-            for (var n = 0; n < 225 && generation == websiteGeneration && !surfaceClosed; n++) {
-                try {
-                    if (await core.ExecuteScriptAsync("!!document.querySelector('.shell[data-user] #main') && !!document.querySelector('meta[name=haoduoyu-shell-version]')") == "true")
-                    {
-                        if (generation != websiteGeneration || surfaceClosed || offlineDraftUnsaved) return;
-                        // 开屏时网站已有装好的新版：先换上，主人看到的第一页就是新版。
-                        if (!revealed && await FollowAtStartupAsync(generation)) return;
-                        if (generation != websiteGeneration || surfaceClosed || offlineDraftUnsaved) return;
-                        websiteReady = true;
-                        try { await RememberWebsiteVersion(generation); } catch (IOException) { /* The live page remains usable. */ }
-                        if (generation!=websiteGeneration || surfaceClosed)return;
-                        if (websiteError != null) windowSurface.Children.Remove(websiteError);
-                        websiteError = null;
-                        RevealContent();
-                        PublishUpdateState();
-#if DESKTOP_NATIVE_STICKY_CANDIDATE
-                        if (ready.TrySetResult()) _ = OpenWidgetWhenReadyAsync();
-#else
-                        ready.TrySetResult();
-#endif
-                        #if DESKTOP_NATIVE_STICKY_CANDIDATE
-                        _=ReplayWidgetNotes();
-#endif
-                        _ = CarryPendingTodosAsync();
-                        _ = FollowAfterLoadAsync(generation);
-                        await OfferWebsiteDraftAsync();
-                        return;
-                    }
-                } catch (InvalidOperationException) { return; }
-                await Task.Delay(200);
-            }
+            await CheckWebsitePage();
         };
         core.ProcessFailed += (_, e) => {
             if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited) ShowWebsiteRecovery();
         };
         await core.AddScriptToExecuteOnDocumentCreatedAsync(
             "if(self===top && location.origin==='https://haoduoyu.xyz')Object.defineProperty(window,'__haoduoyuDesktopVersion',{value:1})");
+        await core.AddScriptToExecuteOnDocumentCreatedAsync($$"""
+            if(self===top && location.origin==='https://haoduoyu.xyz'){
+              // Observe the site's session transition before an old reader can survive a 401
+              // or the logout veil. A reply from an earlier page generation cannot revoke a new one.
+              let generation=0, signingOut=0;
+              Object.defineProperty(window,'__desktopSigningOut',{get:()=>signingOut>0});
+              const original=window.fetch;
+              window.fetch=async function(input,...args){
+                const url=new URL(input instanceof Request?input.url:input,location.href);
+                const api=url.origin===location.origin && url.pathname.startsWith('/api/v1/');
+                const mine=generation;
+                const logout=api && ['/api/v1/auth/logout','/api/v1/auth/sign-out','/api/v1/auth/sign-out-everywhere'].includes(url.pathname)
+                  && (args[0]?.method??input.method??'GET').toUpperCase()==='POST';
+                if(logout)++signingOut;
+                let response;
+                try{response=await original.call(this,input,...args);}
+                finally{if(logout)--signingOut;}
+                if(api && response.status===401 && mine===generation && document.querySelector('.shell[data-user]'))
+                  chrome.webview.postMessage('desktop-rejected');
+                return response;
+              };
+              document.addEventListener('DOMContentLoaded',()=>{
+                let previous=0,account;
+                const check=()=>{
+                  const state={{PageState}};
+                  const shell=document.querySelector('.shell[data-user]');
+                  const next=state===1?JSON.stringify([shell.dataset.user,shell.dataset.session]):null;
+                  if(previous===1 && next!==account){
+                    ++generation;
+                    chrome.webview.postMessage(state===1?'desktop-switch':'desktop-lock');
+                  }
+                  if(state && state!==previous)chrome.webview.postMessage('desktop-page');
+                  account=next;
+                  previous=state;
+                };
+                new MutationObserver(check).observe(document.querySelector('#app')||document.body,
+                  {subtree:true,childList:true,attributes:true,attributeFilter:['data-user','data-session','aria-hidden']});
+                check();
+              },{once:true});
+            }
+            """);
         InstallCapture();
         InstallSystemTray();
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
         await core.AddScriptToExecuteOnDocumentCreatedAsync("""
             if(self===top && location.origin==='https://haoduoyu.xyz') {
+              // Bind before site scripts run. A synthetic click or a plain web message cannot open the native mic.
+              const toggle=chrome.webview.postMessage.bind(chrome.webview,'__TOGGLE__');
+              let state={};
+              const paint=()=>{
+                const button=document.querySelector('[data-desktop-record]');
+                if(!button)return;
+                const label=state.busy?'请稍候':state.active?'停止':'开始录音';
+                button.disabled=!!state.busy || !!state.locked;
+                button.dataset.active=String(!!state.active);
+                button.title=state.locked?'请先登录并核实录音账号':state.active?'停止并保存录音':'开始录音 · 录完再归类';
+                button.setAttribute('aria-label',state.active?'停止录音 '+state.clock:label);
+                const text=button.querySelector('span');
+                if(text.textContent!==label)text.textContent=label;
+                const clock=button.querySelector('time'),value=state.active?state.clock:'';
+                if(clock.textContent!==value)clock.textContent=value;
+              };
               const attach=()=>{
                 const nav=document.querySelector('#site-nav .nav-list');
-                if(!nav || nav.querySelector('[data-desktop-recordings]'))return;
+                if(!nav)return;
+                const settings=document.querySelector('#site-nav .sidebar-bottom [data-nav=settings]');
+                if(settings && !settings.parentNode.querySelector('[data-desktop-record]')){
+                  const button=document.createElement('button');
+                  button.type='button';button.dataset.desktopRecord='';
+                  button.innerHTML='<svg viewBox="0 0 32 32" width="28" height="28" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g stroke-width="1.7"><path d="M11 14C10 6 12 3 16 3Q22 3 21 14C21 22 11 22 11 14ZM7 13Q7 23 16 23T25 13M16 23L15.7 28M10 29L22 28"/><path stroke-width="1" d="M12 8l4-1m-4 4 5-1m-5 4 3-.5M8 17q3 8 12 5M4 7l2 2m20-1 2-3"/></g><rect x="7" y="7" width="18" height="18" rx="4" fill="currentColor"/></svg><span></span><time></time>';
+                  button.addEventListener('click',e=>{if(e.isTrusted){e.stopPropagation();toggle();}});
+                  settings.before(button);paint();chrome.webview.postMessage('record-state');
+                }
+                const existing=nav.querySelector('[data-desktop-recordings]');
+                const diary=nav.querySelector('[data-nav=diary],[data-nav=ideas]');
+                if(existing){
+                  if(diary && diary.nextElementSibling!==existing)diary.after(existing);
+                  return;
+                }
                 const link=document.createElement('a');
                 link.className='nav-item';
-                link.dataset.desktopRecordings='';link.href='#recordings';link.title='录音';link.setAttribute('aria-label','录音');
-                link.innerHTML='<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5m-4 0h8"/></svg><span class="nav-label">录音</span>';
+                link.dataset.desktopRecordings='';link.href='#recordings';link.title='录音库';link.setAttribute('aria-label','录音库');
+                link.innerHTML='<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4"/></svg><span class="nav-label">录音库</span>';
                 link.onclick=e=>{e.preventDefault();e.stopPropagation();chrome.webview.postMessage('open-recordings')};
                 link.classList.toggle('active',document.documentElement.hasAttribute('data-desktop-recordings-open'));
-                nav.append(link);
-                // 有新版时，录音下面多出一个「有可用更新」，点一下就关窗安装、装好自动重开。
+                if(diary)diary.after(link);else nav.append(link);
                 const update=document.createElement('a');
                 update.className='nav-item';update.dataset.desktopUpdate='';update.href='#update';
                 update.innerHTML='<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M5 21h14"/></svg><span class="nav-label"></span>';
@@ -173,10 +265,11 @@ internal sealed partial class OriginalUiWindow
                 update.style.color='var(--accent, var(--color-primary))';
               };
               chrome.webview.addEventListener('message',({data})=>{
+                if(data?.kind==='desktop-record'){state=data;paint();return;}
                 if(data?.kind!=='desktop-update')return;
                 updateVersion=typeof data.version==='string' && data.version?data.version:null;paintUpdate();
               });
-              // 录音页打开时，侧栏只高亮「录音」；点侧栏其他模块就收起录音页。
+              // 录音库打开时，侧栏只高亮「录音库」；点侧栏其他模块就收起录音页。
               document.addEventListener('click',e=>{
                 if(!document.documentElement)return;
                 const item=e.target.closest?.('#site-nav .nav-item, #site-nav .brand');
@@ -191,18 +284,238 @@ internal sealed partial class OriginalUiWindow
                 }).observe(document.documentElement,{attributes:true,attributeFilter:['data-desktop-recordings-open']});
                 const style=document.createElement('style');
                 style.textContent='html[data-desktop-recordings-open] #site-nav .nav-item.active:not([data-desktop-recordings]){background:transparent;color:var(--ink-2)}html[data-desktop-recordings-open] #site-nav .nav-item.active:not([data-desktop-recordings])>svg{color:inherit}';
+                style.textContent+=`
+                  #site-nav .sidebar-brand .brand,#app .rl-new[data-rl-action=record]{display:none}
+                  @media(min-width:768px){#site-nav .sidebar-brand{display:none}}
+                  #app #main>.page-tabs:has([data-action=settings-tab]){display:flex;margin-inline:auto;width:100%;max-width:980px;box-sizing:border-box}
+                  #site-nav [data-desktop-record]{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:46px;margin:0 0 8px;
+                    color:var(--color-text,currentColor);background:transparent;border:1.5px solid currentColor;border-radius:16px 12px 17px 11px / 12px 16px 11px 15px;
+                    font:inherit;font-weight:600;font-variant-numeric:tabular-nums;cursor:pointer}
+                  #site-nav [data-desktop-record]:hover{background:var(--color-surface-muted,rgba(128,128,128,.1))}
+                  #site-nav [data-desktop-record][data-active=true]{color:var(--color-danger,#ad4132)}
+                  [data-desktop-record][data-active=true] g,[data-desktop-record][data-active=false] rect{display:none}
+                  [data-desktop-record] svg{flex:none}
+                  [data-desktop-record] span{white-space:nowrap}
+                  [data-desktop-record] time:empty{display:none}
+                  #site-nav .sidebar-bottom{container-type:inline-size}
+                  @container (max-width:132px){
+                    #site-nav [data-desktop-record]{flex-direction:column;gap:1px;padding:3px 0;font-size:min(12px,20cqi);line-height:1.2}
+                    #site-nav [data-desktop-record] svg{width:22px;height:22px}
+                    #site-nav [data-desktop-record][data-active=true] span{display:none}
+                  }
+                `;
                 document.head.append(style);
                 attach();new MutationObserver(attach).observe(document.querySelector('#app') || document.body,{childList:true,subtree:true});
                 chrome.webview.postMessage('desktop-settings/update-read');
               },{once:true});
             }
-            """);
+            """.Replace("__TOGGLE__",toggleToken));
         await core.AddScriptToExecuteOnDocumentCreatedAsync(SettingsScript);
         EnableNativeStickyEntry(core);
 #endif
         await InstallWebsiteFollowAsync(core);
         core.Navigate(WebsiteHome);
     }
+    private const string PageState = """
+        (() => {
+          if (!document.querySelector('meta[name=haoduoyu-shell-version]') || document.querySelector('#app[aria-hidden=true]')) return 0;
+          if (document.querySelector('#main.minimal-login #login-form,#main.minimal-login #setup-form')) return 2;
+          return document.querySelector('.shell[data-user] #main') ? 1 : 0;
+        })()
+        """;
+    private bool loginPage;
+    private int pageProbe;
+    private async Task CheckWebsitePage()
+    {
+        if(surfaceClosed || !IsWebsite(Core.Source))return;
+        int generation=websiteGeneration, probe=++pageProbe;
+        try {
+            var state=await Core.ExecuteScriptAsync(PageState);
+            if(generation!=websiteGeneration || surfaceClosed || probe!=pageProbe || offlineDraftUnsaved)return;
+            if(state=="2"){
+                if(!loginPage)EnterLoginPage();
+                return;
+            }
+            if(state!="1" || websiteReady)return;
+#if DESKTOP_NATIVE_STICKY_CANDIDATE
+            if(logoutGeneration==generation){
+                // A stale shell cannot restore a permit. Even an online 200 while
+                // the sign-out POST is in flight is not a final login decision.
+                if(await Core.ExecuteScriptAsync("window.__desktopSigningOut===true")!="false")return;
+                if(surfaceClosed || generation!=websiteGeneration || probe!=pageProbe)return;
+                RecordingSession user;
+                try{user=await RecordingUser();}
+                catch(Exception){user=new(null,"");}
+                if(surfaceClosed || generation!=websiteGeneration || probe!=pageProbe)return;
+                if(user.Rejected){_=ReturnToLogin();return;}
+                if(user.Offline || user.Owner==null){caption.QueueNotice=LogoutNotice;return;}
+                ClearLogoutNotice();
+            }
+#endif
+            loginPage=false;
+            // 开屏时网站已有装好的新版：先换上，主人看到的第一页就是新版。
+            if (!revealed && await FollowAtStartupAsync(generation)) return;
+            if (generation != websiteGeneration || surfaceClosed || offlineDraftUnsaved || probe!=pageProbe) return;
+            websiteReady = true;
+            try { await RememberWebsiteVersion(generation); } catch (IOException) { /* The live page remains usable. */ }
+            if (generation!=websiteGeneration || surfaceClosed)return;
+            if (websiteError != null) windowSurface.Children.Remove(websiteError);
+            websiteError = null;
+            RevealContent();
+            PublishUpdateState();
+#if DESKTOP_NATIVE_STICKY_CANDIDATE
+            _=ResumeNativeQueues(generation);
+#else
+            ready.TrySetResult();
+#endif
+            _ = CarryPendingTodosAsync();
+            _ = FollowAfterLoadAsync(generation);
+#if !DESKTOP_NATIVE_STICKY_CANDIDATE
+            await OfferWebsiteDraftAsync();
+#endif
+        } catch(Exception ex) when(ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
+    }
+
+    private void VerifyExpiredSession()
+    {
+        if(surfaceClosed || !websiteReady)return;
+        _=ReturnToLogin();
+    }
+
+    private async Task ReturnToLogin()
+    {
+        EnterLoginPage();
+        var generation=websiteGeneration;
+        // Let the website finish forgetting the old session before falling back to a reload.
+        await Task.Delay(1500);
+        if(surfaceClosed || generation!=websiteGeneration || !loginPage)return;
+        try {
+            if(await Core.ExecuteScriptAsync(PageState)!="2" && generation==websiteGeneration && loginPage)
+                Core.Navigate(WebsiteHome);
+        } catch(Exception ex) when(ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
+    }
+
+    private void EnterLoginPage()
+    {
+        loginPage=true;
+        websiteReady=false;
+        ++websiteGeneration; // Cancel recovery and invalidate replies from the old workbench.
+        websiteWorkReminders=[];workRemindersDay=null;
+#if DESKTOP_NATIVE_STICKY_CANDIDATE
+        ClearLogoutNotice();
+        PauseNativeQueues();
+        ForgetRecordingSession();
+        websiteFocusSession=default;websiteFocusKnown=false;focusReadAt=default;
+        caption.Widget.IsEnabled=false;
+        if(stickyWindow?.Content is Haoduoyu.NativeSticky.GlassTodoView view)view.RequireLogin(true);
+#endif
+        if(websiteError!=null)windowSurface.Children.Remove(websiteError);
+        websiteError=null;
+        RevealContent();
+        if(loadingOffscreen)ShowWorkspace();
+    }
+
+#if DESKTOP_NATIVE_STICKY_CANDIDATE
+    private const string LogoutNotice=" · 退出未完成，请联网后重试";
+    private int logoutGeneration=-1;
+    private void ClearLogoutNotice()
+    {
+        if(caption.QueueNotice==LogoutNotice)caption.QueueNotice="";
+    }
+    private async Task RecheckLogoutAsync(int generation)
+    {
+        while(!surfaceClosed && generation==websiteGeneration && !websiteReady){
+            await Task.Delay(TimeSpan.FromSeconds(3));
+            if(surfaceClosed || generation!=websiteGeneration || websiteReady)return;
+            await CheckWebsitePage();
+        }
+    }
+
+    private void LockNativeLogin()
+    {
+        ClearLogoutNotice();
+        ++websiteGeneration;
+        websiteReady=false;
+        ForgetRecordingSession();
+        PauseNativeQueues();
+        caption.Widget.IsEnabled=false;
+        if(stickyWindow?.Content is Haoduoyu.NativeSticky.GlassTodoView pane)pane.RequireLogin(true);
+    }
+
+    private bool nativeQueuesReady;
+    private void PauseNativeQueues()
+    {
+        Interlocked.Increment(ref SiteLogin.RecordingEpoch);
+        nativeQueuesReady=false;
+        recordingIdentity=Haoduoyu.OriginalUi.Recorder.RecordingIdentity.Locked;
+        recordingLibrary=null;
+        CloseRecordings();
+        widgetRecorder?.PauseForLogin();
+    }
+
+    private async Task ResumeNativeQueues(int generation)
+    {
+        bool first=true;
+        while(!surfaceClosed && websiteReady && generation==websiteGeneration){
+            string? scope=null;
+            RecordingSession account=new(null,"");
+            try {
+                scope=await CurrentWebsiteScope();
+                if(surfaceClosed || !websiteReady || generation!=websiteGeneration)return;
+                account=await RecordingUser();
+            } catch(Exception) { /* No verified reader. Leave audio untouched. */ }
+            if(surfaceClosed || !websiteReady || generation!=websiteGeneration)return;
+            if(account.Rejected){_=ReturnToLogin();return;}
+            if(generation==logoutGeneration && (account.Offline || account.Owner==null || scope==null)){
+                caption.QueueNotice=LogoutNotice;
+                await Task.Delay(TimeSpan.FromSeconds(3));
+                continue;
+            }
+            ClearLogoutNotice();
+            if(account.Owner==null)ForgetRecordingSession();
+            bool granted=false;
+            try{
+                if(scope!=null && !account.Offline){
+                    // Separate drafts even when the server exposes one shared workspace alias.
+                    nativeQueuesReady=UseNativeScope(account.Owner??scope);
+                    if(nativeQueuesReady && account.Owner!=null)granted=UseRecordingSession(account,scope);
+                }else if(account.Offline && scopeLoaded && nativeScope!=null){
+                    granted=UseRecordingSession(account,nativeScope);
+                }
+            }catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or JsonException){
+                caption.QueueNotice=" · 账号未能核实，原音仍在本机";
+            }
+            if(!granted && recordingIdentity!=Haoduoyu.OriginalUi.Recorder.RecordingIdentity.Locked){
+                PauseNativeQueues();
+                ForgetRecordingSession();
+                caption.Widget.IsEnabled=false;
+                if(stickyWindow?.Content is Haoduoyu.NativeSticky.GlassTodoView covered)covered.RequireLogin(true);
+                first=true;
+            }
+            if(scope==null && scopeLoaded)ready.TrySetResult();
+            if((first && granted) || nativeQueuesReady){
+                first=false;
+                caption.Widget.IsEnabled=true;
+                ready.TrySetResult();
+                if(stickyWindow?.Content is Haoduoyu.NativeSticky.GlassTodoView view)view.RequireLogin(false);
+                refreshWidget?.Invoke();
+                _=OpenWidgetWhenReadyAsync();
+            }
+            if(nativeQueuesReady){
+                if(File.Exists(OriginFile))_=ShowSkippedItems(nativeScope!,generation);
+                widgetRecorder?.ResumeAfterLogin();
+                _=ReplayWidgetNotes();
+                for(int i=0;i<pendingFocus.Count;i++)
+                    if(Owns(pendingFocus[i].Scope))pendingFocus[i]=pendingFocus[i] with {RetryAt=default};
+                _=PollWebsiteFocus();
+                _=OfferWebsiteDraftAsync();
+                return;
+            }
+            await Task.Delay(TimeSpan.FromSeconds(10));
+        }
+    }
+#endif
+
     private async Task WatchWebsiteAsync(int generation)
     {
         await Task.Delay(TimeSpan.FromSeconds(45));
@@ -240,13 +553,22 @@ internal sealed partial class OriginalUiWindow
         if(method=="widgetServerNotes"){
             call="location.origin==='https://haoduoyu.xyz' && self===top && (async ({date,category})=>{"+
                 "const r=await fetch('/api/v1/note-entries?'+new URLSearchParams({date,category}),{cache:'no-store',headers:{'X-Note-Labels-Version':'3'}});"+
-                "if(!r.ok)throw new Error();return (await r.json()).data;})("+JsonSerializer.Serialize(input)+")";
+                "if(!r.ok)throw Object.assign(new Error(),{status:r.status,code:(await r.json()).error?.code});return (await r.json()).data;})("+JsonSerializer.Serialize(input)+")";
         }
         // Runtime.evaluate omits custom Error fields on rejected promises. Keep the site's HTTP status and code.
         var expression = "Promise.resolve(" + call + ").then(value=>({value}), error=>({status:error?.status??0,code:error?.code??null}))";
         var result = await Core.CallDevToolsProtocolMethodAsync("Runtime.evaluate",
             JsonSerializer.Serialize(new { expression, awaitPromise = true, returnByValue = true }));
         using var doc = JsonDocument.Parse(result);
+        // A definite rejection can arrive just after loginLost has begun navigating.
+        if(doc.RootElement.TryGetProperty("result",out var resultNode) && resultNode.TryGetProperty("value",out var envelope)
+            && envelope.ValueKind==JsonValueKind.Object && envelope.TryGetProperty("status",out var httpStatus)
+            && httpStatus.GetInt32()==401 && envelope.GetProperty("code").GetString()=="LOGIN_REQUIRED"){
+            if(generation==websiteGeneration && !surfaceClosed && !loginPage){
+                _=ReturnToLogin();
+            }
+            throw new WebsiteRequestException(401,"LOGIN_REQUIRED");
+        }
         if (generation != websiteGeneration || doc.RootElement.TryGetProperty("exceptionDetails", out _))
             throw new InvalidOperationException("网站未确认操作，请核对原记录。");
         var reply = doc.RootElement.GetProperty("result").GetProperty("value");
@@ -281,6 +603,9 @@ internal sealed partial class OriginalUiWindow
     {
         if (surfaceClosed || websiteError != null) return;
         websiteReady = false;
+#if DESKTOP_NATIVE_STICKY_CANDIDATE
+        PauseNativeQueues();
+#endif
         RevealContent();
         var panel = new StackPanel { Margin = new Thickness(32), MaxWidth = 600 };
         panel.Children.Add(new TextBlock { Text = "网站暂时打不开", FontSize = 24 });

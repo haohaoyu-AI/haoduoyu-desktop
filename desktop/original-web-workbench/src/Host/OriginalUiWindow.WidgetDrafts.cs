@@ -12,7 +12,7 @@ internal sealed partial class OriginalUiWindow
 {
     private async Task ConfigureWidgetEditors(Haoduoyu.NativeSticky.GlassTodoView view)
     {
-        var root=Path.GetDirectoryName(profileDirectory)!;
+        var root=WidgetRoot;
         var unreadable=new HashSet<string>();
         string Read(string name){
             try{
@@ -32,6 +32,12 @@ internal sealed partial class OriginalUiWindow
                 view.Feedback("未能保存到本机。请保留输入框中的原文，再试一次。");return false;
             }
         }
+        var todo=Read("widget-todo-draft.txt");
+        view.Model.PersistTodo=text=>Save("widget-todo-draft.txt",text);
+        if(todo.Length>0 && !view.Model.NotesTab && view.Model.Draft.Length==0){
+            view.Model.Draft=todo;
+            view.Model.SaveTodoDraft();
+        }
         view.EnableInlineNotes(Read("widget-note-draft.txt"),text=>Save("widget-note-draft.txt",text),async text=>{
             try {
                 var day=DateTime.UtcNow.AddHours(8).ToString("yyyy-MM-dd");
@@ -47,6 +53,7 @@ internal sealed partial class OriginalUiWindow
             var version=row.Version;
             for(int attempt=0;attempt<3;attempt++){
                 try {
+                    if(root!=WidgetRoot)return null;
                     var saved=await WebsiteCallAsync("setTodoNote",new {id=row.Id,note,version});
                     if(saved.GetProperty("id").GetString()==row.Id && NoteText(saved)==note){
                         refreshWidget?.Invoke();return saved.GetProperty("version").GetInt64();
@@ -82,7 +89,7 @@ internal sealed partial class OriginalUiWindow
     private TaskCompletionSource? replayCompletion;
     private bool replayRequested;
     private readonly Dictionary<string,string> widgetFailures=new(StringComparer.OrdinalIgnoreCase);
-    private string WidgetSyncMessage()=>widgetFailures.Values.FirstOrDefault()??"已传到网站 ✓";
+    private string WidgetSyncMessage()=>!nativeQueuesReady?"已存本机，联网后自动补传":widgetFailures.Values.FirstOrDefault()??"已传到网站 ✓";
 
     private sealed class WidgetNoteConflict(string message):Exception(message) { }
 
@@ -138,6 +145,7 @@ internal sealed partial class OriginalUiWindow
 
     private async Task ReplayWidgetNotes()
     {
+        if(!nativeQueuesReady)return;
         replayRequested=true;
         if(replayCompletion is {} running){await running.Task;return;}
         var completion=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -146,7 +154,9 @@ internal sealed partial class OriginalUiWindow
             while(replayRequested){
                 replayRequested=false;
                 var failures=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+                var folder=WidgetDraftsFolder;
                 foreach(var path in PendingWidgetPaths()){
+                    if(!nativeQueuesReady || folder!=WidgetDraftsFolder)break;
                     try{
                         var row=ReadWidgetDraft(path);
                         await SyncWidgetNote(row,row.GetProperty("id").GetGuid());
@@ -162,6 +172,7 @@ internal sealed partial class OriginalUiWindow
                             _=>"还没传上去，原文保存在这台电脑上，稍后会自动再试。"};
                     }
                 }
+                if(folder!=WidgetDraftsFolder)continue;
                 widgetFailures.Clear();
                 foreach(var failure in failures)widgetFailures.Add(failure.Key,failure.Value);
             }
@@ -170,7 +181,7 @@ internal sealed partial class OriginalUiWindow
         }
         finally{replayCompletion=null;completion.TrySetResult();refreshWidget?.Invoke();}
     }
-    private string WidgetDraftsFolder => Path.Combine(Path.GetDirectoryName(profileDirectory)!, "挂件待确认");
+    private string WidgetDraftsFolder => Path.Combine(WidgetRoot, "挂件待确认");
     private string[] PendingWidgetPaths(){
         FileSystemTrust.RejectLinksInExistingPath(WidgetDraftsFolder);
         return Directory.Exists(WidgetDraftsFolder)?Directory.GetFiles(WidgetDraftsFolder,"*.json"):[];

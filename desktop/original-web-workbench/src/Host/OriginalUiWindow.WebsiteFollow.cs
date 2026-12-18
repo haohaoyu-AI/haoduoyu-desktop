@@ -147,7 +147,7 @@ internal sealed partial class OriginalUiWindow
         LiveWebsite && websiteReady && !surfaceClosed && !failed && !flushingClose && !exiting &&
         !offlineDraftUnsaved && !offeringDraft && websiteError == null && websiteCalls == 0 && lastEdits.Length == 0 &&
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
-        recordingPage == null &&
+        recordingPage == null && widgetRecorder?.IsRecording!=true && widgetRecorder?.Changing!=true &&
 #endif
         IsWebsite(Core.Source);
 

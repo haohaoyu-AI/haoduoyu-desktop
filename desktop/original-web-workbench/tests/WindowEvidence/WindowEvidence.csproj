@@ -4,11 +4,13 @@
     <ImplicitUsings>disable</ImplicitUsings><UseWPF>true</UseWPF><UseWindowsForms>true</UseWindowsForms><Nullable>enable</Nullable>
     <AssemblyName>Haoduoyu.OriginalUi.IntegrationTests</AssemblyName><RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <DefineConstants Condition="'$(WidgetAcceptance)' == 'true'">$(DefineConstants);WIDGET_ACCEPTANCE</DefineConstants>
+    <DefineConstants Condition="'$(LoginAcceptance)' == 'true'">$(DefineConstants);LOGIN_ACCEPTANCE</DefineConstants>
     <ApplicationManifest>../../src/Host/app.manifest</ApplicationManifest>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../StableUpdate/UpdateReleaseFixture.cs" Link="UpdateReleaseFixture.cs"/>
     <InstalledAssembly Include="Haoduoyu.OriginalUi;Haoduoyu.OriginalUi.Policy;Microsoft.Web.WebView2.Core;Microsoft.Web.WebView2.Wpf" />
+    <InstalledAssembly Condition="'$(LoginAcceptance)' == 'true'" Include="Haoduoyu.NativeSticky.Core;Haoduoyu.NativeSticky.Wpf" />
     <Reference Include="@(InstalledAssembly)" HintPath="$(AppDir)/%(Identity).dll" Private="false"/>
   </ItemGroup>
 </Project>

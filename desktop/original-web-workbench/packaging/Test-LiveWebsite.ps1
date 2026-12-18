@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$AppDir,[Parameter(Mandatory)][string]$Evidence,[switch]$AcceptanceOnly)
+param([Parameter(Mandatory)][string]$AppDir,[Parameter(Mandatory)][string]$Evidence,[switch]$AcceptanceOnly,[switch]$FreshRecorder)
 $ErrorActionPreference='Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows') {throw 'Temporary Windows runner required'}
 $root=$env:GITHUB_WORKSPACE
@@ -28,6 +28,15 @@ function Recording-Walkthrough {
     $workspace=if ($AcceptanceOnly) {Join-Path $env:LOCALAPPDATA 'HaoduoyuDesktop/v1'} else {Join-Path $temp 'preview-recording-walkthrough'}
     dotnet run --project "$PSScriptRoot/../tests/RecordingSetup" -c Release "-p:AppDir=$AppDir" -- $AppDir $shots $workspace
     if ($LASTEXITCODE) {throw 'Recording migration walkthrough failed'}
+}
+if($FreshRecorder){
+    Set-Content "$temp/website-version.txt" 'B'
+    $p=Start-Fixture
+    try{
+        dotnet run --project "$PSScriptRoot/../tests/RecordingSetup" -c Release "-p:AppDir=$AppDir" -- $AppDir $Evidence "$temp/fresh-recorder"
+        if($LASTEXITCODE){throw 'Fresh recording walkthrough failed'}
+    }finally{Stop-Process -Id $p.Id -Force}
+    return
 }
 if($AcceptanceOnly){
     New-Item -ItemType Directory -Force $Evidence | Out-Null

@@ -525,5 +525,7 @@
     </ListBox>
    </Border>
   </Popup>
+  <Button x:Name="LoginPrompt" Visibility="Collapsed" Background="{DynamicResource SurfaceBrush}"
+          Foreground="{DynamicResource InkBrush}" BorderThickness="0" Content="请到主窗口登录" />
  </Grid>
 </UserControl>

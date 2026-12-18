@@ -28,8 +28,8 @@ internal static class WebsiteEvidence
         return null;
     }
 
-#if WIDGET_ACCEPTANCE
-    private sealed class AcceptanceTone : Haoduoyu.OriginalUi.Recorder.IRecordingCapture
+#if WIDGET_ACCEPTANCE || LOGIN_ACCEPTANCE
+    internal sealed class AcceptanceTone : Haoduoyu.OriginalUi.Recorder.IRecordingCapture
     {
         public Task Start(string directory)
         {
@@ -194,11 +194,13 @@ internal static class WebsiteEvidence
                         window.AttachRecorder(recorder);
                         recorder.Keys.Add("验收音轨", "synthetic:widget-test", "可以用");
                         var key = recorder.Keys.List().Current;
-                        var selection = Path.Combine(recorder.Store,"sync-folder.txt");
+                        var selection = Haoduoyu.OriginalUi.Recorder.RecordingFolder.SelectionFile(recorder.Store,recorder.Reporter.Identity.Owner);
                         File.WriteAllText(selection, Path.Combine(root,"unmounted-fixture"));
                         try {
                             await WidgetEvidence.Upgraded(window,evidence);
                             var saved = new Haoduoyu.OriginalUi.Recorder.RecordingLibrary(recorder.Store).List().Single();
+                            if(!saved.Unclassified)throw new IOException("Widget audio must wait for classification");
+                            typeof(OriginalUiWindow).GetMethod("CloseRecordings",BindingFlags.NonPublic|BindingFlags.Instance)!.Invoke(window,null);
                             await recorder.Delete(saved.Id,false);
                         } finally {
                             recorder.Keys.Delete(key);

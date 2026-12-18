@@ -9,7 +9,14 @@ internal sealed partial class OriginalUiWindow
     private sealed class WebsiteStickyTransport(OriginalUiWindow window) : ILocalTodoTransport
     {
         public string WorkspaceToken => window.profileDirectory + "|public";
-        public Task<JsonElement> CallAsync(string path, string method, JsonElement? body, CancellationToken cancellation)
+        public async Task<JsonElement> CallAsync(string path, string method, JsonElement? body, CancellationToken cancellation)
+        {
+            try {return await Send(path,method,body,cancellation);}
+            catch(WebsiteRequestException ex) when(ex.Status==401 && ex.Code=="LOGIN_REQUIRED"){
+                throw new LocalTodoApiException("LOGIN_REQUIRED",localNotSaved:true);
+            }
+        }
+        private Task<JsonElement> Send(string path, string method, JsonElement? body, CancellationToken cancellation)
         {
             cancellation.ThrowIfCancellationRequested();
             if (method == "PUT" && body is {} note && path.StartsWith("/note-entries/", StringComparison.Ordinal) &&

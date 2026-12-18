@@ -28,7 +28,8 @@ internal sealed class WorkbenchCaption : Grid
     private static readonly FontFamily CaptionFont = new("Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI");
     private readonly Image icon = new() { Width = 16, Height = 16, Margin = new Thickness(12, 0, 8, 0),
         VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
-    private readonly Run name = new(), version = new();
+    private readonly Run name = new(), version = new(), queue = new();
+    internal string QueueNotice {get=>queue.Text;set=>queue.Text=value;}
     private readonly TextBlock title = new() { VerticalAlignment = VerticalAlignment.Center, FontSize = 12,
         TextTrimming = TextTrimming.CharacterEllipsis, IsHitTestVisible = false };
     private readonly StackPanel actions = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Stretch };
@@ -59,7 +60,8 @@ internal sealed class WorkbenchCaption : Grid
 
         name.SetResourceReference(TextElement.ForegroundProperty, "CaptionInk");
         version.SetResourceReference(TextElement.ForegroundProperty, "CaptionQuietInk");
-        title.Inlines.Add(name); title.Inlines.Add(version);
+        queue.SetResourceReference(TextElement.ForegroundProperty, "CaptionQuietInk");
+        title.Inlines.Add(name); title.Inlines.Add(version); title.Inlines.Add(queue);
         var heading = new StackPanel { Orientation = Orientation.Horizontal, IsHitTestVisible = false };
         heading.Children.Add(icon); heading.Children.Add(title);
         Children.Add(heading);

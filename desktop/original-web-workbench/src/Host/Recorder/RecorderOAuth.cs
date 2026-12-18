@@ -13,8 +13,10 @@ namespace Haoduoyu.OriginalUi.Recorder;
 internal sealed record DriveGrant(string Client, string Secret, string Refresh);
 internal static class RecorderOAuth
 {
-    private static readonly HttpClientHandler Handler=new(){AllowAutoRedirect=false};
-    internal static readonly HttpClient Http=new(Handler,false){Timeout=TimeSpan.FromMinutes(3)};
+    // 不自己存 cookie：网站登录只从窗口借（SiteLoginHandler），网站退回公开模式后就不会再带着旧登录。
+    private static readonly HttpClientHandler Handler=new(){AllowAutoRedirect=false,UseCookies=false};
+    // 录音整理、录音库、AI 密钥都走这一个；网站打开登录以后借窗口里的登录。
+    internal static readonly HttpClient Http=new(new SiteLoginHandler(Handler),false){Timeout=TimeSpan.FromMinutes(3)};
     // The Drive uploader applies a deadline based on the byte length of each request.
     internal static readonly HttpClient UploadHttp=new(Handler,false){Timeout=Timeout.InfiniteTimeSpan};
     private const string Scope="https://www.googleapis.com/auth/drive.file";

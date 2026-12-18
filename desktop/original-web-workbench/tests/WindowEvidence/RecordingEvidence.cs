@@ -21,10 +21,13 @@ internal static class RecordingEvidence
         const string newest="66660000000040008000000000000001";
         var store=Directory.CreateDirectory(Path.Combine(root,"WidgetRecordings")).FullName;
         var tone=Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"recording-tone.mp3");
+        var identity=typeof(OriginalUiWindow).GetField("recordingIdentity",flags)?.GetValue(window);
+        var scope=identity?.GetType().GetProperty("Owner")?.GetValue(identity) as string;
+        if(scope!=new string('3',64))throw new IOException("Missing verified recording owner from isolated login");
         void Seed(string id,string day,string title,string text)
         {
             var dir=Directory.CreateDirectory(Path.Combine(store,id)).FullName;
-            File.WriteAllText(Path.Combine(dir,"job.json"),JsonSerializer.Serialize(new {Id=id,Started=day,Seconds=1,Phase="done",
+            File.WriteAllText(Path.Combine(dir,"job.json"),JsonSerializer.Serialize(new {Id=id,RecordingScope=scope,BusinessDay=day[..10],Mode=id==newest?"long":"diary",Started=day,Seconds=1,Phase="done",Library="done",
                 DriveIds=new System.Collections.Generic.Dictionary<string,string>{{id,"synthetic-folder"}}}));
             File.Copy(tone,Path.Combine(dir,"音频.mp3"),true);
             File.WriteAllText(Path.Combine(dir,"AI整理.md"),"## "+title+"\n\n"+text);
@@ -37,15 +40,15 @@ internal static class RecordingEvidence
         UpdateReleaseFixture? fixture=null;
         using var release=showUpdate?new HttpClient(fixture=new UpdateReleaseFixture(
             Directory.GetFiles(Path.Combine(Environment.GetEnvironmentVariable("GITHUB_WORKSPACE")!,"release-assets"),"*.msi").Single(),
-            "3.9.10","3.10.0"){Newer=true}):null;
+            "3.10.0","3.11.0"){Newer=true}):null;
         using var menu=new System.Windows.Forms.ContextMenuStrip();
         FrameworkElement? card=null;
         if(release!=null){
             // WindowEvidence also compiles against historical installers without an updater.
             var updateRoot=Directory.CreateTempSubdirectory().FullName;
             var cache=Directory.CreateDirectory(Path.Combine(updateRoot,"Updates")).FullName;
-            File.WriteAllLines(Path.Combine(cache,"install.log.error"),new[]{"3.10.0","Installer failed (1625)"});
-            File.WriteAllText(Path.Combine(cache,"Haoduoyu.Desktop-3.10.0-win-x64.msi.failed"),"rejected package");
+            File.WriteAllLines(Path.Combine(cache,"install.log.error"),new[]{"3.11.0","Installer failed (1625)"});
+            File.WriteAllText(Path.Combine(cache,"Haoduoyu.Desktop-3.11.0-win-x64.msi.failed"),"rejected package");
             // An older published updater in this same job can leave an ungrouped toast.
             // Win32 cannot remove that old entry by tag. Check its original identity and
             // separately seed a candidate toast that failure handling must withdraw.
@@ -53,11 +56,11 @@ internal static class RecordingEvidence
             string Identity(Windows.UI.Notifications.ToastNotification t)=>t.Group+"|"+t.ExpirationTime?.UtcTicks+"|"+t.Content.GetXml();
             var oldToasts=history.GetHistory(App.ProductionWorkspaceName)
                 .Where(t=>t.Tag=="desktop-update" && t.Group!="updates").Select(Identity).ToHashSet();
-            Call("ShowUpdateNotification",new Version(3,10,0));
+            Call("ShowUpdateNotification",new Version(3,11,0));
             for(int i=0;i<50 && !history.GetHistory(App.ProductionWorkspaceName).Any(t=>t.Tag=="desktop-update" && t.Group=="updates");i++)await Task.Delay(100);
             if(!history.GetHistory(App.ProductionWorkspaceName).Any(t=>t.Tag=="desktop-update" && t.Group=="updates"))
                 throw new IOException("Windows did not store the candidate installation notification");
-            Call("WatchUpdates",updateRoot,release,new Version(3,9,10),null!);
+            Call("WatchUpdates",updateRoot,release,new Version(3,10,0),null!);
             Call("AddUpdateMenuItem",menu);
             var surface=(Panel)typeof(OriginalUiWindow).GetField("windowSurface",flags)!.GetValue(window)!;
             card=surface.Children.OfType<FrameworkElement>().Single(c=>c.GetType().Name=="UpdateCard");
@@ -84,8 +87,8 @@ internal static class RecordingEvidence
             await window.Core.ExecuteScriptAsync(mode=="dark" ? "document.documentElement.dataset.skin='night'" : "delete document.documentElement.dataset.skin");
             Call("RecordingChanged",newest,"整理好了",true);
             await Task.Delay(250);
-            var caption=(Button)typeof(OriginalUiWindow).GetField("recordingsButton",flags)!.GetValue(window)!;
-            if((string)caption.Content!="\uE720")throw new IOException("Missing recording completion in workbench");
+            if(await window.Core.ExecuteScriptAsync("document.querySelectorAll('[data-desktop-record]').length===1 && !!document.querySelector('[data-desktop-record]+[data-nav=settings]')")!="true")
+                throw new IOException("Missing unique sidebar recorder");
             if(mode=="light")await new LiveCapture(window,target).Still("completion-"+mode);
             if(mode=="light")await window.Core.ExecuteScriptAsync("document.querySelector('[data-desktop-recordings]').click()");
             else {
@@ -119,22 +122,54 @@ internal static class RecordingEvidence
                 var page=(WebView2CompositionControl)typeof(OriginalUiWindow).GetField("recordingPage",flags)!.GetValue(window)!;
                 await new LiveCapture(window,target).Still("completion-"+mode,page);
             }
+            await Check("!document.querySelector('#record') && document.querySelector('h1').textContent==='录音库'");
+            await core.ExecuteScriptAsync("document.querySelector('[data-filter=long]').click()");
+            await Check("document.querySelectorAll('#list button').length===1 && document.querySelector('#title').textContent==='植物观察册的第一页'");
+            await Shot("long-filter");
+            await core.ExecuteScriptAsync("document.querySelector('[data-filter]').click()");
             await Shot("analysis");
             await core.ExecuteScriptAsync("document.querySelector('#full').click()");
             await Check("document.querySelector('article').textContent.includes('放大镜')");
             await Shot("transcript");
             await core.ExecuteScriptAsync("document.querySelector('#search').value='展品';document.querySelector('#search').dispatchEvent(new Event('input'))");
             await Check("document.querySelectorAll('#list button').length===1 && document.querySelector('#title').textContent==='周末展台安排'");
+            await Check("document.querySelector('#places').textContent.includes('算进 12月2日 的日记')");
             await Shot("list-search");
             for(int n=0;n<50 && await core.ExecuteScriptAsync("document.querySelector('audio').duration>0")!="true";n++)await Task.Delay(100);
             await Check("document.querySelector('audio').duration>0 && (document.querySelector('audio').currentTime=.4)>0");
             const string broken="66660000000040008000000000000009";
             string failedDir=Directory.CreateDirectory(Path.Combine(store,broken)).FullName;
             string syncRoot=Directory.CreateDirectory(Path.Combine(root,"synthetic-drive")).FullName;
-            File.WriteAllText(Path.Combine(failedDir,"job.json"),JsonSerializer.Serialize(new {Id=broken,Started="2026-12-03T15:00:00+08:00",Seconds=1,Phase="audio",Paused=true,Attempts=1,
+            File.WriteAllText(Path.Combine(failedDir,"job.json"),JsonSerializer.Serialize(new {Id=broken,RecordingScope=scope,Started="2026-12-03T15:00:00+08:00",Seconds=1,Phase="audio",Paused=true,Attempts=1,
                 Status="录音文件不完整，没法转成文字。",SyncRoot=""}));
+            // Never carry a WebView reference over a reader open. Only accept the requested
+            // row in the current reader of the same verified account.
             Call("ShowRecordings",broken);
-            for(int i=0;i<80 && await core.ExecuteScriptAsync("!document.querySelector('#retry').hidden")!="true";i++)await Task.Delay(100);
+            int reopenCount=0;
+            bool reopening=false;
+            for(int i=0;;i++){
+                if(i==120)throw new IOException("The active recording reader never selected the failed job");
+                var current=(WebView2CompositionControl?)typeof(OriginalUiWindow).GetField("recordingPage",flags)!.GetValue(window);
+                if(current!=null)reopening=false;
+                if(current?.CoreWebView2 is {} live){
+                    try{
+                        if(await live.ExecuteScriptAsync($"document.querySelector('[data-recording-id=\"{broken}\"]')?.getAttribute('aria-current')==='true' && !document.querySelector('#retry').hidden")=="true"){
+                            core=live;
+                            break;
+                        }
+                    }catch(InvalidOperationException) when(!ReferenceEquals(current,typeof(OriginalUiWindow).GetField("recordingPage",flags)!.GetValue(window))){}
+                }else if(current==null){
+                    var active=typeof(OriginalUiWindow).GetField("recordingIdentity",flags)!.GetValue(window);
+                    if(!Equals(active,identity))throw new IOException("Reader owner changed during selection");
+                    // SidebarWidth is asynchronous. Count reopen attempts, not polls of the same open.
+                    if(!reopening){
+                        if(++reopenCount>1)throw new IOException("Recording reader closed repeatedly");
+                        reopening=true;
+                        Call("ShowRecordings",broken);
+                    }
+                }
+                await Task.Delay(100);
+            }
             await Check("!!document.querySelector('#list .list-retry') && !document.querySelector('#retry').hidden && document.querySelector('#status').classList.contains('failed')");
             await Check("document.querySelector('.tabs').hidden && document.querySelector('#body').textContent.includes('没整理成功')");
             await Shot("delete-1-failed");
@@ -165,7 +200,10 @@ internal static class RecordingEvidence
             await Check("document.querySelector('#listNotice').textContent.includes('12-03 15:00')");
             await Shot("delete-4-removed");
             await core.ExecuteScriptAsync("document.querySelector('#back').click()");
-            await Task.Delay(150);
+            for(int n=0;typeof(OriginalUiWindow).GetField("recordingPage",flags)!.GetValue(window)!=null;n++){
+                if(n>=80)throw new IOException("Reader did not close before navigation");
+                await Task.Delay(50);
+            }
             Call("ShowRecordings",newest);
             CoreWebView2? reopened=null;
             for(int i=0;i<100;i++){
@@ -177,7 +215,10 @@ internal static class RecordingEvidence
             await Check("document.querySelectorAll('#list button').length===2 && !document.querySelector('#list').textContent.includes('12-03 15:00')");
             await Shot("delete-5-reopened");
             await core.ExecuteScriptAsync("document.querySelector('#back').click()");
-            await Task.Delay(150);
+            for(int n=0;typeof(OriginalUiWindow).GetField("recordingPage",flags)!.GetValue(window)!=null;n++){
+                if(n>=80)throw new IOException("Reader did not close before navigation");
+                await Task.Delay(50);
+            }
             await window.Core.ExecuteScriptAsync("document.querySelector('[data-nav=settings]').click()");
             foreach(var (tab,id,prefix) in new[]{("ai","desktop-ai-settings","04"),("todo","desktop-widget-tags-settings","05")}){
                 for(int n=0;;n++){
@@ -195,8 +236,8 @@ internal static class RecordingEvidence
             if(card!=null){
                 menu.Items[0].PerformClick();
                 // 卡片会先显示「正在检查更新…」，等到检查结果出来。
-                for(int i=0;i<200 && (!card.IsVisible || ((TextBlock)card.FindName("Message")).Text!="3.9.10 → 3.10.0");i++)await Task.Delay(100);
-                if(!card.IsVisible || ((TextBlock)card.FindName("Message")).Text!="3.9.10 → 3.10.0")
+                for(int i=0;i<200 && (!card.IsVisible || ((TextBlock)card.FindName("Message")).Text!="3.10.0 → 3.11.0");i++)await Task.Delay(100);
+                if(!card.IsVisible || ((TextBlock)card.FindName("Message")).Text!="3.10.0 → 3.11.0")
                     throw new IOException("The upgraded application did not offer the simulated next version");
                 await Task.Delay(450);
                 if((((System.Windows.Media.SolidColorBrush)((Border)card).Background).Color.R<128)!=(mode=="dark"))
@@ -235,19 +276,19 @@ internal static class RecordingEvidence
             await Until("document.querySelector('#desktop-update')?.classList.contains('is-checking')===true && document.querySelector('#desktop-update-label')?.textContent.includes('正在检查')");
             await Shot("update-checking");
             fixture.HoldApi.TrySetResult(true);
-            await Until("(document.querySelector('#desktop-update-line')?.textContent||'').includes('已是最新（3.9.10）')");
+            await Until("(document.querySelector('#desktop-update-line')?.textContent||'').includes('已是最新（3.10.0）')");
             await Shot("update-latest");
             fixture.Newer=true;fixture.RejectDigest=true;
             fixture.StallDownload=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             menu.Items[0].PerformClick();
-            await Until("(()=>{const t=document.querySelector('#desktop-update-line')?.textContent||'';const m=t.match(/下载中\\s+(\\d+)%/);return !!(m&&Number(m[1])>=20&&t.includes('3.10.0'));})()");
+            await Until("(()=>{const t=document.querySelector('#desktop-update-line')?.textContent||'';const m=t.match(/下载中\\s+(\\d+)%/);return !!(m&&Number(m[1])>=20&&t.includes('3.11.0'));})()");
             await Shot("update-downloading");
             fixture.StallDownload.TrySetResult(true);
             await Until("(document.querySelector('#desktop-update-line')?.textContent||'').includes('校验失败') && document.querySelector('#desktop-update-retry')?.style.display!=='none'");
             await Shot("update-failed-retry");
             fixture.RejectDigest=false;
             menu.Items[0].PerformClick();
-            await Until("(document.querySelector('#desktop-update-line')?.textContent||'').includes('有可用更新 3.10.0')");
+            await Until("(document.querySelector('#desktop-update-line')?.textContent||'').includes('有可用更新 3.11.0')");
             await Shot("update-ready");
         }finally{
             fixture.HoldApi?.TrySetResult(true);

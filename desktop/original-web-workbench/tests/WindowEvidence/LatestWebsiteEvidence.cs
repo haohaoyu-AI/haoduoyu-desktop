@@ -151,6 +151,21 @@ internal static class LatestWebsiteEvidence
                 await capture.Still("05-diary");
                 Note("日记页已打开");
 
+                await Until("document.querySelector('#site-nav [data-nav=diary]+[data-desktop-recordings]')", "library after diary");
+                await Js("document.querySelector('#site-nav [data-nav=settings]').click();true");
+                await Until("document.querySelector('#main>.page-tabs [data-action=settings-tab]') && document.querySelector('#desktop-update-settings')", "settings tabs");
+                await Until("""
+                    (()=>{
+                      const left=s=>document.querySelector(s).getBoundingClientRect().left;
+                      return !document.querySelector('#site-nav .brand').offsetWidth &&
+                        Math.abs(left('#page-header')-left('#main>.page-tabs'))<1 &&
+                        Math.abs(left('#desktop-update-settings')-left('#main>.page-tabs'))<1;
+                    })()
+                    ""","settings alignment and single brand");
+                await capture.Still("05-settings-aligned");
+                await Js("document.querySelector('[data-nav=diary]').click();true");
+                await Until("document.querySelector('#diary')", "return to diary");
+
                 // 6. 挂件：读网站上的待办，浅色和深色毛玻璃。
                 window.Caption.Widget.IsChecked = true;
                 Window? widget = null;
@@ -319,7 +334,7 @@ internal static class LatestWebsiteEvidence
         return code;
     }
 
-    private static void ShotAround(Window widget, string file)
+    internal static void ShotAround(Window widget, string file)
     {
         var origin = widget.PointToScreen(new Point(0, 0));
         var corner = widget.PointToScreen(new Point(widget.ActualWidth, widget.ActualHeight));

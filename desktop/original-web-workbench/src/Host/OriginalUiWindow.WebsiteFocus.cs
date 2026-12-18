@@ -7,7 +7,7 @@ namespace Haoduoyu.OriginalUi;
 internal sealed partial class OriginalUiWindow
 {
     private sealed record LocalFocusRecord(Guid Id,DateTimeOffset StartedAt,string? Label,string? TodoId,string? TodoText,
-        DateTimeOffset? EndedAt=null,int FocusedSeconds=0,DateTimeOffset RetryAt=default);
+        DateTimeOffset? EndedAt=null,int FocusedSeconds=0,DateTimeOffset RetryAt=default,string? Scope=null);
     private sealed record FocusUploadLog(Guid Id,DateTimeOffset At,string Code);
     private sealed record LocalFocusState(FocusSession Timer,LocalFocusRecord? Recording,List<LocalFocusRecord> Pending,
         List<FocusUploadLog>? Skipped=null);
@@ -35,12 +35,13 @@ internal sealed partial class OriginalUiWindow
 
     private async Task PollWebsiteFocus()
     {
-        if(!LiveWebsite || !websiteReady || !await websiteFocusGate.WaitAsync(0))return;
+        if(!LiveWebsite || !websiteReady || !nativeQueuesReady || !await websiteFocusGate.WaitAsync(0))return;
         try {
             await ReadWebsiteFocus();
             bool uploaded=false;
             foreach(var record in pendingFocus.ToArray()){
-                if(record.RetryAt>DateTimeOffset.UtcNow)continue;
+                if(!nativeQueuesReady)return;
+                if(!Owns(record.Scope) || record.RetryAt>DateTimeOffset.UtcNow)continue;
                 try {
                     var saved=await WebsiteCallAsync("focusRecord",new {id=record.Id,startedAt=record.StartedAt,endedAt=record.EndedAt,
                         focusedSeconds=record.FocusedSeconds,label=record.Label,todoId=record.TodoId,todoText=record.TodoText});
@@ -82,7 +83,7 @@ internal sealed partial class OriginalUiWindow
             Math.Clamp((int)Math.Max(0,(end-midnight).TotalSeconds),0,amount);
         int total=websiteDay==beijing.ToString("yyyy-MM-dd")?websiteTodaySeconds:0;
         foreach(var pending in pendingFocus)
-            if(pending.EndedAt is {} end)total+=SinceMidnight(end,pending.FocusedSeconds);
+            if(Owns(pending.Scope) && pending.EndedAt is {} end)total+=SinceMidnight(end,pending.FocusedSeconds);
         bool running=HasWebsiteFocus && websiteFocusSession.GetProperty("status").GetString()=="running";
         var elapsed=running?(int)Math.Clamp((now-focusReadAt).TotalSeconds,0,86400):0;
         if(running)total+=SinceMidnight(now,elapsed);
@@ -131,7 +132,7 @@ internal sealed partial class OriginalUiWindow
                 await ReadWebsiteFocus();
             } else {
                 if(!focus.Active && action is ("start" or "again") && LiveWebsite)
-                    localFocusRecord=new(Guid.NewGuid(),FocusClock.GetUtcNow(),null,row?.Id,row?.Text);
+                    localFocusRecord=new(Guid.NewGuid(),FocusClock.GetUtcNow(),null,row?.Id,row?.Text,Scope:nativeScope);
                 ChangeFocus((state,now)=>action switch {
                     "start"=>state.Start(now),"again"=>state.Again(now),"end"=>state.End(now),
                     _=>state.Started.HasValue?state.Pause(now):state.Resume(now)});

@@ -30,7 +30,7 @@ try
     if(!prepared.CanTranscode)throw new Exception("Windows MP3 codec unavailable");
     await prepared.TranscodeAsync();
 
-    var job=new RecordingJob{Started=new DateTimeOffset(2026,12,3,23,59,59,TimeSpan.FromHours(8)),Seconds=1,Phase="queued"};
+    var job=new RecordingJob{RecordingScope=ModeTests.Session.Owner,Started=new DateTimeOffset(2026,12,3,23,59,59,TimeSpan.FromHours(8)),Seconds=1,Phase="queued"};
     var fake=new GoogleFixture(); using var http=new HttpClient(fake);
     var drive=new RecordingDrive(http,"synthetic-token",dir);
     await drive.Archive(job,dir,false,default);
@@ -49,11 +49,12 @@ try
         info["created_at"]!.GetValue<string>()!="2026-12-03T23:59:59+08:00" ||
         !info["content_complete"]!.GetValue<bool>())throw new Exception("Archive compatibility or deduplication failed");
     bool online=false;
-    var queued=new RecordingJob{Phase="queued",Seconds=1};
+    var queued=new RecordingJob{RecordingScope=ModeTests.Session.Owner,Phase="queued",Seconds=1};
     string pending=Directory.CreateDirectory(Path.Combine(dir,queued.Id)).FullName;
     File.Copy(Path.Combine(dir,RecordingFiles.Audio),Path.Combine(pending,RecordingFiles.Audio));
     queued.Save(pending);
     var queue=new RecordingQueue(dir,http,_=>Task.FromResult<string?>("test"),()=>online);
+    queue.Reporter.Identity=ModeTests.Session;
     await queue.Run(false,default);
     if(fake.ModelCalls!=1 || !queue.Notice.Contains("等待联网"))throw new Exception("Offline job not retained");
     var stages=new List<string>();
@@ -79,7 +80,7 @@ try
     await queue.Run(true,default);
     if(fake.ModelCalls!=2)throw new Exception("Completed job billed again");
     fake.Limited=true;
-    var waiting=new RecordingJob{Phase="queued",Seconds=1};
+    var waiting=new RecordingJob{RecordingScope=ModeTests.Session.Owner,Phase="queued",Seconds=1};
     string limited=Directory.CreateDirectory(Path.Combine(dir,waiting.Id)).FullName;
     File.Copy(Path.Combine(dir,RecordingFiles.Audio),Path.Combine(limited,RecordingFiles.Audio));
     waiting.Save(limited);
@@ -89,13 +90,14 @@ try
     if(fake.ModelCalls!=3 || held.Paused || held.Attempts!=1 || held.ModelCalls!=0 || held.RetryAfter<=DateTimeOffset.UtcNow)
         throw new Exception("Daily quota rejection caused a retry or discarded the pending job");
     var unstableRoot=Directory.CreateDirectory(Path.Combine(dir,"transient-fixture")).FullName;
-    var unstable=new RecordingJob{Phase="audio",Seconds=1};
+    var unstable=new RecordingJob{RecordingScope=ModeTests.Session.Owner,Phase="audio",Seconds=1};
     var unstableDir=Directory.CreateDirectory(Path.Combine(unstableRoot,unstable.Id)).FullName;
     File.Copy(Path.Combine(dir,RecordingFiles.Audio),Path.Combine(unstableDir,RecordingFiles.Audio));
     unstable.Save(unstableDir);
     var unstableHttp=new GoogleFixture{Unavailable=true};
     using var retryHttp=new HttpClient(unstableHttp);
     var unstableQueue=new RecordingQueue(unstableRoot,retryHttp,_=>Task.FromResult<string?>("test"),()=>true);
+    unstableQueue.Reporter.Identity=ModeTests.Session;
     for(int n=0;n<5;n++){
         await unstableQueue.Run(true,default);
         var state=JsonSerializer.Deserialize<RecordingJob>(File.ReadAllText(Path.Combine(unstableDir,"job.json")))!;
@@ -106,7 +108,7 @@ try
     await unstableQueue.Run(true,default);
     if(!File.Exists(Path.Combine(unstableDir,RecordingFiles.Analysis)))throw new Exception("Gemini did not recover after five 503 replies");
     string longStore=Directory.CreateDirectory(Path.Combine(dir,"long-fixture")).FullName;
-    var longJob=new RecordingJob{Phase="queued",Seconds=3600,Attempts=4};
+    var longJob=new RecordingJob{RecordingScope=ModeTests.Session.Owner,Phase="queued",Seconds=3600,Attempts=4};
     string longDir=Directory.CreateDirectory(Path.Combine(longStore,longJob.Id)).FullName;
     string longMp3=Path.Combine(longDir,RecordingFiles.Audio);
     var tone=RecordingFiles.Chunks(File.ReadAllBytes(Path.Combine(dir,RecordingFiles.Audio))).Single();
@@ -121,6 +123,7 @@ try
     bool driveReady=false;
     var longQueue=new RecordingQueue(longStore,longHttp,_=>driveReady?Task.FromResult<string?>("test"):
         throw new RecordingIssue("Drive 授权失效或暂不可用",credential:"Drive"),()=>true,longHttp);
+    longQueue.Reporter.Identity=ModeTests.Session;
     RecordingJob LongState()=>JsonSerializer.Deserialize<RecordingJob>(File.ReadAllText(Path.Combine(longDir,"job.json")))!;
     await longQueue.Run(false,default);
     if(LongState().Credential!="Drive" || LongState().Attempts!=5)throw new Exception("Drive credential pause missing");
@@ -133,7 +136,7 @@ try
     if(LongState().Paused || LongState().RetryAfter<=DateTimeOffset.UtcNow || LongState().Attempts!=1 || longFake.LargestAudio!=length)
         throw new Exception("Reconnect did not upload full hour, reset attempts, and pause on invalid AI key");
     longFake.Unavailable=false;
-    var unknown=new RecordingJob{Phase="audio",Paused=true,Status="上次 AI 请求结果未知"};
+    var unknown=new RecordingJob{RecordingScope=ModeTests.Session.Owner,Phase="audio",Paused=true,Status="上次 AI 请求结果未知"};
     var unknownDir=Directory.CreateDirectory(Path.Combine(longStore,unknown.Id)).FullName;
     unknown.Save(unknownDir);
     await longQueue.Run(true,default,longJob.Id);
@@ -145,18 +148,19 @@ try
         throw new Exception("Long recording credential recovery, segment count or archive checksum failed");
     var localStore=Directory.CreateDirectory(Path.Combine(dir,"folder-fixture")).FullName;
     var mount=Path.Combine(localStore,"mount","好多鱼录音");
-    var localJob=new RecordingJob{Phase="queued",SyncRoot=mount,Seconds=1};
+    var localJob=new RecordingJob{RecordingScope=ModeTests.Session.Owner,Phase="queued",SyncRoot=mount,Seconds=1};
     var localDir=Directory.CreateDirectory(Path.Combine(localStore,localJob.Id)).FullName;
     File.Copy(wav,Path.Combine(localDir,"unrelated.txt"));
     File.Copy(Path.Combine(dir,RecordingFiles.Audio),Path.Combine(localDir,RecordingFiles.Audio));localJob.Save(localDir);
     using var mountHttp=new HttpClient(new GoogleFixture());
-    var localQueue=new RecordingQueue(localStore,mountHttp,_=>Task.FromResult<string?>(null),()=>true,syncFolder:()=>mount);
+    var localQueue=new RecordingQueue(localStore,mountHttp,_=>Task.FromResult<string?>(null),()=>true,syncFolder:_=>mount);
+    localQueue.Reporter.Identity=ModeTests.Session;
     var localIndex=new RecordingLibrary(localStore);
     await localQueue.Run(false,default);
     if(localIndex.Read(localJob.Id).Paused || localIndex.Read(localJob.Id).Status!=RecordingFolder.Waiting || Directory.Exists(mount))
         throw new Exception("An unmounted folder must be retained for automatic retry");
-    RecordingFolder.Select(localStore,mount+Path.DirectorySeparatorChar);
-    if(RecordingFolder.Find(localStore)!=mount)throw new Exception("Nested archive root");
+    RecordingFolder.Select(localStore,ModeTests.Session.Owner,mount+Path.DirectorySeparatorChar);
+    if(RecordingFolder.Selected(localStore,ModeTests.Session.Owner)!=mount)throw new Exception("Nested archive root");
     await localQueue.Run(false,default);
     if(localIndex.Read(localJob.Id).Phase!="done")throw new Exception("Mount did not resume job: "+localIndex.Read(localJob.Id).Status);
     var remote=RecordingFolder.DirectoryFor(mount,localJob);
@@ -200,6 +204,7 @@ try
     }finally{keys.Delete(id);}
     await ModeTests.Run(Directory.CreateDirectory(Path.Combine(dir,"modes")).FullName,File.ReadAllBytes(Path.Combine(dir,RecordingFiles.Audio)));
     StartProblemTests.Run();
+    await SiteLoginTests.Run();
     Console.WriteLine($"Verified {length} bytes of synthetic MP3, eight segments and credential-specific automatic recovery.");
     Console.WriteLine("Windows synthetic MP3, early diary metadata, four archive files, restart deduplication, and successful segment checkpoint verified.");
 }

@@ -6,13 +6,15 @@ namespace Haoduoyu.OriginalUi.Recorder;
 
 internal sealed record RecordingEntry(string Id,string Title,string Date,string Duration,string Status,
     string Analysis,string Transcript,bool HasAudio,bool HasFolder,bool CanRetry,bool Archived,bool Failed,string? SetupHint,
-    string Mode="",RecordingPlace[]? Places=null,bool InLibrary=false);
+    string Mode="",RecordingPlace[]? Places=null,bool InLibrary=false,bool Unclassified=false,string PreferredMode="",double Seconds=0);
 
 /// <summary>录音去了哪儿：碎碎念、哪天的日记、Drive 文件夹、网站录音库。Done 为 false 时还在等。</summary>
 internal sealed record RecordingPlace(string Text,bool Done);
 
-internal sealed class RecordingLibrary(string store)
+internal sealed class RecordingLibrary(string store,RecordingIdentity? identity)
 {
+    // The installer verifier runs this same call against the original 3.10.0 binary.
+    internal RecordingLibrary(string store):this(store,null){}
     internal string DirectoryFor(string id)
     {
         if (!Guid.TryParseExact(id,"N",out _)) throw new RecordingIssue("录音编号无效");
@@ -22,9 +24,8 @@ internal sealed class RecordingLibrary(string store)
     internal RecordingJob Read(string id)
     {
         var path=Path.Combine(DirectoryFor(id),"job.json");
-        using var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete);
-        var job=JsonSerializer.Deserialize<RecordingJob>(stream);
-        return job?.Id==id ? job : throw new RecordingIssue("本机录音索引需核对");
+        var job=RecordingJob.Read(path);
+        return job?.Id==id && (identity==null || identity.Owns(job)) ? job : throw new RecordingIssue("本机录音索引需核对");
     }
 
     internal static string Title(RecordingJob job,string analysis)
@@ -44,9 +45,14 @@ internal sealed class RecordingLibrary(string store)
         if(!RecordingModes.Known(job.Mode))return [];
         bool done=job.Phase=="done";
         var places=new List<RecordingPlace>();
-        if(job.Mode=="note")
-            places.Add(job.NoteSaved?new RecordingPlace($"已存进 {Day(job.NoteDate)} 的碎碎念",true):new RecordingPlace(done?"等网站打开后存进碎碎念":"转好后存进碎碎念",false));
-        if(job.Mode=="diary")places.Add(new RecordingPlace($"算进 {Day(job.BusinessDay)} 的日记",false));
+        if(job.Mode=="note"){
+            var saved=DateOnly.TryParseExact(job.NoteDate,"yyyy-MM-dd",out _)?$"已存进 {Day(job.NoteDate)} 的碎碎念":"已存进碎碎念";
+            places.Add(job.NoteNeedsCheck?new RecordingPlace("原声已保留，点重试只核对网站记录",false):
+                job.NoteSaved?new RecordingPlace(job.NoteDeleted?"网站上的碎碎念已删除":saved,true):
+                new RecordingPlace(done?"等网站打开后存进碎碎念":"转好后存进碎碎念",false));
+        }
+        if(job.Mode=="diary" && DateOnly.TryParseExact(job.BusinessDay,"yyyy-MM-dd",out _))
+            places.Add(new RecordingPlace($"算进 {Day(job.BusinessDay)} 的日记",false));
         if(done)places.Add(new RecordingPlace($"已存 Drive：好多鱼录音 / {job.Classification} / {job.Started:yyyy-MM}",true));
         if(job.Library=="done")places.Add(new RecordingPlace("网站和手机也能看到",true));
         return places.ToArray();
@@ -85,14 +91,15 @@ internal sealed class RecordingLibrary(string store)
                 };
                 bool done=job.Phase=="done";
                 bool pending=job.Status is "上传中" or "转写中" or "正在保存整理结果" or "已存本机 · 等待同步" or "已恢复中断的录音";
-                bool failed=!done && (!pending || job.Blocked || job.Paused || job.Attempts>0);
+                bool unclassified=job.Phase=="unclassified";
+                bool failed=!done && !unclassified && (!pending || job.Blocked || job.Paused || job.Attempts>0);
                 string reason=pending?"上次整理中断，请重试。":setupHint??Status(job);
-                string status=done?(job.WebsiteNotice.Length==0?"整理好了":"整理好了 · "+job.WebsiteNotice):failed?"失败 · "+reason:"转写中";
+                string status=job.NoteNeedsCheck?"碎碎念保存冲突，已暂停补传":unclassified?job.Status:done?(job.WebsiteNotice.Length==0?"整理好了":"整理好了 · "+job.WebsiteNotice):failed?"失败 · "+reason:"转写中";
                 items.Add((time,new(id,Title(job,summary),time.ToString("yyyy-MM-dd HH:mm"),
                     $"{(int)duration.TotalMinutes}:{duration.Seconds:00}",status,
                     summary,Text(RecordingFiles.Transcript),File.Exists(Path.Combine(dir,RecordingFiles.Audio)),
-                    job.SyncRoot.Length>0 || job.DriveIds.ContainsKey(id),failed,done,failed,setupHint,
-                    RecordingModes.Known(job.Mode)?job.Mode:"",Places(job),job.Library=="done")));
+                    job.SyncRoot.Length>0 || job.DriveIds.ContainsKey(id),failed || job.NoteNeedsCheck,done,failed,setupHint,
+                    RecordingModes.Known(job.Mode)?job.Mode:"",Places(job),job.Library=="done",unclassified,job.PreferredMode,job.Seconds)));
             }
             catch(Exception ex) when(ex is JsonException or IOException or RecordingIssue or UnauthorizedAccessException)
             { /* One unreadable receipt should not hide other recordings. */ }
