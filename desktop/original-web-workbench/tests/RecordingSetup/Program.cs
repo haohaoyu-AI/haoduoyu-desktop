@@ -247,9 +247,9 @@ internal static class Program
                 reader=Children<WebView2CompositionControl>(owner).Single(b=>b.CoreWebView2?.Source?.Contains("library.recordings.invalid")==true).CoreWebView2;
                 await StatusShots(pending.Status,"07-断网待处理");
                 model.Offline=false;
-                await ModeWalkthrough(owner,recorder,library,model,evidence,Explorer);
+                var previousDiary=await ModeWalkthrough(owner,recorder,library,model,evidence,Explorer);
                 if(!workspace.EndsWith("preview-recording-walkthrough"))
-                    await RealMicrophone.CheckModeSwitch(owner,recorder,library,evidence);
+                    await RealMicrophone.CheckModeSwitch(owner,recorder,previousDiary,evidence);
                 microphone=true;
                 await RealMicrophone.Run(owner,recorder,evidence);
                 await recorder.Shutdown();code=0;
@@ -262,7 +262,7 @@ internal static class Program
     /// 从侧栏或快捷键开录，停录后归类为随手记、日记（前一天）、长录音（起名字）。
     /// 再删掉一条已经报给网站录音库的，关掉录音库录一段，最后让一条失败后重试。网站录音库是进程内的合成接口。
     /// </summary>
-    static async Task ModeWalkthrough(OriginalUiWindow owner,WidgetRecorder recorder,RecordingLibrary library,Model model,
+    static async Task<string> ModeWalkthrough(OriginalUiWindow owner,WidgetRecorder recorder,RecordingLibrary library,Model model,
         string evidence,Func<string,string,Task> explorer)
     {
         const BindingFlags flags=BindingFlags.NonPublic|BindingFlags.Instance;
@@ -488,6 +488,7 @@ internal static class Program
         await Finished(failed,note:true,reported:false);
         await ShowDone(failed,"周末买茉莉","34-重试后整理好了","已存进 "+Day(today)+" 的碎碎念");
         await Reader()!.ExecuteScriptAsync("document.getElementById('back').click()");
+        return diary;
     }
     sealed class Tone(string source):IRecordingCapture{
         public Task Start(string dir){File.Copy(source,Path.Combine(dir,RecordingFiles.Audio));return Task.CompletedTask;}

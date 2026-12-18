@@ -159,8 +159,11 @@ internal static class RealMicrophone
         }
     }
 
-    internal static async Task CheckModeSwitch(OriginalUiWindow owner,WidgetRecorder recorder,RecordingLibrary library,string evidence)
+    internal static async Task CheckModeSwitch(OriginalUiWindow owner,WidgetRecorder recorder,string previousDiary,string evidence)
     {
+        // The migration index also contains unowned 3.10.0 jobs. Replay the exact
+        // diary just archived by this login, then the new widget recording.
+        var library=new RecordingLibrary(recorder.Store,recorder.Reporter.Identity);
         await CloseExplorer();
         owner.Activate();
         owner.Caption.Widget.IsChecked=true;
@@ -204,7 +207,10 @@ internal static class RealMicrophone
             await Label("日记");
             await Snap("51-挂件切到日记");
             var existing=library.List();
-            var previousDiary=existing.First(r=>r.Mode=="diary" && r.HasAudio).Id;
+            if(!existing.Any(r=>r.Id==previousDiary && r.Mode=="diary" && r.HasAudio))
+                throw new IOException("当前账号此前归档的日记缺失");
+            const string unowned="39200000000040008000000000000003";
+            if(existing.Any(r=>r.Id==unowned))throw new IOException("旧版待传件被自动认领");
             var before=existing.Select(r=>r.Id).ToHashSet();
             Click(record);
             await Wait(()=>timer.IsVisible && timer.Text.StartsWith("● 00:") && timer.Text!="● 00:00" && recorder.Elapsed.TotalSeconds>=1.5,20,"未见录音计时");
@@ -235,6 +241,7 @@ internal static class RealMicrophone
                     """);
             }
             await SelectDiary(previousDiary);
+            await PageShot("53-录音列表-昨天的日记");
             await SelectDiary(id);
             async Task PageShot(string name){
                 await Task.Delay(200);
@@ -242,6 +249,7 @@ internal static class RealMicrophone
                 await page.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,image);
             }
             await PageShot("53-录音列表-今天的日记");
+            await Until($"!document.querySelector(\"[data-recording-id='{unowned}']\")");
             await Label("日记");
             Click(mode);
             await Label("长录音");

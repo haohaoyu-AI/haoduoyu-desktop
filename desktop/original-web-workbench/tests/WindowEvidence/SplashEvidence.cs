@@ -64,7 +64,10 @@ internal static class SplashEvidence
                 for(int y=y0;y<y0+(int)(180*scale.DpiScaleY) && !visible;y+=2)
                     for(int x=x0;x<x0+(int)(300*scale.DpiScaleX);x+=2)
                         if(frame.GetPixel(x,y).G<214){visible=true;break;}
-                if(!visible)throw new IOException("Blank frame between splash and login");
+                if(!visible){
+                    frame.Save(Path.Combine(output,mode+"-blank.png"));
+                    throw new IOException($"Blank frame between splash and login at {now-ready}ms after reveal");
+                }
             }
             await Task.Run(()=>frame.Save(Path.Combine(frames,$"{times.Count}.png"),Drawing.Imaging.ImageFormat.Png));
             times.Add(now);
