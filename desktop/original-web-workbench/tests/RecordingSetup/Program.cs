@@ -55,10 +55,67 @@ internal static class Program
     }
     internal static async Task Sidebar(OriginalUiWindow owner)
     {
-        const string position="(()=>{const b=document.querySelector('[data-desktop-record]');b.scrollIntoView({block:'nearest'});const r=b.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()";
-        var xy=JsonSerializer.Deserialize<double[]>(await owner.Core.ExecuteScriptAsync(position))!;
-        foreach(var type in new[]{"mousePressed","mouseReleased"})
-            await owner.Core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent",JsonSerializer.Serialize(new{type,x=xy[0],y=xy[1],button="left",clickCount=1}));
+        const string position="""
+            (()=>{
+                const b=document.querySelector('[data-desktop-record]');
+                if(!b?.offsetWidth || b.disabled)return null;
+                b.scrollIntoView({block:'nearest',behavior:'instant'});
+                const r=b.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
+                return b.contains(document.elementFromPoint(x,y))?[x,y]:null;
+            })()
+            """;
+        var core=owner.Core;
+        for(int i=0;i<50;i++){
+            if(JsonSerializer.Deserialize<double[]>(await core.ExecuteScriptAsync(position)) is {Length:2} xy){
+                Task Mouse(string type)=>core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent",
+                    JsonSerializer.Serialize(new{type,x=xy[0],y=xy[1],button=type=="mouseMoved"?"none":"left",
+                        buttons=type=="mousePressed"?1:0,clickCount=type=="mouseMoved"?0:1}));
+                await Mouse("mouseMoved");
+                await Task.Delay(80);
+                if(await core.ExecuteScriptAsync("""
+                    (()=>{
+                        const b=document.querySelector('[data-desktop-record]:enabled:hover');
+                        if(!b)return false;
+                        window.recorderHit=false;
+                        b.addEventListener('click',e=>window.recorderHit=e.isTrusted,{once:true,capture:true});
+                        return true;
+                    })()
+                    """)=="true"){
+                    await Mouse("mousePressed");
+                    await Mouse("mouseReleased");
+                    if(await core.ExecuteScriptAsync("window.recorderHit")!="true")
+                        throw new IOException("WebView2 did not deliver a trusted sidebar recorder click");
+                    Console.WriteLine($"WebView2 trusted recorder click at {xy[0]},{xy[1]} foreground={owner.IsActive}");
+                    return;
+                }
+            }
+            await Task.Delay(100);
+        }
+        throw new IOException("Sidebar recorder is not visible, enabled and hit-testable");
+    }
+
+    static async Task CheckFirstSecond(OriginalUiWindow owner,WidgetRecorder recorder,string stage,int seconds=30)
+    {
+        // Require the original exact second, a running native capture and a visible clock.
+        const string visible="""
+            (()=>{
+                const b=document.querySelector('[data-desktop-record][data-active=true]');
+                const t=b?.querySelector('time');
+                return !!t?.offsetWidth && t.textContent==='00:01';
+            })()
+            """;
+        for(int n=0;n<seconds*10;n++){
+            if(recorder.IsRecording && await owner.Core.ExecuteScriptAsync(visible)=="true"){
+                Console.WriteLine($"{stage}: native recording, sidebar 00:01 at {recorder.Elapsed.TotalMilliseconds:F0}ms");
+                return;
+            }
+            await Task.Delay(100);
+        }
+        var state=await owner.Core.ExecuteScriptAsync("""
+            (()=>{const b=document.querySelector('[data-desktop-record]');
+                return {active:b?.dataset.active,disabled:b?.disabled,clock:b?.querySelector('time')?.textContent}})()
+            """);
+        throw new IOException($"{stage}: expected visible sidebar 00:01, native={recorder.IsRecording}, elapsed={recorder.Elapsed}, DOM={state}");
     }
 
     internal static void RecordHotKey(OriginalUiWindow owner)
@@ -114,7 +171,7 @@ internal static class Program
                         if(Children<WebView2CompositionControl>(owner).Any(b=>b.CoreWebView2!=null) && await owner.Core.ExecuteScriptAsync(expression)=="true")return;
                         await Task.Delay(100);
                     }
-                    throw new IOException("Settings control did not reach expected state");
+                    throw new IOException("Settings control did not reach expected state: "+expression);
                 }
                 await Until("document.querySelectorAll('[data-desktop-record]').length===1 && !!document.querySelector('[data-desktop-record]+[data-nav=settings]')");
                 await Wait(()=>owner.Caption.Widget.IsEnabled && recorder.Reporter.Scope?.Length==64,20,"Recording identity was not verified");
@@ -135,7 +192,7 @@ internal static class Program
                 await PageShot(owner.Core,"00-first-launch");
                 if(fresh){
                     await Sidebar(owner);
-                    await Until("document.querySelector('[data-desktop-record]').textContent.includes('00:01')");
+                    await CheckFirstSecond(owner,recorder,"fresh install");
                     await Until(fitsSidebar+" && document.querySelector('[data-desktop-record] time').offsetWidth>0");
                     await PageShot(owner.Core,"01-first-recording");
                     RecordHotKey(owner);
@@ -171,7 +228,7 @@ internal static class Program
                 if(keys.Secret(local.Id)!="" || keys.List().Keys.Count!=0)throw new IOException("Local copy still present");
                 await PageShot(owner.Core,"02-已搬迁");
                 await Sidebar(owner);
-                await Until("document.querySelector('[data-desktop-record]').textContent.includes('00:01')");
+                await CheckFirstSecond(owner,recorder,"after migration");
                 await PageShot(owner.Core,"03-recording");
                 model.Hold=new(TaskCreationOptions.RunContinuationsAsynchronously);
                 await Sidebar(owner);
@@ -235,9 +292,11 @@ internal static class Program
                     image.Save(Path.Combine(evidence,name+".png"),System.Drawing.Imaging.ImageFormat.Png);
                 }
                 await Explorer(RecordingFolder.DirectoryFor(archived.SyncRoot,archived),"06-同步文件夹");
-                owner.Activate();model.Offline=true;
+                owner.Activate();
+                await owner.Dispatcher.InvokeAsync(owner.UpdateLayout,System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                model.Offline=true;
                 await Sidebar(owner);
-                await Until("document.querySelector('[data-desktop-record]').textContent.includes('00:01')");
+                await CheckFirstSecond(owner,recorder,"offline after Explorer");
                 await Sidebar(owner);
                 await SaveDefault();
                 await Wait(()=>library.List().Any(r=>r.HasAudio && r.Status.Contains("等待网络恢复")));
@@ -309,7 +368,7 @@ internal static class Program
             var core=await Open(null);
             var before=Jobs();
             if(mode=="diary")RecordHotKey(owner);else await Sidebar(owner);
-            await Until(owner.Core,"document.querySelector('[data-desktop-record]').textContent.includes('00:01')");
+            await CheckFirstSecond(owner,recorder,"classification "+mode,20);
             if(recordingShot!=null)await Shot(owner.Core,recordingShot);
             if(mode=="diary")await Sidebar(owner);else RecordHotKey(owner);
             await Until(core,"document.getElementById('modes').open");

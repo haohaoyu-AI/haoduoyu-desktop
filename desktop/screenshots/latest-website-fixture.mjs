@@ -44,10 +44,19 @@ if (layout) {
   // A real login against disposable D1, shared only by the two isolated WebViews and host.
   env.LOGIN_REQUIRED='1';
   env.DIARY_PAGE='1';
+  // The archive list also requires its own binding. Only this disposable D1 has it.
+  // No Drive credentials, external storage, or production service are used.
+  env.DRIVE_ARCHIVE_PRIVATE_READ='1';
+  env.DRIVE_ARCHIVE_SYNC_TOKEN=randomUUID();
   const me = await respond('/auth/me','GET',undefined,{cookie:session.cookie});
   const scope = (await me.json()).data?.recordingScope;
   if (!/^[a-f0-9]{64}$/.test(scope)) throw Error('Missing isolated recording owner');
   await writeFile(resolve(temp,'layout-scope.txt'),scope);
+  const now = Date.now();
+  await app.db.prepare(`INSERT INTO matrix_recordings
+    (id,user_id,mode,source,title,started_at,duration_ms,business_day,status,transcript,audio_store,drive_state,created_at,updated_at)
+    VALUES(?,?,'long','web','合成读书会纪要',?,60000,?,'done','讨论了本周读书计划。','none','none',?,?)`)
+    .bind(randomUUID(),owner,now,date,now,now).run();
   const lastMonday = Date.parse(date) - (7 + (new Date(date).getUTCDay()+6)%7)*86400000;
   for (let i = 0; i < 9; i++) {
     const id = randomUUID(), day = new Date(lastMonday + 86400000 * (i % 7)).toISOString().slice(0, 10);

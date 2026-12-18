@@ -29,6 +29,7 @@ internal sealed class WorkbenchCaption : Grid
     private readonly Image icon = new() { Width = 16, Height = 16, Margin = new Thickness(12, 0, 8, 0),
         VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
     private readonly Run name = new(), version = new(), queue = new();
+    private string fullVersion="";
     internal string QueueNotice {get=>queue.Text;set=>queue.Text=value;}
     private readonly TextBlock title = new() { VerticalAlignment = VerticalAlignment.Center, FontSize = 12,
         TextTrimming = TextTrimming.CharacterEllipsis, IsHitTestVisible = false };
@@ -62,7 +63,9 @@ internal sealed class WorkbenchCaption : Grid
         version.SetResourceReference(TextElement.ForegroundProperty, "CaptionQuietInk");
         queue.SetResourceReference(TextElement.ForegroundProperty, "CaptionQuietInk");
         title.Inlines.Add(name); title.Inlines.Add(version); title.Inlines.Add(queue);
-        var heading = new StackPanel { Orientation = Orientation.Horizontal, IsHitTestVisible = false };
+        // A horizontal StackPanel measures the text at infinite width, under the widget button.
+        var heading = new DockPanel { IsHitTestVisible = false };
+        title.SizeChanged+=(_,e)=>{if(e.WidthChanged)FitVersion();};
         heading.Children.Add(icon); heading.Children.Add(title);
         Children.Add(heading);
 
@@ -146,7 +149,18 @@ internal sealed class WorkbenchCaption : Grid
     internal void SetTitle(string text, string versionText)
     {
         name.Text = text;
-        version.Text = string.IsNullOrEmpty(versionText) ? "" : " · " + versionText;
+        fullVersion = versionText;
+        FitVersion();
+    }
+
+    private void FitVersion()
+    {
+        // 体验版 is already in the name. Preserve the full label for accessibility.
+        bool compact=title.ActualWidth is >0 and <280;
+        title.FontSize=title.ActualWidth is >0 and <185?11:12;
+        var label=compact?fullVersion.Split(' ')[0].Replace("-preview",""):fullVersion;
+        version.Text=string.IsNullOrEmpty(label)?"":" · "+label;
+        AutomationProperties.SetName(version,fullVersion);
     }
 
     internal void SetIcon(ImageSource? source)

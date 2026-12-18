@@ -35,6 +35,10 @@ internal static class LayoutEvidence
             var dir=Directory.CreateDirectory(Path.Combine(data,"WidgetRecordings",id)).FullName;
             if(stage=="queued")queued=dir;
             File.Copy(tone,Path.Combine(dir,"音频.mp3"));
+            if(stage=="done"){
+                File.WriteAllText(Path.Combine(dir,"语音转文字.md"),"合成音轨的测试转写。");
+                File.WriteAllText(Path.Combine(dir,"AI整理.md"),"合成录音归档");
+            }
             File.WriteAllText(Path.Combine(dir,"job.json"),JsonSerializer.Serialize(new{
                 Id=id,Phase=stage,Mode=stage=="unclassified"?"":"long",Seconds=1,RecordingScope=scope,
                 Started=DateTimeOffset.UtcNow,NeedsClassification=stage=="unclassified",Paused=stage!="done",Library=stage=="done"?"done":"",
@@ -152,7 +156,7 @@ internal static class LayoutEvidence
                             const entries=[...document.querySelectorAll('[data-desktop-recordings],[data-desktop-compact-library],.library-link,[data-notes-view=recordings]')]
                               .filter(el=>el.offsetWidth && el.offsetHeight);
                             const r=entries[0]?.getBoundingClientRect();
-                            return {innerWidth,count:entries.length,rect:r,ok:entries.length===1&&r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight};
+                            return {innerWidth,count:entries.length,rect:r?.toJSON(),ok:entries.length===1&&r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight};
                         })()
                         """);
                     await Target(narrow?"[data-desktop-compact-library]":"[data-desktop-recordings]");
@@ -215,6 +219,8 @@ internal static class LayoutEvidence
                     LatestWebsiteEvidence.ShotAround(window,Path.Combine(output,"screen-"+prefix+"library.png"));
                     await Target("#history",page);
                     await Wait("document.querySelector('#notes-recordings')?.offsetWidth && !document.documentElement.hasAttribute('data-desktop-recordings-open')");
+                    await Wait("[...document.querySelectorAll('#notes-recordings .rl-title')].some(t=>t.offsetWidth && t.textContent==='合成读书会纪要') && !document.querySelector('#notes-recordings [data-rl-action=reload]')");
+                    capture.Mark("Visible synthetic history item in website library");
                     await Task.Delay(300);
                     await capture.Still(prefix+"website-history");
                     LatestWebsiteEvidence.ShotAround(window,Path.Combine(output,"screen-"+prefix+"website-history.png"));

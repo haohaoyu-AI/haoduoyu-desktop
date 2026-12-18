@@ -123,11 +123,17 @@ internal sealed class WidgetRecorder
         });
         timer.Tick+=async (_,_)=>{
             if(elapsed.Elapsed>=limit && !changing) await Stop();
+            if(elapsed.IsRunning)ScheduleClockTick();
             Paint();
             if(!settingsOpen && nextWork<=DateTimeOffset.UtcNow){nextWork=DateTimeOffset.UtcNow.AddMinutes(1);await Sync(false);}
         };
         timer.Start();
     }
+    // The idle timer starts with the window, independently of each capture. A tick at
+    // 0.99 s followed by one at 2.01 s used to skip 00:01. Aim just past the next
+    // stopwatch boundary and recompute each time so dispatcher jitter cannot accumulate.
+    private void ScheduleClockTick() => timer.Interval=TimeSpan.FromMilliseconds(1020-elapsed.ElapsedMilliseconds%1000);
+
     private void RecoverInterrupted(RecordingIdentity identity)
     {
         // The app is single-instance per profile. Recover an interrupted capture before starting the worker.
@@ -215,7 +221,7 @@ internal sealed class WidgetRecorder
             Disk.Write(Path.Combine(Dir,"capture.json"),JsonSerializer.Serialize(job));
             opening=true;
             await capture.Start(Dir);
-            elapsed.Restart();message="录音中";
+            elapsed.Restart();ScheduleClockTick();message="录音中";
         }
         catch(Exception error)
         {
@@ -257,7 +263,7 @@ internal sealed class WidgetRecorder
     {
         if(changing || job==null || capture==null)return;
         var startedBy=access;
-        changing=true;elapsed.Stop();message="正在保存原音";Paint();
+        changing=true;elapsed.Stop();timer.Interval=TimeSpan.FromSeconds(1);message="正在保存原音";Paint();
         string? savedId=null;
         try
         {
