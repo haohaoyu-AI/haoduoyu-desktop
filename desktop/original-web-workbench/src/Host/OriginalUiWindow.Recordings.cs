@@ -17,13 +17,20 @@ internal sealed partial class OriginalUiWindow
     private const string RecordingsHome="https://library.recordings.invalid/index.html";
     private WebView2CompositionControl? recordingPage;
     private RecordingLibrary? recordingLibrary;
-    private Button? recordingsButton;
+    private string? classifyRecording;
+    private void PaintSidebarRecorder()
+    {
+        if(surfaceClosed || widgetRecorder is not {} recorder || browser.CoreWebView2 is not {} core || !IsWebsite(core.Source))return;
+        var time=recorder.Elapsed;
+        core.PostWebMessageAsJson(JsonSerializer.Serialize(new {kind="desktop-record",locked=recorder.Reporter.Identity==RecordingIdentity.Locked,active=recorder.IsRecording,
+            busy=recorder.Changing,clock=$"{(int)time.TotalMinutes:00}:{time.Seconds:00}"}));
+    }
     private string? requestedRecording;
     private bool recordingPageReady;
     private int indexRevision;
     private readonly HashSet<string> processing=new();
     private readonly SemaphoreSlim restoreGate=new(1);
-    private readonly CancellationTokenSource libraryLifetime=new();
+    private CancellationTokenSource libraryLifetime=new();
 
     internal void StartRecorderQueue(string workspace)
         =>AttachRecorder(new WidgetRecorder(workspace));
@@ -31,61 +38,44 @@ internal sealed partial class OriginalUiWindow
     internal void AttachRecorder(WidgetRecorder recorder)
     {
         widgetRecorder=recorder;
-        recorder.Reporter.Scope=nativeScope;
-        recorder.Reporter.OriginalScope=originalScope;
-        if(LiveWebsite && !nativeQueuesReady)recorder.PauseForLogin();
-        recordingLibrary=new(widgetRecorder.Store);
-        // One tap on the microphone starts recording; tap again to stop. Past recordings live in the
-        // sidebar's 「录音」 page, so the caption no longer needs a menu.
-        const string MicGlyph="";
-        var iconFont=new System.Windows.Media.FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets");
-        var textFont=new System.Windows.Media.FontFamily("Segoe UI, Microsoft YaHei UI");
-        recordingsButton=caption.AddDesktopCommand(MicGlyph,async ()=>await recorder.Toggle(this));
-        recordingsButton.FontFamily=iconFont;recordingsButton.FontSize=15;
-        recordingsButton.ToolTip="开始录音（"+RecordingModes.Label(recorder.LastMode)+"）";
-        System.Windows.Automation.AutomationProperties.SetName(recordingsButton,"开始录音");
-        recorder.Reporter.SaveNote=SaveRecordingNote;
-        recorder.ModeChanged+=mode=>PostRecording(new {lastMode=mode});
-        widgetRecorder.StateChanged+=(active,notice)=>{
-            if(active){
-                recordingsButton.FontFamily=textFont;recordingsButton.FontSize=12;
-                recordingsButton.Content=$"● {recorder.Elapsed:mm\\:ss} 停止";
-            }else if(!Equals(recordingsButton.Content,MicGlyph)){
-                recordingsButton.FontFamily=iconFont;recordingsButton.FontSize=15;
-                recordingsButton.Content=MicGlyph;
-            }
-            string start=active?"":"开始录音（"+RecordingModes.Label(recorder.LastMode)+"）";
-            recordingsButton.ToolTip=active?"点击停止并保存录音":string.IsNullOrEmpty(notice)||notice=="可以录音"?start:start+" · "+notice;
-            PostRecording(new {recording=active,elapsed=active?recorder.Elapsed.ToString(@"mm\:ss"):"",mode=recorder.RecordingMode});
-            System.Windows.Automation.AutomationProperties.SetName(recordingsButton,active?"停止录音":"开始录音");
+        if(recordingIdentity!=RecordingIdentity.Locked){
+            recorder.Unlock(recordingIdentity);
+            recordingLibrary=new(recorder.Store,recordingIdentity);
+            if(nativeQueuesReady)recorder.ResumeAfterLogin();
+        }
+        recorder.Reporter.UseNotes(RecorderOAuth.Http);
+        recorder.StateChanged+=(_,_)=>PaintSidebarRecorder();
+        recorder.ClassificationRequested+=id=>{
+            if(surfaceClosed || loginPage || !websiteReady || recordingLibrary==null)return;
+            classifyRecording=id;
+            ShowWorkspace();
+            ShowRecordings(id);
         };
         widgetRecorder.Changed+=RecordingChanged;
         if (stickyWindow is not null) recorder.Attach(stickyWindow);
         Loaded+=(_,_)=>OpenRecordingActions();
-        Closed+=(_,_)=>{ libraryLifetime.Cancel();CloseRecordings(); };
+        Closed+=(_,_)=>CloseRecordings();
         SizeChanged+=(_,_)=>FitRecordingPage();
     }
 
     private void RecordingChanged(string id,string status,bool complete)
     {
-        if(recordingsButton==null || surfaceClosed)return;
+        if(recordingLibrary==null || surfaceClosed)return;
         if(status is "上传中" or "转写中" or "正在保存整理结果")processing.Add(id);
         else processing.Remove(id);
         _=RefreshRecordingIndex();
         if(!complete)return;
         try
         {
-            var job=recordingLibrary!.Read(id);
-            string analysis=Path.Combine(recordingLibrary.DirectoryFor(id),RecordingFiles.Analysis);
-            string title=RecordingLibrary.Title(job,File.Exists(analysis)?File.ReadAllText(analysis):"");
+            recordingLibrary.Read(id); // Windows notification history outlives the website login.
             var xml=new XElement("toast",new XAttribute("activationType","protocol"),new XAttribute("launch",Protocol+":"+id),
                 new XElement("visual",new XElement("binding",new XAttribute("template","ToastGeneric"),
-                    new XElement("text","录音已整理好："+title))));
+                    new XElement("text","录音已整理好，打开录音库查看"))));
             var doc=new Windows.Data.Xml.Dom.XmlDocument();
             doc.LoadXml(xml.ToString());
             ToastNotificationManager.CreateToastNotifier(App.ProductionWorkspaceName).Show(new ToastNotification(doc));
         }
-        catch(Exception){recordingsButton.ToolTip="整理好了 · Windows 通知暂不可用";}
+        catch(Exception){PostRecording(new {notice="整理好了 · Windows 通知暂不可用"});}
     }
 
     private void OpenRecordingActions()
@@ -95,16 +85,20 @@ internal sealed partial class OriginalUiWindow
         {
             string id=Path.GetFileNameWithoutExtension(path);
             if(!Guid.TryParseExact(id,"N",out _) || !File.Exists(Path.Combine(recordingLibrary.DirectoryFor(id),"job.json")))continue;
+            try{recordingLibrary.Read(id);}
+            catch(Exception){continue;}
             ShowWorkspace();ShowRecordings(id);File.Delete(path);
         }
     }
 
     private async void ShowRecordings(string? id)
     {
-        if(widgetRecorder==null)return;
+        if(widgetRecorder==null || recordingLibrary is not {} library || !websiteReady || loginPage)return;
+        var cancel=libraryLifetime.Token;
         requestedRecording=id;
         if(recordingPage!=null){await RefreshRecordingIndex();return;}
         var page=new WebView2CompositionControl{Margin=new Thickness(await SidebarWidth(),WorkbenchCaption.RowHeight,0,0),AllowExternalDrop=false};
+        if(cancel.IsCancellationRequested || recordingLibrary!=library){page.Dispose();return;}
         if(recordingPage!=null){page.Dispose();await RefreshRecordingIndex();return;}
         recordingPage=page;
         _=MarkRecordingsNav(true);
@@ -120,7 +114,12 @@ internal sealed partial class OriginalUiWindow
             core.Settings.AreHostObjectsAllowed=false;core.Settings.AreDevToolsEnabled=false;
             core.Settings.AreDefaultContextMenusEnabled=false;core.Settings.AreBrowserAcceleratorKeysEnabled=false;
             core.SetVirtualHostNameToFolderMapping("library.recordings.invalid",Path.Combine(Path.GetDirectoryName(typeof(OriginalUiWindow).Assembly.Location)!,"RecordingsPage"),CoreWebView2HostResourceAccessKind.Deny);
-            core.SetVirtualHostNameToFolderMapping("audio.recordings.invalid",widgetRecorder.Store,CoreWebView2HostResourceAccessKind.DenyCors);
+            // Never expose the shared store, job receipts, or a previous account's cached media.
+            core.AddWebResourceRequestedFilter("https://audio.recordings.invalid/*",CoreWebView2WebResourceContext.All,CoreWebView2WebResourceRequestSourceKinds.All);
+            core.WebResourceRequested+=(_,e)=>{
+                e.Response=recordingPage==page && recordingLibrary==library && !cancel.IsCancellationRequested
+                    ? ReadAudio(env,e.Request,library) : DeniedAudio(env);
+            };
             core.NavigationStarting+=(_,e)=>e.Cancel=e.Uri!=RecordingsHome;
             core.FrameNavigationStarting+=(_,e)=>e.Cancel=true;
             core.NewWindowRequested+=(_,e)=>e.Handled=true;
@@ -132,9 +131,9 @@ internal sealed partial class OriginalUiWindow
                     using var doc=JsonDocument.Parse(e.WebMessageAsJson);
                     await RecordingAction(doc.RootElement.GetProperty("action").GetString(),doc.RootElement.GetProperty("id").GetString()??"",doc.RootElement);
                 }
-                catch(RecordingIssue issue){PostRecording(new {notice=issue.Message});}
-                catch(OperationCanceledException) when(libraryLifetime.IsCancellationRequested){}
-                catch(Exception){PostRecording(new {notice="未能完成操作，请检查网络、录音设置和本机存储后重试。"});}
+                catch(RecordingIssue issue){if(!cancel.IsCancellationRequested)PostRecording(new {notice=issue.Message});}
+                catch(OperationCanceledException){}
+                catch(Exception){if(!cancel.IsCancellationRequested)PostRecording(new {notice="未能完成操作，请检查网络、录音设置和本机存储后重试。"});}
             };
             core.Navigate(RecordingsHome);
         }
@@ -142,11 +141,52 @@ internal sealed partial class OriginalUiWindow
         catch(Exception){CloseRecordings();MessageBox.Show(this,"录音页暂时无法打开，请重新打开工作台后重试。");}
     }
 
+    private static CoreWebView2WebResourceResponse DeniedAudio(CoreWebView2Environment env)=>
+        env.CreateWebResourceResponse(Stream.Null,403,"Denied","Cache-Control: no-store");
+
+    private static CoreWebView2WebResourceResponse ReadAudio(CoreWebView2Environment env,CoreWebView2WebResourceRequest request,RecordingLibrary library)
+    {
+        try{
+            var uri=new Uri(request.Uri);
+            string[] parts=uri.AbsolutePath.Split('/');
+            if(request.Method!="GET" || uri.Host!="audio.recordings.invalid" || parts.Length!=3 ||
+                Uri.UnescapeDataString(parts[2])!=RecordingFiles.Audio)return DeniedAudio(env);
+            var job=library.Read(parts[1]);
+            if(job.Phase=="capturing")return DeniedAudio(env);
+            var path=Path.Combine(library.DirectoryFor(job.Id),RecordingFiles.Audio);
+            Haoduoyu.OriginalUi.Policy.FileSystemTrust.RejectLinksInExistingPath(path);
+            using var file=File.OpenRead(path);
+            long start=0,end=file.Length-1;
+            bool partial=request.Headers.Contains("Range");
+            if(partial){
+                var range=request.Headers.GetHeader("Range");
+                var pair=range.Split('-');
+                if(!range.StartsWith("bytes=",StringComparison.OrdinalIgnoreCase) || pair.Length!=2 ||
+                    !long.TryParse(pair[0][6..],out start) || (pair[1].Length!=0 && !long.TryParse(pair[1],out end)))
+                    return DeniedAudio(env);
+                end=Math.Min(end,file.Length-1);
+            }
+            if(start<0 || end<start || end-start>=64*1024*1024)return DeniedAudio(env);
+            // Keep no handle on the original while the player is paused or being disposed.
+            var bytes=new byte[checked((int)(end-start+1))];
+            file.Position=start;
+            file.ReadExactly(bytes);
+            var headers=$"Content-Type: audio/mpeg\r\nCache-Control: no-store\r\nAccept-Ranges: bytes\r\nContent-Length: {bytes.Length}";
+            if(partial)headers+=$"\r\nContent-Range: bytes {start}-{end}/{file.Length}";
+            return env.CreateWebResourceResponse(new MemoryStream(bytes,false),partial?206:200,partial?"Partial Content":"OK",headers);
+        }catch(Exception){return DeniedAudio(env);}
+    }
+
     private void CloseRecordings()
     {
+        ++indexRevision;
+        libraryLifetime.Cancel();
+        libraryLifetime=new();
+        requestedRecording=classifyRecording=null;
+        processing.Clear();
         if(recordingPage==null)return;
         var page=recordingPage;
-        recordingPage=null;recordingPageReady=false;
+        recordingPage=null;recordingPageReady=false;classifyRecording=null;
         windowSurface.Children.Remove(page);page.Dispose();
         _=MarkRecordingsNav(false);
         if(!surfaceClosed)ApplyCaptionMaterial();
@@ -201,7 +241,8 @@ internal sealed partial class OriginalUiWindow
         {
             var rows=await Task.Run(recordingLibrary.List);
             if(revision!=indexRevision || !recordingPageReady)return;
-            PostRecording(new {rows=rows.Select(r=>processing.Contains(r.Id)?r with {Status="转写中",CanRetry=false,Failed=false,SetupHint=null}:r),select=requestedRecording});
+            PostRecording(new {rows=rows.Select(r=>processing.Contains(r.Id)?r with {Status="转写中",CanRetry=false,Failed=false,SetupHint=null}:r),select=requestedRecording,classify=classifyRecording});
+            classifyRecording=null;
             requestedRecording=null;
         }
         catch(IOException){PostRecording(new {notice="本机录音索引暂时无法读取，请重新打开录音页。"});}
@@ -228,25 +269,27 @@ internal sealed partial class OriginalUiWindow
 
     private async Task RecordingAction(string? action,string id,JsonElement message=default)
     {
+        var cancel=libraryLifetime.Token;
+        if(recordingLibrary is not {} library || !websiteReady || loginPage)return;
         if(action=="settings"){widgetRecorder!.Settings(this);return;}
-        if(action=="record"){await widgetRecorder!.Toggle(this);return;}
-        if(action=="selectMode"){widgetRecorder!.SelectMode(id);return;}
-        if(action=="begin"){
+        if(action=="classify"){
             string Text(string name)=>message.ValueKind==JsonValueKind.Object && message.TryGetProperty(name,out var value) && value.ValueKind==JsonValueKind.String ? value.GetString()! : "";
             bool yesterday=message.ValueKind==JsonValueKind.Object && message.TryGetProperty("yesterday",out var day) && day.ValueKind==JsonValueKind.True;
-            await widgetRecorder!.Begin(this,new RecordingChoice(Text("mode"),yesterday,Text("title")));
+            await widgetRecorder!.Classify(id,Text("mode"),yesterday,Text("title"));
+            await RefreshRecordingIndex();
             return;
         }
         if(action=="back"){CloseRecordings();return;}
         if(action=="ready"){
             recordingPageReady=true;
-            PostRecording(new {recording=widgetRecorder!.IsRecording,elapsed="",mode=widgetRecorder!.RecordingMode,lastMode=widgetRecorder!.LastMode,sidebar=recordingPage?.Margin.Left>0});
+            PostRecording(new {sidebar=recordingPage?.Margin.Left>0});
             await RefreshRecordingIndex();
+            cancel.ThrowIfCancellationRequested();
             await ApplyRecordingTheme();
+            cancel.ThrowIfCancellationRequested();
             await CacheHistoricalText();
             return;
         }
-        var library=recordingLibrary!;
         var job=library.Read(id);
         var dir=library.DirectoryFor(id);
         switch(action)
@@ -254,19 +297,21 @@ internal sealed partial class OriginalUiWindow
             case "retry":
                 if(job.Paused && job.Status.Contains("计费") &&
                     MessageBox.Show(this,job.Status+"。再次提交？","重试这一条录音",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
+                cancel.ThrowIfCancellationRequested();
                 processing.Add(id);
                 await RefreshRecordingIndex();
+                cancel.ThrowIfCancellationRequested();
                 try{await widgetRecorder!.Retry(id);}
                 finally{processing.Remove(id);await RefreshRecordingIndex();}
                 break;
             case "delete": case "deleteIncludingDrive":
                 try{
-                await restoreGate.WaitAsync(libraryLifetime.Token);
+                await restoreGate.WaitAsync(cancel);
                 string? deletionWarning;
-                try{deletionWarning=await widgetRecorder!.Delete(id,action=="deleteIncludingDrive");}
+                try{cancel.ThrowIfCancellationRequested();deletionWarning=await widgetRecorder!.Delete(id,action=="deleteIncludingDrive");}
                 finally{restoreGate.Release();}
-                await RefreshRecordingIndex();PostRecording(new {deletedId=id,deletionWarning});
-                }catch(Exception ex){PostRecording(new {deleteFailed=id,notice=ex is RecordingIssue?ex.Message:"文件正在使用或无法访问，请稍后重试。"});}
+                await RefreshRecordingIndex();cancel.ThrowIfCancellationRequested();PostRecording(new {deletedId=id,deletionWarning});
+                }catch(Exception ex){if(!cancel.IsCancellationRequested)PostRecording(new {deleteFailed=id,notice=ex is RecordingIssue?ex.Message:"文件正在使用或无法访问，请稍后重试。"});}
                 break;
             case "drive":
                 if(job.SyncRoot.Length>0){
@@ -278,32 +323,15 @@ internal sealed partial class OriginalUiWindow
                     Process.Start(new ProcessStartInfo("https://drive.google.com/drive/folders/"+Uri.EscapeDataString(folder)){UseShellExecute=true});
                 break;
             case "copyAnalysis": case "copyTranscript":
-                Clipboard.SetText(await File.ReadAllTextAsync(Path.Combine(dir,action=="copyAnalysis"?RecordingFiles.Analysis:RecordingFiles.Transcript)));
+                var text=await File.ReadAllTextAsync(Path.Combine(dir,action=="copyAnalysis"?RecordingFiles.Analysis:RecordingFiles.Transcript),cancel);
+                cancel.ThrowIfCancellationRequested();
+                Clipboard.SetText(text);
                 PostRecording(new {notice="已复制",forId=id});break;
             case "download": case "restore":
                 PostRecording(new {notice="正在从 Drive 取回…",forId=id});
                 await RestoreRecording(job,action=="download"?[RecordingFiles.Audio]:[RecordingFiles.Analysis,RecordingFiles.Transcript]);
-                await RefreshRecordingIndex();PostRecording(new {notice="已缓存到本机",forId=id});break;
+                await RefreshRecordingIndex();cancel.ThrowIfCancellationRequested();PostRecording(new {notice="已缓存到本机",forId=id});break;
         }
-    }
-
-    /// <summary>
-    /// 随手记转好的文字经网站页面存进今天的碎碎念（和网站录音库补记碎碎念同一个接口）。
-    /// 网站这会儿没打开或没确认，就返回 false，录音队列过一会儿再试；同一个编号网站只记一次。
-    /// </summary>
-    private Task<bool> SaveRecordingNote(RecordingNote note,CancellationToken cancel)
-    {
-        return Dispatcher.InvokeAsync(async ()=>{
-            if(surfaceClosed || !LiveWebsite || !websiteReady || !nativeQueuesReady || cancel.IsCancellationRequested)return false;
-            try{
-                var receipt=await WebsiteCallAsync("createNote",new {id=note.Id,date=note.Date,text=note.Text,category="life",labels=Array.Empty<string>()});
-                return receipt.ValueKind==JsonValueKind.Object && receipt.TryGetProperty("id",out var saved) &&
-                    Guid.TryParse(saved.GetString(),out var savedId) && savedId==Guid.Parse(note.Id);
-            }
-            // 之前已经存过这一条（回执丢了），网站认出同一个编号。
-            catch(WebsiteRequestException ex) when(ex.Code is "IDEMPOTENCY_CONFLICT" or "VERSION_CONFLICT"){return true;}
-            catch(Exception ex) when(ex is InvalidOperationException or JsonException or KeyNotFoundException or FormatException or System.Runtime.InteropServices.COMException){return false;}
-        }).Task.Unwrap().WaitAsync(cancel);
     }
 
     private async Task RestoreRecording(RecordingJob job,string[] files)
@@ -312,6 +340,7 @@ internal sealed partial class OriginalUiWindow
         await restoreGate.WaitAsync(cancel);
         try
         {
+            cancel.ThrowIfCancellationRequested();
             var dir=recordingLibrary!.DirectoryFor(job.Id);
             var missing=files.Where(f=>!File.Exists(Path.Combine(dir,f))).ToArray();
             if(missing.Length==0)return;
@@ -338,7 +367,7 @@ internal sealed partial class OriginalUiWindow
         var library=recordingLibrary!;
         foreach(var row in await Task.Run(library.List))
         {
-            if(!recordingPageReady)return;
+            if(!recordingPageReady || recordingLibrary!=library)return;
             if(!row.Archived || row.Analysis.Length!=0 && row.Transcript.Length!=0)continue;
             await RestoreRecording(library.Read(row.Id),[RecordingFiles.Analysis,RecordingFiles.Transcript]);
             await RefreshRecordingIndex();

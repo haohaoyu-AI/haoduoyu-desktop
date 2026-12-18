@@ -33,6 +33,72 @@ internal static class SiteLoginTests
             new(status){Content=new StringContent(body,Encoding.UTF8,"application/json")};
     }
 
+    private sealed class OwnerSite : HttpMessageHandler
+    {
+        internal string? Owner=new string('1',64);
+        internal readonly TaskCompletionSource Submitted=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource Reply=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly List<HttpMethod> Delivered=new();
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken cancel)
+        {
+            Expect(request.Headers.GetValues("Cookie").Single()=="matrix_session="+new string('a',64),"unbound request");
+            if(request.RequestUri!.AbsolutePath.EndsWith("/auth/me")){
+                var me=new {id="public-business",login=Owner!=null,recordingScope=Owner};
+                return new(HttpStatusCode.OK){Content=new StringContent(System.Text.Json.JsonSerializer.Serialize(new {data=me}))};
+            }
+            Expect(Owner!=null && request.Headers.GetValues("X-Recording-Owner").Single()==Owner,"missing owner guard");
+            Delivered.Add(request.Method);
+            if(request.Method==HttpMethod.Post){
+                Submitted.SetResult();
+                await Reply.Task; // the remote endpoint ignores cancellation
+            }
+            return new(HttpStatusCode.OK){Content=new StringContent("""{"data":{"version":1,"enabled":true}}""")};
+        }
+    }
+
+    private static async Task OwnerGuard()
+    {
+        var site=new OwnerSite();
+        using var http=new HttpClient(new SiteLoginHandler(site));
+        var who=new RecordingIdentity(site.Owner!,"shared");
+        SiteLogin.Cookies=()=>Task.FromResult<string?>("matrix_session="+new string('a',64));
+        string dir=Directory.CreateTempSubdirectory("recording-owner-").FullName;
+        try{
+            var reporter=new RecordingReporter(dir,http){Identity=who};
+            var job=new RecordingJob{RecordingScope=who.Owner,Mode="diary",Phase="done",Seconds=3};
+            File.WriteAllText(Path.Combine(dir,RecordingFiles.Transcript),"合成旧原文");
+            job.Save(dir);
+            using var stopped=new CancellationTokenSource();
+            var posting=reporter.Publish(job,dir,stopped.Token);
+            await site.Submitted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Interlocked.Increment(ref SiteLogin.RecordingEpoch);
+            reporter.Identity=new RecordingIdentity(new string('2',64),"shared");
+            site.Owner=reporter.Identity!.Owner;
+            stopped.Cancel();
+            site.Reply.SetResult();
+            try{await posting;throw new Exception("Late receipt accepted");}catch(OperationCanceledException){}
+            Expect(job.Library=="" && RecordingJob.Read(Path.Combine(dir,"job.json"))!.Library=="","late reply saved");
+
+            // A real delete receipt must survive a switch and must never borrow B's login.
+            reporter.Identity=who;
+            job.Library="done";reporter.Remember(job);
+            reporter.Identity=new RecordingIdentity(new string('2',64),"shared");
+            string legacy=Path.Combine(reporter.Deletions,"legacy.json");
+            File.WriteAllText(legacy,"""{"scope":"shared","id":"11111111-0000-4000-8000-000000000001"}""");
+            int before=site.Delivered.Count;
+            await reporter.FlushDeletions(default);
+            reporter.Identity=who;
+            await reporter.FlushDeletions(default); // page still says A but cookie belongs to B
+            site.Owner=null;
+            using(var note=RecordingWebsite.Request(HttpMethod.Put,"note-entries/"+job.Id,who.Owner))
+            using(var response=await http.SendAsync(note))Expect(response.StatusCode==HttpStatusCode.Forbidden,"anonymous note delivered");
+            Expect(site.Delivered.Count==before && Directory.GetFiles(reporter.Deletions).Length==2,"cross-account deletion");
+            site.Owner=who.Owner;
+            await reporter.FlushDeletions(default);
+            Expect(site.Delivered.Last()==HttpMethod.Delete && Directory.GetFiles(reporter.Deletions).Single()==legacy,"owner delete or legacy retention");
+        }finally{Directory.Delete(dir,true);}
+    }
+
     internal static async Task Run()
     {
         var site=new Site();
@@ -106,6 +172,7 @@ internal static class SiteLoginTests
             Expect(SiteLogin.Header(new[]{("matrix_session","a;b")})==null && SiteLogin.Header(new[]{("matrix_session","a\r\nb")})==null &&
                 SiteLogin.Header(new[]{("matrix_session","a b")})==null && SiteLogin.Header(new[]{("matrix_session","")})==null &&
                 SiteLogin.Header(new[]{("other","x")})==null,"rejects odd cookie values");
+            await OwnerGuard();
             Console.WriteLine("Site login: native website requests borrow the window login only after LOGIN_REQUIRED, and drop it when the site is public again.");
         }
         finally{SiteLogin.Cookies=null;SiteLogin.Required=false;SiteLoginHandler.CookieWait=TimeSpan.FromSeconds(5);}

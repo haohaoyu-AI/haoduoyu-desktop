@@ -10,6 +10,17 @@ import {exerciseDeferredSpeech} from './speech-lifecycle.mjs';
 
 const [site,website,out]=process.argv.slice(2);
 const fixture=await comparisonFixture(website);
+// Both renderers use the same immutable review data. Read the actual isolated
+// Worker once, before timing page loads, just as for the seeded daily reports.
+const reviewPath='/review/ai?account='+encodeURIComponent('V字');
+const review=await fixture.respond(reviewPath,'GET',undefined,{'X-Public-Business':'1'});
+assert.ok(review.ok,'Cannot read the isolated review fixture: '+review.status);
+const reviewBody=await review.text();
+assert.ok(JSON.parse(reviewBody).data);
+function respond(path,method,body,headers){
+  if(method==='GET' && path===reviewPath)return new Response(reviewBody,{headers:{'Content-Type':'application/json'}});
+  return fixture.respond(path,method,body,headers);
+}
 const seed=await build({entryPoints:['desktop/screenshots/seed.mjs'],bundle:true,write:false});
 const hostCSS=await readFile('desktop/original-web-workbench/src/Host/DesktopWorkbench.css','utf8');
 const browser=await chromium.launch({args:['--disable-gpu','--force-color-profile=srgb','--num-raster-threads=1']});
@@ -24,7 +35,7 @@ async function session(theme,desktop){
     if(url.origin!==origin)return route.abort();
     if(url.pathname.startsWith('/api/v1/')){
       if(desktop)throw Error('Unexpected desktop network call '+url.pathname);
-      const response=await fixture.respond(url.pathname.slice(7)+url.search,req.method(),req.postDataJSON()??undefined,req.headers());
+      const response=await respond(url.pathname.slice(7)+url.search,req.method(),req.postDataJSON()??undefined,req.headers());
       return route.fulfill({status:response.status,contentType:'application/json',body:await response.text()});
     }
     if(url.pathname==='/seed.html')return route.fulfill({contentType:'text/html',body:'<!doctype html><html></html>'});
@@ -37,7 +48,7 @@ async function session(theme,desktop){
   if(desktop){
     await context.exposeBinding('workspaceRead',async(_,{scope,method,path,body})=>{
       assert.equal(scope,fixture.data.scope);
-      const res=await fixture.respond(path,method,method==='GET'?undefined:body,{'X-Public-Business':'1'});
+      const res=await respond(path,method,method==='GET'?undefined:body,{'X-Public-Business':'1'});
       const json=await res.json();return res.ok?{data:json.data}:{status:res.status,code:json.error.code};
     });
     await context.addInitScript(css=>{
@@ -115,7 +126,17 @@ try{
           if(route==='ai-reports')await page.getByRole('button',{name:'日报',exact:true}).click();
           const locator=marker.startsWith('.')?page.locator(marker):page.getByText(marker,{exact:false}).filter({visible:true});
           await locator.first().waitFor();
-          if(route==='ai-reports')await page.getByText('历史周报',{exact:true}).waitFor();
+          if(route==='ai-reports'){
+            // The current site keeps the weekly tab but no longer has the footer.
+            const reports=page.locator('#ai-reports');
+            await reports.locator('[data-ai-daily-tab=reports][aria-pressed=true]').waitFor();
+            await reports.getByRole('button',{name:'周报',exact:true}).waitFor();
+            await reports.locator('#ai-report-list').getByText('合成日报：整理了访谈提纲。',{exact:true}).waitFor();
+            // The provenance-pinned pair still renders an asynchronous archive.
+            // Never compare two loading placeholders, or accept an error as ready.
+            const archive=reports.locator('#ai-experiments');
+            if(await archive.count())await archive.locator('.review-weekly-page > details > summary').waitFor();
+          }
           if(route==='todos')await page.locator('input[type=checkbox]:checked').first().waitFor({state:'attached'});
           if(route==='notes')await page.locator('#daily-score-status').waitFor({state:'attached'});
         }catch(e){errors.push([theme,route,i?'desktop':'website',String(e)]);}
@@ -175,6 +196,7 @@ try{
     await page.locator('#site-nav .nav-item.active[data-nav=ai-reports]').waitFor();
     await page.keyboard.press('Control+5');
     await page.locator('#site-nav .nav-item.active[data-nav=review]').waitFor();
+    await page.locator('#main .review-stat').first().waitFor();
     // Model an ordinary review form without a local draft journal. The actual page and
     // shortcuts remain active, so replacing its DOM would destroy this form.
     await page.locator('#main').evaluate(main=>{
@@ -194,8 +216,13 @@ try{
     await page.keyboard.press('Control+k');
     const dialog=page.getByRole('dialog',{name:'命令面板'});
     const commandSearch=dialog.getByRole('searchbox');
+    // The unfiltered palette already contains Windows settings. Let its
+    // animation-frame focus handlers finish before exercising keyboard selection.
+    await page.waitForFunction(()=>document.activeElement?.matches('#desktop-command-query'));
     await commandSearch.fill('Windows 设置');
+    await dialog.locator('#desktop-command-list > button:only-child').waitFor();
     await dialog.getByRole('button',{name:'Windows 设置',exact:true}).waitFor();
+    assert.equal(await commandSearch.evaluate(input=>document.activeElement===input),true);
     await commandSearch.press('Enter');
     const settings=page.getByRole('dialog',{name:'Windows 设置'});
     await settings.waitFor({timeout:20000});

@@ -7,7 +7,10 @@ using System.Text.RegularExpressions;
 
 namespace Haoduoyu.OriginalUi.Recorder;
 
-internal sealed record RecordingNote(string Id,string Date,string Text);
+internal sealed class NoteConflict : Exception { }
+internal sealed record NoteReceipt(string Date,bool Deleted);
+internal sealed class NoteDayRejected : Exception { }
+internal sealed record RecordingNote(string Id,string Date,string Text,string? RecordingScope=null);
 
 /// <summary>
 /// 录完、四件套存进 Drive 以后：随手记存进今天的碎碎念，再把这一条报给网站录音库，网站和手机都能看到。
@@ -19,13 +22,19 @@ internal sealed class RecordingReporter(string store,HttpClient http)
     private static readonly Regex Unsafe=new(@"[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]");
     private DateTimeOffset checkedAt=DateTimeOffset.MinValue;
     private bool enabled;
-    internal string? Scope {get;set;}
-    internal string? OriginalScope {get;set;}
-    internal bool Owns(string? scope)=>Scope==null || (scope??OriginalScope)==Scope;
+    internal volatile RecordingIdentity Identity=RecordingIdentity.Locked;
+    internal string? Scope=>Identity.Scope;
+    internal bool Owns(RecordingJob job)=>Identity.Owns(job);
     internal void ResetLogin()=>checkedAt=DateTimeOffset.MinValue;
 
-    /// <summary>主窗口提供：经网站页面存一条碎碎念。true 表示网站已经有这一条（含之前已存好的），false 表示稍后再试。</summary>
+    /// <summary>使用与录音归属匹配的会话存一条碎碎念。true 表示网站已经有这一条（含之前已存好的），false 表示稍后再试。</summary>
     internal Func<RecordingNote,CancellationToken,Task<bool>>? SaveNote { get; set; }
+    private RecordingWebsite? noteSite;
+    internal void UseNotes(HttpClient client)
+    {
+        noteSite=new RecordingWebsite(client);
+        SaveNote=noteSite.SaveNote;
+    }
     internal Func<DateTimeOffset> Now { get; set; }=()=>DateTimeOffset.UtcNow;
     /// <summary>网站页面卡住时，存碎碎念最多等这么久，免得录音队列一直等着。</summary>
     internal TimeSpan NoteTimeout { get; set; }=TimeSpan.FromMinutes(1);
@@ -34,12 +43,12 @@ internal sealed class RecordingReporter(string store,HttpClient http)
     internal static string Today(DateTimeOffset now)=>now.ToOffset(TimeSpan.FromHours(8)).ToString("yyyy-MM-dd");
 
     /// <summary>录完的一条还差什么：随手记的碎碎念，或报给网站录音库。</summary>
-    internal static bool Pending(RecordingJob job)=>job.Phase=="done" && RecordingModes.Known(job.Mode) &&
+    internal static bool Pending(RecordingJob job,bool manual=false)=>(manual || !job.NoteNeedsCheck) && job.Phase=="done" && RecordingModes.Known(job.Mode) &&
         (job.Mode=="note" && !job.NoteSaved || job.Library.Length==0);
 
-    internal async Task Publish(RecordingJob job,string dir,CancellationToken cancel)
+    internal async Task Publish(RecordingJob job,string dir,CancellationToken cancel,bool manual=false)
     {
-        if(!Pending(job))return;
+        if(!Owns(job) || !Pending(job,manual))return;
         if(job.Mode=="note" && !job.NoteSaved){
             await SaveToNotes(job,dir,cancel);
             // 先存好碎碎念再报网站，网站就不会再替这一条记一遍碎碎念。
@@ -60,27 +69,71 @@ internal sealed class RecordingReporter(string store,HttpClient http)
     private async Task SaveToNotes(RecordingJob job,string dir,CancellationToken cancel)
     {
         if(SaveNote==null)return;
-        var transcript=Path.Combine(dir,RecordingFiles.Transcript);
-        if(!File.Exists(transcript))return;
-        var today=Today(Now());
-        var text=NoteText(job,await File.ReadAllTextAsync(transcript,cancel),today);
-        if(text.Length==0){job.NoteSaved=true;job.Save(dir);return;}
-        // 编号和日期先落盘。回执丢了再试时用同一个编号，网站认出是同一条，不会记两遍。
-        if(job.NoteEntryId.Length==0)job.NoteEntryId=Guid.NewGuid().ToString("D");
-        if(job.NoteDate!=today){job.NoteDate=today;job.Save(dir);}
-        bool saved;
-        // 等不到回执就下次再存；编号不变，网站只记一次。
-        try{saved=await SaveNote(new RecordingNote(job.NoteEntryId,today,text),cancel).WaitAsync(NoteTimeout,cancel);}
-        catch(TimeoutException){saved=false;}
-        if(saved){job.NoteSaved=true;job.Save(dir);}
+        // The server compares the entire PUT before checking today's date. A lost response
+        // must replay the original id, date and text even after a restart or midnight.
+        if(job.PendingNoteText==null){
+            var transcript=Path.Combine(dir,RecordingFiles.Transcript);
+            if(!File.Exists(transcript))return;
+            if(job.NoteDate.Length==0)job.NoteDate=Today(Now());
+            var text=NoteText(job,await File.ReadAllTextAsync(transcript,cancel),job.NoteDate);
+            if(text.Length==0){job.NoteSaved=true;job.Save(dir);return;}
+            if(job.NoteEntryId.Length==0)job.NoteEntryId=Guid.NewGuid().ToString("D");
+            job.PendingNoteText=text;
+            job.Save(dir);
+        }
+        for(int attempt=0;attempt<2;attempt++){
+            cancel.ThrowIfCancellationRequested();
+            if(!Owns(job))return;
+            var note=new RecordingNote(job.NoteEntryId,job.NoteDate,job.PendingNoteText!,job.RecordingScope);
+            using var timeout=CancellationTokenSource.CreateLinkedTokenSource(cancel);
+            timeout.CancelAfter(NoteTimeout);
+            try{
+                if(!job.NoteNeedsCheck){
+                    try{if(!await SaveNote(note,timeout.Token).WaitAsync(timeout.Token))return;}
+                    catch(NoteConflict){
+                        cancel.ThrowIfCancellationRequested();
+                        if(!Owns(job))return;
+                        // Persist before GET: even a crash or another lost response
+                        // must not send this PUT again. Manual retries only read.
+                        job.NoteNeedsCheck=true;
+                        job.Save(dir);
+                    }
+                }
+                NoteReceipt? receipt=null;
+                if(job.NoteNeedsCheck){
+                    if(noteSite==null)return;
+                    receipt=await noteSite.VerifyNote(note,timeout.Token).WaitAsync(timeout.Token);
+                    if(receipt==null)return;
+                }
+                cancel.ThrowIfCancellationRequested();
+                if(!Owns(job))return;
+                if(receipt!=null){job.NoteDate=receipt.Date;job.NoteDeleted=receipt.Deleted;}
+                job.NoteSaved=true;job.NoteNeedsCheck=false;job.PendingNoteText=null;job.Save(dir);
+                return;
+            }
+            catch(OperationCanceledException) when(!cancel.IsCancellationRequested){return;}
+            catch(Exception ex) when(job.NoteNeedsCheck && ex is HttpRequestException or JsonException or KeyNotFoundException or InvalidOperationException or FormatException){return;}
+            catch(NoteDayRejected){
+                // NOTES_TODAY_ONLY is an explicit non-commit. No timeout, conflict or
+                // transport failure permits rewriting the pending request.
+                cancel.ThrowIfCancellationRequested();
+                string today=Today(Now());
+                if(attempt!=0 || job.NoteDate==today || !Owns(job))return;
+                var date=job.Started.ToOffset(TimeSpan.FromHours(8));
+                if(job.NoteDate==(job.BusinessDay.Length>0?job.BusinessDay:date.ToString("yyyy-MM-dd")))
+                    job.PendingNoteText=Fit($"{date.Month}月{date.Day}日 {date.Hour}:{date.Minute:00} 的录音\n"+note.Text,60000);
+                job.NoteDate=today;
+                job.Save(dir);
+            }
+        }
     }
 
-    private async Task<bool> Enabled(CancellationToken cancel)
+    private async Task<bool> Enabled(string? owner,CancellationToken cancel)
     {
         if(Now()-checkedAt<CheckEvery)return enabled;
         checkedAt=Now();enabled=false;
         try{
-            using var request=RecordingWebsite.Request(HttpMethod.Get,"recordings/enabled");
+            using var request=RecordingWebsite.Request(HttpMethod.Get,"recordings/enabled",owner);
             using var response=await Send(request,cancel);
             if((int)response.StatusCode!=200)return false;
             using var doc=JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancel));
@@ -93,7 +146,7 @@ internal sealed class RecordingReporter(string store,HttpClient http)
 
     private async Task Report(RecordingJob job,string dir,CancellationToken cancel)
     {
-        if(!await Enabled(cancel))return;
+        if(!await Enabled(job.RecordingScope,cancel))return;
         try{
             var transcript=await File.ReadAllTextAsync(Path.Combine(dir,RecordingFiles.Transcript),cancel);
             var analysisPath=Path.Combine(dir,RecordingFiles.Analysis);
@@ -110,12 +163,14 @@ internal sealed class RecordingReporter(string store,HttpClient http)
             if(Clip(job.Title,40) is {Length:>0} title)body["title"]=title;
             if(Clip(analysis,60_000) is {Length:>0} organized)body["organize_md"]=organized;
             if(job.Mode=="note" && job.NoteSaved && job.NoteEntryId.Length>0)body["note_entry_id"]=job.NoteEntryId;
-            using var request=RecordingWebsite.Request(HttpMethod.Post,"recordings");
+            using var request=RecordingWebsite.Request(HttpMethod.Post,"recordings",job.RecordingScope);
             request.Content=new StringContent(body.ToJsonString(),Encoding.UTF8,"application/json");
             using var response=await Send(request,cancel);
             int status=(int)response.StatusCode;
             if(status==200){
                 using var doc=JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancel));
+                cancel.ThrowIfCancellationRequested();
+                if(!Owns(job))return;
                 job.LibraryVersion=doc.RootElement.GetProperty("data").GetProperty("version").GetInt32();
                 job.Library="done";
             }
@@ -132,15 +187,16 @@ internal sealed class RecordingReporter(string store,HttpClient http)
         }
         catch(OperationCanceledException) when(cancel.IsCancellationRequested){throw;}
         catch(Exception){job.LibraryRetryAfter=Now()+RetryEvery;}
-        job.Save(dir);
+        cancel.ThrowIfCancellationRequested();
+        if(Owns(job))job.Save(dir);
     }
 
     /// <summary>本机删掉一条已经报过的录音：记下来，联网时把网站录音库里的放进「最近删除」（30 天内能找回）。</summary>
     internal void Remember(RecordingJob job)
     {
-        if(job.Library!="done")return;
+        if(job.Library!="done" || job.RecordingScope==null)return;
         Directory.CreateDirectory(Deletions);
-        Disk.Write(Path.Combine(Deletions,job.Id+".json"),JsonSerializer.Serialize(new {id=job.RecordingUuid,scope=job.Scope}));
+        Disk.Write(Path.Combine(Deletions,job.Id+".json"),JsonSerializer.Serialize(new {id=job.RecordingUuid,scope=job.Scope,recordingScope=job.RecordingScope}));
     }
 
     internal async Task FlushDeletions(CancellationToken cancel)
@@ -157,33 +213,43 @@ internal sealed class RecordingReporter(string store,HttpClient http)
     private async Task Forget(string path,CancellationToken cancel)
     {
         string id;
+        string? account;
         using(var saved=JsonDocument.Parse(await File.ReadAllTextAsync(path,cancel))){
-            if(!Owns(saved.RootElement.TryGetProperty("scope",out var scope)?scope.GetString():null))return;
+            account=saved.RootElement.TryGetProperty("recordingScope",out var owner)?owner.GetString():null;
+            if(!Identity.Owns(account))return;
             id=saved.RootElement.GetProperty("id").GetString()!;
         }
-        if(!Guid.TryParseExact(id,"D",out _)){File.Delete(path);return;}
-        if(!await Enabled(cancel))return;
-        using var read=RecordingWebsite.Request(HttpMethod.Get,"recordings/"+id);
+        if(!Guid.TryParseExact(id,"D",out _))return;
+        void Acknowledged(){
+            cancel.ThrowIfCancellationRequested();
+            if(Identity.Owns(account))File.Delete(path);
+        }
+        if(!await Enabled(account,cancel))return;
+        using var read=RecordingWebsite.Request(HttpMethod.Get,"recordings/"+id,account);
         using var current=await Send(read,cancel);
-        if((int)current.StatusCode==404){File.Delete(path);return;} // 开关开着却找不到：网站上已经没有这一条
+        if((int)current.StatusCode==404){Acknowledged();return;} // 开关开着却找不到：网站上已经没有这一条
         if((int)current.StatusCode!=200)return;
         int version;
         using(var doc=JsonDocument.Parse(await current.Content.ReadAsStringAsync(cancel))){
             var data=doc.RootElement.GetProperty("data");
-            if(data.TryGetProperty("deleted_at",out var deleted) && deleted.ValueKind!=JsonValueKind.Null){File.Delete(path);return;}
+            if(data.TryGetProperty("deleted_at",out var deleted) && deleted.ValueKind!=JsonValueKind.Null){Acknowledged();return;}
             version=data.GetProperty("version").GetInt32();
         }
-        using var remove=RecordingWebsite.Request(HttpMethod.Delete,"recordings/"+id);
+        using var remove=RecordingWebsite.Request(HttpMethod.Delete,"recordings/"+id,account);
         remove.Content=new StringContent(JsonSerializer.Serialize(new {version}),Encoding.UTF8,"application/json");
         using var response=await Send(remove,cancel);
-        if((int)response.StatusCode is 200 or 404)File.Delete(path);
+        if((int)response.StatusCode is 200 or 404)Acknowledged();
     }
 
     private async Task<HttpResponseMessage> Send(HttpRequestMessage request,CancellationToken cancel)
     {
         using var deadline=CancellationTokenSource.CreateLinkedTokenSource(cancel);
         deadline.CancelAfter(TimeSpan.FromSeconds(60));
-        return await http.SendAsync(request,deadline.Token);
+        deadline.Token.ThrowIfCancellationRequested();
+        var response=await http.SendAsync(request,deadline.Token);
+        if(!deadline.IsCancellationRequested)return response;
+        response.Dispose();
+        throw new OperationCanceledException(deadline.Token);
     }
 
     /// <summary>去掉网站不收的控制字符，落单的代理项换成 U+FFFD，再按字数截断。</summary>

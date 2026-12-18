@@ -178,7 +178,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: ./desktop/original-web-workbench/packaging/Test-PreviewInstall.ps1 -Package "$env:RUNNER_TEMP/desktop-package/msi" -Evidence "$env:RUNNER_TEMP/install-evidence" -ToastXml "$env:RUNNER_TEMP/capture-preview/light/toast-todo.xml"
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && !contains(github.event.pull_request.body, 'desktop-evidence-key:')
+        with:
+          name: desktop-splash
+          path: ${{ runner.temp }}/splash-evidence/
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: always() && !contains(github.event.pull_request.body, 'desktop-evidence-key:')
         with:
           name: desktop-login
           path: ${{ runner.temp }}/login-evidence/
@@ -193,7 +199,7 @@ jobs:
             ${{ runner.temp }}/install-evidence/*.xml
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && !contains(github.event.pull_request.body, 'desktop-evidence-key:')
         with:
           name: windows-app-feel
           path: |
@@ -205,7 +211,7 @@ jobs:
           if-no-files-found: warn
       - name: Upload the 3.10 latest-website walkthrough
         uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && !contains(github.event.pull_request.body, 'desktop-evidence-key:')
         with:
           name: desktop-live-site-walkthrough
           path: |
@@ -214,7 +220,7 @@ jobs:
           if-no-files-found: warn
       - name: Upload recording setup and widget recovery screenshots
         uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && !contains(github.event.pull_request.body, 'desktop-evidence-key:')
         with:
           name: desktop-392-walkthrough
           path: |
@@ -225,6 +231,21 @@ jobs:
             ${{ runner.temp }}/window-evidence/live/widget-note-*.png
             ${{ runner.temp }}/window-evidence/live/widget-recovered-notes.png
           if-no-files-found: warn
+      - name: Encrypt private Windows walkthrough for the PR recipient
+        if: always() && contains(github.event.pull_request.body, 'desktop-evidence-key:')
+        run: |
+          $root = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/window-evidence"
+          foreach ($name in 'login-evidence','splash-evidence') {
+            $source = Join-Path $env:RUNNER_TEMP $name
+            if (Test-Path $source) { Move-Item -LiteralPath $source -Destination $root.FullName }
+          }
+          ./.github/Protect-Walkthrough.ps1 -Folder window-evidence
+      - uses: actions/upload-artifact@v4
+        if: always() && contains(github.event.pull_request.body, 'desktop-evidence-key:')
+        with:
+          name: private-window-evidence
+          path: ${{ runner.temp }}/walkthrough.cms
+          if-no-files-found: error
       - name: Validate the Release assets and changelog against the built MSI
         run: ./desktop/original-web-workbench/packaging/Prepare-GitHubRelease.ps1 -BuildRoot "$env:RUNNER_TEMP/desktop-package" -Bundle "$env:RUNNER_TEMP/release-assets"
       - name: Upload the verified installer for independent integration acceptance

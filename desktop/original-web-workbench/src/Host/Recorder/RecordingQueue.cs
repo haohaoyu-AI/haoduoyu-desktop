@@ -6,7 +6,7 @@ using System.Text.Json;
 namespace Haoduoyu.OriginalUi.Recorder;
 
 internal sealed class RecordingQueue(string store,HttpClient http,Func<CancellationToken,Task<string?>> accessToken,
-    Func<bool> online,HttpClient? uploadHttp=null, Func<string?>? syncFolder=null)
+    Func<bool> online,HttpClient? uploadHttp=null, Func<string,string?>? syncFolder=null)
 {
     private readonly SemaphoreSlim gate=new(1);
     internal RecordingReporter Reporter { get; }=new(store,http);
@@ -22,14 +22,44 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
     internal static void CredentialsChanged(string store,string provider) =>
         Disk.Write(Path.Combine(store,provider+".version"),Guid.NewGuid().ToString("N"));
 
+    internal async Task Classify(string id,string mode,bool yesterday,string title,CancellationToken cancel)
+    {
+        await gate.WaitAsync(cancel);
+        try{
+            cancel.ThrowIfCancellationRequested();
+            var library=new RecordingLibrary(store,Reporter.Identity);
+            var dir=library.DirectoryFor(id);
+            FileSystemTrust.RejectLinksInExistingPath(dir);
+            var job=library.Read(id);
+            if(job.Phase!="unclassified" || !job.NeedsClassification || !Reporter.Owns(job))
+                throw new RecordingIssue("请核对录音和当前工作区。");
+            if(!RecordingModes.Known(mode) || (mode!="long" && job.Seconds>RecordingModes.Minutes(mode)*60))
+                throw new RecordingIssue("请选择适合这段时长的分类。");
+            var day=job.Started.ToOffset(TimeSpan.FromHours(8));
+            bool previous=mode=="diary" && yesterday;
+            job.Mode=mode;
+            job.BusinessDay=(previous?day.AddDays(-1):day).ToString("yyyy-MM-dd");
+            job.DayBasis=previous?"manual":"recording";
+            job.Title=mode=="long"?RecordingReporter.Clip(title,40):"";
+            job.NeedsClassification=false;
+            job.Phase="queued";
+            job.Paused=false;
+            cancel.ThrowIfCancellationRequested();
+            Report(job,dir,"已存本机 · 等待同步");
+        }
+        finally{gate.Release();}
+    }
+
     internal async Task<string?> Delete(string id,bool includeDrive,CancellationToken cancel)
     {
         await gate.WaitAsync(cancel);
         try{
-            var library=new RecordingLibrary(store);
+            cancel.ThrowIfCancellationRequested();
+            var library=new RecordingLibrary(store,Reporter.Identity);
             var local=library.DirectoryFor(id);
             FileSystemTrust.RejectLinksInExistingPath(local);
             var job=library.Read(id);
+            if(!Reporter.Owns(job))throw new RecordingIssue("请核对录音和当前账号。");
             if(job.Phase=="capturing")throw new RecordingIssue("请先停止录音");
             var tombstone=Path.Combine(store,"removed",id);
             FileSystemTrust.RejectLinksInExistingPath(tombstone);
@@ -41,6 +71,7 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
                     throw new RecordingIssue("本机录音文件夹里有额外目录或只读文件，请先检查。");
                 using var probe=File.Open(entry,FileMode.Open,FileAccess.Read,FileShare.None);
             }
+            cancel.ThrowIfCancellationRequested();
             Directory.Move(local,tombstone);
             try{Directory.Delete(tombstone,true);}
             catch{if(Directory.Exists(tombstone))Directory.Move(tombstone,local);throw;}
@@ -79,7 +110,7 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
                 RecordingJob job;
                 try {job=RecordingJob.Read(path)!;}
                 catch(JsonException){Notice="本机任务需核对";continue;}
-                if(!Reporter.Owns(job.Scope) || job.Phase is "done" or "capturing") continue;
+                if(!Reporter.Owns(job) || job.NeedsClassification || job.Phase is "done" or "capturing" or "unclassified") continue;
 
                 if(afterLogin && job.Status==RecordingWebsite.LoginRequired)job.RetryAfter=default;
                 var driveVersion=Version("Drive");
@@ -90,7 +121,7 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
                     "请检查 Gemini 密钥和 API 限制"=>"Gemini",
                     _=>""};
                 string version=credential=="Drive"?driveVersion:geminiVersion;
-                if(job.Paused && !job.Blocked && credential!="" && (credential=="Gemini" || version!=job.CredentialVersion || credential=="Drive" && syncFolder?.Invoke()!=null))
+                if(job.Paused && !job.Blocked && credential!="" && (credential=="Gemini" || version!=job.CredentialVersion || credential=="Drive" && syncFolder?.Invoke(job.RecordingScope!)!=null))
                 {
                     job.CredentialVersion=version;job.Paused=false;job.RetryAfter=default;job.Save(dir);
                 }
@@ -108,13 +139,15 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
                 try
                 {
                     bool oldUpload=job.DriveIds.Count>0 && job.SyncRoot.Length==0;
-                    var folder=oldUpload?null:job.SyncRoot.Length==0?(syncFolder?.Invoke()??RecordingFolder.Selected(store)):job.SyncRoot;
+                    var folder=oldUpload?null:job.SyncRoot.Length==0?syncFolder?.Invoke(job.RecordingScope!):job.SyncRoot;
+                    cancel.ThrowIfCancellationRequested();
                     if(folder!=null)RecordingFolder.CheckMount(folder);
                     RecordingDrive? drive=null;
                     if(folder==null){
-                        var token=await accessToken(cancel);
+                        // A new job with no selected folder must not inherit the last Windows Drive grant.
+                        var token=syncFolder!=null && (!oldUpload || job.Account.Length==0)?null:await accessToken(cancel);
                         if(token==null){
-                            Report(job,dir,oldUpload?"已存本机 · 等待连接原来的云端硬盘":File.Exists(Path.Combine(store,"sync-folder.txt"))?RecordingFolder.Waiting:"已存本机 · 请选择录音保存文件夹");continue;
+                            Report(job,dir,oldUpload?"已存本机 · 等待连接原来的云端硬盘":"已存本机 · 请选择录音保存文件夹");continue;
                         }
                         drive=new RecordingDrive(http,token,store,uploadHttp);
                     }
@@ -126,7 +159,9 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
                     if(job.Phase=="queued")
                     {
                         Report(job,dir,"上传中");
-                        if(await Archive(false))
+                        bool archived=await Archive(false);
+                        cancel.ThrowIfCancellationRequested();
+                        if(archived)
                         {
                             job.Progress();job.Phase="done";Report(job,dir,job.WebsiteNotice.Length==0?"整理好了":"整理好了 · "+job.WebsiteNotice,true);
                             continue;
@@ -138,10 +173,12 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
                         if(!online()){Report(job,dir,"原音已保存，联网后自动整理");continue;}
                         Report(job,dir,"转写中");
                         await new RecordingWebsite(http).Generate(job,dir,cancel);
+                        cancel.ThrowIfCancellationRequested();
                         job.Progress();job.Phase="text";job.Save(dir);
                     }
                     Report(job,dir,"正在保存整理结果");
                     await Archive(true);
+                    cancel.ThrowIfCancellationRequested();
                     job.Progress();job.Phase="done";Report(job,dir,job.WebsiteNotice.Length==0?"整理好了":"整理好了 · "+job.WebsiteNotice,true);
                     foreach(var file in Directory.EnumerateFiles(dir,"segment-*.json")) File.Delete(file);
 
@@ -149,6 +186,7 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
                 catch(OperationCanceledException) when(cancel.IsCancellationRequested){throw;}
                 catch(Exception ex)
                 {
+                    cancel.ThrowIfCancellationRequested();
                     System.Diagnostics.Trace.TraceWarning($"Recording queue {job.Phase}: {ex.GetType().Name} 0x{ex.HResult:X8} at {ex.TargetSite?.Name}");
                     job.Attempts++;
                     var issue=ex as RecordingIssue;
@@ -165,13 +203,13 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
                     Report(job,dir,job.Status);
                 }
             }
-            if(online())await Publish(onlyId,cancel,afterLogin);
+            if(online())await Publish(onlyId,cancel,afterLogin,retry);
         }
         finally {gate.Release();}
     }
 
     // 录完的随手记存进碎碎念、各模式报给网站录音库。失败只记下次再试，不改录音本身的状态。
-    private async Task Publish(string? onlyId,CancellationToken cancel,bool afterLogin)
+    private async Task Publish(string? onlyId,CancellationToken cancel,bool afterLogin,bool retry)
     {
         try{await Reporter.FlushDeletions(cancel);}
         catch(OperationCanceledException) when(cancel.IsCancellationRequested){throw;}
@@ -185,13 +223,14 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
             RecordingJob job;
             try {job=RecordingJob.Read(path)!;}
             catch(Exception ex) when(ex is JsonException or IOException){continue;}
-            if(!Reporter.Owns(job.Scope) || !RecordingReporter.Pending(job)) continue;
+            bool manual=retry && onlyId==job.Id;
+            if(!Reporter.Owns(job) || !RecordingReporter.Pending(job,manual)) continue;
             if(afterLogin)job.LibraryRetryAfter=default;
-            var before=(job.NoteSaved,job.Library);
-            try{await Reporter.Publish(job,dir,cancel);}
+            var before=(job.NoteSaved,job.Library,job.NoteNeedsCheck);
+            try{await Reporter.Publish(job,dir,cancel,manual);}
             catch(OperationCanceledException) when(cancel.IsCancellationRequested){throw;}
             catch(Exception){}
-            if(before!=(job.NoteSaved,job.Library))Changed?.Invoke(job.Id,job.Status,false);
+            if(before!=(job.NoteSaved,job.Library,job.NoteNeedsCheck))Changed?.Invoke(job.Id,job.Status,false);
         }
     }
 }

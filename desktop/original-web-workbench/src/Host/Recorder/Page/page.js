@@ -3,7 +3,12 @@ import {renderSafeMarkdown} from './safe-markdown.mjs';
 const el = id => document.getElementById(id);
 const send = (action, id = selected) => chrome.webview.postMessage({action, id});
 let rows = [], selected = '', tab = 'analysis', source = '';
-let recording = false, lastMode = 'note', chosen = 'note', yesterday = false;
+let filter = '', chosen = 'note', yesterday = false, target = null;
+const filters = document.querySelectorAll('[data-filter]');
+for (const button of filters) button.onclick = () => {
+  filter = button.dataset.filter;
+  render();
+};
 const MODES = {note: '随手记', diary: '日记', long: '长录音'};
 const ICONS = {
   note: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/>',
@@ -30,11 +35,14 @@ const requestedAudio = new Set();
 
 function render() {
   const query = el('search').value.trim().toLocaleLowerCase();
-  const matches = rows.filter(r => [r.title,r.analysis,r.transcript].some(t => t.toLocaleLowerCase().includes(query)));
+  for (const button of filters) button.setAttribute('aria-pressed', String(filter === button.dataset.filter));
+  const matches = rows.filter(r => (!filter || filter === (r.unclassified ? 'pending' : r.mode)) &&
+    [r.title,r.analysis,r.transcript,r.date].some(t => t.toLocaleLowerCase().includes(query)));
   const row = matches.find(r => r.id === selected) || matches[0];
   selected = row?.id || '';
   el('list').replaceChildren(...matches.map(r => {
     const button = document.createElement('button');
+    button.dataset.recordingId = r.id;
     button.classList.toggle('failed',r.failed);
     button.setAttribute('aria-current',String(r.id === selected));
     for (const [tag,text] of [['strong',r.title],['small',r.date+' · '+r.duration],['small',r.status]]) {
@@ -77,8 +85,9 @@ function render() {
   }
   el('detail').hidden=!row;
   el('empty').hidden=!!row;
-  el('empty').textContent=query?'没有找到匹配的录音。':'还没有录音。点主窗口「开始录音」或挂件麦克风即可开始。';
+  el('empty').textContent=query || filter?'没有找到匹配的录音。':'还没有录音。';
   if (!row) return;
+  el('classify').hidden=!row.unclassified;
   el('title').textContent=row.title;
   el('meta').textContent=row.date+' · '+row.duration;
   if (MODES[row.mode]) chip(row.mode, el('modeChip')); else el('modeChip').hidden = true;
@@ -101,8 +110,9 @@ function render() {
   el('restore').hidden=!row.archived || !!row[tab];
   el('summary').setAttribute('aria-pressed',String(tab==='analysis'));
   el('full').setAttribute('aria-pressed',String(tab==='transcript'));
-  document.querySelector('.tabs').hidden=row.failed || !!row.setupHint;
-  if(row.failed)el('body').textContent='这条没整理成功：'+row.status.replace(/^失败 · /,'')+' 可以'+(row.canRetry?'点「重试」再试一次，或':'在保留原音后')+'删除它。';
+  document.querySelector('.tabs').hidden=row.unclassified || row.failed || !!row.setupHint;
+  if(row.unclassified)el('body').textContent='原音已存本机，可以先回听，再选择分类。';
+  else if(row.failed)el('body').textContent='这条没整理成功：'+row.status.replace(/^失败 · /,'')+' 可以'+(row.canRetry?'点「重试」再试一次，或':'在保留原音后')+'删除它。';
   else if(row.setupHint)el('body').textContent=row.setupHint;
   else el('body').innerHTML=renderSafeMarkdown(row[tab] || (row.archived?'本机尚未缓存这份文字。':'处理完成后，文字会显示在这里。'));
   el('copy').disabled=!row[tab];
@@ -138,24 +148,29 @@ el('search').oninput=render;
 el('summary').onclick=()=>{tab='analysis';render()};
 el('full').onclick=()=>{tab='transcript';render()};
 for(const action of ['drive','retry','download','restore','settings','back']) el(action).onclick=()=>send(action);
-// 没在录时先选模式；正在录时这个按钮就是停止。
-el('record').onclick=()=>recording?send('record'):openModes();
+el('classify').onclick=()=>openModes(rows.find(r=>r.id===selected));
 function dayLabel(offset) {
-  const day = new Date(Date.now() + offset * 86400000);
-  return new Intl.DateTimeFormat('zh-CN', {timeZone: 'Asia/Shanghai', month: 'numeric', day: 'numeric'}).format(day);
+  const day = new Date(target.date.slice(0,10)+'T00:00:00+08:00');
+  return new Intl.DateTimeFormat('zh-CN', {timeZone: 'Asia/Shanghai', month: 'numeric', day: 'numeric'}).format(day.getTime()+offset*86400000);
 }
 function paintModes() {
   for (const card of document.querySelectorAll('.mode-card')) card.setAttribute('aria-checked', String(card.dataset.mode === chosen));
   el('diaryExtra').hidden = chosen !== 'diary';
   el('longExtra').hidden = chosen !== 'long';
-  el('dayToday').textContent = '今天 ' + dayLabel(0);
-  el('dayYesterday').textContent = '昨天 ' + dayLabel(-1);
+  el('dayToday').textContent = '录音当天 ' + dayLabel(0);
+  el('dayYesterday').textContent = '前一天 ' + dayLabel(-1);
   el('dayToday').setAttribute('aria-pressed', String(!yesterday));
   el('dayYesterday').setAttribute('aria-pressed', String(yesterday));
-  el('startModes').lastChild.textContent = chosen === 'note' ? '开始随手记' : chosen === 'diary' ? '开始录日记' : '开始长录音';
 }
-function openModes() {
-  chosen = MODES[lastMode] ? lastMode : 'note';
+function openModes(row) {
+  if(!row?.unclassified || el('confirmDelete').open)return;
+  target=row;
+  for(const card of document.querySelectorAll('.mode-card')){
+    card.disabled=(card.dataset.mode==='note' && row.seconds>600) || (card.dataset.mode==='diary' && row.seconds>1800);
+  }
+  chosen=row.preferredMode;
+  if(!MODES[chosen] || document.querySelector('.mode-card[data-mode='+chosen+']').disabled)
+    chosen=row.seconds>600?'long':'note';
   yesterday = false;
   el('longTitle').value = '';
   paintModes();
@@ -164,14 +179,13 @@ function openModes() {
 }
 for (const card of document.querySelectorAll('.mode-card')) card.onclick = () => {
   chosen = card.dataset.mode;
-  send('selectMode', chosen);
   paintModes();
 };
 el('dayToday').onclick = () => { yesterday = false; paintModes(); };
 el('dayYesterday').onclick = () => { yesterday = true; paintModes(); };
 el('closeModes').onclick = el('cancelModes').onclick = () => el('modes').close();
-el('startModes').onclick = () => {
-  chrome.webview.postMessage({action: 'begin', id: '', mode: chosen, yesterday: chosen === 'diary' && yesterday,
+el('saveModes').onclick = () => {
+  chrome.webview.postMessage({action: 'classify', id: target.id, mode: chosen, yesterday: chosen === 'diary' && yesterday,
     title: chosen === 'long' ? el('longTitle').value.trim() : ''});
   el('modes').close();
 };
@@ -190,20 +204,11 @@ chrome.webview.addEventListener('message',({data})=>{
       if(value && CSS.supports('color',value)) document.documentElement.style.setProperty('--'+name,value);
     if(data.scheme) document.documentElement.style.colorScheme=data.scheme;
   }
-  if(MODES[data.lastMode]){
-    lastMode=data.lastMode;
-    if(el('modes').open && chosen!==lastMode){chosen=lastMode;paintModes();}
-  }
-  if(data.recording!==undefined){
-    recording=!!data.recording;
-    el('record').textContent=data.recording?'■ 停止'+(MODES[data.mode]||'录音')+(data.elapsed?' '+data.elapsed:''):'● 开始录音';
-    el('record').disabled=!!data.busy;
-    if(recording && el('modes').open) el('modes').close();
-  }
   if(data.sidebar!==undefined) el('back').hidden=!!data.sidebar;
   if(data.rows) rows=data.rows;
-  if(data.select){el('search').value='';selected=data.select;}
+  if(data.select){filter='';el('search').value='';selected=data.select;}
   if(data.notice!==undefined && (!data.forId || data.forId===selected)) el('notice').textContent=data.notice;
   render();
+  if(data.classify)openModes(rows.find(r=>r.id===data.classify));
 });
 send('ready');
