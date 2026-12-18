@@ -212,10 +212,17 @@ internal sealed partial class OriginalUiWindow
               // Bind before site scripts run. A synthetic click or a plain web message cannot open the native mic.
               const toggle=chrome.webview.postMessage.bind(chrome.webview,'__TOGGLE__');
               let state={};
+              const sharedLibrary='.library-link[data-rl-action=open-library]:enabled';
+              const historyButton=()=>document.querySelector(sharedLibrary) ||
+                document.querySelector('#daily-notes [data-notes-view=recordings]:enabled');
+              chrome.webview.addEventListener('message',({data})=>{
+                if(data?.kind==='open-site-history')historyButton()?.click();
+              });
               const paint=()=>{
                 const button=document.querySelector('[data-desktop-record]');
                 if(!button)return;
                 const label=state.busy?'请稍候':state.active?'停止':'开始录音';
+                document.documentElement.toggleAttribute('data-desktop-library-ready',state.locked===false);
                 button.disabled=!!state.busy || !!state.locked;
                 button.dataset.active=String(!!state.active);
                 button.title=state.locked?'请先登录并核实录音账号':state.active?'停止并保存录音':'开始录音 · 录完再归类';
@@ -232,7 +239,7 @@ internal sealed partial class OriginalUiWindow
                 if(settings && !settings.parentNode.querySelector('[data-desktop-record]')){
                   const button=document.createElement('button');
                   button.type='button';button.dataset.desktopRecord='';
-                  button.innerHTML='<svg viewBox="0 0 32 32" width="28" height="28" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g stroke-width="1.7"><path d="M11 14C10 6 12 3 16 3Q22 3 21 14C21 22 11 22 11 14ZM7 13Q7 23 16 23T25 13M16 23L15.7 28M10 29L22 28"/><path stroke-width="1" d="M12 8l4-1m-4 4 5-1m-5 4 3-.5M8 17q3 8 12 5M4 7l2 2m20-1 2-3"/></g><rect x="7" y="7" width="18" height="18" rx="4" fill="currentColor"/></svg><span></span><time></time>';
+                  button.innerHTML='<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M9 11V6a3 3 0 0 1 6 0v5a3 3 0 0 1-6 0M5 11a7 7 0 0 0 14 0M12 18v3"/><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></svg><span></span><time></time>';
                   button.addEventListener('click',e=>{if(e.isTrusted){e.stopPropagation();toggle();}});
                   settings.before(button);paint();chrome.webview.postMessage('record-state');
                 }
@@ -246,7 +253,9 @@ internal sealed partial class OriginalUiWindow
                 link.className='nav-item';
                 link.dataset.desktopRecordings='';link.href='#recordings';link.title='录音库';link.setAttribute('aria-label','录音库');
                 link.innerHTML='<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4"/></svg><span class="nav-label">录音库</span>';
-                link.onclick=e=>{e.preventDefault();e.stopPropagation();chrome.webview.postMessage('open-recordings')};
+                link.onclick=e=>{e.preventDefault();e.stopPropagation();
+                  if(state.locked!==false && historyButton())historyButton().click();
+                  else chrome.webview.postMessage('open-recordings')};
                 link.classList.toggle('active',document.documentElement.hasAttribute('data-desktop-recordings-open'));
                 if(diary)diary.after(link);else nav.append(link);
                 const update=document.createElement('a');
@@ -282,29 +291,38 @@ internal sealed partial class OriginalUiWindow
                   const open=document.documentElement.hasAttribute('data-desktop-recordings-open');
                   document.querySelector('[data-desktop-recordings]')?.classList.toggle('active',open);
                 }).observe(document.documentElement,{attributes:true,attributeFilter:['data-desktop-recordings-open']});
-                const style=document.createElement('style');
-                style.textContent='html[data-desktop-recordings-open] #site-nav .nav-item.active:not([data-desktop-recordings]){background:transparent;color:var(--ink-2)}html[data-desktop-recordings-open] #site-nav .nav-item.active:not([data-desktop-recordings])>svg{color:inherit}';
-                style.textContent+=`
-                  #site-nav .sidebar-brand .brand,#app .rl-new[data-rl-action=record]{display:none}
+                // The website enforces style-src 'self'. Use a constructed sheet rather
+                // than inline style elements, without changing the site's policy.
+                const sheet=new CSSStyleSheet();
+                sheet.replaceSync(`html[data-desktop-recordings-open] #site-nav .nav-item.active:not([data-desktop-recordings]){background:transparent;color:var(--ink-2)}html[data-desktop-recordings-open] #site-nav .nav-item.active:not([data-desktop-recordings])>svg{color:inherit}
+                  #site-nav .sidebar-brand .brand,#app .mobile-brand,#app .mobile-bar .mobile-build-info{display:none}
+                  @media(min-width:768px){
+                    html[data-desktop-library-ready]:has(#site-nav [data-desktop-recordings]) :is(#site-nav .library-link,#app [data-notes-view=recordings],#app .rl-new[data-rl-action=record]){display:none}
+                    #app #daily-notes .notes-daycard:not(:has(#daily-score,.diary-title-card)){
+                      grid-template-columns:minmax(0,1fr) auto;padding-inline-end:0;border-inline-end:0}
+                    #app #daily-notes .notes-daycard .notes-entry-toolbar{justify-self:end}
+                    #app .review-quadrant-figure .review-trend-chart:has(svg[height="270"]:not([viewBox])){
+                      max-width:900px;margin-inline:auto}
+                  }
                   @media(min-width:768px){#site-nav .sidebar-brand{display:none}}
                   #app #main>.page-tabs:has([data-action=settings-tab]){display:flex;margin-inline:auto;width:100%;max-width:980px;box-sizing:border-box}
-                  #site-nav [data-desktop-record]{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:46px;margin:0 0 8px;
-                    color:var(--color-text,currentColor);background:transparent;border:1.5px solid currentColor;border-radius:16px 12px 17px 11px / 12px 16px 11px 15px;
-                    font:inherit;font-weight:600;font-variant-numeric:tabular-nums;cursor:pointer}
+                  #site-nav [data-desktop-record]{display:flex;align-items:center;justify-content:flex-start;gap:10px;width:100%;min-height:42px;padding:8px 12px;margin:0 0 4px;
+                    color:var(--color-text,currentColor);background:transparent;border:0;border-radius:var(--skin-radius-control,12px);
+                    font:inherit;font-variant-numeric:tabular-nums;cursor:pointer}
                   #site-nav [data-desktop-record]:hover{background:var(--color-surface-muted,rgba(128,128,128,.1))}
                   #site-nav [data-desktop-record][data-active=true]{color:var(--color-danger,#ad4132)}
-                  [data-desktop-record][data-active=true] g,[data-desktop-record][data-active=false] rect{display:none}
+                  [data-desktop-record][data-active=true] path,[data-desktop-record][data-active=false] rect{display:none}
                   [data-desktop-record] svg{flex:none}
                   [data-desktop-record] span{white-space:nowrap}
                   [data-desktop-record] time:empty{display:none}
                   #site-nav .sidebar-bottom{container-type:inline-size}
                   @container (max-width:132px){
-                    #site-nav [data-desktop-record]{flex-direction:column;gap:1px;padding:3px 0;font-size:min(12px,20cqi);line-height:1.2}
+                    #site-nav [data-desktop-record]{flex-direction:column;justify-content:center;gap:1px;padding:3px 0;font-size:min(12px,20cqi);line-height:1.2}
                     #site-nav [data-desktop-record] svg{width:22px;height:22px}
                     #site-nav [data-desktop-record][data-active=true] span{display:none}
                   }
-                `;
-                document.head.append(style);
+                `);
+                document.adoptedStyleSheets.push(sheet);
                 attach();new MutationObserver(attach).observe(document.querySelector('#app') || document.body,{childList:true,subtree:true});
                 chrome.webview.postMessage('desktop-settings/update-read');
               },{once:true});

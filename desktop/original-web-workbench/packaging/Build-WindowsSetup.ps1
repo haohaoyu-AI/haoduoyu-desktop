@@ -24,10 +24,14 @@ if ($webview.Name -cne 'MicrosoftEdgeWebView2RuntimeInstallerX64.exe' -or $signa
 }
 $output = [IO.Directory]::CreateDirectory([IO.Path]::GetFullPath($OutputDirectory)).FullName
 $art = Join-Path $PSScriptRoot 'windows-setup'
+$artwork = Join-Path $output 'obj/artwork'
+& node (Join-Path $art 'render-app-icon.mjs') $artwork
+if ($LASTEXITCODE) { throw 'Icon rendering failed.' }
+Copy-Item (Join-Path $art 'Installer.zh-CN.wxl') $artwork
 $exe = Join-Path $output "Haoduoyu-win32-x64-user-$($manifest.version)-setup.exe"
 & $wix build (Join-Path $art 'DesktopSetup.wxs') -arch x64 -pdbtype none -ext $BalExtension -ext $UtilExtension `
     -d "ProductVersion=$($manifest.version)" -d "DesktopMsi=$msi" -d "BrowserInstaller=$($webview.FullName)" `
-    -d "Artwork=$art" -intermediateFolder (Join-Path $output 'obj') -out $exe
+    -d "Artwork=$artwork" -intermediateFolder (Join-Path $output 'obj') -out $exe
 if ($LASTEXITCODE -ne 0) { throw 'Setup build failed.' }
 Get-Item -LiteralPath $exe | Select-Object FullName,Length
 Get-FileHash -LiteralPath $exe -Algorithm SHA256

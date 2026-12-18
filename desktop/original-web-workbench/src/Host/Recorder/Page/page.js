@@ -36,7 +36,8 @@ const requestedAudio = new Set();
 function render() {
   const query = el('search').value.trim().toLocaleLowerCase();
   for (const button of filters) button.setAttribute('aria-pressed', String(filter === button.dataset.filter));
-  const matches = rows.filter(r => (!filter || filter === (r.unclassified ? 'pending' : r.mode)) &&
+  const matches = rows.filter(r => (!filter || filter === (r.unclassified ? 'pending' : r.mode) ||
+    (filter === 'queue' && !r.unclassified && (!r.archived || r.canRetry || r.places?.some(p => !p.done)))) &&
     [r.title,r.analysis,r.transcript,r.date].some(t => t.toLocaleLowerCase().includes(query)));
   const row = matches.find(r => r.id === selected) || matches[0];
   selected = row?.id || '';
@@ -147,7 +148,7 @@ el('confirmDelete').oncancel=e=>{if(busyDelete)e.preventDefault();};
 el('search').oninput=render;
 el('summary').onclick=()=>{tab='analysis';render()};
 el('full').onclick=()=>{tab='transcript';render()};
-for(const action of ['drive','retry','download','restore','settings','back']) el(action).onclick=()=>send(action);
+for(const action of ['drive','retry','download','restore','settings','history','back']) el(action).onclick=()=>send(action);
 el('classify').onclick=()=>openModes(rows.find(r=>r.id===selected));
 function dayLabel(offset) {
   const day = new Date(target.date.slice(0,10)+'T00:00:00+08:00');
@@ -204,6 +205,7 @@ chrome.webview.addEventListener('message',({data})=>{
       if(value && CSS.supports('color',value)) document.documentElement.style.setProperty('--'+name,value);
     if(data.scheme) document.documentElement.style.colorScheme=data.scheme;
   }
+  if(data.history!==undefined) el('history').hidden=!data.history;
   if(data.sidebar!==undefined) el('back').hidden=!!data.sidebar;
   if(data.rows) rows=data.rows;
   if(data.select){filter='';el('search').value='';selected=data.select;}

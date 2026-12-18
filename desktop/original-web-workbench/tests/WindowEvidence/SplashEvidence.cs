@@ -92,10 +92,8 @@ internal static class SplashEvidence
         Save("login",ready+500);
         if(mode!="slow")return;
         Save("line",times[changed[1]]);
-        Save("eye",times[changed[4]]);
-        Save("detail",times[0]+950);
-        Save("tail",times[0]+1900);
-        Save("water",times[0]+2900);
+        Save("curve",times[changed[4]]);
+        Save("loop",times[0]+950);
     }
 }
 #endif

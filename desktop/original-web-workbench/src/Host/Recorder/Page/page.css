@@ -123,3 +123,6 @@ button.round{width:34px;height:34px;min-height:0;padding:0;border-radius:50%;col
   #list{margin-top:6px}
   main{grid-template-rows:minmax(166px,38%) 1fr}
 }
+
+header .head-actions{flex-wrap:wrap;justify-content:flex-end}
+@media(max-width:540px){header{flex-wrap:wrap}header .head-actions{gap:4px}header button{padding-inline:6px}}

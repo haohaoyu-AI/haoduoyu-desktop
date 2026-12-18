@@ -23,9 +23,7 @@ internal sealed partial class OriginalUiWindow
         Brush paper=SystemParameters.HighContrast?SystemColors.WindowBrush:new SolidColorBrush(Color.FromRgb(247,246,242));
         var brand=new StackPanel { HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center,
             Margin=new Thickness(0,-16,0,0) };
-        brand.Children.Add(new PencilFish(paper));
-        brand.Children.Add(new TextBlock { Text="好多鱼工作台",FontSize=22,HorizontalAlignment=HorizontalAlignment.Center,
-            Foreground=SystemParameters.HighContrast?SystemColors.WindowTextBrush:new SolidColorBrush(Color.FromRgb(35,33,30)) });
+        brand.Children.Add(new PencilFish());
         return new Border {Background=paper,Child=brand};
     }
     private bool revealed;

@@ -190,7 +190,7 @@ jobs:
           path: ${{ runner.temp }}/login-evidence/
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && !contains(github.event.pull_request.body, 'desktop-evidence-key:')
         with:
           name: windows-install-toast-evidence
           path: |
@@ -303,7 +303,7 @@ jobs:
       - name: Compare five pages and editing states against the unmodified website
         run: node desktop/screenshots/capture.mjs "$RUNNER_TEMP/current/site" website-fixture screenshots
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && !contains(github.event.pull_request.body, 'desktop-evidence-key:')
         with:
           name: desktop-website-parity
           path: screenshots/

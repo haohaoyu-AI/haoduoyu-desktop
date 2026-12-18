@@ -1,43 +1,34 @@
-// 把网站的「一笔鱼」图标（haoduoyu-web public/favicon.svg，网站 155）画成 Windows 程序图标。
-// 用法：node render-app-icon.mjs <输出目录>，生成 Application.ico 和 Logo.png；只在换图标时手动运行。
-import { writeFileSync } from 'node:fs';
+// 从两端共用的单笔母版生成程序、托盘和安装向导图标。
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
 
-const cream = [0xf3, 0xec, 0xe1];
-const ink = [0x34, 0x30, 0x2b];
-const clay = [0xa4, 0x4e, 0x38];
-const groupScale = 1.72;
-const group = ([x, y]) => [24 + groupScale * (x - 11.7), 24.6 + groupScale * (y - 12)];
+
+const svg = readFileSync(new URL('mark.svg', import.meta.url), 'utf8');
+const color = key => [...Buffer.from(svg.match(new RegExp(key + '="#([0-9A-Fa-f]{6})"'))[1], 'hex')];
+const cream = color('fill'), ink = color('stroke');
+const width = Number(svg.match(/stroke-width="([.0-9]+)"/)[1]);
+const [start,...curves] = svg.match(/ d="M([0-9. C]+)"/)[1].split(' C').map(part => part.split(' ').map(Number));
+if (start.length !== 2 || curves.some(row => row.length !== 6)) throw Error('Expected absolute cubic curves');
+
 
 function flatten(start, segments) {
-  const points = [group(start)];
+  const points = [start];
   let current = start;
   for (const segment of segments) {
-    if (segment.length === 2) {
-      points.push(group(segment));
-      current = segment;
-      continue;
-    }
     const [c1, c2, end] = [segment.slice(0, 2), segment.slice(2, 4), segment.slice(4, 6)];
     for (let step = 1; step <= 48; step++) {
       const t = step / 48;
       const u = 1 - t;
       const blend = (axis) => u * u * u * current[axis] + 3 * u * u * t * c1[axis] + 3 * u * t * t * c2[axis] + t * t * t * end[axis];
-      points.push(group([blend(0), blend(1)]));
+      points.push([blend(0), blend(1)]);
     }
     current = end;
   }
   return points;
 }
 
-const fishLine = flatten([19.6, 11.1], [
-  [16.6, 6.4, 10.6, 6.5, 7.7, 11.3], [3.5, 7.9], [4.6, 10.4, 4.6, 13.6, 3.5, 16.1], [7.7, 12.7], [10.6, 17.5, 16.6, 17.6, 19.9, 12.7],
-]);
-const bubbleLine = flatten([19.94, 4.55], [
-  [20.16, 4.53, 20.93, 4.25, 21.28, 4.41], [21.62, 4.58, 22, 5.15, 22.02, 5.55], [22.04, 5.94, 21.73, 6.59, 21.39, 6.78],
-  [21.06, 6.98, 20.35, 6.95, 20, 6.74], [19.65, 6.53, 19.26, 5.91, 19.28, 5.51], [19.3, 5.12, 19.99, 4.55, 20.13, 4.36],
-]);
+const line = flatten(start, curves);
 
 function polylineDistance(points, x, y) {
   let best = Infinity;
@@ -61,32 +52,14 @@ function roundedSquare(x, y) {
   return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - 11;
 }
 
-function bodyShade(x, y) {
-  // 先换回 SVG 组内坐标（相对旋转中心 11.7,12），再反转 rotate(-6)。
-  const gx = (x - 24) / groupScale;
-  const gy = (y - 24.6) / groupScale;
-  const angle = 6 * Math.PI / 180;
-  const lx = gx * Math.cos(angle) - gy * Math.sin(angle) + 11.7 - 13.9;
-  const ly = gx * Math.sin(angle) + gy * Math.cos(angle) + 12 - 12.6;
-  const k0 = Math.hypot(lx / 6.5, ly / 4.5);
-  const k1 = Math.hypot(lx / (6.5 * 6.5), ly / (4.5 * 4.5));
-  return (k1 ? k0 * (k0 - 1) / k1 : -4.5) * groupScale;
-}
-
 function render(size) {
   const pixel = 48 / size;
   // 小尺寸时笔画不细于约 1.2 像素，任务栏和托盘里仍看得清。
-  const fishHalf = Math.max(1.75 * groupScale, 1.2 * pixel) / 2;
-  const bubbleHalf = Math.max(1.15 * groupScale, 1.05 * pixel) / 2;
-  const [eyeX, eyeY] = group([15.9, 10.7]);
-  const eyeRadius = Math.max(1.05 * groupScale, 0.75 * pixel);
+  const half = Math.max(width, 1.2 * pixel) / 2;
   const samples = 4;
   const layers = [
     [cream, 1, roundedSquare],
-    [clay, 0.2, bodyShade],
-    [ink, 1, (x, y) => polylineDistance(fishLine, x, y) - fishHalf],
-    [ink, 1, (x, y) => Math.hypot(x - eyeX, y - eyeY) - eyeRadius],
-    [clay, 1, (x, y) => polylineDistance(bubbleLine, x, y) - bubbleHalf],
+    [ink, 1, (x, y) => polylineDistance(line, x, y) - half],
   ];
   const rgba = Buffer.alloc(size * size * 4);
   for (let row = 0; row < size; row++) {
@@ -142,6 +115,7 @@ function png(size, rgba) {
 }
 
 const output = process.argv[2] ?? new URL('.', import.meta.url).pathname;
+mkdirSync(output, {recursive:true});
 const sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256];
 const images = sizes.map(render);
 const directory = Buffer.alloc(6 + sizes.length * 16);

@@ -12,9 +12,13 @@
 <PropertyGroup Condition="'$(DesktopProduction)' == 'true'">
   <DefineConstants>$(DefineConstants);DESKTOP_PRODUCTION</DefineConstants>
   <AppHostRelativeDotNet>../Runtime</AppHostRelativeDotNet>
-  <ApplicationIcon>../../packaging/windows-setup/Application.ico</ApplicationIcon>
+  <ApplicationIcon>$(BaseIntermediateOutputPath)brand/Application.ico</ApplicationIcon>
 </PropertyGroup>
 <PropertyGroup Condition="'$(DesktopPreview)' == 'true'"><DefineConstants>$(DefineConstants);DESKTOP_PREVIEW</DefineConstants></PropertyGroup>
+<Target Name="RenderDesktopMark" BeforeTargets="PrepareForBuild" Condition="'$(DesktopProduction)' == 'true'"
+        Inputs="../../packaging/windows-setup/mark.svg;../../packaging/windows-setup/render-app-icon.mjs" Outputs="$(ApplicationIcon)">
+  <Exec Command="node ../../packaging/windows-setup/render-app-icon.mjs &quot;$(BaseIntermediateOutputPath)brand&quot;"/>
+</Target>
 <Target Name="RequireDistinctProductionIdentity" BeforeTargets="PrepareForBuild" Condition="'$(DesktopProduction)' == 'true'">
   <Error Condition="'$(DesktopPublicConnectionCandidate)' == 'true' Or '$(DesktopSettingsCandidate)' == 'true' Or '$(DesktopSyntheticTrial)' == 'true' Or '$(DesktopUpgradeCandidate)' == 'true' Or '$(DesktopReadOnlySyncCandidate)' == 'true'" Text="A production build cannot select a candidate workspace." />
 </Target>
