@@ -34,7 +34,7 @@ internal static class LayoutEvidence
             File.Copy(Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"recording-tone.mp3"),Path.Combine(dir,"音频.mp3"));
             File.WriteAllText(Path.Combine(dir,"job.json"),JsonSerializer.Serialize(new{
                 Id=id,Phase=stage,Mode=stage=="unclassified"?"":"long",Seconds=1,RecordingScope=scope,
-                Started=DateTimeOffset.UtcNow,Paused=stage=="queued",Library=stage=="done"?"done":"",
+                Started=DateTimeOffset.UtcNow,NeedsClassification=stage=="unclassified",Paused=stage!="done",Library=stage=="done"?"done":"",
                 Status=stage=="queued"?"已存本机 · 请选择录音保存文件夹":"合成录音"
             }));
         }
@@ -54,11 +54,40 @@ internal static class LayoutEvidence
                     }
                     throw new IOException("Timed out: "+expression);
                 }
-                async Task Click(string selector){
-                    var target="document.querySelector("+JsonSerializer.Serialize(selector)+")";
-                    await Wait(target);
-                    await Js(target+".click()");
+                async Task Target(string selector,WebView2CompositionControl? overlay=null,bool click=true){
+                    var view=overlay??browser;
+                    var web=view.CoreWebView2;
+                    var query="document.querySelector("+JsonSerializer.Serialize(selector)+")";
+                    for(int i=0;i<50;i++){
+                        var json=await web.ExecuteScriptAsync("""
+                            (el=>{
+                              if(!el?.offsetWidth||el.disabled||!el.checkVisibility({opacityProperty:true,visibilityProperty:true}))return null;
+                              el.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'});
+                              const r=el.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
+                              if(!el.contains(document.elementFromPoint(x,y)))return null;
+                              window.trustedHit=false;
+                              if(CLICK)window.addEventListener('click',e=>window.trustedHit=e.isTrusted&&e.composedPath().includes(el),
+                                {once:true,capture:true});
+                              return [x,y];
+                            })(ELEMENT)
+                            """.Replace("ELEMENT",query).Replace("CLICK",click?"true":"false"));
+                        if(JsonSerializer.Deserialize<double[]>(json) is { Length:2 } point){
+                            capture.Mark((click?"Click ":"Visible ")+selector+" "+json);
+                            if(!click)return;
+                            capture.ClickAt(view,point[0],point[1]);
+                            // History closes and disposes the overlay. Its postcondition is in the main view.
+                            if(selector=="#history")return;
+                            for(int j=0;j<30;j++){
+                                await Task.Delay(70);
+                                if(await web.ExecuteScriptAsync("window.trustedHit")=="true")return;
+                            }
+                            throw new IOException("No trusted click: "+selector);
+                        }
+                        await Task.Delay(100);
+                    }
+                    throw new IOException("No visible hit target: "+selector);
                 }
+                bool passed=true;
                 async Task Measure(string name,string expression){
                     var json=await Js(expression);
                     capture.Mark(name+" "+json);
@@ -66,7 +95,49 @@ internal static class LayoutEvidence
                     if(window.ActualWidth<=SystemParameters.WorkArea.Width)
                         LatestWebsiteEvidence.ShotAround(window,Path.Combine(output,"screen-"+name+".png"));
                     using var result=JsonDocument.Parse(json);
-                    if(!before && !result.RootElement.GetProperty("ok").GetBoolean())throw new IOException(name+" "+json);
+                    if(!before && !result.RootElement.GetProperty("ok").GetBoolean())passed=false;
+                }
+                async Task Library(string prefix,bool narrow){
+                    await Wait("document.documentElement.hasAttribute('data-desktop-library-ready') && document.querySelector('.library-link:enabled') && document.querySelector('[data-notes-view=recordings]')?.offsetWidth===0");
+                    await Measure(prefix+"library-entry","""
+                        (()=>{
+                            const entries=[...document.querySelectorAll('[data-desktop-recordings],[data-desktop-compact-library],.library-link,[data-notes-view=recordings]')]
+                              .filter(el=>el.offsetWidth && el.offsetHeight);
+                            const r=entries[0]?.getBoundingClientRect();
+                            return {innerWidth,count:entries.length,rect:r,ok:entries.length===1&&r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight};
+                        })()
+                        """);
+                    await Target(narrow?"[data-desktop-compact-library]":"[data-desktop-recordings]");
+                    WebView2CompositionControl? page=null;
+                    for(int i=0;i<120;i++){
+                        page=(WebView2CompositionControl?)host.GetField("recordingPage",Members)!.GetValue(window);
+                        if(page?.CoreWebView2 is {} library && await library.ExecuteScriptAsync("!!document.querySelector('#history:not([hidden])') && document.querySelectorAll('[data-recording-id]').length===3")=="true")break;
+                        await Task.Delay(150);
+                    }
+                    if(page?.CoreWebView2 is not {} reader || !page.IsVisible)throw new IOException("Recording page missing");
+                    if(narrow)await Target("#back",page,false);
+                    foreach(var (filter,action) in new[]{("pending","classify"),("queue","retry")}){
+                        await Target("[data-filter="+filter+"]",page);
+                        if(await reader.ExecuteScriptAsync("document.querySelectorAll('[data-recording-id]').length===1")!="true")
+                            throw new IOException("Inaccessible recording: "+filter);
+                        await Target("#"+action,page,false);
+                        await capture.Still(prefix+"library-"+filter,page);
+                        LatestWebsiteEvidence.ShotAround(window,Path.Combine(output,"screen-"+prefix+"library-"+filter+".png"));
+                        if(action=="classify"){
+                            await Target("#classify",page);
+                            await Target("#cancelModes",page);
+                        }
+                    }
+                    await Target("[data-filter]",page);
+                    if(await reader.ExecuteScriptAsync("document.querySelectorAll('[data-recording-id]').length===3")!="true")
+                        throw new IOException("Missing local history");
+                    await capture.Still(prefix+"library",page);
+                    LatestWebsiteEvidence.ShotAround(window,Path.Combine(output,"screen-"+prefix+"library.png"));
+                    await Target("#history",page);
+                    await Wait("document.querySelector('#notes-recordings')?.offsetWidth && !document.documentElement.hasAttribute('data-desktop-recordings-open')");
+                    await Task.Delay(300);
+                    await capture.Still(prefix+"website-history");
+                    LatestWebsiteEvidence.ShotAround(window,Path.Combine(output,"screen-"+prefix+"website-history.png"));
                 }
                 await Wait("document.querySelector('#site-nav [data-desktop-recordings]')");
                 window.WindowState=WindowState.Normal;
@@ -74,22 +145,26 @@ internal static class LayoutEvidence
                 window.Height=SystemParameters.WorkArea.Height;
                 window.Width=SystemParameters.WorkArea.Width;
                 window.Activate();
-                await Click("#site-nav [data-nav=settings]");
+                await Target("#site-nav [data-nav=settings]");
                 await Wait("document.querySelector('#desktop-update-settings')");
                 await Task.Delay(650);
                 LatestWebsiteEvidence.ShotAround(window,Path.Combine(output,"screen-settings.png"));
                 LatestWebsiteEvidence.IconSheet(Path.Combine(installed,"Haoduoyu.OriginalUi.exe"),Path.Combine(output,"icons.png"));
                 capture.Mark($"Windows work area {SystemParameters.WorkArea}");
-                foreach(var (width,zoom) in new[]{(1610,1d),(1050,1.25),(1920,1d)}){
+                foreach(var (width,zoom) in new[]{(1610,1d),(1050,1.25),(1920,1d),(400,1d),(400,1.25)}){
+                    bool narrow=width==400;
+                    if(before&&narrow)continue;
                     window.Width=width;
                     browser.ZoomFactor=zoom;
                     await Task.Delay(500);
                     var prefix=width+"-zoom"+Math.Round(100*zoom)+"-";
                     capture.Mark($"Installed window {window.ActualWidth} DIP, DPI scale {capture.NativeScale}, zoom {capture.Zoom}");
-                    await Click("#site-nav [data-nav=settings]");
+                    if(Math.Abs(window.ActualWidth-width)>1 || Math.Abs(browser.ZoomFactor-zoom)>0.01)
+                        throw new IOException("Requested window or zoom not applied");
+                    await Target(narrow?".mobile-bar [data-nav=settings]":"#site-nav [data-nav=settings]");
                     foreach(var tab in new[]{"appearance","todo","ai","security"}){
                         var selector="[data-action=settings-tab][data-tab="+tab+"]";
-                        await Click(selector);
+                        await Target(selector);
                         await Wait("document.querySelector('"+selector+"[aria-pressed=true]') && document.querySelector('#desktop-update-settings')");
                         await Task.Delay(400);
                         await Measure(prefix+tab,"""
@@ -98,23 +173,26 @@ internal static class LayoutEvidence
                               const edges=s=>[box(s).left,box(s).right];
                               const header=edges('#page-header'),tabs=edges('#main>.page-tabs'),card=edges('#desktop-update-settings');
                               const brand=box('#site-nav .brand').width, stop=box('[data-desktop-record] rect').width;
-                              const ok=!brand&&!stop&&tabs[1]>tabs[0]&&tabs.every((x,i)=>Math.abs(x-header[i])<1&&Math.abs(x-card[i])<1);
+                              const compact=innerWidth<=767 && header[1]===header[0];
+                              const ok=!brand&&!stop&&tabs[1]>tabs[0]&&tabs[0]>=0&&tabs[1]<=innerWidth&&
+                                tabs.every((x,i)=>(compact||Math.abs(x-header[i])<1)&&Math.abs(x-card[i])<1);
                               return {ok,innerWidth,header,tabs,card,brand,stop};
                             })()
                             """);
                     }
-                    await Click("#site-nav [data-nav=notes]");
-                    await Wait("document.querySelector('#notes-entry-list .note-entry-saved') && document.querySelector('.notes-add-entry')?.offsetWidth");
+                    await Target(narrow?".mobile-nav [data-nav=notes]":"#site-nav [data-nav=notes]");
+                    if(narrow){await Library(prefix,true);continue;}
+                    const string saved="[...document.querySelectorAll('#notes-entry-list > .note-entry-saved')].find(el=>el.offsetWidth)";
+                    await Wait(saved+" && document.querySelector('.notes-add-entry')?.offsetWidth");
                     await Task.Delay(500);
-                    await Wait("document.querySelector('#notes-entry-list .note-entry-saved') && document.querySelector('.notes-add-entry')?.offsetWidth");
                     await Measure(prefix+"notes","""
                         (()=>{
-                          const right=s=>document.querySelector(s).getBoundingClientRect().right;
-                          const add=right('.notes-add-entry'),card=right('#notes-entry-list .note-entry-saved');
-                          return {innerWidth,add,card,ok:Math.abs(add-card)<1};
+                          const add=document.querySelector('.notes-add-entry').getBoundingClientRect().right;
+                          const card=SAVED?.getBoundingClientRect().right;
+                          return {innerWidth,add,card,ok:card>0&&Math.abs(add-card)<1};
                         })()
-                        """);
-                    await Click("#site-nav .nav-list [data-nav=review]");
+                        """.Replace("SAVED",saved));
+                    await Target("#site-nav .nav-list [data-nav=review]");
                     await Wait("document.querySelector('[data-review-filter=metricsRange]')");
                     await Js("(()=>{const select=document.querySelector('[data-review-filter=metricsRange]');select.value='last';select.dispatchEvent(new Event('change',{bubbles:true}))})()");
                     await Wait("document.querySelectorAll('.review-quadrant-figure .review-trend-dot').length>=5");
@@ -141,33 +219,12 @@ internal static class LayoutEvidence
                             ok:box.height>=299&&labels.length>=4&&clear&&visible&&hover};
                         })()
                         """);
-                }
-                if(!before){
-                    await Click("#site-nav [data-nav=notes]");
-                    await Wait("document.documentElement.hasAttribute('data-desktop-library-ready') && document.querySelector('[data-notes-view=recordings]')?.offsetWidth===0");
-                    await Click("[data-desktop-recordings]");
-                    WebView2CompositionControl? page=null;
-                    for(int i=0;i<120;i++){
-                        page=(WebView2CompositionControl?)host.GetField("recordingPage",Members)!.GetValue(window);
-                        if(page?.CoreWebView2 is {} library && await library.ExecuteScriptAsync("!!document.querySelector('#history:not([hidden])') && document.querySelectorAll('[data-recording-id]').length===3")=="true")break;
-                        await Task.Delay(150);
+                    if(!before&&width==1920){
+                        await Target("#site-nav [data-nav=notes]");
+                        await Library(prefix,false);
                     }
-                    var reader=page!.CoreWebView2;
-                    foreach(var (filter,action) in new[]{("pending","classify"),("queue","retry")}){
-                        await reader.ExecuteScriptAsync("document.querySelector('[data-filter="+filter+"]').click()");
-                        if(await reader.ExecuteScriptAsync("document.querySelectorAll('[data-recording-id]').length===1 && !document.getElementById('"+action+"').hidden")!="true")
-                            throw new IOException("Inaccessible recording: "+filter);
-                        await capture.Still("library-"+filter,page);
-                    }
-                    await reader.ExecuteScriptAsync("document.querySelector('[data-filter]').click()");
-                    if(await reader.ExecuteScriptAsync("document.querySelectorAll('[data-recording-id]').length===3")!="true")
-                        throw new IOException("Missing local history");
-                    await capture.Still("library",page);
-                    LatestWebsiteEvidence.ShotAround(window,Path.Combine(output,"screen-library.png"));
-                    await page!.CoreWebView2.ExecuteScriptAsync("document.querySelector('#history').click()");
-                    await Wait("document.querySelector('#notes-recordings')?.offsetWidth && !document.documentElement.hasAttribute('data-desktop-recordings-open')");
-                    await capture.Still("website-history");
                 }
+                if(!passed)throw new IOException("Layout checks failed, see timeline");
                 exit=0;
             }catch(Exception e){
                 capture.Mark(e.ToString());

@@ -112,6 +112,16 @@ internal sealed class LiveCapture(OriginalUiWindow window,string directory)
             throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
         pointer=target;
     }
+    // Use the installed composition control's actual screen origin, including overlay and DPI.
+    internal void ClickAt(WebView2CompositionControl view,double cssX,double cssY){
+        var screen=view.PointToScreen(new WpfPoint(cssX*view.ZoomFactor,cssY*view.ZoomFactor));
+        if(!SystemInformation.VirtualScreen.Contains((int)screen.X,(int)screen.Y))
+            throw new IOException("Click outside the screen");
+        MoveSystemPointer(screen);
+        var buttons=new[]{new Input{Mouse=new MouseInput{Flags=2}},new Input{Mouse=new MouseInput{Flags=4}}};
+        if(SendInput(2,buttons,Marshal.SizeOf<Input>())!=2)
+            throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+    }
     // PrintWindow supplies the real nonclient surface. WebView2 supplies its composited pixels.
     // GDI desktop grabbing alone is unreliable on a hosted runner without a visible desktop.
     private async Task<Bitmap> Capture(WebView2CompositionControl? overlay=null,FrameworkElement? foreground=null){

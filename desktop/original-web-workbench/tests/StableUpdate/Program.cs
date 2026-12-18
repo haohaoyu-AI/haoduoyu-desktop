@@ -30,6 +30,8 @@ internal static class Program
         NativeLibrary.Load(Path.Combine(args[0],"WebView2Loader.dll"));
         AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY",args[0]+Path.DirectorySeparatorChar);
         if (args[1] is "seed-recording" or "verify-recording"){
+            if(args[1]=="seed-recording" && Environment.GetEnvironmentVariable("GITHUB_EVENT_NAME")=="pull_request")
+                CheckInstalledDraft(args[0]);
             int result=CheckRecordingUpgrade(args[0],args[1],args[2],args[3]);
             if(result==0 && args[1]=="verify-recording")CheckFailedUpdateRelaunch(args[0],args[2]);
             return result;
@@ -37,6 +39,38 @@ internal static class Program
         if(string.Equals(args[0],Path.GetDirectoryName(args[2]),StringComparison.OrdinalIgnoreCase))
             return RunPublishedUpdater(args[0],args[1],args[3]);
         return Run(args[0],args[1],args[2],args[3]);
+    }
+    // Launch the real old EXE in the disposable runner's default profile. After the MSI
+    // handoff Test-StableUpgrade verifies the identical synthetic draft in the new EXE.
+    static void CheckInstalledDraft(string installed){
+        if(System.Net.Dns.GetHostAddresses("haoduoyu.xyz").Any(ip=>!System.Net.IPAddress.IsLoopback(ip)))
+            throw new IOException("Expected isolated upgrade fixture");
+        var evidence=Directory.CreateDirectory(Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"update-evidence"));
+        var start=new ProcessStartInfo(Path.Combine(installed,"Haoduoyu.OriginalUi.exe")){UseShellExecute=false};
+        start.Environment.Remove("GH_TOKEN");
+        start.Environment["HTTPS_PROXY"]="http://127.0.0.1:1";
+        using var previous=Process.Start(start)??throw new IOException("Previous installation did not launch");
+        try{
+            var deadline=Stopwatch.StartNew();
+            var edits=new PropertyCondition(AutomationElement.ControlTypeProperty,System.Windows.Automation.ControlType.Edit);
+            while(deadline.Elapsed<TimeSpan.FromSeconds(75)){
+                System.Threading.Thread.Sleep(400);
+                previous.Refresh();
+                if(previous.HasExited)throw new IOException("Previous installation exited");
+                if(previous.MainWindowHandle==IntPtr.Zero)continue;
+                var root=AutomationElement.FromHandle(previous.MainWindowHandle);
+                foreach(AutomationElement edit in root.FindAll(TreeScope.Descendants,edits)){
+                    if(!edit.TryGetCurrentPattern(ValuePattern.Pattern,out var value) ||
+                        ((ValuePattern)value).Current.Value!="retained-offline-draft-38")continue;
+                    Shot(evidence.FullName,"10-direct-3100-before");
+                    Console.WriteLine("Installed 3.10.0 displayed the synthetic draft before upgrade.");
+                    return;
+                }
+            }
+            throw new IOException("No offline draft in the installed 3.10.0 window");
+        }finally{
+            if(!previous.HasExited){previous.Kill();previous.WaitForExit();}
+        }
     }
     static int CheckRecordingUpgrade(string installed,string phase,string workspace,string tone)
     {

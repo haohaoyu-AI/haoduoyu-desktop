@@ -25,6 +25,36 @@ try {
         if([DateTime]::UtcNow -gt $deadline){throw ('Latest website fixture did not start: '+(Get-Content "$temp/latest-fixture-errors.txt" -Raw))}
         Start-Sleep -Milliseconds 300
     }
+    # This EXE uses the runner's default preview workspace. LayoutEvidence below
+    # deliberately loads installed assemblies with a separate profile for each phase.
+    if ($Phase -eq 'layout-fresh' -and $env:GITHUB_EVENT_NAME -eq 'pull_request') {
+        if (@([Net.Dns]::GetHostAddresses('haoduoyu.xyz') | Where-Object {!([Net.IPAddress]::IsLoopback($_))}).Count) {throw 'Expected isolated website'}
+        $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $AppDir 'Haoduoyu.OriginalUi.exe'))
+        $start.UseShellExecute=$false
+        [void]$start.Environment.Remove('GH_TOKEN')
+        $desktop=[Diagnostics.Process]::Start($start)
+        try {
+            $deadline=[DateTime]::UtcNow.AddSeconds(60)
+            do {
+                Start-Sleep -Milliseconds 300
+                $desktop.Refresh()
+                if ($desktop.HasExited -or [DateTime]::UtcNow -gt $deadline) {throw 'Installed preview did not open'}
+            } until ($desktop.MainWindowHandle.ToInt64())
+            Start-Sleep -Seconds 8
+            if ($desktop.HasExited -or $p.HasExited) {throw 'Preview or loopback website exited'}
+            Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+            $bounds=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $image=[Drawing.Bitmap]::new($bounds.Width,$bounds.Height)
+            $graphics=[Drawing.Graphics]::FromImage($image)
+            try {
+                $graphics.CopyFromScreen($bounds.Location,[Drawing.Point]::Empty,$bounds.Size)
+                $image.Save((Join-Path $Evidence 'direct-fresh.png'),[Drawing.Imaging.ImageFormat]::Png)
+            } finally {$graphics.Dispose();$image.Dispose()}
+        } finally {
+            if (!$desktop.HasExited) {Stop-Process -Id $desktop.Id -Force; $desktop.WaitForExit()}
+            $desktop.Dispose()
+        }
+    }
     dotnet run --project (Join-Path $PSScriptRoot '../tests/WindowEvidence/WindowEvidence.csproj') -c Release "-p:AppDir=$AppDir" -- $AppDir $Phase $Evidence "$temp/window-seed.js"
     if($LASTEXITCODE){throw 'Latest website walkthrough failed'}
 } finally {

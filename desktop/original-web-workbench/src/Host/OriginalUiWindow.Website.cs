@@ -139,6 +139,7 @@ internal sealed partial class OriginalUiWindow
                 return;
             }
             if (raw == "\"record-state\"") { PaintSidebarRecorder(); return; }
+            if (raw == "\"fit-recordings\"") { FitRecordingPage(); return; }
             if (raw == "\"open-recordings\"") {
                 if(recordingLibrary==null)caption.QueueNotice=" · 请先登录并核实录音账号";
                 else ShowRecordings(null);
@@ -233,6 +234,14 @@ internal sealed partial class OriginalUiWindow
                 if(clock.textContent!==value)clock.textContent=value;
               };
               const attach=()=>{
+                // Keep the semantic heading and form names. Only the native caption supplies branding.
+                const heading=document.querySelector('#main.minimal-login .login-brand h1.brand-title');
+                if(heading?.textContent==='好多鱼工作台'){
+                  const form=document.querySelector('#main.minimal-login :is(#login-form,#setup-form)');
+                  const purpose=form?.getAttribute('aria-label') || (form?.id==='login-form'?'登录':'设置用户名和密码');
+                  heading.textContent=purpose;
+                  heading.closest('.login-brand').dataset.desktopPurpose='';
+                }
                 const nav=document.querySelector('#site-nav .nav-list');
                 if(!nav)return;
                 const settings=document.querySelector('#site-nav .sidebar-bottom [data-nav=settings]');
@@ -248,7 +257,23 @@ internal sealed partial class OriginalUiWindow
                 if(existing){
                   if(diary && diary.nextElementSibling!==existing)diary.after(existing);
                   const history=!!document.querySelector('#notes-recordings:not([hidden])');
-                  existing.classList.toggle('active',history || document.documentElement.hasAttribute('data-desktop-recordings-open'));
+                  const active=history || document.documentElement.hasAttribute('data-desktop-recordings-open');
+                  existing.classList.toggle('active',active);
+                  // The website replaces the whole bottom bar when the recording flag arrives.
+                  const bar=document.querySelector('.mobile-nav.workbench-navigation');
+                  if(bar){
+                    let local=bar.querySelector('[data-desktop-compact-library]');
+                    if(!local){
+                      local=document.createElement('button');
+                      local.type='button';local.className='mobile-nav-item';
+                      local.dataset.desktopCompactLibrary='';
+                      local.innerHTML=existing.innerHTML;
+                      local.onclick=existing.onclick;
+                      const after=bar.querySelector('[data-nav=diary],[data-nav=ideas]');
+                      if(after)after.after(local);else bar.append(local);
+                    }
+                    local.classList.toggle('active',active);
+                  }
                   return;
                 }
                 const link=document.createElement('a');
@@ -291,16 +316,31 @@ internal sealed partial class OriginalUiWindow
                 // documentElement only exists once parsing starts, so observe it here, not at document creation.
                 new MutationObserver(()=>{
                   const open=document.documentElement.hasAttribute('data-desktop-recordings-open');
-                  document.querySelector('[data-desktop-recordings]')?.classList.toggle('active',open || !!document.querySelector('#notes-recordings:not([hidden])'));
+                  const active=open || !!document.querySelector('#notes-recordings:not([hidden])');
+                  document.querySelectorAll('[data-desktop-recordings],[data-desktop-compact-library]').forEach(n=>n.classList.toggle('active',active));
                 }).observe(document.documentElement,{attributes:true,attributeFilter:['data-desktop-recordings-open']});
+                // Browser zoom can cross the mobile breakpoint without resizing the WPF window.
+                window.addEventListener('resize',()=>{
+                  if(document.documentElement.hasAttribute('data-desktop-recordings-open'))chrome.webview.postMessage('fit-recordings');
+                });
                 // The website enforces style-src 'self'. Use a constructed sheet rather
                 // than inline style elements, without changing the site's policy.
                 const sheet=new CSSStyleSheet();
                 sheet.replaceSync(`html[data-desktop-recordings-open] #site-nav .nav-item.active:not([data-desktop-recordings]){background:transparent;color:var(--ink-2)}html[data-desktop-recordings-open] #site-nav .nav-item.active:not([data-desktop-recordings])>svg{color:inherit}
                   #site-nav .sidebar-brand .brand,#app .mobile-brand,#app .mobile-bar .mobile-build-info{display:none}
+                  #app #main.minimal-login .login-brand[data-desktop-purpose] .brand-mark{display:none}
+                  #app [data-desktop-compact-library]{display:none}
+                  html[data-desktop-library-ready]:has(#site-nav [data-desktop-recordings]):has(.mobile-nav [data-desktop-compact-library]):has(.library-link[data-rl-action=open-library]:enabled) #app [data-notes-view=recordings]{display:none}
+                  @media(max-width:767px){
+                    html[data-desktop-library-ready] #app .mobile-nav:has([data-desktop-compact-library]){
+                      grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr)}
+                    html[data-desktop-library-ready] #app .mobile-nav [data-desktop-compact-library]{
+                      display:flex;background:transparent;color:var(--ink-2);border:0;font-family:inherit;cursor:pointer}
+                    html[data-desktop-library-ready] #app .mobile-nav [data-desktop-compact-library].active{color:var(--accent);background:var(--accent-weak)}
+                    html[data-desktop-library-ready] #app .mobile-nav:has([data-desktop-compact-library]) .library-link{display:none}
+                  }
                   @media(min-width:768px){
                     html[data-desktop-library-ready]:has(#site-nav [data-desktop-recordings]) :is(#site-nav .library-link,#app .rl-new[data-rl-action=record]){display:none}
-                    html[data-desktop-library-ready]:has(#site-nav [data-desktop-recordings]):has(.library-link[data-rl-action=open-library]:enabled) #app [data-notes-view=recordings]{display:none}
                     #app #daily-notes .notes-daycard:not(:has(#daily-score,.diary-title-card)){
                       grid-template-columns:minmax(0,1fr) auto;padding-inline-end:0;border-inline-end:0}
                     #app #daily-notes .notes-daycard .notes-entry-toolbar{justify-self:end}
