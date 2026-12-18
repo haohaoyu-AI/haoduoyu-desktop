@@ -368,7 +368,15 @@ internal sealed partial class OriginalUiWindow
                       max-width:900px;margin-inline:auto}
                   }
                   @media(min-width:768px){#site-nav .sidebar-brand{display:none}}
-                  #app #main>.page-tabs:has([data-action=settings-tab]){display:flex;margin-inline:auto;width:100%;max-width:980px;box-sizing:border-box}
+                  /* The site replaces the group on navigation, losing its horizontal scroll position. */
+                  #app #main>.page-tabs:has([data-action=settings-tab]){
+                    display:flex;flex-wrap:wrap;margin-inline:auto;width:100%;max-width:980px;box-sizing:border-box}
+                  @media(max-width:420px){
+                    #app #main>.page-tabs:has([data-action=settings-tab]){
+                      display:grid;grid-template-columns:repeat(2,minmax(0,1fr));overflow:visible}
+                    #app #main>.page-tabs>[data-action=settings-tab]{
+                      min-width:0;min-height:44px;white-space:normal;overflow-wrap:anywhere}
+                  }
                   #site-nav [data-desktop-record]{display:flex;align-items:center;justify-content:flex-start;gap:10px;width:100%;min-height:42px;padding:8px 12px;margin:0 0 4px;
                     color:var(--color-text,currentColor);background:transparent;border:0;border-radius:var(--skin-radius-control,12px);
                     font:inherit;font-variant-numeric:tabular-nums;cursor:pointer}

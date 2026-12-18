@@ -63,7 +63,7 @@ internal static class LayoutEvidence
                     throw new IOException("Timed out: "+expression);
                 }
                 bool systemInput=true;
-                async Task Target(string selector,WebView2CompositionControl? overlay=null,bool click=true){
+                async Task Target(string selector,WebView2CompositionControl? overlay=null,bool click=true,bool scroll=true){
                     var view=overlay??browser;
                     var web=view.CoreWebView2;
                     var query="document.querySelector("+JsonSerializer.Serialize(selector)+")";
@@ -71,7 +71,7 @@ internal static class LayoutEvidence
                         var json=await web.ExecuteScriptAsync("""
                             (el=>{
                               if(!el?.offsetWidth||el.disabled||!el.checkVisibility({opacityProperty:true,visibilityProperty:true}))return null;
-                              el.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'});
+                              if(SCROLL)el.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'});
                               const r=el.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
                               if(!el.contains(document.elementFromPoint(x,y)))return null;
                               window.trustedHit=false;
@@ -79,7 +79,7 @@ internal static class LayoutEvidence
                                 {once:true,capture:true});
                               return [x,y];
                             })(ELEMENT)
-                            """.Replace("ELEMENT",query).Replace("CLICK",click?"true":"false"));
+                            """.Replace("ELEMENT",query).Replace("CLICK",click?"true":"false").Replace("SCROLL",scroll?"true":"false"));
                         if(JsonSerializer.Deserialize<double[]>(json) is { Length:2 } point){
                             if(!click){capture.Mark("Visible "+selector+" "+json);return;}
                             async Task<bool> Hovered()=>await web.ExecuteScriptAsync(query+"?.matches(':hover')")=="true";
@@ -139,6 +139,42 @@ internal static class LayoutEvidence
                         LatestWebsiteEvidence.ShotAround(window,Path.Combine(output,"screen-"+name+".png"));
                     using var result=JsonDocument.Parse(json);
                     if(!before && !result.RootElement.GetProperty("ok").GetBoolean())passed=false;
+                }
+                async Task Settings(string name,string tab){
+                    await Wait("document.querySelector('[data-action=settings-tab][data-tab="+tab+"][aria-pressed=true]') && document.querySelector('#desktop-update-settings')");
+                    await Task.Delay(400);
+                    // A successful click can rebuild the group with its selected label outside the scrollport.
+                    // Measure every label after paint, without scrolling it back into view.
+                    await Measure(name,"""
+                        (expected=>{
+                          const box=s=>document.querySelector(s).getBoundingClientRect();
+                          const edges=s=>[box(s).left,box(s).right];
+                          const header=edges('#page-header'),tabs=edges('#main>.page-tabs'),card=edges('#desktop-update-settings');
+                          const brand=box('#site-nav .brand').width, stop=box('[data-desktop-record] rect').width;
+                          const compact=innerWidth<=767 && header[1]===header[0];
+                          const group=document.querySelector('#main>.page-tabs'),bounds=group.getBoundingClientRect();
+                          const inside=(r,b)=>r.width>0 && r.height>0 && r.left>=b.left-.1 && r.right<=b.right+.1 &&
+                            r.top>=b.top-.1 && r.bottom<=b.bottom+.1;
+                          const labels=[...group.querySelectorAll('[data-action=settings-tab]')].map(button=>{
+                            const r=button.getBoundingClientRect(),range=document.createRange();
+                            range.selectNodeContents(button);
+                            const text=range.getBoundingClientRect(),font=parseFloat(getComputedStyle(button).fontSize);
+                            const hit=(x,y)=>button.contains(document.elementFromPoint(x,y));
+                            const visible=button.checkVisibility({opacityProperty:true,visibilityProperty:true}) &&
+                              inside(text,r) && inside(r,bounds) && inside(r,{left:0,top:0,right:innerWidth,bottom:innerHeight}) &&
+                              (innerWidth>767 || (r.height>=43.9 && r.width>=43.9 && font>=13.5)) &&
+                              !button.disabled && hit(r.left+r.width/2,r.top+r.height/2) &&
+                              hit(text.left+1,text.top+text.height/2) && hit(text.right-1,text.top+text.height/2);
+                            return {tab:button.dataset.tab,selected:button.getAttribute('aria-pressed')==='true',
+                              visible,font,button:r.toJSON(),text:text.toJSON()};
+                          });
+                          const selected=labels.filter(l=>l.selected);
+                          const ok=!brand&&!stop&&tabs[1]>tabs[0]&&tabs[0]>=0&&tabs[1]<=innerWidth&&
+                            tabs.every((x,i)=>(compact||Math.abs(x-header[i])<1)&&Math.abs(x-card[i])<1)&&
+                            labels.length===4 && labels.every(l=>l.visible) && selected.length===1 && selected[0].tab===expected;
+                          return {ok,innerWidth,header,tabs,card,brand,stop,labels};
+                        })(EXPECTED)
+                        """.Replace("EXPECTED",JsonSerializer.Serialize(tab)));
                 }
                 async Task Library(string prefix,bool narrow){
                     await Wait("document.documentElement.hasAttribute('data-desktop-library-ready') && document.querySelector('.library-link:enabled') && document.querySelector('[data-notes-view=recordings]')?.offsetWidth===0");
@@ -250,21 +286,17 @@ internal static class LayoutEvidence
                     await Target(narrow?".mobile-bar [data-nav=settings]":"#site-nav [data-nav=settings]");
                     foreach(var tab in new[]{"appearance","todo","ai","security"}){
                         var selector="[data-action=settings-tab][data-tab="+tab+"]";
-                        await Target(selector);
-                        await Wait("document.querySelector('"+selector+"[aria-pressed=true]') && document.querySelector('#desktop-update-settings')");
-                        await Task.Delay(400);
-                        await Measure(prefix+tab,"""
-                            (()=>{
-                              const box=s=>document.querySelector(s).getBoundingClientRect();
-                              const edges=s=>[box(s).left,box(s).right];
-                              const header=edges('#page-header'),tabs=edges('#main>.page-tabs'),card=edges('#desktop-update-settings');
-                              const brand=box('#site-nav .brand').width, stop=box('[data-desktop-record] rect').width;
-                              const compact=innerWidth<=767 && header[1]===header[0];
-                              const ok=!brand&&!stop&&tabs[1]>tabs[0]&&tabs[0]>=0&&tabs[1]<=innerWidth&&
-                                tabs.every((x,i)=>(compact||Math.abs(x-header[i])<1)&&Math.abs(x-card[i])<1);
-                              return {ok,innerWidth,header,tabs,card,brand,stop};
-                            })()
-                            """);
+                        await Target(selector,scroll:before);
+                        await Settings(prefix+tab,tab);
+                    }
+                    if(narrow && zoom>1){
+                        // Keep Security selected across zoom and a round trip through the desktop breakpoint.
+                        foreach(var (w,z) in new[]{(400,1d),(1050,1d),(400,1.25)}){
+                            window.Width=w;
+                            browser.ZoomFactor=z;
+                            await Wait($"innerWidth==={Math.Round(w/z)}");
+                            await Settings($"{w}-zoom{Math.Round(z*100)}-security-resized","security");
+                        }
                     }
                     await Target(narrow?".mobile-nav [data-nav=notes]":"#site-nav [data-nav=notes]");
                     if(narrow){await Library(prefix,true);continue;}
