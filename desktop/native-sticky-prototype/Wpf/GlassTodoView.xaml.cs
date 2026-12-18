@@ -217,7 +217,7 @@ public partial class GlassTodoView : UserControl
         }
         bool show=recording || status is "上传中" or "转写中" or "正在保存整理结果" ||
             status.Length>0 && status!="可以录音" && DateTimeOffset.UtcNow<showRecordingStatusUntil;
-        RecordingClock.Text=recording?$"● {elapsed:mm\\:ss}":status;
+        RecordingClock.Text=recording?$"● {(int)elapsed.TotalMinutes:00}:{elapsed.Seconds:00}":status;
         RecordingClock.MaxWidth=110;
         RecordingClock.TextTrimming=TextTrimming.CharacterEllipsis;
         RecordingClock.ToolTip=status;

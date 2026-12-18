@@ -15,6 +15,8 @@ internal static class SiteLogin
     internal const string CookieName = "matrix_session";
     private static int required;
     internal static Action? Rejected {get;set;}
+    internal static long RecordingEpoch=0;
+    internal static Action<long>? RecordingRejected {get;set;}
 
     /// <summary>主窗口提供：读窗口里网站页面的 cookie，返回 Cookie 请求头；没登录、读不到时返回 null。</summary>
     internal static Func<Task<string?>>? Cookies { get; set; }
@@ -53,8 +55,11 @@ internal sealed class SiteLoginHandler(HttpMessageHandler inner) : DelegatingHan
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         if (!SiteLogin.Applies(request.RequestUri)) return await base.SendAsync(request, cancellationToken);
+        if(request.Headers.TryGetValues("X-Recording-Owner",out var owners))
+            return await SendOwned(request,owners.Single(),cancellationToken);
         // 可能要再发一次，请求内容先留在内存里（录音段、文字本来就在内存里）。
         if (request.Content is not null) await request.Content.LoadIntoBufferAsync();
+        long epoch=Interlocked.Read(ref SiteLogin.RecordingEpoch);
         bool tried = SiteLogin.Required;
         bool attached = tried && await Attach(request, cancellationToken);
         var response = await base.SendAsync(request, cancellationToken);
@@ -66,7 +71,7 @@ internal sealed class SiteLoginHandler(HttpMessageHandler inner) : DelegatingHan
             response = await base.SendAsync(request, cancellationToken);
             attached = true;
         }
-        if (attached && await ErrorCode(response, HttpStatusCode.Unauthorized, cancellationToken) == "LOGIN_REQUIRED")
+        if (attached && await ErrorCode(response, HttpStatusCode.Unauthorized, cancellationToken) == "LOGIN_REQUIRED" && epoch==Interlocked.Read(ref SiteLogin.RecordingEpoch))
             SiteLogin.Rejected?.Invoke();
         if (attached && await ErrorCode(response, HttpStatusCode.Forbidden, cancellationToken) == "CSRF")
         {
@@ -77,6 +82,43 @@ internal sealed class SiteLoginHandler(HttpMessageHandler inner) : DelegatingHan
             return await base.SendAsync(request, cancellationToken);
         }
         return response;
+    }
+
+    // Never retry personal content anonymously. Pin the exact same cookie to the identity
+    // check and the write, including recording/process and note-entries (no server owner guard).
+    private async Task<HttpResponseMessage> SendOwned(HttpRequestMessage request,string owner,CancellationToken cancel)
+    {
+        long epoch=Interlocked.Read(ref SiteLogin.RecordingEpoch);
+        void Current(){
+            cancel.ThrowIfCancellationRequested();
+            if(epoch!=Interlocked.Read(ref SiteLogin.RecordingEpoch))throw new OperationCanceledException();
+        }
+        HttpResponseMessage Reject(){
+            Current();
+            SiteLogin.RecordingRejected?.Invoke(epoch);
+            return new HttpResponseMessage(HttpStatusCode.Forbidden);
+        }
+        Current();
+        if(!await Attach(request,cancel))return Reject();
+        using var check=new HttpRequestMessage(HttpMethod.Get,"https://haoduoyu.xyz/api/v1/auth/me");
+        check.Headers.CacheControl=new(){NoStore=true};
+        check.Headers.TryAddWithoutValidation("Cookie",request.Headers.GetValues("Cookie").Single());
+        using var identity=await base.SendAsync(check,cancel);
+        Current();
+        if(identity.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)return Reject();
+        identity.EnsureSuccessStatusCode();
+        using var doc=JsonDocument.Parse(await identity.Content.ReadAsStringAsync(cancel));
+        if(!doc.RootElement.TryGetProperty("data",out var data) ||
+            !data.TryGetProperty("login",out var login) || login.ValueKind!=JsonValueKind.True ||
+            !data.TryGetProperty("recordingScope",out var scope) || scope.GetString()!=owner)return Reject();
+        Current();
+        var response=await base.SendAsync(request,cancel);
+        try{
+            Current();
+            if(response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+                SiteLogin.RecordingRejected?.Invoke(epoch);
+            return response;
+        }catch{response.Dispose();throw;}
     }
 
     private static async Task<bool> Attach(HttpRequestMessage request, CancellationToken cancellationToken)

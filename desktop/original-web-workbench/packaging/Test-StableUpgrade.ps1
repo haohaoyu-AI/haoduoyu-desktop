@@ -41,6 +41,27 @@ function Check-RecordingUpgrade($phase,$installed) {
     if ($LASTEXITCODE) {throw "Installed recording retention check failed: $phase"}
 }
 Check-RecordingUpgrade 'seed-recording' $installedExe
+# The fixture reference is independent of the installed store and survives the real MSI upgrade.
+$originalHash=(Get-FileHash "$env:RUNNER_TEMP/recording-tone.mp3").Hash
+$recordings=Join-Path $env:LOCALAPPDATA 'HaoduoyuDesktop/v1/WidgetRecordings'
+$finished='39200000000040008000000000000001'
+$interrupted='39200000000040008000000000000002'
+$unreported='39200000000040008000000000000003'
+foreach ($id in $interrupted,$unreported) {
+    $folder=New-Item -ItemType Directory -Path "$recordings/$id"
+    Copy-Item "$env:RUNNER_TEMP/recording-tone.mp3" "$folder/音频.mp3"
+    if ($id -eq $interrupted) {
+        @{Id=$id;Phase='capturing'} | ConvertTo-Json | Set-Content "$folder/capture.json"
+    } else {
+        @{Id=$id;Phase='audio';Scope=('3'*64);Mode='diary';Seconds=1} | ConvertTo-Json | Set-Content "$folder/job.json"
+    }
+}
+New-Item -ItemType Directory -Force "$recordings/library-deletes" | Out-Null
+@{id=([guid]::NewGuid()).ToString();scope=('3'*64)} | ConvertTo-Json | Set-Content "$recordings/library-deletes/legacy.json"
+$receipts=@{}
+foreach ($path in "$finished/job.json","$interrupted/capture.json","$unreported/job.json","library-deletes/legacy.json"){
+    $receipts[$path]=(Get-FileHash "$recordings/$path").Hash
+}
 $evidence="$env:RUNNER_TEMP/update-evidence"
 dotnet run --project "$PSScriptRoot/../tests/StableUpdate" -c Release "-p:AppDir=$appDir" -- $appDir $current $installedExe $evidence
 if ($LASTEXITCODE) {throw 'Update card walkthrough failed'}
@@ -117,4 +138,21 @@ try {
     } finally {$graphics.Dispose();$image.Dispose()}
 } finally {if (!$p.HasExited) {Stop-Process -Id $p.Id -Force}}
 Check-RecordingUpgrade 'verify-recording' $exe
+foreach ($path in $receipts.Keys){
+    if ((Get-FileHash "$recordings/$path").Hash -ne $receipts[$path]) {throw 'Legacy receipt changed during upgrade'}
+}
+if (Test-Path "$recordings/$interrupted/job.json") {throw 'Unowned interrupted audio automatically queued'}
+$recovery=Join-Path $PSScriptRoot 'Export-LegacyRecording.ps1'
+try {
+    & $recovery -Id $finished -ExpectedSha256 ('0'*64) -Confirm:$false
+    throw 'Invalid evidence accepted'
+} catch { if ($_.Exception.Message -ne '备份校验不符') {throw} }
+foreach ($id in $finished,$interrupted,$unreported) {
+    $rescued=& $recovery -Id $id -ExpectedSha256 $originalHash -Confirm:$false
+    if ((Get-FileHash $rescued).Hash -ne $originalHash -or (Get-FileHash "$recordings/$id/音频.mp3").Hash -ne $originalHash) {
+        throw 'Recovered audio or original changed'
+    }
+    Remove-Item -LiteralPath $rescued
+}
+'3.10.0 原声、中断件、旧待传、待删回执保留。错误凭据被拒，按独立音轨逐条导出后逐字节校验并撤销副本。' | Set-Content "$evidence/legacy-rescue.txt"
 Write-Output '3.10.0 -> 3.11.0 passed: one installed product, stable title and release time, original workspace, retained draft and widget startup.'

@@ -5,13 +5,33 @@ using System.Text.Json;
 
 namespace Haoduoyu.OriginalUi.Recorder;
 
+// Only /auth/me login=true + recordingScope is a recording owner. Legacy Owner (a local
+// hash of a display alias), Scope (a mutable workspace) and missing fields prove nothing.
+internal sealed record RecordingIdentity(string Owner,string Scope)
+{
+    internal static readonly RecordingIdentity Locked=new("","");
+    internal bool Owns(string? recordingScope)=>Owner.Length>0 && recordingScope==Owner;
+    internal bool Owns(RecordingJob job)=>Owns(job.RecordingScope);
+}
+
 internal sealed class RecordingJob
 {
+    public string? RecordingScope {get;init;}
+    public string? Owner {get;init;}
     public string? Scope {get;init;}
     public string Id { get; init; } = Guid.NewGuid().ToString("N");
     public DateTimeOffset Started { get; set; } = DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8));
     public double Seconds { get; set; }
     public string Phase { get; set; } = "capturing";
+    // 旧版中断任务没有这个标记，恢复时仍按原来的模式处理。
+    public bool NeedsClassification {get;set;}
+    public string PreferredMode {get;set;}="";
+    internal void AwaitChoice()
+    {
+        Phase="unclassified";
+        Paused=true;
+        Status="已存本机 · 待归类";
+    }
     public string WebsiteNotice { get; set; } = "";
     public string Status { get; set; } = "等待联网";
     public bool Paused { get; set; }
@@ -33,6 +53,9 @@ internal sealed class RecordingJob
     // 随手记存进碎碎念用的编号和日期。重试时沿用同一个编号，网站按编号去重。
     public string NoteEntryId { get; set; } = "";
     public string NoteDate { get; set; } = "";
+    public string? PendingNoteText { get; set; }
+    public bool NoteNeedsCheck { get; set; }
+    public bool NoteDeleted { get; set; }
     public bool NoteSaved { get; set; }
     // 报给网站录音库的结果：空 = 还没报，done = 网站收下了，rejected = 网站不收（不再重试）。
     public string Library { get; set; } = "";

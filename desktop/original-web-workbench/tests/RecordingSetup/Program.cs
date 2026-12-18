@@ -53,6 +53,22 @@ internal static class Program
         for(int i=0;i<seconds*20;i++){if(ready())return;await Task.Delay(50);}
         throw new IOException(what);
     }
+    internal static async Task Sidebar(OriginalUiWindow owner)
+    {
+        const string position="(()=>{const b=document.querySelector('[data-desktop-record]');b.scrollIntoView({block:'nearest'});const r=b.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()";
+        var xy=JsonSerializer.Deserialize<double[]>(await owner.Core.ExecuteScriptAsync(position))!;
+        foreach(var type in new[]{"mousePressed","mouseReleased"})
+            await owner.Core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent",JsonSerializer.Serialize(new{type,x=xy[0],y=xy[1],button="left",clickCount=1}));
+    }
+
+    internal static void RecordHotKey(OriginalUiWindow owner)
+    {
+        const BindingFlags flags=BindingFlags.NonPublic|BindingFlags.Instance;
+        object[] args={IntPtr.Zero,0x0312,(IntPtr)0x41d3,IntPtr.Zero,false};
+        typeof(OriginalUiWindow).GetMethod("CaptureHook",flags)!.Invoke(owner,args);
+        if(!(bool)args[4])throw new IOException("Recording hotkey not handled");
+    }
+
     static int Run(string installed,string evidence,string workspace){
         Directory.CreateDirectory(evidence);
         var root=Directory.CreateTempSubdirectory().FullName;
@@ -71,20 +87,28 @@ internal static class Program
         var library=new RecordingLibrary(recorder.Store);
         var keys=recorder.Keys;
         owner.AttachRecorder(recorder);
-        RecordingFolder.Select(recorder.Store,Path.Combine(root,"同步文件夹"));
+        bool fresh=workspace.EndsWith("fresh-recorder");
         var old=keys.List();
         if(old.Keys.Count==0 && workspace.EndsWith("preview-recording-walkthrough")){
             keys.Add("升级验收合成钥匙",Guid.NewGuid().ToString("N")+"1234");
             old=keys.List();
         }
-        var local=old.Keys.Single();
-        model.Expected=keys.Secret(local.Id);
+        var local=fresh?null:old.Keys.Single();
+        if(local!=null)model.Expected=keys.Secret(local.Id);
         var code=1;
         owner.Loaded+=async (_,_)=>{
             try{
-                await Wait(()=>Children<Button>(owner).Any(b=>Equals(b.Content,"\uE720")));
-                var label=Children<Button>(owner).First(b=>Equals(b.Content,"\uE720"));
-                Shot(owner,evidence,"00-first-launch");
+                async Task SaveDefault(){
+                    for(int i=0;i<200;i++){
+                        var page=Children<WebView2CompositionControl>(owner).FirstOrDefault(b=>b.CoreWebView2?.Source?.Contains("library.recordings.invalid")==true)?.CoreWebView2;
+                        if(page!=null && await page.ExecuteScriptAsync("document.querySelector('#modes')?.open")=="true"){
+                            await page.ExecuteScriptAsync("document.querySelector('[data-mode=note]').click();document.querySelector('#saveModes').click()");
+                            return;
+                        }
+                        await Task.Delay(100);
+                    }
+                    throw new IOException("Missing post-record classification");
+                }
                 async Task Until(string expression){
                     for(int n=0;n<300;n++){
                         if(Children<WebView2CompositionControl>(owner).Any(b=>b.CoreWebView2!=null) && await owner.Core.ExecuteScriptAsync(expression)=="true")return;
@@ -92,7 +116,43 @@ internal static class Program
                     }
                     throw new IOException("Settings control did not reach expected state");
                 }
-                await Until("!!document.querySelector('[data-nav=settings]')");
+                await Until("document.querySelectorAll('[data-desktop-record]').length===1 && !!document.querySelector('[data-desktop-record]+[data-nav=settings]')");
+                await Wait(()=>owner.Caption.Widget.IsEnabled && recorder.Reporter.Scope?.Length==64,20,"Recording identity was not verified");
+                if(!fresh)RecordingFolder.Select(recorder.Store,recorder.Reporter.Identity.Owner,Path.Combine(root,"同步文件夹"));
+                await owner.Core.ExecuteScriptAsync("document.querySelector('[data-desktop-record]').click()");
+                await Task.Delay(200);
+                if(recorder.IsRecording)throw new IOException("Synthetic script started the microphone");
+                const string fitsSidebar="""
+                    (()=>{
+                      const b=document.querySelector('[data-desktop-record]'),box=b.getBoundingClientRect();
+                      return box.width>0 && [...b.children].every(child=>{
+                        const r=child.getBoundingClientRect();
+                        return !r.width || (r.left>=box.left && r.right<=box.right);
+                      });
+                    })()
+                    """;
+                await Until(fitsSidebar);
+                await PageShot(owner.Core,"00-first-launch");
+                if(fresh){
+                    await Sidebar(owner);
+                    await Until("document.querySelector('[data-desktop-record]').textContent.includes('00:01')");
+                    await Until(fitsSidebar+" && document.querySelector('[data-desktop-record] time').offsetWidth>0");
+                    await PageShot(owner.Core,"01-first-recording");
+                    RecordHotKey(owner);
+                    await Wait(()=>library.List().Any(r=>r.HasAudio && r.Unclassified));
+                    var original=library.List().Single();
+                    await Wait(()=>Children<WebView2CompositionControl>(owner).Any(b=>b.CoreWebView2?.Source?.Contains("library.recordings.invalid")==true));
+                    var freshPage=Children<WebView2CompositionControl>(owner).Single(b=>b.CoreWebView2?.Source?.Contains("library.recordings.invalid")==true).CoreWebView2;
+                    for(int i=0;i<200 && await freshPage.ExecuteScriptAsync("document.querySelector('#modes')?.open")!="true";i++)await Task.Delay(100);
+                    await PageShot(freshPage,"02-after-stop");
+                    await freshPage.ExecuteScriptAsync("document.querySelector('#cancelModes').click();document.querySelector('[data-filter=pending]').click()");
+                    await recorder.Retry(original.Id);
+                    if(!library.List().Single().Unclassified || model.Processing || await freshPage.ExecuteScriptAsync("!document.querySelector('#classify').hidden && !document.querySelector('#modes').open")!="true")
+                        throw new IOException("Unclassified recording must stay local");
+                    await PageShot(freshPage,"03-pending");
+                    await recorder.Shutdown();code=0;return;
+                }
+                if(local==null)throw new IOException("Missing migration fixture");
                 await owner.Core.ExecuteScriptAsync("document.querySelector('[data-nav=settings]').click()");
                 await Until("!!document.querySelector('[data-action=settings-tab][data-tab=ai]')");
                 await owner.Core.ExecuteScriptAsync("document.querySelector('[data-action=settings-tab][data-tab=ai]').click()");
@@ -110,10 +170,12 @@ internal static class Program
                 await Until("document.querySelector('#desktop-migration-notice').textContent.includes('已删除') && !document.querySelector('#desktop-import-keys').offsetWidth");
                 if(keys.Secret(local.Id)!="" || keys.List().Keys.Count!=0)throw new IOException("Local copy still present");
                 await PageShot(owner.Core,"02-已搬迁");
-                label.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                await Wait(()=>label.Content?.ToString()?.Contains("00:01")==true);Shot(owner,evidence,"03-recording");
+                await Sidebar(owner);
+                await Until("document.querySelector('[data-desktop-record]').textContent.includes('00:01')");
+                await PageShot(owner.Core,"03-recording");
                 model.Hold=new(TaskCreationOptions.RunContinuationsAsynchronously);
-                label.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Sidebar(owner);
+                await SaveDefault();
                 await Wait(()=>model.Processing);
                 typeof(OriginalUiWindow).GetMethod("ShowRecordings",BindingFlags.NonPublic|BindingFlags.Instance)!.Invoke(owner,[null]);
                 await Wait(()=>Children<WebView2CompositionControl>(owner).Any(b=>b.CoreWebView2?.Source?.Contains("library.recordings.invalid")==true));
@@ -174,9 +236,10 @@ internal static class Program
                 }
                 await Explorer(RecordingFolder.DirectoryFor(archived.SyncRoot,archived),"06-同步文件夹");
                 owner.Activate();model.Offline=true;
-                label.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                await Wait(()=>label.Content?.ToString()?.Contains("00:01")==true);
-                label.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Sidebar(owner);
+                await Until("document.querySelector('[data-desktop-record]').textContent.includes('00:01')");
+                await Sidebar(owner);
+                await SaveDefault();
                 await Wait(()=>library.List().Any(r=>r.HasAudio && r.Status.Contains("等待网络恢复")));
                 var pending=library.List().First(r=>r.Status.Contains("等待网络恢复"));
                 typeof(OriginalUiWindow).GetMethod("ShowRecordings",BindingFlags.NonPublic|BindingFlags.Instance)!.Invoke(owner,[pending.Id]);
@@ -184,9 +247,9 @@ internal static class Program
                 reader=Children<WebView2CompositionControl>(owner).Single(b=>b.CoreWebView2?.Source?.Contains("library.recordings.invalid")==true).CoreWebView2;
                 await StatusShots(pending.Status,"07-断网待处理");
                 model.Offline=false;
-                await ModeWalkthrough(owner,recorder,library,model,evidence,Explorer);
+                var previousDiary=await ModeWalkthrough(owner,recorder,library,model,evidence,Explorer);
                 if(!workspace.EndsWith("preview-recording-walkthrough"))
-                    await RealMicrophone.CheckModeSwitch(owner,recorder,library,evidence);
+                    await RealMicrophone.CheckModeSwitch(owner,recorder,previousDiary,evidence);
                 microphone=true;
                 await RealMicrophone.Run(owner,recorder,evidence);
                 await recorder.Shutdown();code=0;
@@ -196,14 +259,13 @@ internal static class Program
         owner.Show();app.Run();return code;
     }
     /// <summary>
-    /// 3.9.8 录音模式走查：像普通人一样点「开始录音」选模式，随手记、日记（算进昨天）、长录音（先起名字）各录一段；
+    /// 从侧栏或快捷键开录，停录后归类为随手记、日记（前一天）、长录音（起名字）。
     /// 再删掉一条已经报给网站录音库的，关掉录音库录一段，最后让一条失败后重试。网站录音库是进程内的合成接口。
     /// </summary>
-    static async Task ModeWalkthrough(OriginalUiWindow owner,WidgetRecorder recorder,RecordingLibrary library,Model model,
+    static async Task<string> ModeWalkthrough(OriginalUiWindow owner,WidgetRecorder recorder,RecordingLibrary library,Model model,
         string evidence,Func<string,string,Task> explorer)
     {
         const BindingFlags flags=BindingFlags.NonPublic|BindingFlags.Instance;
-        var mic=(Button)typeof(OriginalUiWindow).GetField("recordingsButton",flags)!.GetValue(owner)!;
         var today=DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8));
         string Day(DateTimeOffset d)=>$"{d.Month}月{d.Day}日";
         CoreWebView2? Reader()=>Children<WebView2CompositionControl>(owner)
@@ -243,12 +305,23 @@ internal static class Program
             var text=File.ReadAllText(Path.Combine(RecordingFolder.DirectoryFor(job.SyncRoot,job),RecordingFiles.Info));
             return JsonDocument.Parse(text.Split("```json\n")[1].Split("\n```")[0]).RootElement.Clone();
         }
-        // 点「开始录音」→ 选模式 →「开始」→ 录一秒 → 页面上的停止按钮。返回新录音的编号。
         async Task<string> Record(string mode,string? panelShot,string? recordingShot=null,bool yesterday=false,string title=""){
             var core=await Open(null);
             var before=Jobs();
-            await core.ExecuteScriptAsync("document.getElementById('record').click()");
+            if(mode=="diary")RecordHotKey(owner);else await Sidebar(owner);
+            await Until(owner.Core,"document.querySelector('[data-desktop-record]').textContent.includes('00:01')");
+            if(recordingShot!=null)await Shot(owner.Core,recordingShot);
+            if(mode=="diary")await Sidebar(owner);else RecordHotKey(owner);
             await Until(core,"document.getElementById('modes').open");
+            var saved=Jobs().Except(before).Single();
+            if(Read(saved)?.Phase!="unclassified" || Report(saved)!=null)throw new IOException("Recording processed before classification");
+            if(mode=="long"){
+                await core.ExecuteScriptAsync("document.querySelector('#cancelModes').click();document.querySelector('[data-filter=pending]').click()");
+                await Until(core,"!document.querySelector('#classify').hidden && document.querySelector('audio').duration>0");
+                await Shot(core,"待归类回听");
+                await core.ExecuteScriptAsync("document.querySelector('[data-filter]').click();document.querySelector('#classify').click()");
+                await Until(core,"document.getElementById('modes').open");
+            }
             await core.ExecuteScriptAsync($"document.querySelector('.mode-card[data-mode={mode}]').click()");
             if(yesterday)await core.ExecuteScriptAsync("document.getElementById('dayYesterday').click()");
             if(title.Length>0)await core.ExecuteScriptAsync("(()=>{const i=document.getElementById('longTitle');i.value="+JsonSerializer.Serialize(title)+";i.dispatchEvent(new Event('input'));return true})()");
@@ -256,13 +329,9 @@ internal static class Program
                 (yesterday?" && document.getElementById('dayYesterday').getAttribute('aria-pressed')==='true' && !document.getElementById('diaryExtra').hidden":"")+
                 (title.Length>0?" && !document.getElementById('longExtra').hidden":""));
             if(panelShot!=null)await Shot(core,panelShot,dark:true);
-            await core.ExecuteScriptAsync("document.getElementById('startModes').click()");
-            await Wait(()=>mic.Content?.ToString()?.Contains("00:01")==true,20,"Recording did not start from the mode panel");
-            await Until(core,"document.getElementById('record').textContent.startsWith('■ 停止"+(mode=="note"?"随手记":mode=="diary"?"日记":"长录音")+"')");
-            if(recordingShot!=null)await Shot(core,recordingShot);
-            await core.ExecuteScriptAsync("document.getElementById('record').click()");
-            string? id=null;
-            await Wait(()=>(id=Jobs().Except(before).SingleOrDefault())!=null && Read(id)?.Phase!="capturing",20,"Recording was not saved");
+            await core.ExecuteScriptAsync("document.getElementById('saveModes').click()");
+            string id=saved;
+            await Wait(()=>Read(id)?.Mode==mode,30,"Recording was not classified");
             var job=Read(id!)!;
             if(job.Mode!=mode || job.BusinessDay!=(yesterday?today.AddDays(-1):today).ToString("yyyy-MM-dd") || job.DayBasis!=(yesterday?"manual":"recording"))
                 throw new IOException("Recording mode or business day not saved: "+mode);
@@ -285,11 +354,13 @@ internal static class Program
             return core;
         }
 
-        // 升级后打开录音页：3.9.7 录的还在，没有模式标签，照旧显示。
+        // 旧安装包写入的无归属原音仍在磁盘，登录后不自动认领，也不能按已知编号打开。
         const string legacy="39200000000040008000000000000001";
         var opened=await Open(Jobs().Contains(legacy)?legacy:null);
-        if(Jobs().Contains(legacy))
-            await Until(opened,"document.getElementById('modeChip').hidden && document.getElementById('status').textContent==='整理好了'");
+        if(Jobs().Contains(legacy)){
+            await Until(opened,"!document.querySelector('[data-recording-id=\""+legacy+"\"]') && !document.querySelector('audio').src.includes('"+legacy+"')");
+            if(!library.List().Any(row=>row.Id==legacy && row.HasAudio))throw new IOException("Legacy original lost");
+        }
         await Shot(opened,"20-升级后的录音页");
 
         // ① 随手记：存进今天的碎碎念，再报给网站录音库（带上碎碎念编号，网站就不会再记一遍）。
@@ -372,15 +443,20 @@ internal static class Program
         await core.ExecuteScriptAsync("document.getElementById('delete').click()");
         await Until(core,"document.getElementById('confirmDelete').open && !document.getElementById('deleteLibrary').hidden");
         await Shot(core,"30-删除前-网站录音库30天能找回");
+        var deletions=Path.Combine(recorder.Store,"library-deletes");
+        var legacyReceipt=Path.Combine(deletions,"legacy.json");
+        var preserved=File.Exists(legacyReceipt)?File.ReadAllBytes(legacyReceipt):null;
         await core.ExecuteScriptAsync("document.getElementById('confirmButton').click()");
         await Until(core,"document.getElementById('listNotice').textContent.includes('已删除')");
         var uuid=Guid.ParseExact(lecture,"N").ToString("D");
         // 网站收到删除请求后，桌面端看到回执才去掉本机记下的待删条目。
-        var deletions=Path.Combine(recorder.Store,"library-deletes");
         await Wait(()=>{
             lock(model.Deletes){if(!model.Deletes.Contains(uuid+" {\"version\":1}"))return false;}
-            return !Directory.Exists(deletions) || !Directory.EnumerateFiles(deletions).Any();
+            return !File.Exists(Path.Combine(deletions,lecture+".json"));
         },90,"Website library deletion was not sent and confirmed");
+        if(preserved!=null && !File.ReadAllBytes(legacyReceipt).SequenceEqual(preserved))
+            throw new IOException("Deleting one recording changed the unowned receipt");
+        lock(model.Deletes)if(model.Deletes.Count!=1)throw new IOException("Unexpected extra recording deletion");
         if(Directory.Exists(library.DirectoryFor(lecture)))throw new IOException("Deletion left local files");
         await Shot(core,"31-已删除");
 
@@ -412,6 +488,7 @@ internal static class Program
         await Finished(failed,note:true,reported:false);
         await ShowDone(failed,"周末买茉莉","34-重试后整理好了","已存进 "+Day(today)+" 的碎碎念");
         await Reader()!.ExecuteScriptAsync("document.getElementById('back').click()");
+        return diary;
     }
     sealed class Tone(string source):IRecordingCapture{
         public Task Start(string dir){File.Copy(source,Path.Combine(dir,RecordingFiles.Audio));return Task.CompletedTask;}
@@ -432,6 +509,8 @@ internal static class Program
             HttpResponseMessage Ok(object data)=>new(HttpStatusCode.OK){Content=new StringContent(JsonSerializer.Serialize(new {data}))};
             if(request.RequestUri!.Host!="haoduoyu.xyz")throw new IOException("Unexpected destination");
             var path=request.RequestUri.AbsolutePath;
+            if(path.StartsWith("/api/v1/recording") && request.Headers.GetValues("X-Recording-Owner").Single()!=new string('3',64))
+                throw new IOException("Recording request without the verified owner");
             if(path.StartsWith("/api/v1/recording") && path!="/api/v1/recording/process" &&
                 (request.Headers.GetValues("X-Public-Business").Single()!="1" || request.Headers.GetValues("Origin").Single()!="https://haoduoyu.xyz"))
                 throw new IOException("Recording library request without website headers");

@@ -99,10 +99,19 @@ jobs:
           $output="$env:RUNNER_TEMP/update-evidence"
           ./desktop/original-web-workbench/packaging/Test-LiveWebsite.ps1 -AppDir $app -Evidence "$output/live" -AcceptanceOnly
       - uses: actions/upload-artifact@v4
-        if: always() && !contains(github.ref_name, '-preview')
+        if: always() && !contains(github.event.pull_request.body, 'desktop-evidence-key:') && !contains(github.ref_name, '-preview')
         with:
           name: update-evidence
           path: ${{ runner.temp }}/update-evidence/
+      - name: Encrypt private Windows walkthrough for the PR recipient
+        if: always() && contains(github.event.pull_request.body, 'desktop-evidence-key:')
+        run: ./.github/Protect-Walkthrough.ps1 -Folder update-evidence
+      - uses: actions/upload-artifact@v4
+        if: always() && contains(github.event.pull_request.body, 'desktop-evidence-key:')
+        with:
+          name: private-update-evidence
+          path: ${{ runner.temp }}/walkthrough.cms
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: checked-release

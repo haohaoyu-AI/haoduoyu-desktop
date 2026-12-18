@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Haoduoyu.OriginalUi;
 using Haoduoyu.OriginalUi.Recorder;
 
 /// <summary>
@@ -10,11 +11,12 @@ using Haoduoyu.OriginalUi.Recorder;
 /// </summary>
 internal static class ModeTests
 {
+    internal static readonly RecordingIdentity Session=new(new string('4',64),"fixture");
     private static void Expect(bool ok,string what){if(!ok)throw new Exception(what);}
 
     private static (RecordingJob Job,string Dir) Done(string store,string mount,string mode,DateTimeOffset started,string day,string transcript,string analysis,byte[] mp3,string title="",double seconds=61.4)
     {
-        var job=new RecordingJob{Phase="done",Status="整理好了",Mode=mode,Started=started,BusinessDay=day,
+        var job=new RecordingJob{RecordingScope=Session.Owner,Phase="done",Status="整理好了",Mode=mode,Started=started,BusinessDay=day,
             DayBasis=day==started.ToString("yyyy-MM-dd")?"recording":"manual",Title=title,Seconds=seconds,SyncRoot=mount};
         var dir=Directory.CreateDirectory(Path.Combine(store,job.Id)).FullName;
         File.WriteAllBytes(Path.Combine(dir,RecordingFiles.Audio),mp3);
@@ -26,8 +28,230 @@ internal static class ModeTests
 
     private static JsonObject Manifest(string text)=>JsonNode.Parse(text.Split("```json\n")[1].Split("\n```")[0])!.AsObject();
 
+    private static async Task AccountIsolation(string root,byte[] mp3)
+    {
+        string store=Directory.CreateDirectory(Path.Combine(root,"shared-profile")).FullName;
+        var a=new RecordingIdentity("a","first");
+        var b=new RecordingIdentity("b","second");
+        using var http=new HttpClient(new GoogleFixture());
+        var queue=new RecordingQueue(store,http,_=>throw new Exception("Unexpected cloud access"),()=>false);
+        var local=new RecordingLibrary(store);
+        var pending=new RecordingJob{RecordingScope=a.Owner,Scope=a.Scope,NeedsClassification=true,Seconds=1};
+        pending.AwaitChoice();
+        var other=new RecordingJob{RecordingScope=b.Owner,Scope=a.Scope,Phase="done",Mode="diary"};
+        var old=new RecordingJob{Scope=a.Scope,Owner=a.Owner,Phase="done"};
+        var orphan=new RecordingJob{Phase="done"};
+        foreach(var item in new[]{pending,other,old,orphan}){
+            var dir=Directory.CreateDirectory(local.DirectoryFor(item.Id)).FullName;
+            item.Save(dir);
+            File.WriteAllText(Path.Combine(dir,RecordingFiles.Transcript),item.Id);
+            File.WriteAllBytes(Path.Combine(dir,RecordingFiles.Audio),mp3);
+        }
+        Expect(local.List().Count==4 && new RecordingLibrary(store,RecordingIdentity.Locked).List().Count==0,"Shared index or lock");
+        var rows=new RecordingLibrary(store,a).List();
+        Expect(rows.Count==1 && rows.Single().Id==pending.Id,"Never claim old alias hashes or legacy workspace jobs");
+        Expect(new RecordingLibrary(store,b).List().Single().Id==other.Id,"Stable owner must override even a matching legacy scope");
+        Expect(new RecordingLibrary(store,a with {Scope="rotated"}).List().Single().Id==pending.Id,"Account survived workspace rotation");
+        queue.Reporter.Identity=b;
+        foreach(var denied in new[]{old,orphan,pending}){
+            try{await queue.Delete(denied.Id,true,default);throw new Exception("Cross-account deletion");}catch(RecordingIssue){}
+            Expect(File.ReadAllBytes(Path.Combine(local.DirectoryFor(denied.Id),RecordingFiles.Audio)).SequenceEqual(mp3),"Original changed");
+        }
+        try{await queue.Classify(pending.Id,"diary",false,"",default);throw new Exception("Cross-account classification");}catch(RecordingIssue){}
+        queue.Reporter.Identity=a;
+        await queue.Classify(pending.Id,"diary",false,"",default);
+        Expect(local.Read(pending.Id).RecordingScope==a.Owner && local.Read(pending.Id).Phase=="queued","Owner could not classify");
+        Expect(!RecordingLibrary.Places(other).Any(p=>p.Text.Contains("算进")),"Missing diary date produced a fragment");
+        other.BusinessDay="2026-12-02";
+        Expect(RecordingLibrary.Places(other).Any(p=>p.Text=="算进 12月2日 的日记"),"Diary day missing");
+    }
+
+    private static async Task ArchiveOwners(string root,byte[] mp3)
+    {
+        string store=Directory.CreateDirectory(Path.Combine(root,"archive-owners")).FullName;
+        var a=new RecordingIdentity(new string('1',64),"shared");
+        var b=new RecordingIdentity(new string('2',64),"shared");
+        var other=Path.Combine(store,"B");
+        RecordingFolder.Select(store,b.Owner,other);
+        File.WriteAllText(Path.Combine(store,"sync-folder.txt"),RecordingFolder.Selected(store,b.Owner)!);
+        using var http=new HttpClient(new GoogleFixture());
+        var queue=new RecordingQueue(store,http,_=>throw new Exception("Borrowed global Drive grant"),()=>false,
+            syncFolder:owner=>RecordingFolder.Selected(store,owner));
+        var job=new RecordingJob{RecordingScope=a.Owner,Scope=a.Scope,Mode="long",Phase="queued",Seconds=1};
+        var dir=Directory.CreateDirectory(Path.Combine(store,job.Id)).FullName;
+        var original=Path.Combine(dir,RecordingFiles.Audio);
+        File.WriteAllBytes(original,mp3);
+        job.Save(dir);
+        queue.Reporter.Identity=b;
+        await queue.Run(true,default);
+        queue.Reporter.Identity=a;
+        await queue.Run(true,default,job.Id);
+        Expect(RecordingJob.Read(Path.Combine(dir,"job.json")) is {Phase:"queued",SyncRoot:""} &&
+            !Directory.EnumerateFiles(other,"*",SearchOption.AllDirectories).Any(),"A inherited B's destination");
+
+        RecordingFolder.Select(store,a.Owner,Path.Combine(store,"A"));
+        var mine=RecordingFolder.Selected(store,a.Owner)!;
+        queue.Reporter.Identity=b;
+        RecordingFolder.Select(store,b.Owner,Path.Combine(store,"B2"));
+        queue.Reporter.Identity=a;
+        await queue.Run(true,default,job.Id);
+        var saved=RecordingJob.Read(Path.Combine(dir,"job.json"))!;
+        Expect(saved.SyncRoot==mine && File.ReadAllBytes(original).SequenceEqual(mp3) &&
+            File.ReadAllBytes(Path.Combine(RecordingFolder.DirectoryFor(mine,saved),RecordingFiles.Audio)).SequenceEqual(mp3) &&
+            !Directory.EnumerateFiles(Path.Combine(store,"B2"),"*",SearchOption.AllDirectories).Any(),"A's retry crossed accounts");
+    }
+
+    private static async Task MidnightReply(string root,byte[] mp3)
+    {
+        var now=new DateTimeOffset(2026,12,17,23,59,59,TimeSpan.FromHours(8));
+        using var http=new HttpClient(new GoogleFixture());
+        var reporter=new RecordingReporter(root,http){Identity=Session,Now=()=>now,NoteTimeout=TimeSpan.FromMilliseconds(100)};
+        var (job,dir)=Done(root,root,"note",now,"2026-12-17","0:00 原文","## 摘要",mp3);
+        job.Library="done";
+        var late=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sent=new List<RecordingNote>();
+        reporter.SaveNote=(note,_)=>{sent.Add(note);return late.Task;};
+        await reporter.Publish(job,dir,default);
+        now=now.AddSeconds(2);
+        late.SetResult(true);
+        var retry=RecordingJob.Read(Path.Combine(dir,"job.json"))!;
+        File.WriteAllText(Path.Combine(dir,RecordingFiles.Transcript),"0:00 后来的文本");
+        reporter.SaveNote=(note,_)=>{sent.Add(note);return Task.FromResult(true);};
+        await reporter.Publish(retry,dir,default);
+        Expect(sent.Count==2 && sent[0]==sent[1] && sent[0].Text=="原文" && retry.NoteSaved &&
+            retry.NoteDate=="2026-12-17" && retry.PendingNoteText==null,"Midnight replay changed the original PUT");
+
+        // A timeout is ambiguous. Only the server's explicit rejection permits a new date.
+        var (missing,folder)=Done(root,root,"note",now.AddSeconds(-2),"2026-12-17","0:00 另一条","## 摘要",mp3);
+        missing.Library="done";
+        missing.NoteDate="2026-12-17";
+        sent.Clear();
+        reporter.SaveNote=(note,_)=>{sent.Add(note);if(sent.Count==1)throw new NoteDayRejected();return Task.FromResult(true);};
+        await reporter.Publish(missing,folder,default);
+        Expect(missing.NoteSaved && sent.Count==2 && sent[0].Id==sent[1].Id && sent[1].Date=="2026-12-18" &&
+            sent[1].Text=="12月17日 23:59 的录音\n另一条","Explicit today-only rejection stuck");
+    }
+
+    private sealed class NoteApi(string scenario):HttpMessageHandler
+    {
+        internal readonly List<JsonElement> Puts=new();
+        internal int Reads;
+        internal bool Recovered;
+        internal string? Reported;
+        private string owner=Session.Owner;
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken cancel)
+        {
+            static HttpResponseMessage Json(int status,object value)=>new((HttpStatusCode)status){Content=new StringContent(JsonSerializer.Serialize(value))};
+            var path=request.RequestUri!.AbsolutePath;
+            Expect(request.Headers.GetValues("Cookie").Single()=="matrix_session="+new string('a',64),"Unpinned note cookie");
+            if(path=="/api/v1/auth/me")return Json(200,new {data=new {login=true,recordingScope=owner}});
+            Expect(request.Headers.GetValues("X-Recording-Owner").Single()==Session.Owner,"Missing recording owner");
+            if(path=="/api/v1/recordings/enabled")return Json(200,new {data=new {enabled=true}});
+            if(path=="/api/v1/recordings" && request.Method==HttpMethod.Post){
+                var report=JsonSerializer.Deserialize<JsonElement>(await request.Content!.ReadAsStringAsync(cancel));
+                Reported=report.GetProperty("note_entry_id").GetString();
+                return Json(200,new {data=new {version=1}});
+            }
+            Expect(path.StartsWith("/api/v1/note-entries/") && request.Headers.GetValues("X-Note-Labels-Version").Single()=="3","Note contract");
+            var id=path.Split('/').Last();
+            if(request.Method==HttpMethod.Put){
+                var put=JsonSerializer.Deserialize<JsonElement>(await request.Content!.ReadAsStringAsync(cancel));
+                Puts.Add(put);
+                Expect(put.GetProperty("save_id").GetString()==id && put.GetProperty("version").GetInt32()==0,"Overwriting existing note");
+                if(scenario=="midnight")return Puts.Count==1
+                    ?Json(400,new {error=new {code="NOTES_TODAY_ONLY"}}):Json(200,new {data=new {id}});
+                if(scenario=="switch")owner=new string('6',64);
+                return Json(409,new {error=new {code=scenario=="legacy"?"IDEMPOTENCY_CONFLICT":"VERSION_CONFLICT"}});
+            }
+            Expect(request.Method==HttpMethod.Get,"Unexpected note mutation");
+            Reads++;
+            if(!Recovered && scenario=="missing")return Json(404,new {error=new {code="NOT_FOUND"}});
+            if(!Recovered && scenario=="mismatch")id=Guid.NewGuid().ToString("D");
+            return Json(200,new {data=new {id,category="life",version=2,can_edit=Recovered || scenario!="readonly",date="2026-12-17",
+                deleted=scenario=="deleted",text="网页上后来修改的原文"}});
+        }
+    }
+
+    private static async Task NoteReplay(string root,byte[] mp3)
+    {
+        var cookies=SiteLogin.Cookies;
+        SiteLogin.Cookies=()=>Task.FromResult<string?>("matrix_session="+new string('a',64));
+        try{
+            foreach(string scenario in new[]{"midnight","edited","deleted","legacy","missing","mismatch","readonly","switch"}){
+                string store=Directory.CreateDirectory(Path.Combine(root,"replay-"+scenario)).FullName;
+                var api=new NoteApi(scenario);
+                using var http=new HttpClient(new SiteLoginHandler(api));
+                var queue=new RecordingQueue(store,http,_=>throw new Exception("Unexpected Drive call"),()=>true);
+                queue.Reporter.Identity=Session;
+                queue.Reporter.UseNotes(http);
+                var start=new DateTimeOffset(2026,12,17,23,59,59,TimeSpan.FromHours(8));
+                queue.Reporter.Now=()=>start.AddSeconds(2);
+                var (job,dir)=Done(store,store,"note",start,"2026-12-17","0:00 原文","## 摘要",mp3);
+                job.NoteEntryId=Guid.NewGuid().ToString("D");
+                job.NoteDate=scenario=="legacy"?"2026-12-18":"2026-12-17";
+                job.Save(dir);
+                RecordingJob Read()=>RecordingJob.Read(Path.Combine(dir,"job.json"))!;
+                await queue.Run(false,default);
+                if(scenario=="midnight"){
+                    Expect(api.Puts.Count==2 && api.Reads==0 && api.Puts[0].GetProperty("date").GetString()=="2026-12-17" &&
+                        api.Puts[1].GetProperty("date").GetString()=="2026-12-18" &&
+                        api.Puts.All(p=>p.GetProperty("save_id").GetString()==job.NoteEntryId) &&
+                        api.Puts[1].GetProperty("text").GetString()=="12月17日 23:59 的录音\n原文","Real today-only HTTP response did not advance the note");
+                }else if(scenario is "missing" or "mismatch" or "readonly" or "switch"){
+                    await queue.Run(false,default);
+                    await queue.Run(true,default);
+                    var row=new RecordingLibrary(store,Session).List().Single();
+                    Expect(Read() is {NoteSaved:false,NoteNeedsCheck:true,PendingNoteText:"原文"} && row.CanRetry &&
+                        row.Status.Contains("暂停补传") && api.Puts.Count==1 && api.Reads==(scenario=="switch"?0:1) &&
+                        api.Reported==null && File.ReadAllBytes(Path.Combine(dir,RecordingFiles.Audio)).SequenceEqual(mp3),"Unverified conflict retried or lost audio: "+scenario);
+                    if(scenario=="switch")continue;
+                    api.Recovered=true;
+                    await queue.Run(true,default,job.Id);
+                    Expect(api.Puts.Count==1 && api.Reads==2,"Manual retry must only read the note");
+                }else Expect(api.Reads==1 && api.Puts.Count==1,"Conflict replay wrote the note twice");
+                var saved=Read();
+                Expect(saved.NoteSaved && !saved.NoteNeedsCheck && saved.PendingNoteText==null &&
+                    saved.NoteDate==(scenario=="midnight"?"2026-12-18":"2026-12-17") && saved.NoteDeleted==(scenario=="deleted") &&
+                    saved.Library=="done" && api.Reported==job.NoteEntryId,"Note confirmation failed: "+scenario);
+            }
+        }finally{SiteLogin.Cookies=cookies;}
+    }
+
+    private static async Task PendingChoice(string root,byte[] mp3)
+    {
+        var store=Directory.CreateDirectory(Path.Combine(root,"pending-choice")).FullName;
+        var library=new RecordingLibrary(store);
+        using var http=new HttpClient(new GoogleFixture());
+        var queue=new RecordingQueue(store,http,_=>throw new Exception("Access before classification"),()=>false);
+        queue.Reporter.Identity=Session;
+        var job=new RecordingJob{RecordingScope=Session.Owner,NeedsClassification=true,Seconds=601,Started=new DateTimeOffset(2026,12,16,16,1,0,TimeSpan.Zero)};
+        var dir=Directory.CreateDirectory(library.DirectoryFor(job.Id)).FullName;
+        var path=Path.Combine(dir,RecordingFiles.Audio);
+        File.WriteAllBytes(path,mp3);
+        job.AwaitChoice();
+        job.Save(dir);
+        await queue.Run(true,default,job.Id);
+        Expect(library.List().Single() is {Unclassified:true,CanRetry:false,HasAudio:true,Failed:false},"Retry consumed local audio");
+        try{
+            await queue.Classify(job.Id,"note",false,"",default);
+            throw new Exception("Overlong note accepted");
+        }catch(RecordingIssue){}
+        await queue.Classify(job.Id,"diary",true,"",default);
+        try{
+            await queue.Classify(job.Id,"long",false,"",default);
+            throw new Exception("Reclassified a queued job");
+        }catch(RecordingIssue){}
+        Expect(library.Read(job.Id) is {Mode:"diary",BusinessDay:"2026-12-16",DayBasis:"manual",Phase:"queued",Paused:false} &&
+            File.ReadAllBytes(path).SequenceEqual(mp3),"Classification changed the original or used the wrong day");
+    }
+
     internal static async Task Run(string root,byte[] mp3)
     {
+        await AccountIsolation(root,mp3);
+        await ArchiveOwners(root,mp3);
+        await MidnightReply(root,mp3);
+        await NoteReplay(root,mp3);
+        await PendingChoice(root,mp3);
         // 日记和随手记的正文去掉时间点和分段标记，长录音保留。
         var plain=RecordingFiles.Plain("【0:00 起】\n0:00 第一段。\n\n[0:31] 第二段 （1:02） 继续。\n\n【8:00 起】\n8:00：第三段\r\n");
         Expect(plain=="第一段。\n\n第二段 继续。\n\n第三段","Timestamps not removed: "+plain);
@@ -87,7 +311,7 @@ internal static class ModeTests
         var site=new LibraryFixture{Enabled=false};
         using var web=new HttpClient(site);
         var clock=new DateTimeOffset(2026,12,10,9,0,0,TimeSpan.FromHours(8));
-        var reporter=new RecordingReporter(store,web){Now=()=>clock};
+        var reporter=new RecordingReporter(store,web){Identity=Session,Now=()=>clock};
         var (diary,diaryDir)=Done(store,mount,"diary",new DateTimeOffset(2026,12,10,0,40,0,TimeSpan.FromHours(8)),"2026-12-09",
             "【0:00 起】\n0:00 今天把绿萝换了大盆。\n\n【8:00 起】\n8:00 晚上想早点睡。","## 给绿萝换盆\n\n换了大盆。",mp3);
         await reporter.Publish(diary,diaryDir,default);
@@ -169,7 +393,8 @@ internal static class ModeTests
         Expect(entry.Mode=="note" && entry.InLibrary && entry.Status=="整理好了","List entry mode or library flag");
 
         // 本机删掉报过的：联网时把网站那条放进「最近删除」。开关关着时先记着，开了再删。
-        var queue=new RecordingQueue(store,web,_=>Task.FromResult<string?>(null),()=>true,syncFolder:()=>mount);
+        var queue=new RecordingQueue(store,web,_=>Task.FromResult<string?>(null),()=>true,syncFolder:_=>mount);
+        queue.Reporter.Identity=Session;
         var queueClock=clock;
         queue.Reporter.Now=()=>queueClock;
         await queue.Delete(saved.Id,false,default);
@@ -224,7 +449,7 @@ sealed class LibraryFixture:HttpMessageHandler
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken cancel)
     {
         var uri=request.RequestUri!;
-        if(uri.Host!="haoduoyu.xyz" || request.Headers.GetValues("X-Public-Business").Single()!="1" ||
+        if(uri.Host!="haoduoyu.xyz" || request.Headers.GetValues("X-Recording-Owner").Single()!=ModeTests.Session.Owner || request.Headers.GetValues("X-Public-Business").Single()!="1" ||
             request.Headers.GetValues("Origin").Single()!="https://haoduoyu.xyz")throw new Exception("Library request without website headers");
         HttpResponseMessage Json(int status,object value)=>new((HttpStatusCode)status){Content=new StringContent(JsonSerializer.Serialize(value))};
         if(uri.AbsolutePath=="/api/v1/recordings/enabled" && request.Method==HttpMethod.Get){

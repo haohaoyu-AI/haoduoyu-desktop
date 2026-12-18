@@ -29,6 +29,19 @@ const server = createServer({pfx: await readFile(resolve(temp,'website-test.pfx'
     if (await access(resolve(temp,'website-offline')).then(()=>true,()=>false)) { req.socket.destroy(); return; }
     const url = new URL(req.url, 'https://haoduoyu.xyz');
     if (req.headers.host !== 'haoduoyu.xyz') {res.writeHead(403).end();return;}
+    // The pinned pre-login website fixture has no #422 gateway. Layer its signed response
+    // over the same isolated D1 without ever forwarding the synthetic login to the Worker.
+    const recordingScope='3'.repeat(64),cookie='matrix_session='+'e'.repeat(64);
+    if(url.pathname==='/')res.setHeader('Set-Cookie',cookie+'; Path=/; Max-Age=7200; HttpOnly; Secure; SameSite=Strict');
+    if(url.pathname==='/api/v1/auth/me' && req.headers.cookie?.includes(cookie)){
+      res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'}).end(JSON.stringify({
+        data:{id:'public-business',username:'公开编辑',publicBusiness:true,login:true,recordingScope}
+      }));return;
+    }
+    if(req.headers['x-recording-owner'] && (req.headers['x-recording-owner']!==recordingScope || !req.headers.cookie?.includes(cookie))){
+      res.writeHead(403).end();return;
+    }
+    delete req.headers.cookie;
     if (url.pathname.startsWith('/api/v1/')) {
       if(req.method==='PUT' && url.pathname.startsWith('/api/v1/todo-tags/') &&
         await access(resolve(temp,'reject-widget-tag')).then(()=>true,()=>false)) {

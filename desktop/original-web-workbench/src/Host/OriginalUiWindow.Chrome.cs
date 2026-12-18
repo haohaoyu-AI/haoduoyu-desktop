@@ -169,16 +169,22 @@ internal sealed partial class OriginalUiWindow
         if(revealed || failed)return;
         revealed=true;
         _=ShowWidgetTipSoonAsync();
-        // WebView2 can report a ready DOM one composition frame before it paints. Let input
-        // through immediately and start the existing crossfade now, even mid-stroke.
+        // WebView2 can report a ready DOM before the first frame is composited.
+        // Let input through immediately, but keep the static sketch for the same
+        // handoff interval when Windows disables motion.
         splash.IsHitTestVisible=false;
+        var handoff=TimeSpan.FromMilliseconds(160);
         if(!SystemParameters.ClientAreaAnimation || SystemParameters.HighContrast){
-            windowSurface.Children.Remove(splash);
+            _=RemoveStaticSplashAsync(handoff);
             return;
         }
-        var fade=new DoubleAnimation(1,0,TimeSpan.FromMilliseconds(160));
+        var fade=new DoubleAnimation(1,0,handoff);
         fade.Completed+=(_,_)=>windowSurface.Children.Remove(splash);
         splash.BeginAnimation(OpacityProperty,fade);
+    }
+    private async Task RemoveStaticSplashAsync(TimeSpan handoff){
+        await Task.Delay(handoff);
+        if(!surfaceClosed)windowSurface.Children.Remove(splash);
     }
     private async Task ShowWidgetTipSoonAsync(){
         // Let the page settle on screen first; a widget-only launch shows it on the first ShowWorkspace.
