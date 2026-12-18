@@ -7,8 +7,9 @@ import {pathToFileURL} from 'node:url';
 import {resolve, basename} from 'node:path';
 import {randomUUID, createHash} from 'node:crypto';
 
-const [site, oldPublic, temp] = process.argv.slice(2);
+const [site, oldPublic, temp, phase] = process.argv.slice(2);
 if (process.env.GITHUB_ACTIONS !== 'true') throw Error('Windows CI fixture only');
+const layout = phase?.startsWith('layout-');
 const fromSite = name => import(pathToFileURL(resolve(site, name)).href);
 const {fixture} = await fromSite('tests/harness.mjs');
 const {default: worker} = await fromSite('dist/server/index.js');
@@ -18,7 +19,7 @@ const owner = (await app.request('/api/v1/auth/me', {session})).data.id;
 // 公开工作台，打开录音库和日记页；没有 Drive 和录音存储，外部请求一律不通。
 const env = {DB: app.db, SITE_ORIGIN: app.origin, PUBLIC_BUSINESS_MODE: '1', PUBLIC_BUSINESS_USER_ID: owner,
   PUBLIC_BUSINESS_ACCOUNT_IDS: '["toutiao-haoduoyu"]', DAILY_NOTES_OWNER_ID: owner, MEMOS_OWNER_ID: owner,
-  RECORDING_LIBRARY: '1', DIARY_PAGE: '1'};
+  RECORDING_LIBRARY: '1', DIARY_PAGE: layout ? '0' : '1'};
 async function respond(path, method = 'GET', body, headers = {}) {
   const options = new Headers(headers);
   if (body !== undefined) {options.set('Origin', app.origin); options.set('Content-Type', 'application/json');}
@@ -39,6 +40,32 @@ for (const [i, text] of ['核对本周复盘指标', '整理十二月的阅读�
 await api('/note-entries/' + randomUUID(), 'PUT', {version: 0, save_id: randomUUID(), date, category: 'life',
   text: '晨间读完了采访稿，圈出三处想追问的细节。', labels: ['生活']});
 
+if (layout) {
+  // A real login against disposable D1, shared only by the two isolated WebViews and host.
+  env.LOGIN_REQUIRED='1';
+  env.DIARY_PAGE='1';
+  // The archive list also requires its own binding. Only this disposable D1 has it.
+  // No Drive credentials, external storage, or production service are used.
+  env.DRIVE_ARCHIVE_PRIVATE_READ='1';
+  env.DRIVE_ARCHIVE_SYNC_TOKEN=randomUUID();
+  const me = await respond('/auth/me','GET',undefined,{cookie:session.cookie});
+  const scope = (await me.json()).data?.recordingScope;
+  if (!/^[a-f0-9]{64}$/.test(scope)) throw Error('Missing isolated recording owner');
+  await writeFile(resolve(temp,'layout-scope.txt'),scope);
+  const now = Date.now();
+  await app.db.prepare(`INSERT INTO matrix_recordings
+    (id,user_id,mode,source,title,started_at,duration_ms,business_day,status,transcript,audio_store,drive_state,created_at,updated_at)
+    VALUES(?,?,'long','web','合成读书会纪要',?,60000,?,'done','讨论了本周读书计划。','none','none',?,?)`)
+    .bind(randomUUID(),owner,now,date,now,now).run();
+  const lastMonday = Date.parse(date) - (7 + (new Date(date).getUTCDay()+6)%7)*86400000;
+  for (let i = 0; i < 9; i++) {
+    const id = randomUUID(), day = new Date(lastMonday + 86400000 * (i % 7)).toISOString().slice(0, 10);
+    await app.db.prepare('INSERT INTO matrix_review_articles(user_id,id,account,title,published_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?)')
+      .bind(owner,id,'V字','合成样本 '+(i+1),day,day+'T00:00:00Z',day+'T00:00:00Z').run();
+    await app.db.prepare('INSERT INTO matrix_review_snapshots(user_id,id,article_id,snapshot_date,age_hours,reads,ctr,completion_rate,avg_read_seconds) VALUES(?,?,?,?,?,?,?,?,?)')
+      .bind(owner,randomUUID(),id,date,24,[200,20,1400,48,910,60,2300,9,410][i],i+1,30+i,42+i).run();
+  }
+}
 const types = {js: 'text/javascript', html: 'text/html', css: 'text/css', json: 'application/json',
   webmanifest: 'application/manifest+json', svg: 'image/svg+xml', png: 'image/png'};
 const latest = resolve(site, 'public'), sha = data => createHash('sha256').update(data).digest('hex');
@@ -66,6 +93,10 @@ const server = createServer({pfx: await readFile(resolve(temp, 'website-test.pfx
   try {
     const url = new URL(req.url, 'https://haoduoyu.xyz');
     if (req.headers.host !== 'haoduoyu.xyz') {res.writeHead(403).end(); return;}
+    if (layout && url.pathname === '/') {
+      res.setHeader('Content-Security-Policy', "style-src 'self'");
+      res.setHeader('Set-Cookie', session.cookie + '; Path=/; HttpOnly; Secure; SameSite=Strict');
+    }
     if (url.pathname.startsWith('/api/v1/')) {
       const chunks = [];
       for await (const part of req) chunks.push(part);

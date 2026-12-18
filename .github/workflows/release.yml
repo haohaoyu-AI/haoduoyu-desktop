@@ -57,7 +57,7 @@ jobs:
           }
           ./desktop/original-web-workbench/packaging/Build-ReadOnlyInstaller.ps1 @stamp -Production -Preview:$preview -OutputRoot $build -WixPath "$env:RUNNER_TEMP/wix/wix.exe"
           ./desktop/original-web-workbench/packaging/Prepare-GitHubRelease.ps1 -BuildRoot $build -Bundle "$env:GITHUB_WORKSPACE/release-assets" -Tag $env:RELEASE_TAG
-      - name: Upgrade the published 3.10.0 installation with the stable release asset
+      - name: Upgrade the published 3.11.0 installation with the stable release asset
         if: "!contains(github.ref_name, '-preview')"
         env:
           GH_TOKEN: ${{ github.token }}
@@ -98,8 +98,26 @@ jobs:
           $app=Split-Path -Parent $Matches[1]
           $output="$env:RUNNER_TEMP/update-evidence"
           ./desktop/original-web-workbench/packaging/Test-LiveWebsite.ps1 -AppDir $app -Evidence "$output/live" -AcceptanceOnly
+      - if: github.event_name == 'pull_request'
+        uses: actions/checkout@v4
+        with:
+          repository: haohaoyu-AI/haoduoyu-web
+          ref: 247fa7ae0ae1f3759fcf02ef71fd44b5d5935445 # Deployed website, PR #436
+          path: feedback-website
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the upgraded stable installation against an isolated copy of the deployed site
+        if: github.event_name == 'pull_request'
+        working-directory: feedback-website
+        run: |
+          npm ci
+          npm run build
+          $command=(Get-Item 'HKCU:\Software\Classes\haoduoyudesktop\shell\open\command').GetValue('')
+          if($command -notmatch '^"([^"]+)"'){throw 'No installed stable application'}
+          $app=Split-Path -Parent $Matches[1]
+          ../desktop/original-web-workbench/packaging/Test-LatestWebsite.ps1 -AppDir $app -Evidence "$env:RUNNER_TEMP/update-evidence/layout-stable" -Phase layout-stable
       - uses: actions/upload-artifact@v4
-        if: always() && !contains(github.event.pull_request.body, 'desktop-evidence-key:') && !contains(github.ref_name, '-preview')
+        if: always() && github.event_name == 'pull_request' && !contains(github.event.pull_request.body, 'desktop-evidence-key:') && !contains(github.ref_name, '-preview')
         with:
           name: update-evidence
           path: ${{ runner.temp }}/update-evidence/

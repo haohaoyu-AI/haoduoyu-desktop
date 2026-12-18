@@ -60,7 +60,7 @@ try {
     }
 
     # Stage only versioned native source; the candidate embeds the newly built shared UI.
-    $inputs = & git -C $repo -c core.quotepath=false ls-files --eol -- local-ui/frontend/web/core/safe-markdown.mjs local-ui/frontend/web/core/dom.mjs desktop/original-web-workbench/src desktop/original-web-workbench/packaging/windows-setup/Application.ico desktop/original-web-workbench/Directory.Build.props desktop/original-web-workbench/global.json desktop/windows/Haoduoyu.Api desktop/windows/Haoduoyu.Core desktop/native-sticky-prototype
+    $inputs = & git -C $repo -c core.quotepath=false ls-files --eol -- local-ui/frontend/web/core/safe-markdown.mjs local-ui/frontend/web/core/dom.mjs desktop/original-web-workbench/src desktop/original-web-workbench/packaging/windows-setup/mark.svg desktop/original-web-workbench/packaging/windows-setup/render-app-icon.mjs desktop/original-web-workbench/Directory.Build.props desktop/original-web-workbench/global.json desktop/windows/Haoduoyu.Api desktop/windows/Haoduoyu.Core desktop/native-sticky-prototype
     RequireSuccess 'Native source inventory'
     $utf8 = [Text.UTF8Encoding]::new($false, $true)
     foreach ($inputFile in $inputs) {
@@ -87,7 +87,7 @@ try {
     RequireSuccess 'Shared frontend adoption'
     & python (Join-Path $toolsDir 'verify-shared-bundle.py') $pin
     RequireSuccess 'Host assets verification'
-    $productVersion = if ($Preview) { '3.11.0-preview' } elseif ($Production) { '3.11.0' } else { '3.0.2' }
+    $productVersion = if ($Preview) { '3.11.1-preview' } elseif ($Production) { '3.11.1' } else { '3.0.2' }
     $stamp = if ($PSBoundParameters.ContainsKey('ReleaseTime')) { $ReleaseTime } else { [DateTimeOffset]::UtcNow }
     $buildMinute = $stamp.ToOffset([TimeSpan]::FromHours(8)).ToString('yyyyMMddHHmm',[Globalization.CultureInfo]::InvariantCulture)
     $flags = @("-p:DesktopBuildMinute=$buildMinute",'-p:DesktopNativeStickyCandidate=true', "-p:Version=$productVersion",

@@ -118,8 +118,18 @@ button.round{width:34px;height:34px;min-height:0;padding:0;border-radius:50%;col
 @media(max-width:680px){.mode-row{grid-template-columns:1fr}.modes-foot{flex-wrap:wrap}#modes{width:calc(100vw - 24px);padding:18px}}
 
 @media(max-width:680px){
+  body{min-height:550px}
   aside{padding:10px}
-  .filters{overflow-x:auto;flex-wrap:nowrap;flex:none;margin-bottom:6px}
+  .filters{flex:none;margin-bottom:6px;gap:4px}
+  .filters button{padding-inline:6px}
   #list{margin-top:6px}
-  main{grid-template-rows:minmax(166px,38%) 1fr}
+  main{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(210px,38%) minmax(0,1fr)}
+}
+
+header .head-actions{flex-wrap:wrap;justify-content:flex-end}
+@media(max-width:540px){
+  header{flex-wrap:wrap;gap:6px;flex:none}
+  header .lead{flex-basis:100%}
+  header .head-actions{gap:4px}
+  header button{padding-inline:6px}
 }

@@ -16,16 +16,14 @@ internal sealed partial class OriginalUiWindow
 {
     // The system owns the entire non-client area, including resize, drag, snap and caption buttons.
     private readonly Grid windowSurface = new();
-    // 开屏和标题栏先用网站默认「素描」皮肤的底色和墨色，页面画好后标题栏再跟随所选皮肤。
+    // 开屏沿用图标的暖白底，标题栏跟随网站皮肤。
     private readonly Border splash = CreateSplash();
     private static Border CreateSplash()
     {
-        Brush paper=SystemParameters.HighContrast?SystemColors.WindowBrush:new SolidColorBrush(Color.FromRgb(247,246,242));
+        Brush paper=SystemParameters.HighContrast?SystemColors.WindowBrush:new SolidColorBrush(Color.FromRgb(250,247,239));
         var brand=new StackPanel { HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center,
             Margin=new Thickness(0,-16,0,0) };
-        brand.Children.Add(new PencilFish(paper));
-        brand.Children.Add(new TextBlock { Text="好多鱼工作台",FontSize=22,HorizontalAlignment=HorizontalAlignment.Center,
-            Foreground=SystemParameters.HighContrast?SystemColors.WindowTextBrush:new SolidColorBrush(Color.FromRgb(35,33,30)) });
+        brand.Children.Add(new PencilFish());
         return new Border {Background=paper,Child=brand};
     }
     private bool revealed;

@@ -183,6 +183,12 @@ internal static class LoginEvidence
                 await Screen(window,name);
             }
             var core=window.Core;
+            if(await core.ExecuteScriptAsync("""
+                (()=>{const title=document.querySelector('.login-brand h1');
+                return !!title?.offsetWidth && !document.querySelector('.login-brand .brand-mark').offsetWidth &&
+                  title.textContent===document.querySelector('form').getAttribute('aria-label') &&
+                  !document.querySelector('#main').innerText.includes('好多鱼工作台')})()
+                """)!="true")throw new IOException("Missing login purpose or duplicate caption");
             if(phase=="login-setup"){
                 if(await core.ExecuteScriptAsync("!!document.querySelector('#setup-form')")!="true")throw new IOException("Missing setup");
                 await LoginShot("14-setup");

@@ -6,7 +6,7 @@ namespace Haoduoyu.OriginalUi.Recorder;
 
 internal sealed record RecordingEntry(string Id,string Title,string Date,string Duration,string Status,
     string Analysis,string Transcript,bool HasAudio,bool HasFolder,bool CanRetry,bool Archived,bool Failed,string? SetupHint,
-    string Mode="",RecordingPlace[]? Places=null,bool InLibrary=false,bool Unclassified=false,string PreferredMode="",double Seconds=0);
+    string Mode="",RecordingPlace[]? Places=null,bool InLibrary=false,bool Unclassified=false,string PreferredMode="",double Seconds=0,bool PendingUpload=false);
 
 /// <summary>录音去了哪儿：碎碎念、哪天的日记、Drive 文件夹、网站录音库。Done 为 false 时还在等。</summary>
 internal sealed record RecordingPlace(string Text,bool Done);
@@ -99,7 +99,7 @@ internal sealed class RecordingLibrary(string store,RecordingIdentity? identity)
                     $"{(int)duration.TotalMinutes}:{duration.Seconds:00}",status,
                     summary,Text(RecordingFiles.Transcript),File.Exists(Path.Combine(dir,RecordingFiles.Audio)),
                     job.SyncRoot.Length>0 || job.DriveIds.ContainsKey(id),failed || job.NoteNeedsCheck,done,failed,setupHint,
-                    RecordingModes.Known(job.Mode)?job.Mode:"",Places(job),job.Library=="done",unclassified,job.PreferredMode,job.Seconds)));
+                    RecordingModes.Known(job.Mode)?job.Mode:"",Places(job),job.Library=="done",unclassified,job.PreferredMode,job.Seconds,RecordingReporter.Pending(job))));
             }
             catch(Exception ex) when(ex is JsonException or IOException or RecordingIssue or UnauthorizedAccessException)
             { /* One unreadable receipt should not hide other recordings. */ }

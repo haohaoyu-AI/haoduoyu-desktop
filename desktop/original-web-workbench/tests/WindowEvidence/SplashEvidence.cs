@@ -31,7 +31,6 @@ internal static class SplashEvidence
             (int)origin.X,(int)origin.Y,(int)corner.X,(int)corner.Y));
         int x0=(int)pos.X-crop.X,y0=(int)pos.Y-crop.Y;
         var times=new List<long>();
-        var changed=new List<int>();
         var samples=new HashSet<int>();
         var clock=Stopwatch.StartNew();
         long ready=-1;
@@ -53,12 +52,12 @@ internal static class SplashEvidence
                         if(v<175)ink++;
                         hash=unchecked(hash*31+v);
                     }
-                if(ink>10 && ink<1500 && Math.Abs(frame.GetPixel(x0+5,y0+5).G-246)<4){
-                    if(samples.Add(hash))changed.Add(times.Count);
+                if(ink>10 && ink<1500*scale.DpiScaleX*scale.DpiScaleY && Math.Abs(frame.GetPixel(x0+5,y0+5).G-247)<4){
+                    samples.Add(hash);
                     if(times.Count==0)frame.Save(Path.Combine(output,mode+"-first.png"));
                 }else if(times.Count==0)continue;
             }
-            // Exclude the caption. Both the sketch and the login fixture have visible ink here.
+            // Exclude the caption. Both the fish and the login fixture have visible ink here.
             if(ready>=0){
                 bool visible=false;
                 for(int y=y0;y<y0+(int)(180*scale.DpiScaleY) && !visible;y+=2)
@@ -91,11 +90,9 @@ internal static class SplashEvidence
         }
         Save("login",ready+500);
         if(mode!="slow")return;
-        Save("line",times[changed[1]]);
-        Save("eye",times[changed[4]]);
-        Save("detail",times[0]+950);
-        Save("tail",times[0]+1900);
-        Save("water",times[0]+2900);
+        Save("high",times[0]+600);
+        Save("low",times[0]+1800);
+        Save("cycle",times[0]+2400);
     }
 }
 #endif

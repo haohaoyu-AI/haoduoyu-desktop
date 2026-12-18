@@ -141,12 +141,14 @@ internal static class RealMicrophone
 
             owner.Activate();
             const string pageShot="44-侧栏开始录音";
-            await Settle(()=>_=Program.Sidebar(owner),"侧栏点开始后一直没有结果");
+            var click=Task.CompletedTask;
+            await Settle(()=>click=Program.Sidebar(owner),"侧栏点开始后一直没有结果");
             if(!await Stopped(pageShot)){
                 await Front();
                 Screen(Path.Combine(evidence,pageShot+"-整屏.png"),null);
                 await Explained(pageShot,Expected(plain));
             }
+            await click; // The native error dialog can block WebView2 until Explained dismisses it.
 
             // 最近一次没录成的原因和 Windows 原本的报错留在录音文件夹里，排查时让主人发这个文件。
             var log=Path.Combine(recorder.Store,"last-start-error.txt");

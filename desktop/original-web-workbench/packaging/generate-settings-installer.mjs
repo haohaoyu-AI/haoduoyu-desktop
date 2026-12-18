@@ -97,7 +97,7 @@ export function generate({packageRoot, outputRoot}) {
   const family = manifest.profileProduct.slice('Haoduoyu'.length);
   const revision = family.slice('WindowsPreview20261118'.length);
   const title = preview ? '好多鱼工作台 体验版' : production ? '好多鱼工作台' : readonly ? `好多鱼 Windows 只读同步候选 ${revision}`.trimEnd() : '好多鱼 设置入口候选';
-  const version = production ? '3.11.0' : readonly ? '3.0.2' : '0.1.1';
+  const version = production ? '3.11.1' : readonly ? '3.0.2' : '0.1.1';
   const identity = `${version}${preview ? '-preview' : ''}-${manifestHash.slice(0,12)}`;
   const appId = manifest.profileProduct;
   const runKey=['Software','Microsoft','Windows','CurrentVersion','Run'].join(String.fromCharCode(92));
@@ -134,6 +134,11 @@ export function generate({packageRoot, outputRoot}) {
     '    <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />',
     '    <Property Id="REBOOT" Value="ReallySuppress" />',
     '    <Property Id="ARPNOMODIFY" Value="1" />',
+    // The executable carries the same multi-size icon as the shortcuts and the tray.
+    ...(production ? [
+      `    <Icon Id="Workbench.exe" SourceFile="${xml(join(packageRoot,required[0]))}" />`,
+      '    <Property Id="ARPPRODUCTICON" Value="Workbench.exe" />'
+    ] : []),
     `    <Property Id="ARPCOMMENTS" Value="${production ? '好多鱼工作台。网站资料保存在本机的独立工作区。' : 'Unsigned synthetic candidate. No automatic launch, sync, migration, or updates. User data and TrialFiles are retained on uninstall.'}" />`,
     '    <StandardDirectory Id="LocalAppDataFolder">',
     '      <Directory Id="CandidateProgramsFolder" Name="Programs">',

@@ -19,7 +19,7 @@ async function api(path,body){
  return value.data;
 }
 function login(){
- app.innerHTML='<main id="main" class="minimal-login"><small>好多鱼 · 隔离验收</small><p id="timing"></p><form id="login-form"><h2>登录</h2><input placeholder="用户名"><input type="password" placeholder="密码"><button>登录</button></form></main>';
+ app.innerHTML='<main id="main" class="minimal-login"><small>好多鱼 · 隔离验收</small><p id="timing"></p><div class="brand login-brand"><span class="brand-mark">图标</span><h1 class="brand-title">好多鱼工作台</h1></div><form id="login-form" aria-label="登录"><input placeholder="用户名"><input type="password" placeholder="密码"><button>登录</button></form></main>';
  const timing=document.querySelector('#timing');
  const timer=setInterval(()=>{if(timing.isConnected)timing.textContent='打开登录页后 '+elapsed();else clearInterval(timer)},100);
  fetch('/rejected').then(r=>r.json()).then(({data})=>{
@@ -53,7 +53,7 @@ const server=createServer({pfx:await readFile(resolve(temp,'website-test.pfx')),
  if(path==='/'){
    if(delay){delay=false;await new Promise(resolve=>setTimeout(resolve,3400))}
    res.setHeader('Content-Type','text/html;charset=utf-8');return res.end(setup?page
-   .replace('id="login-form"','id="setup-form"').replace('<h2>登录</h2>','<h2>首次设置</h2>')
+   .replace('id="login-form" aria-label="登录"','id="setup-form" aria-label="设置用户名和密码"')
    .replace('>登录</button>','>创建账号</button>').replace('打开登录页后','打开设置页后'):page)}
  // Only the widget-only profile registers this worker. The server stops before offline reopening.
  if(path==='/sw.js'){

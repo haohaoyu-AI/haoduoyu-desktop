@@ -31,7 +31,8 @@ internal static class Program
         };
         NativeLibrary.Load(Path.Combine(installed,"WebView2Loader.dll"));
         var screen=System.Windows.Forms.Screen.PrimaryScreen;
-        var restore=screen is null?null:RunnerDisplay.TrySize(screen.DeviceName,1366,768);
+        var layout=args[1].StartsWith("layout-",StringComparison.Ordinal);
+        var restore=screen is null?null:RunnerDisplay.TrySize(screen.DeviceName,layout?1920:1366,layout?1080:768);
         try {return Scenario.Run(installed,args[1],args[2],args[3]);}
         finally {restore?.Invoke();}
     }
@@ -58,6 +59,7 @@ internal static class Scenario
 #if LOGIN_ACCEPTANCE
         if(phase.StartsWith("login-",StringComparison.Ordinal))return LoginEvidence.Run(app,assets,profile,directory,phase);
 #endif
+        if(phase.StartsWith("layout-"))return LayoutEvidence.Run(app,assets,installed,data,directory,phase);
         if(phase=="latest-website")return LatestWebsiteEvidence.Run(app,assets,installed,directory);
         if(phase.StartsWith("website-",StringComparison.Ordinal))return WebsiteEvidence.Run(app,assets,phase,directory);
         if(phase=="close")return CloseEvidence.Run(app,assets,profile,directory);

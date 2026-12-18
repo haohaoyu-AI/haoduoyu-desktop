@@ -35,15 +35,13 @@ internal sealed partial class OriginalUiWindow
             else if(s.phase==='latest')line.textContent='已是最新（'+s.current+'）'+when;
             else line.textContent=s.current?('当前版本 '+s.current):'';
           }
+          const updateSheet=new CSSStyleSheet();
+          updateSheet.replaceSync('#desktop-update-spin{display:inline-block}#desktop-update.is-checking #desktop-update-spin{animation:desktop-update-spin .8s linear infinite}#desktop-update:disabled{opacity:.72;cursor:default}@keyframes desktop-update-spin{to{transform:rotate(360deg)}}');
+          document.adoptedStyleSheets.push(updateSheet);
           function attach(){
             if(document.querySelector('[data-action=settings-tab]') && !document.getElementById('desktop-update-settings')){
               const anchor=document.querySelector('#page-content');
               if(anchor){
-                if(!document.getElementById('desktop-update-style')){
-                  const style=document.createElement('style');style.id='desktop-update-style';
-                  style.textContent='#desktop-update-spin{display:inline-block}#desktop-update.is-checking #desktop-update-spin{animation:desktop-update-spin .8s linear infinite}#desktop-update:disabled{opacity:.72;cursor:default}@keyframes desktop-update-spin{to{transform:rotate(360deg)}}';
-                  document.head.append(style);
-                }
                 const section=document.createElement('section');section.className='card panel';section.id='desktop-update-settings';
                 const heading=document.createElement('h2');heading.textContent='桌面端更新';
                 const line=document.createElement('p');line.id='desktop-update-line';line.className='hint';

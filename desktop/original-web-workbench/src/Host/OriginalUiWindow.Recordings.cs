@@ -224,7 +224,10 @@ internal sealed partial class OriginalUiWindow
         if(recordingPage is not {} page)return;
         double left=await SidebarWidth();
         if(recordingPage==page && Math.Abs(page.Margin.Left-left)>0.5)
+        {
             page.Margin=new Thickness(left,WorkbenchCaption.RowHeight,0,0);
+            PostRecording(new {sidebar=left>0});
+        }
     }
 
     private void PostRecording(object value)
@@ -267,6 +270,9 @@ internal sealed partial class OriginalUiWindow
             caption.ApplyPalette(System.Windows.Media.Color.FromRgb((byte)(rgb>>16),(byte)(rgb>>8),(byte)rgb),SystemParameters.HighContrast);
     }
 
+    private async Task<bool> HasWebsiteHistory() =>
+        await Core.ExecuteScriptAsync("!!document.querySelector('.library-link[data-rl-action=open-library]:enabled,#daily-notes [data-notes-view=recordings]:enabled')")=="true";
+
     private async Task RecordingAction(string? action,string id,JsonElement message=default)
     {
         var cancel=libraryLifetime.Token;
@@ -279,10 +285,20 @@ internal sealed partial class OriginalUiWindow
             await RefreshRecordingIndex();
             return;
         }
+        if(action=="history"){
+            var available=await HasWebsiteHistory();
+            if(cancel.IsCancellationRequested)return;
+            if(!available){PostRecording(new {notice="网站录音暂不可用，请稍后重试。"});return;}
+            CloseRecordings();
+            Core.PostWebMessageAsJson("""{"kind":"open-site-history"}""");
+            return;
+        }
         if(action=="back"){CloseRecordings();return;}
         if(action=="ready"){
             recordingPageReady=true;
-            PostRecording(new {sidebar=recordingPage?.Margin.Left>0});
+            bool history=await HasWebsiteHistory();
+            cancel.ThrowIfCancellationRequested();
+            PostRecording(new {sidebar=recordingPage?.Margin.Left>0,history});
             await RefreshRecordingIndex();
             cancel.ThrowIfCancellationRequested();
             await ApplyRecordingTheme();

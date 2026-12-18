@@ -346,18 +346,26 @@ internal static class LatestWebsiteEvidence
         bitmap.Save(file, System.Drawing.Imaging.ImageFormat.Png);
     }
 
-    private static void IconSheet(string exe, string file)
+    internal static void IconSheet(string exe, string file)
     {
-        int[] sizes = [16, 24, 32, 48, 128];
-        const int half = 340;
-        using var sheet = new System.Drawing.Bitmap(2 * half, 180);
+        int[] sizes = [16, 20, 24, 32, 40, 48, 64, 128];
+        const int half = 480;
+        using var sheet = new System.Drawing.Bitmap(2 * half, 316);
         using var g = System.Drawing.Graphics.FromImage(sheet);
         foreach (var (left, background) in new[] { (0, System.Drawing.Color.FromArgb(243, 243, 243)), (half, System.Drawing.Color.FromArgb(32, 32, 32)) }) {
-            using (var brush = new System.Drawing.SolidBrush(background)) g.FillRectangle(brush, left, 0, half, 180);
+            using (var brush = new System.Drawing.SolidBrush(background)) g.FillRectangle(brush, left, 0, half, 316);
             int x = left + 12;
             foreach (var size in sizes) {
                 using var icon = System.Drawing.Icon.ExtractIcon(exe, 0, size) ?? throw new IOException("Missing icon size " + size);
-                g.DrawIcon(icon, new System.Drawing.Rectangle(x, 170 - size, size, size));
+                g.DrawIcon(icon, new System.Drawing.Rectangle(x, 148 - size, size, size));
+                // The second row is a simulated circular mask over the extracted Windows icon.
+                using var bitmap=icon.ToBitmap();
+                using var circle=new System.Drawing.Drawing2D.GraphicsPath();
+                circle.AddEllipse(x,304-size,size,size);
+                var state=g.Save();
+                g.SetClip(circle);
+                g.DrawImageUnscaled(bitmap,x,304-size);
+                g.Restore(state);
                 x += size + 12;
             }
         }
