@@ -28,10 +28,13 @@ internal static class LayoutEvidence
         if(icon!=null)window.Icon=Imaging.CreateBitmapSourceFromHIcon(icon.Handle,Int32Rect.Empty,System.Windows.Media.Imaging.BitmapSizeOptions.FromEmptyOptions());
         // Exercise classification, waiting for a folder, and archived audio without processing anything.
         var scope=File.ReadAllText(Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"layout-scope.txt"));
+        string queued="";
+        var tone=Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"recording-tone.mp3");
         foreach(var stage in new[]{"unclassified","queued","done"}){
             var id=Guid.NewGuid().ToString("N");
             var dir=Directory.CreateDirectory(Path.Combine(data,"WidgetRecordings",id)).FullName;
-            File.Copy(Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"recording-tone.mp3"),Path.Combine(dir,"音频.mp3"));
+            if(stage=="queued")queued=dir;
+            File.Copy(tone,Path.Combine(dir,"音频.mp3"));
             File.WriteAllText(Path.Combine(dir,"job.json"),JsonSerializer.Serialize(new{
                 Id=id,Phase=stage,Mode=stage=="unclassified"?"":"long",Seconds=1,RecordingScope=scope,
                 Started=DateTimeOffset.UtcNow,NeedsClassification=stage=="unclassified",Paused=stage!="done",Library=stage=="done"?"done":"",
@@ -43,6 +46,7 @@ internal static class LayoutEvidence
         int exit=1;
         window.Loaded+=async (_,_)=>{
             try{
+                LatestWebsiteEvidence.IconSheet(Path.Combine(installed,"Haoduoyu.OriginalUi.exe"),Path.Combine(output,"icons.png"));
                 await window.Ready.WaitAsync(TimeSpan.FromSeconds(90));
                 var browser=(WebView2CompositionControl)host.GetField("browser",Members)!.GetValue(window)!;
                 var core=window.Core;
@@ -54,6 +58,7 @@ internal static class LayoutEvidence
                     }
                     throw new IOException("Timed out: "+expression);
                 }
+                bool systemInput=true;
                 async Task Target(string selector,WebView2CompositionControl? overlay=null,bool click=true){
                     var view=overlay??browser;
                     var web=view.CoreWebView2;
@@ -72,14 +77,48 @@ internal static class LayoutEvidence
                             })(ELEMENT)
                             """.Replace("ELEMENT",query).Replace("CLICK",click?"true":"false"));
                         if(JsonSerializer.Deserialize<double[]>(json) is { Length:2 } point){
-                            capture.Mark((click?"Click ":"Visible ")+selector+" "+json);
-                            if(!click)return;
-                            capture.ClickAt(view,point[0],point[1]);
-                            // History closes and disposes the overlay. Its postcondition is in the main view.
-                            if(selector=="#history")return;
-                            for(int j=0;j<30;j++){
-                                await Task.Delay(70);
-                                if(await web.ExecuteScriptAsync("window.trustedHit")=="true")return;
+                            if(!click){capture.Mark("Visible "+selector+" "+json);return;}
+                            async Task<bool> Hovered()=>await web.ExecuteScriptAsync(query+"?.matches(':hover')")=="true";
+                            async Task<bool> Hit(){
+                                for(int n=0;n<20;n++){
+                                    await Task.Delay(55);
+                                    if(await web.ExecuteScriptAsync("window.trustedHit")=="true")return true;
+                                }
+                                return false;
+                            }
+                            // Give WPF a dispatcher turn to forward the mouse move before sending buttons.
+                            if(systemInput){
+                                capture.HoverAt(view,point[0],point[1]);
+                                await Task.Delay(130);
+                                if(await Hovered()){
+                                    capture.ClickCursor();
+                                    if(selector=="#history" || await Hit()){
+                                        capture.Mark("Windows click "+selector+" "+json);
+                                        return;
+                                    }
+                                }
+                                systemInput=false;
+                                capture.Mark("Windows pointer did not reach WebView2. Switching to browser input.");
+                                continue;
+                            }
+                            // Hosted runners can move the Windows cursor without delivering a click.
+                            // Route a pointer through WebView2 hit testing, never DOM activation.
+                            foreach(double factor in new[]{1d,view.ZoomFactor}.Distinct()){
+                                double x=point[0]*factor,y=point[1]*factor;
+                                Task Mouse(string type)=>web.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent",
+                                    JsonSerializer.Serialize(new{type,x,y,button=type=="mouseMoved"?"none":"left",
+                                        buttons=type=="mousePressed"?1:0,clickCount=type=="mouseMoved"?0:1}));
+                                await Mouse("mouseMoved");
+                                await Task.Delay(80);
+                                if(!await Hovered())continue;
+                                capture.Mark($"WebView2 pointer {selector} {x},{y}");
+                                await Mouse("mousePressed");
+                                try{await Mouse("mouseReleased");}
+                                catch(Exception ex) when(selector=="#history" && ex is InvalidOperationException or System.Runtime.InteropServices.COMException){
+                                    // The history action disposes its own WebView. The main view must show the result.
+                                }
+                                if(selector=="#history" || await Hit())return;
+                                break;
                             }
                             throw new IOException("No trusted click: "+selector);
                         }
@@ -99,6 +138,15 @@ internal static class LayoutEvidence
                 }
                 async Task Library(string prefix,bool narrow){
                     await Wait("document.documentElement.hasAttribute('data-desktop-library-ready') && document.querySelector('.library-link:enabled') && document.querySelector('[data-notes-view=recordings]')?.offsetWidth===0");
+                    if(narrow && browser.ZoomFactor>1){
+                        // Reproduce the site's mobile navigation rebuild after recording stops.
+                        // Keep its actual controls and delegated event handlers, drop only our injection.
+                        await Js("""
+                            (()=>{const bar=document.querySelector('.mobile-nav');
+                              bar.replaceChildren(...[...bar.children].filter(el=>!el.hasAttribute('data-desktop-compact-library')))})()
+                            """);
+                        await Wait("document.querySelector('.mobile-nav [data-desktop-compact-library]')?.offsetWidth");
+                    }
                     await Measure(prefix+"library-entry","""
                         (()=>{
                             const entries=[...document.querySelectorAll('[data-desktop-recordings],[data-desktop-compact-library],.library-link,[data-notes-view=recordings]')]
@@ -116,6 +164,25 @@ internal static class LayoutEvidence
                     }
                     if(page?.CoreWebView2 is not {} reader || !page.IsVisible)throw new IOException("Recording page missing");
                     if(narrow)await Target("#back",page,false);
+                    if(narrow && browser.ZoomFactor>1){
+                        // Simulate a delayed site control while the local library stays open.
+                        // No change to the session, permission flags or the synthetic recording data.
+                        await Target("#history",page,false);
+                        await Js("""
+                            window.siteControls=[...document.querySelectorAll('.library-link:enabled,[data-notes-view=recordings]:enabled')];
+                            window.siteControls.forEach(button=>button.disabled=true)
+                            """);
+                        try{
+                            for(int i=0;i<50 && await reader.ExecuteScriptAsync("document.querySelector('#history').hidden")!="true";i++)
+                                await Task.Delay(100);
+                            if(await reader.ExecuteScriptAsync("document.querySelector('#history').hidden")!="true")
+                                throw new IOException("Stale website history link");
+                        }finally{
+                            await Js("window.siteControls.forEach(button=>button.disabled=false);delete window.siteControls");
+                        }
+                        await Target("#history",page,false);
+                        capture.Mark("Site history refreshed in the open local library");
+                    }
                     foreach(var (filter,action) in new[]{("pending","classify"),("queue","retry")}){
                         await Target("[data-filter="+filter+"]",page);
                         if(await reader.ExecuteScriptAsync("document.querySelectorAll('[data-recording-id]').length===1")!="true")
@@ -126,6 +193,19 @@ internal static class LayoutEvidence
                         if(action=="classify"){
                             await Target("#classify",page);
                             await Target("#cancelModes",page);
+                        }else{
+                            // An isolated, folderless job stops before any transfer or model call.
+                            if(Directory.EnumerateFiles(Path.Combine(data,"WidgetRecordings"),"sync-folder-*.txt").Any())
+                                throw new IOException("Retry fixture must not have a sync destination");
+                            var receipt=Path.Combine(queued,"job.json");
+                            var modified=File.GetLastWriteTimeUtc(receipt);
+                            await Target("#retry",page);
+                            for(int i=0;i<60 && File.GetLastWriteTimeUtc(receipt)==modified;i++)await Task.Delay(100);
+                            if(File.GetLastWriteTimeUtc(receipt)==modified ||
+                               !File.ReadAllBytes(Path.Combine(queued,"音频.mp3")).SequenceEqual(File.ReadAllBytes(tone)))
+                                throw new IOException("Retry did not retain the synthetic audio and update the receipt");
+                            await Target("#retry",page,false);
+                            capture.Mark("Retried folderless job, original MP3 bytes unchanged");
                         }
                     }
                     await Target("[data-filter]",page);
@@ -145,11 +225,11 @@ internal static class LayoutEvidence
                 window.Height=SystemParameters.WorkArea.Height;
                 window.Width=SystemParameters.WorkArea.Width;
                 window.Activate();
+                await Task.Delay(500);
                 await Target("#site-nav [data-nav=settings]");
                 await Wait("document.querySelector('#desktop-update-settings')");
                 await Task.Delay(650);
                 LatestWebsiteEvidence.ShotAround(window,Path.Combine(output,"screen-settings.png"));
-                LatestWebsiteEvidence.IconSheet(Path.Combine(installed,"Haoduoyu.OriginalUi.exe"),Path.Combine(output,"icons.png"));
                 capture.Mark($"Windows work area {SystemParameters.WorkArea}");
                 foreach(var (width,zoom) in new[]{(1610,1d),(1050,1.25),(1920,1d),(400,1d),(400,1.25)}){
                     bool narrow=width==400;
@@ -228,7 +308,10 @@ internal static class LayoutEvidence
                 exit=0;
             }catch(Exception e){
                 capture.Mark(e.ToString());
-                try{await capture.Still("failed");}catch(Exception){}
+                try{
+                    await capture.Still("failed");
+                    LatestWebsiteEvidence.ShotAround(window,Path.Combine(output,"screen-failed.png"));
+                }catch(Exception){}
             }
             host.GetField("closeAuthorized",Members)!.SetValue(window,true);
             window.Close();

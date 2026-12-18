@@ -83,6 +83,8 @@ test('production shortcuts share one executable and stable upgrade family outsid
   assert.match(wxs,/<Upgrade Id="83ED3759-2397-5AC6-8A0F-8AE30817D7BF"><UpgradeVersion[^>]+Maximum="3.11.0" IncludeMaximum="yes"/);
   assert.equal(first.automatic_sync,true);
   assert.match(wxs,/<StandardDirectory Id="DesktopFolder">/);
+  assert.match(wxs,/<Icon Id="Workbench\.exe" SourceFile="[^"]*Haoduoyu\.OriginalUi\.exe"/);
+  assert.match(wxs,/<Property Id="ARPPRODUCTICON" Value="Workbench\.exe"/);
   assert.match(wxs,/<Shortcut Id="LaunchDesktop" Name="好多鱼工作台" Target="\[#F_[a-f0-9]+\]"/);
   assert.doesNotMatch(wxs,/下载网站资料|--import-website/);
   assert.doesNotMatch(wxs,/Open-Settings-Candidate|TrialFiles|<CustomAction /);

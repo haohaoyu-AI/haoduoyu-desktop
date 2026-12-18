@@ -1,43 +1,61 @@
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
-using System.Windows.Shapes;
+using Path = System.Windows.Shapes.Path;
 
 namespace Haoduoyu.OriginalUi;
 
-/// <summary>Reveal the same open stroke as the launcher once. No startup gate or frame timer.</summary>
-internal sealed class PencilFish : System.Windows.Controls.Grid
+/// <summary>The outline and clip stay fixed. Only the water's two control points move.</summary>
+internal sealed class PencilFish : Grid
 {
+    private const string Outline="M8 34 C17 33 21 11 32 11 C45 11 39 35 26 35 C16 35 18 18 9 17";
+
     internal PencilFish()
     {
         Width=300; Height=146; IsHitTestVisible=false;
-        var placement=new MatrixTransform(2.5,0,0,2.5,90,13);
-        if(!SystemParameters.HighContrast){
-            var wave=PathGeometry.CreateFromGeometry(Geometry.Parse(
-                "M8 38 C19 37 21 20 34 23 C28 27 30 36 40 32 C33 42 20 36 8 38 Z"));
-            wave.Transform=placement;
-            wave.Freeze();
-            Children.Add(new System.Windows.Shapes.Path {
-                Data=wave,Fill=new SolidColorBrush(Color.FromRgb(239,117,70))
-            });
-        }
-        var curve=PathGeometry.CreateFromGeometry(Geometry.Parse(
-            "M8 34 C17 33 21 11 32 11 C45 11 39 35 26 35 C16 35 18 18 9 17"));
-        curve.Transform=placement;
-        curve.Freeze();
-        const double weight=3.5*2.5;
-        var stroke=new System.Windows.Shapes.Path {
-            Data=curve,StrokeThickness=weight,
-            Stroke=SystemParameters.HighContrast?SystemColors.WindowTextBrush:new SolidColorBrush(Color.FromRgb(48,46,42)),
-            StrokeStartLineCap=PenLineCap.Round,StrokeEndLineCap=PenLineCap.Round,StrokeDashCap=PenLineCap.Round
+        var mark=new Canvas {
+            Width=48,Height=48,RenderTransformOrigin=new Point(.5,.5),RenderTransform=new ScaleTransform(2.5,2.5)
         };
-        Children.Add(stroke);
-        if(!SystemParameters.ClientAreaAnimation || SystemParameters.HighContrast)return;
-        // Dash lengths are in pen widths. The gap clears the full path even at the first frame.
-        stroke.StrokeDashArray=new DoubleCollection {28,28};
-        Loaded+=(_,_)=>stroke.BeginAnimation(Shape.StrokeDashOffsetProperty,
-            new DoubleAnimation(24,0,TimeSpan.FromMilliseconds(1600)){
-                EasingFunction=new QuadraticEase{EasingMode=EasingMode.EaseInOut},FillBehavior=FillBehavior.Stop
+        Children.Add(mark);
+        if(!SystemParameters.HighContrast){
+            var surface=new BezierSegment(new Point(24,33),new Point(31,16),new Point(41,20),true);
+            var water=new PathFigure {StartPoint=new Point(16,24),IsClosed=true};
+            water.Segments.Add(surface);
+            water.Segments.Add(new LineSegment(new Point(41,38),true));
+            water.Segments.Add(new LineSegment(new Point(16,38),true));
+            var body=Geometry.Parse("F1 "+Outline+" L17 26Z");
+            body.Freeze();
+            mark.Children.Add(new Path {
+                Data=new PathGeometry(new[]{water}),Clip=body,Fill=new SolidColorBrush(Color.FromRgb(237,117,67))
             });
+            if(SystemParameters.ClientAreaAnimation){
+                Loaded+=(_,_)=>{
+                    surface.BeginAnimation(BezierSegment.Point1Property,Tide(surface.Point1,1.5));
+                    surface.BeginAnimation(BezierSegment.Point2Property,Tide(surface.Point2,1.2));
+                };
+                Unloaded+=(_,_)=>{
+                    surface.BeginAnimation(BezierSegment.Point1Property,null);
+                    surface.BeginAnimation(BezierSegment.Point2Property,null);
+                };
+            }
+        }
+        mark.Children.Add(new Path {
+            Data=Geometry.Parse(Outline),StrokeThickness=3.5,
+            Stroke=SystemParameters.HighContrast?SystemColors.WindowTextBrush:new SolidColorBrush(Color.FromRgb(40,39,37)),
+            StrokeStartLineCap=PenLineCap.Round,StrokeEndLineCap=PenLineCap.Round
+        });
+    }
+
+    private static PointAnimationUsingKeyFrames Tide(Point rest,double amplitude)
+    {
+        var animation=new PointAnimationUsingKeyFrames {RepeatBehavior=RepeatBehavior.Forever};
+        void Frame(int ms,double offset,EasingMode easing) => animation.KeyFrames.Add(new EasingPointKeyFrame(
+            new Point(rest.X,rest.Y+offset),KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(ms)),new SineEase{EasingMode=easing}));
+        Frame(0,0,EasingMode.EaseIn);
+        Frame(600,-amplitude,EasingMode.EaseOut);
+        Frame(1800,amplitude,EasingMode.EaseInOut);
+        Frame(2400,0,EasingMode.EaseIn);
+        return animation;
     }
 }

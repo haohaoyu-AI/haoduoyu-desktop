@@ -134,6 +134,11 @@ export function generate({packageRoot, outputRoot}) {
     '    <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />',
     '    <Property Id="REBOOT" Value="ReallySuppress" />',
     '    <Property Id="ARPNOMODIFY" Value="1" />',
+    // The executable carries the same multi-size icon as the shortcuts and the tray.
+    ...(production ? [
+      `    <Icon Id="Workbench.exe" SourceFile="${xml(join(packageRoot,required[0]))}" />`,
+      '    <Property Id="ARPPRODUCTICON" Value="Workbench.exe" />'
+    ] : []),
     `    <Property Id="ARPCOMMENTS" Value="${production ? '好多鱼工作台。网站资料保存在本机的独立工作区。' : 'Unsigned synthetic candidate. No automatic launch, sync, migration, or updates. User data and TrialFiles are retained on uninstall.'}" />`,
     '    <StandardDirectory Id="LocalAppDataFolder">',
     '      <Directory Id="CandidateProgramsFolder" Name="Programs">',

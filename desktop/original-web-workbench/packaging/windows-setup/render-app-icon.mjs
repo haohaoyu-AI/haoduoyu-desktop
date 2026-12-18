@@ -8,10 +8,15 @@ const svg = readFileSync(new URL('mark.svg', import.meta.url), 'utf8');
 const color = key => [...Buffer.from(svg.match(new RegExp(key + '="#([0-9A-Fa-f]{6})"'))[1], 'hex')];
 const cream = color('fill'), ink = color('stroke');
 const width = Number(svg.match(/stroke-width="([.0-9]+)"/)[1]);
-const wave = svg.match(/<path d="([^"]+) Z" fill="#([0-9A-Fa-f]{6})"/);
-const orange = [...Buffer.from(wave[2], 'hex')];
+const wave = svg.match(/<path clip-path="url\(#fishBody\)" d="([^"]+) V([0-9]+) H([0-9]+)Z" fill="#([0-9A-Fa-f]{6})"/);
+const orange = [...Buffer.from(wave[4], 'hex')];
 const water = flatten(wave[1]);
-const line = flatten(svg.match(/<path d="([^"]+)" stroke=/)[1]);
+water.push([water.at(-1)[0], Number(wave[2])], [Number(wave[3]), Number(wave[2])]);
+const outline = svg.match(/<path d="([^"]+)" stroke=/)[1];
+const line = flatten(outline);
+const clip = svg.match(/<clipPath id="fishBody"><path d="([^"]+) L([0-9]+) ([0-9]+)Z"/);
+if (clip[1] !== outline) throw Error('Clip must follow the fish stroke');
+const body = [...line, [Number(clip[2]), Number(clip[3])]];
 
 function flatten(path) {
   const [start,...segments] = path.slice(1).split(' C').map(part => part.split(' ').map(Number));
@@ -32,16 +37,19 @@ function flatten(path) {
   return points;
 }
 
-// The wave is a closed, non-self-intersecting cubic path. Supersample the fill
-// before drawing the dark stroke so the lower arc stays visible at 16 px.
-function waveDistance(x, y) {
-  if (y < 20 || y > 42 || x < 8 || x > 40) return Infinity;
-  let inside = false;
-  for (let i = 0, j = water.length - 1; i < water.length; j = i++) {
-    const [ax, ay] = water[i], [bx, by] = water[j];
-    if ((ay > y) !== (by > y) && x < ax + (y - ay) * (bx - ax) / (by - ay)) inside = !inside;
+// Use the SVG nonzero winding rule, including the closing edge at the tail.
+function inside(points, x, y) {
+  let winding = 0;
+  for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+    const [ax, ay] = points[i], [bx, by] = points[j];
+    if ((ay > y) !== (by > y) && x < ax + (y - ay) * (bx - ax) / (by - ay))
+      winding += by > ay ? 1 : -1;
   }
-  return inside ? -1 : 1;
+  return winding !== 0;
+}
+
+function waveDistance(x, y) {
+  return inside(water, x, y) && inside(body, x, y) ? -1 : 1;
 }
 
 function polylineDistance(points, x, y) {
@@ -68,9 +76,8 @@ function roundedSquare(x, y) {
 
 function render(size) {
   const pixel = 48 / size;
-  // 小尺寸时笔画不细于约 1.2 像素，任务栏和托盘里仍看得清。
-  const half = Math.max(width, 1.2 * pixel) / 2;
-  const samples = 4;
+  const half = width / 2;
+  const samples = size <= 32 ? 8 : 4;
   const layers = [
     [cream, 1, roundedSquare],
     [orange, 1, waveDistance],

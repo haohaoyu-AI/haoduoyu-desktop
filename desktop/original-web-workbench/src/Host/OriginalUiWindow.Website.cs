@@ -140,6 +140,11 @@ internal sealed partial class OriginalUiWindow
             }
             if (raw == "\"record-state\"") { PaintSidebarRecorder(); return; }
             if (raw == "\"fit-recordings\"") { FitRecordingPage(); return; }
+            // Only refresh the affordance. RecordingAction checks the live site again on click.
+            if (raw is "\"site-history-on\"" or "\"site-history-off\"") {
+                PostRecording(new {history=raw=="\"site-history-on\""});
+                return;
+            }
             if (raw == "\"open-recordings\"") {
                 if(recordingLibrary==null)caption.QueueNotice=" · 请先登录并核实录音账号";
                 else ShowRecordings(null);
@@ -314,7 +319,21 @@ internal sealed partial class OriginalUiWindow
               },true);
               document.addEventListener('DOMContentLoaded',()=>{
                 // documentElement only exists once parsing starts, so observe it here, not at document creation.
+                // The site can finish loading its recording flag, or replace its navigation,
+                // while the local library is already open.
+                let historyAvailable;
+                const syncHistory=()=>{
+                  if(!document.documentElement.hasAttribute('data-desktop-recordings-open')){
+                    historyAvailable=undefined;
+                    return;
+                  }
+                  const available=!!historyButton();
+                  if(available===historyAvailable)return;
+                  historyAvailable=available;
+                  chrome.webview.postMessage(available?'site-history-on':'site-history-off');
+                };
                 new MutationObserver(()=>{
+                  syncHistory();
                   const open=document.documentElement.hasAttribute('data-desktop-recordings-open');
                   const active=open || !!document.querySelector('#notes-recordings:not([hidden])');
                   document.querySelectorAll('[data-desktop-recordings],[data-desktop-compact-library]').forEach(n=>n.classList.toggle('active',active));
@@ -340,6 +359,7 @@ internal sealed partial class OriginalUiWindow
                     html[data-desktop-library-ready] #app .mobile-nav:has([data-desktop-compact-library]) .library-link{display:none}
                   }
                   @media(min-width:768px){
+                    html:not([data-desktop-library-ready]) #site-nav:has(.library-link:enabled) [data-desktop-recordings]{display:none}
                     html[data-desktop-library-ready]:has(#site-nav [data-desktop-recordings]) :is(#site-nav .library-link,#app .rl-new[data-rl-action=record]){display:none}
                     #app #daily-notes .notes-daycard:not(:has(#daily-score,.diary-title-card)){
                       grid-template-columns:minmax(0,1fr) auto;padding-inline-end:0;border-inline-end:0}
@@ -366,7 +386,11 @@ internal sealed partial class OriginalUiWindow
                   }
                 `);
                 document.adoptedStyleSheets.push(sheet);
-                attach();new MutationObserver(attach).observe(document.querySelector('#app') || document.body,{childList:true,subtree:true});
+                attach();
+                new MutationObserver(changes=>{
+                  if(changes.some(change=>change.type==='childList'))attach();
+                  syncHistory();
+                }).observe(document.querySelector('#app') || document.body,{childList:true,subtree:true,attributeFilter:['disabled']});
                 chrome.webview.postMessage('desktop-settings/update-read');
               },{once:true});
             }
