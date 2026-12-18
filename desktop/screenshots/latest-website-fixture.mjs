@@ -41,8 +41,16 @@ await api('/note-entries/' + randomUUID(), 'PUT', {version: 0, save_id: randomUU
   text: '晨间读完了采访稿，圈出三处想追问的细节。', labels: ['生活']});
 
 if (layout) {
+  // A real login against disposable D1, shared only by the two isolated WebViews and host.
+  env.LOGIN_REQUIRED='1';
+  env.DIARY_PAGE='1';
+  const me = await respond('/auth/me','GET',undefined,{cookie:session.cookie});
+  const scope = (await me.json()).data?.recordingScope;
+  if (!/^[a-f0-9]{64}$/.test(scope)) throw Error('Missing isolated recording owner');
+  await writeFile(resolve(temp,'layout-scope.txt'),scope);
+  const lastMonday = Date.parse(date) - (7 + (new Date(date).getUTCDay()+6)%7)*86400000;
   for (let i = 0; i < 9; i++) {
-    const id = randomUUID(), day = new Date(Date.parse(date) - 86400000 * (i + 1)).toISOString().slice(0, 10);
+    const id = randomUUID(), day = new Date(lastMonday + 86400000 * (i % 7)).toISOString().slice(0, 10);
     await app.db.prepare('INSERT INTO matrix_review_articles(user_id,id,account,title,published_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?)')
       .bind(owner,id,'V字','合成样本 '+(i+1),day,day+'T00:00:00Z',day+'T00:00:00Z').run();
     await app.db.prepare('INSERT INTO matrix_review_snapshots(user_id,id,article_id,snapshot_date,age_hours,reads,ctr,completion_rate,avg_read_seconds) VALUES(?,?,?,?,?,?,?,?,?)')
@@ -76,19 +84,9 @@ const server = createServer({pfx: await readFile(resolve(temp, 'website-test.pfx
   try {
     const url = new URL(req.url, 'https://haoduoyu.xyz');
     if (req.headers.host !== 'haoduoyu.xyz') {res.writeHead(403).end(); return;}
-    if (layout) {
-      const cookie = 'matrix_session=' + 'e'.repeat(64);
-      if (url.pathname === '/') {
-        res.setHeader('Content-Security-Policy', "style-src 'self'");
-        res.setHeader('Set-Cookie', cookie + '; Path=/; HttpOnly; Secure; SameSite=Strict');
-      }
-      const json = data => res.writeHead(200, {'content-type':'application/json','cache-control':'no-store'}).end(JSON.stringify({data}));
-      if (req.headers.cookie?.includes(cookie)) {
-        if (url.pathname === '/api/v1/auth/me') return json({id:'public-business',username:'合成账号',publicBusiness:true,login:true,recordingScope:'3'.repeat(64)});
-        if (url.pathname === '/api/v1/recordings/enabled') return json({enabled:true,diaryPage:true,diaryScope:'3'.repeat(64)});
-        if (url.pathname === '/api/v1/recordings' && req.method === 'GET') return json({days:[],more:false,failed_count:0});
-      }
-      delete req.headers.cookie;
+    if (layout && url.pathname === '/') {
+      res.setHeader('Content-Security-Policy', "style-src 'self'");
+      res.setHeader('Set-Cookie', session.cookie + '; Path=/; HttpOnly; Secure; SameSite=Strict');
     }
     if (url.pathname.startsWith('/api/v1/')) {
       const chunks = [];

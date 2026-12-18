@@ -8,11 +8,15 @@ const svg = readFileSync(new URL('mark.svg', import.meta.url), 'utf8');
 const color = key => [...Buffer.from(svg.match(new RegExp(key + '="#([0-9A-Fa-f]{6})"'))[1], 'hex')];
 const cream = color('fill'), ink = color('stroke');
 const width = Number(svg.match(/stroke-width="([.0-9]+)"/)[1]);
-const [start,...curves] = svg.match(/ d="M([0-9. C]+)"/)[1].split(' C').map(part => part.split(' ').map(Number));
-if (start.length !== 2 || curves.some(row => row.length !== 6)) throw Error('Expected absolute cubic curves');
+const wave = svg.match(/<path d="([^"]+) Z" fill="#([0-9A-Fa-f]{6})"/);
+const orange = [...Buffer.from(wave[2], 'hex')];
+const water = flatten(wave[1]);
+const line = flatten(svg.match(/<path d="([^"]+)" stroke=/)[1]);
 
-
-function flatten(start, segments) {
+function flatten(path) {
+  const [start,...segments] = path.slice(1).split(' C').map(part => part.split(' ').map(Number));
+  if (!/^M[0-9. C]+$/.test(path) || start.length !== 2 || segments.some(row => row.length !== 6))
+    throw Error('Expected absolute cubic curves');
   const points = [start];
   let current = start;
   for (const segment of segments) {
@@ -28,7 +32,17 @@ function flatten(start, segments) {
   return points;
 }
 
-const line = flatten(start, curves);
+// The wave is a closed, non-self-intersecting cubic path. Supersample the fill
+// before drawing the dark stroke so the lower arc stays visible at 16 px.
+function waveDistance(x, y) {
+  if (y < 20 || y > 42 || x < 8 || x > 40) return Infinity;
+  let inside = false;
+  for (let i = 0, j = water.length - 1; i < water.length; j = i++) {
+    const [ax, ay] = water[i], [bx, by] = water[j];
+    if ((ay > y) !== (by > y) && x < ax + (y - ay) * (bx - ax) / (by - ay)) inside = !inside;
+  }
+  return inside ? -1 : 1;
+}
 
 function polylineDistance(points, x, y) {
   let best = Infinity;
@@ -59,6 +73,7 @@ function render(size) {
   const samples = 4;
   const layers = [
     [cream, 1, roundedSquare],
+    [orange, 1, waveDistance],
     [ink, 1, (x, y) => polylineDistance(line, x, y) - half],
   ];
   const rgba = Buffer.alloc(size * size * 4);

@@ -31,7 +31,8 @@ internal static class Program
         };
         NativeLibrary.Load(Path.Combine(installed,"WebView2Loader.dll"));
         var screen=System.Windows.Forms.Screen.PrimaryScreen;
-        var restore=screen is null?null:RunnerDisplay.TrySize(screen.DeviceName,1366,768);
+        var layout=args[1].StartsWith("layout-",StringComparison.Ordinal);
+        var restore=screen is null?null:RunnerDisplay.TrySize(screen.DeviceName,layout?1920:1366,layout?1080:768);
         try {return Scenario.Run(installed,args[1],args[2],args[3]);}
         finally {restore?.Invoke();}
     }

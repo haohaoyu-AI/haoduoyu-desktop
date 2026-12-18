@@ -346,7 +346,7 @@ internal static class LatestWebsiteEvidence
         bitmap.Save(file, System.Drawing.Imaging.ImageFormat.Png);
     }
 
-    private static void IconSheet(string exe, string file)
+    internal static void IconSheet(string exe, string file)
     {
         int[] sizes = [16, 24, 32, 48, 128];
         const int half = 340;

@@ -53,7 +53,7 @@ internal static class SplashEvidence
                         if(v<175)ink++;
                         hash=unchecked(hash*31+v);
                     }
-                if(ink>10 && ink<1500 && Math.Abs(frame.GetPixel(x0+5,y0+5).G-246)<4){
+                if(ink>10 && ink<1500*scale.DpiScaleX*scale.DpiScaleY && Math.Abs(frame.GetPixel(x0+5,y0+5).G-246)<4){
                     if(samples.Add(hash))changed.Add(times.Count);
                     if(times.Count==0)frame.Save(Path.Combine(output,mode+"-first.png"));
                 }else if(times.Count==0)continue;
@@ -93,7 +93,7 @@ internal static class SplashEvidence
         if(mode!="slow")return;
         Save("line",times[changed[1]]);
         Save("curve",times[changed[4]]);
-        Save("loop",times[0]+950);
+        Save("loop",times[0]+1700);
     }
 }
 #endif

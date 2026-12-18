@@ -27,12 +27,13 @@ internal static class LayoutEvidence
         using var icon=System.Drawing.Icon.ExtractIcon(Path.Combine(installed,"Haoduoyu.OriginalUi.exe"),0,32);
         if(icon!=null)window.Icon=Imaging.CreateBitmapSourceFromHIcon(icon.Handle,Int32Rect.Empty,System.Windows.Media.Imaging.BitmapSizeOptions.FromEmptyOptions());
         // Exercise classification, waiting for a folder, and archived audio without processing anything.
+        var scope=File.ReadAllText(Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"layout-scope.txt"));
         foreach(var stage in new[]{"unclassified","queued","done"}){
             var id=Guid.NewGuid().ToString("N");
             var dir=Directory.CreateDirectory(Path.Combine(data,"WidgetRecordings",id)).FullName;
             File.Copy(Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"recording-tone.mp3"),Path.Combine(dir,"音频.mp3"));
             File.WriteAllText(Path.Combine(dir,"job.json"),JsonSerializer.Serialize(new{
-                Id=id,Phase=stage,Mode=stage=="unclassified"?"":"long",Seconds=1,RecordingScope=new string('3',64),
+                Id=id,Phase=stage,Mode=stage=="unclassified"?"":"long",Seconds=1,RecordingScope=scope,
                 Started=DateTimeOffset.UtcNow,Paused=stage=="queued",Library=stage=="done"?"done":"",
                 Status=stage=="queued"?"已存本机 · 请选择录音保存文件夹":"合成录音"
             }));
@@ -62,18 +63,28 @@ internal static class LayoutEvidence
                     var json=await Js(expression);
                     capture.Mark(name+" "+json);
                     await capture.Still(name);
+                    if(window.ActualWidth<=SystemParameters.WorkArea.Width)
+                        LatestWebsiteEvidence.ShotAround(window,Path.Combine(output,"screen-"+name+".png"));
                     using var result=JsonDocument.Parse(json);
                     if(!before && !result.RootElement.GetProperty("ok").GetBoolean())throw new IOException(name+" "+json);
                 }
                 await Wait("document.querySelector('#site-nav [data-desktop-recordings]')");
                 window.WindowState=WindowState.Normal;
                 window.Left=window.Top=0;
-                window.Height=750;
-                foreach(var (width,zoom) in new[]{(1570,1d),(1050,1.25),(1920,1d)}){
+                window.Height=SystemParameters.WorkArea.Height;
+                window.Width=SystemParameters.WorkArea.Width;
+                window.Activate();
+                await Click("#site-nav [data-nav=settings]");
+                await Wait("document.querySelector('#desktop-update-settings')");
+                await Task.Delay(650);
+                LatestWebsiteEvidence.ShotAround(window,Path.Combine(output,"screen-settings.png"));
+                LatestWebsiteEvidence.IconSheet(Path.Combine(installed,"Haoduoyu.OriginalUi.exe"),Path.Combine(output,"icons.png"));
+                capture.Mark($"Windows work area {SystemParameters.WorkArea}");
+                foreach(var (width,zoom) in new[]{(1610,1d),(1050,1.25),(1920,1d)}){
                     window.Width=width;
                     browser.ZoomFactor=zoom;
                     await Task.Delay(500);
-                    var prefix=width+"-";
+                    var prefix=width+"-zoom"+Math.Round(100*zoom)+"-";
                     capture.Mark($"Installed window {window.ActualWidth} DIP, DPI scale {capture.NativeScale}, zoom {capture.Zoom}");
                     await Click("#site-nav [data-nav=settings]");
                     foreach(var tab in new[]{"appearance","todo","ai","security"}){
@@ -95,6 +106,7 @@ internal static class LayoutEvidence
                     await Click("#site-nav [data-nav=notes]");
                     await Wait("document.querySelector('#notes-entry-list .note-entry-saved') && document.querySelector('.notes-add-entry')?.offsetWidth");
                     await Task.Delay(500);
+                    await Wait("document.querySelector('#notes-entry-list .note-entry-saved') && document.querySelector('.notes-add-entry')?.offsetWidth");
                     await Measure(prefix+"notes","""
                         (()=>{
                           const right=s=>document.querySelector(s).getBoundingClientRect().right;
@@ -102,9 +114,9 @@ internal static class LayoutEvidence
                           return {innerWidth,add,card,ok:Math.abs(add-card)<1};
                         })()
                         """);
-                    await Click("#site-nav [data-nav=review]");
+                    await Click("#site-nav .nav-list [data-nav=review]");
                     await Wait("document.querySelector('[data-review-filter=metricsRange]')");
-                    await Js("(()=>{const select=document.querySelector('[data-review-filter=metricsRange]');select.value='30d';select.dispatchEvent(new Event('change',{bubbles:true}))})()");
+                    await Js("(()=>{const select=document.querySelector('[data-review-filter=metricsRange]');select.value='last';select.dispatchEvent(new Event('change',{bubbles:true}))})()");
                     await Wait("document.querySelectorAll('.review-quadrant-figure .review-trend-dot').length>=5");
                     await Js("document.querySelector('.review-quadrant-figure svg').scrollIntoView({block:'center',behavior:'instant'})");
                     await Task.Delay(450);
@@ -151,6 +163,7 @@ internal static class LayoutEvidence
                     if(await reader.ExecuteScriptAsync("document.querySelectorAll('[data-recording-id]').length===3")!="true")
                         throw new IOException("Missing local history");
                     await capture.Still("library",page);
+                    LatestWebsiteEvidence.ShotAround(window,Path.Combine(output,"screen-library.png"));
                     await page!.CoreWebView2.ExecuteScriptAsync("document.querySelector('#history').click()");
                     await Wait("document.querySelector('#notes-recordings')?.offsetWidth && !document.documentElement.hasAttribute('data-desktop-recordings-open')");
                     await capture.Still("website-history");
