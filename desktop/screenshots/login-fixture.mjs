@@ -82,6 +82,10 @@ const server=createServer({pfx:await readFile(resolve(temp,'website-test.pfx')),
  if(path==='/setup'){setup=true;rejected=0;return json(true)}
  if(path==='/rotate'){rotated=true;return json(true)}
  if(path==='/logout'){current='';return json(true)}
+ // The server committed logout, but no response, cookie clearing or page transition reached the client.
+ if(req.method==='POST' && ['/api/v1/auth/sign-out','/api/v1/auth/sign-out-everywhere','/api/v1/auth/logout'].includes(path)){
+   current='';req.socket.destroy();return;
+ }
  if(path==='/rejected')return json(rejected);
  if(path==='/counts')return json(counts);
  if(!current||req.headers.cookie!=='matrix_session='+current){

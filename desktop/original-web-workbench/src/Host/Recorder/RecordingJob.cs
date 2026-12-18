@@ -53,6 +53,7 @@ internal sealed class RecordingJob
     // 随手记存进碎碎念用的编号和日期。重试时沿用同一个编号，网站按编号去重。
     public string NoteEntryId { get; set; } = "";
     public string NoteDate { get; set; } = "";
+    public string? PendingNoteText { get; set; }
     public bool NoteSaved { get; set; }
     // 报给网站录音库的结果：空 = 还没报，done = 网站收下了，rejected = 网站不收（不再重试）。
     public string Library { get; set; } = "";

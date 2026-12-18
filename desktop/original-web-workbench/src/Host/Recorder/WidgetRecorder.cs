@@ -112,7 +112,7 @@ internal sealed class WidgetRecorder
         Keys=new RecordingKeys(store,modelHttp??RecorderOAuth.Http);
         queue=new(store,modelHttp??RecorderOAuth.Http,async cancel=>RecorderOAuth.Grant() is {} grant ?
             await RecorderOAuth.Access(grant,cancel) : null,
-            System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable,RecorderOAuth.UploadHttp,()=>RecordingFolder.Find(store));
+            System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable,RecorderOAuth.UploadHttp,owner=>RecordingFolder.Selected(store,owner));
         Reporter.Identity=RecordingIdentity.Locked;
         queue.Changed+=(id,status,done)=>timer.Dispatcher.InvokeAsync(()=>{
             if(closing || access==null)return;

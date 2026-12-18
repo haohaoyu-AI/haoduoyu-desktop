@@ -65,6 +65,72 @@ internal static class ModeTests
         Expect(RecordingLibrary.Places(other).Any(p=>p.Text=="算进 12月2日 的日记"),"Diary day missing");
     }
 
+    private static async Task ArchiveOwners(string root,byte[] mp3)
+    {
+        string store=Directory.CreateDirectory(Path.Combine(root,"archive-owners")).FullName;
+        var a=new RecordingIdentity(new string('1',64),"shared");
+        var b=new RecordingIdentity(new string('2',64),"shared");
+        var other=Path.Combine(store,"B");
+        RecordingFolder.Select(store,b.Owner,other);
+        File.WriteAllText(Path.Combine(store,"sync-folder.txt"),RecordingFolder.Selected(store,b.Owner)!);
+        using var http=new HttpClient(new GoogleFixture());
+        var queue=new RecordingQueue(store,http,_=>throw new Exception("Borrowed global Drive grant"),()=>false,
+            syncFolder:owner=>RecordingFolder.Selected(store,owner));
+        var job=new RecordingJob{RecordingScope=a.Owner,Scope=a.Scope,Mode="long",Phase="queued",Seconds=1};
+        var dir=Directory.CreateDirectory(Path.Combine(store,job.Id)).FullName;
+        var original=Path.Combine(dir,RecordingFiles.Audio);
+        File.WriteAllBytes(original,mp3);
+        job.Save(dir);
+        queue.Reporter.Identity=b;
+        await queue.Run(true,default);
+        queue.Reporter.Identity=a;
+        await queue.Run(true,default,job.Id);
+        Expect(RecordingJob.Read(Path.Combine(dir,"job.json")) is {Phase:"queued",SyncRoot:""} &&
+            !Directory.EnumerateFiles(other,"*",SearchOption.AllDirectories).Any(),"A inherited B's destination");
+
+        RecordingFolder.Select(store,a.Owner,Path.Combine(store,"A"));
+        var mine=RecordingFolder.Selected(store,a.Owner)!;
+        queue.Reporter.Identity=b;
+        RecordingFolder.Select(store,b.Owner,Path.Combine(store,"B2"));
+        queue.Reporter.Identity=a;
+        await queue.Run(true,default,job.Id);
+        var saved=RecordingJob.Read(Path.Combine(dir,"job.json"))!;
+        Expect(saved.SyncRoot==mine && File.ReadAllBytes(original).SequenceEqual(mp3) &&
+            File.ReadAllBytes(Path.Combine(RecordingFolder.DirectoryFor(mine,saved),RecordingFiles.Audio)).SequenceEqual(mp3) &&
+            !Directory.EnumerateFiles(Path.Combine(store,"B2"),"*",SearchOption.AllDirectories).Any(),"A's retry crossed accounts");
+    }
+
+    private static async Task MidnightReply(string root,byte[] mp3)
+    {
+        var now=new DateTimeOffset(2026,12,17,23,59,59,TimeSpan.FromHours(8));
+        using var http=new HttpClient(new GoogleFixture());
+        var reporter=new RecordingReporter(root,http){Identity=Session,Now=()=>now,NoteTimeout=TimeSpan.FromMilliseconds(100)};
+        var (job,dir)=Done(root,root,"note",now,"2026-12-17","0:00 原文","## 摘要",mp3);
+        job.Library="done";
+        var late=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sent=new List<RecordingNote>();
+        reporter.SaveNote=(note,_)=>{sent.Add(note);return late.Task;};
+        await reporter.Publish(job,dir,default);
+        now=now.AddSeconds(2);
+        late.SetResult(true);
+        var retry=RecordingJob.Read(Path.Combine(dir,"job.json"))!;
+        File.WriteAllText(Path.Combine(dir,RecordingFiles.Transcript),"0:00 后来的文本");
+        reporter.SaveNote=(note,_)=>{sent.Add(note);return Task.FromResult(true);};
+        await reporter.Publish(retry,dir,default);
+        Expect(sent.Count==2 && sent[0]==sent[1] && sent[0].Text=="原文" && retry.NoteSaved &&
+            retry.NoteDate=="2026-12-17" && retry.PendingNoteText==null,"Midnight replay changed the original PUT");
+
+        // A timeout is ambiguous. Only the server's explicit rejection permits a new date.
+        var (missing,folder)=Done(root,root,"note",now.AddSeconds(-2),"2026-12-17","0:00 另一条","## 摘要",mp3);
+        missing.Library="done";
+        missing.NoteDate="2026-12-17";
+        sent.Clear();
+        reporter.SaveNote=(note,_)=>{sent.Add(note);if(sent.Count==1)throw new NoteDayRejected();return Task.FromResult(true);};
+        await reporter.Publish(missing,folder,default);
+        Expect(missing.NoteSaved && sent.Count==2 && sent[0].Id==sent[1].Id && sent[1].Date=="2026-12-18" &&
+            sent[1].Text=="12月17日 23:59 的录音\n另一条","Explicit today-only rejection stuck");
+    }
+
     private static async Task PendingChoice(string root,byte[] mp3)
     {
         var store=Directory.CreateDirectory(Path.Combine(root,"pending-choice")).FullName;
@@ -96,6 +162,8 @@ internal static class ModeTests
     internal static async Task Run(string root,byte[] mp3)
     {
         await AccountIsolation(root,mp3);
+        await ArchiveOwners(root,mp3);
+        await MidnightReply(root,mp3);
         await PendingChoice(root,mp3);
         // 日记和随手记的正文去掉时间点和分段标记，长录音保留。
         var plain=RecordingFiles.Plain("【0:00 起】\n0:00 第一段。\n\n[0:31] 第二段 （1:02） 继续。\n\n【8:00 起】\n8:00：第三段\r\n");
@@ -238,7 +306,7 @@ internal static class ModeTests
         Expect(entry.Mode=="note" && entry.InLibrary && entry.Status=="整理好了","List entry mode or library flag");
 
         // 本机删掉报过的：联网时把网站那条放进「最近删除」。开关关着时先记着，开了再删。
-        var queue=new RecordingQueue(store,web,_=>Task.FromResult<string?>(null),()=>true,syncFolder:()=>mount);
+        var queue=new RecordingQueue(store,web,_=>Task.FromResult<string?>(null),()=>true,syncFolder:_=>mount);
         queue.Reporter.Identity=Session;
         var queueClock=clock;
         queue.Reporter.Now=()=>queueClock;

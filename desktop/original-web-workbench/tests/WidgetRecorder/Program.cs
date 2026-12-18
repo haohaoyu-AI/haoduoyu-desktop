@@ -153,14 +153,14 @@ try
     File.Copy(wav,Path.Combine(localDir,"unrelated.txt"));
     File.Copy(Path.Combine(dir,RecordingFiles.Audio),Path.Combine(localDir,RecordingFiles.Audio));localJob.Save(localDir);
     using var mountHttp=new HttpClient(new GoogleFixture());
-    var localQueue=new RecordingQueue(localStore,mountHttp,_=>Task.FromResult<string?>(null),()=>true,syncFolder:()=>mount);
+    var localQueue=new RecordingQueue(localStore,mountHttp,_=>Task.FromResult<string?>(null),()=>true,syncFolder:_=>mount);
     localQueue.Reporter.Identity=ModeTests.Session;
     var localIndex=new RecordingLibrary(localStore);
     await localQueue.Run(false,default);
     if(localIndex.Read(localJob.Id).Paused || localIndex.Read(localJob.Id).Status!=RecordingFolder.Waiting || Directory.Exists(mount))
         throw new Exception("An unmounted folder must be retained for automatic retry");
-    RecordingFolder.Select(localStore,mount+Path.DirectorySeparatorChar);
-    if(RecordingFolder.Find(localStore)!=mount)throw new Exception("Nested archive root");
+    RecordingFolder.Select(localStore,ModeTests.Session.Owner,mount+Path.DirectorySeparatorChar);
+    if(RecordingFolder.Selected(localStore,ModeTests.Session.Owner)!=mount)throw new Exception("Nested archive root");
     await localQueue.Run(false,default);
     if(localIndex.Read(localJob.Id).Phase!="done")throw new Exception("Mount did not resume job: "+localIndex.Read(localJob.Id).Status);
     var remote=RecordingFolder.DirectoryFor(mount,localJob);

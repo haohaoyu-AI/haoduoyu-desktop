@@ -30,14 +30,14 @@ internal sealed class RecorderSettings : RecordingDialog
             button.Click+=(_,_)=>{try{notice.Text="";action();}catch(RecordingIssue e){notice.Text=e.Message;}catch(Exception){notice.Text="保存失败，请检查文件夹权限或 Windows 凭据后重试。";}};
             parent.Children.Add(button);return button;
         }
-        string? folder=RecordingFolder.Find(store);
+        string? folder=RecordingFolder.Selected(store,identity.Owner);
 
         var first=Label(panel,"",19);
         var location=Label(panel,"");
         Command(panel,folder==null?"选择文件夹":"更换文件夹",()=>{
             var picker=new OpenFolderDialog{Title="选择 Google 云端硬盘的同步文件夹"};
             if(picker.ShowDialog(this)!=true)return;
-            RecordingFolder.Select(store,picker.FolderName);folder=RecordingFolder.Find(store);
+            RecordingFolder.Select(store,identity.Owner,picker.FolderName);folder=RecordingFolder.Selected(store,identity.Owner);
             RecordingQueue.CredentialsChanged(store,"Drive");Changed=true;Draw();ready();
         });
         Label(panel,"② 由网站转写和整理",19);

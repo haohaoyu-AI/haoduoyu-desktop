@@ -194,7 +194,7 @@ internal static class WebsiteEvidence
                         window.AttachRecorder(recorder);
                         recorder.Keys.Add("验收音轨", "synthetic:widget-test", "可以用");
                         var key = recorder.Keys.List().Current;
-                        var selection = Path.Combine(recorder.Store,"sync-folder.txt");
+                        var selection = Haoduoyu.OriginalUi.Recorder.RecordingFolder.SelectionFile(recorder.Store,recorder.Reporter.Identity.Owner);
                         File.WriteAllText(selection, Path.Combine(root,"unmounted-fixture"));
                         try {
                             await WidgetEvidence.Upgraded(window,evidence);

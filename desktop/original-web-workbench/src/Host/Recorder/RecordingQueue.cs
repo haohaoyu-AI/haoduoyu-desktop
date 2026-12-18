@@ -6,7 +6,7 @@ using System.Text.Json;
 namespace Haoduoyu.OriginalUi.Recorder;
 
 internal sealed class RecordingQueue(string store,HttpClient http,Func<CancellationToken,Task<string?>> accessToken,
-    Func<bool> online,HttpClient? uploadHttp=null, Func<string?>? syncFolder=null)
+    Func<bool> online,HttpClient? uploadHttp=null, Func<string,string?>? syncFolder=null)
 {
     private readonly SemaphoreSlim gate=new(1);
     internal RecordingReporter Reporter { get; }=new(store,http);
@@ -121,7 +121,7 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
                     "请检查 Gemini 密钥和 API 限制"=>"Gemini",
                     _=>""};
                 string version=credential=="Drive"?driveVersion:geminiVersion;
-                if(job.Paused && !job.Blocked && credential!="" && (credential=="Gemini" || version!=job.CredentialVersion || credential=="Drive" && syncFolder?.Invoke()!=null))
+                if(job.Paused && !job.Blocked && credential!="" && (credential=="Gemini" || version!=job.CredentialVersion || credential=="Drive" && syncFolder?.Invoke(job.RecordingScope!)!=null))
                 {
                     job.CredentialVersion=version;job.Paused=false;job.RetryAfter=default;job.Save(dir);
                 }
@@ -139,13 +139,15 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
                 try
                 {
                     bool oldUpload=job.DriveIds.Count>0 && job.SyncRoot.Length==0;
-                    var folder=oldUpload?null:job.SyncRoot.Length==0?(syncFolder?.Invoke()??RecordingFolder.Selected(store)):job.SyncRoot;
+                    var folder=oldUpload?null:job.SyncRoot.Length==0?syncFolder?.Invoke(job.RecordingScope!):job.SyncRoot;
+                    cancel.ThrowIfCancellationRequested();
                     if(folder!=null)RecordingFolder.CheckMount(folder);
                     RecordingDrive? drive=null;
                     if(folder==null){
-                        var token=await accessToken(cancel);
+                        // A new job with no selected folder must not inherit the last Windows Drive grant.
+                        var token=syncFolder!=null && (!oldUpload || job.Account.Length==0)?null:await accessToken(cancel);
                         if(token==null){
-                            Report(job,dir,oldUpload?"已存本机 · 等待连接原来的云端硬盘":File.Exists(Path.Combine(store,"sync-folder.txt"))?RecordingFolder.Waiting:"已存本机 · 请选择录音保存文件夹");continue;
+                            Report(job,dir,oldUpload?"已存本机 · 等待连接原来的云端硬盘":"已存本机 · 请选择录音保存文件夹");continue;
                         }
                         drive=new RecordingDrive(http,token,store,uploadHttp);
                     }

@@ -157,7 +157,7 @@ internal static class LoginEvidence
                 await SplashEvidence.Record(window,(Border)Field("splash")!,phase["login-splash-".Length..],LoginVisible);
                 return;
             }
-            if(phase=="login-expired-offline"){
+            if(phase is "login-expired-offline" or "login-lost-offline"){
                 await window.Ready.WaitAsync(TimeSpan.FromSeconds(30));
                 if(await window.Core.ExecuteScriptAsync("!!navigator.serviceWorker.controller && !!document.querySelector('#main[data-cached]')")!="true")
                     throw new IOException("Expired profile did not reopen its actual cached shell");
@@ -167,7 +167,7 @@ internal static class LoginEvidence
                 Locked();
                 if(recorder.IsRecording || !File.ReadAllBytes(Original(audioA)).SequenceEqual(File.ReadAllBytes(tone)))
                     throw new IOException("401 offline access or data loss");
-                await Screen(window,"23-expired-offline");
+                await Screen(window,phase=="login-expired-offline"?"23-expired-offline":"25-lost-logout-offline");
                 capture.Mark("已撤销账号的同一缓存、同一登录 cookie 断网重开，无法打开音源或开录，原声仍一致");
                 return;
             }
@@ -188,15 +188,44 @@ internal static class LoginEvidence
                 await LoginShot("14-setup");
                 return;
             }
+            if(phase=="login-lost"){
+                var ready=await core.CallDevToolsProtocolMethodAsync("Runtime.evaluate","""
+                    {"expression":"navigator.serviceWorker.register('/sw.js').then(()=>navigator.serviceWorker.ready).then(()=>caches.match('/cached')).then(r=>!!r)","awaitPromise":true,"returnByValue":true}
+                    """);
+                using var registration=System.Text.Json.JsonDocument.Parse(ready);
+                if(!registration.RootElement.GetProperty("result").GetProperty("value").GetBoolean())throw new IOException("Missing cached page");
+                foreach(string endpoint in new[]{"logout","sign-out","sign-out-everywhere"}){
+                    await core.ExecuteScriptAsync("signIn('a')");
+                    await Wait(()=>window.Caption.Widget.IsEnabled && File.Exists(Path.Combine(root,"recording-session.txt")),"fresh login permit");
+                    if(!File.Exists(Original(audioA)))SeedA();
+                    await Library(audioA,"银杏","水杉","24-before-"+endpoint);
+                    var lost=await core.CallDevToolsProtocolMethodAsync("Runtime.evaluate",System.Text.Json.JsonSerializer.Serialize(new {
+                        expression="fetch('/api/v1/auth/"+endpoint+"',{method:'POST'}).then(()=>false,()=>true)",awaitPromise=true,returnByValue=true}));
+                    using var result=System.Text.Json.JsonDocument.Parse(lost);
+                    if(!result.RootElement.GetProperty("result").GetProperty("value").GetBoolean())throw new IOException("Sign-out response was not lost");
+                    await Wait(()=>!window.Caption.Widget.IsEnabled,"dropped sign-out reply");
+                    Locked();
+                    if(await core.ExecuteScriptAsync("!!document.querySelector('.shell[data-user]')")!="true")throw new IOException("Expected stale workbench");
+                    capture.Mark(endpoint+" 丢回执，页面仍是旧工作台，播放已关闭，离线许可已撤销");
+                }
+                return;
+            }
             if(phase=="login-change"){
                 var file=Path.Combine(root,"native-queue-scope.txt");
                 await core.ExecuteScriptAsync("signIn('a')");
                 await Wait(()=>window.Caption.Widget.IsEnabled && File.ReadAllText(file)==new string('1',64),"initial scope");
                 SeedA();
+                var folderA=Path.Combine(root,"archive-A");
+                var folderB=Path.Combine(root,"archive-B");
+                var ownerA=recorder.Reporter.Identity.Owner;
+                RecordingFolder.Select(recorder.Store,ownerA,folderA);
                 await Library(audioA,"银杏","水杉","21-A-before-switch");
                 await core.ExecuteScriptAsync("signIn('b')");
                 await Wait(()=>recorder.Reporter.Identity?.Owner==new string('2',64) && recorder.Reporter.Scope==new string('a',64),"in-page account change");
                 if(Field("recordingPage")!=null || Reader().List().Single().Id!=audioB)throw new IOException("Previous account still loaded");
+                var ownerB=recorder.Reporter.Identity.Owner;
+                if(RecordingFolder.Selected(recorder.Store,ownerB)!=null)throw new IOException("B inherited A's archive");
+                RecordingFolder.Select(recorder.Store,ownerB,folderB);
                 await core.ExecuteScriptAsync("fetch('/rotate').then(logout)");
                 await Wait(LoginVisible,"rotate");
                 await core.ExecuteScriptAsync("signIn('a')");
@@ -204,7 +233,8 @@ internal static class LoginEvidence
                 if(Reader().List().Single().Id!=audioA)throw new IOException("A lost its recording when scope changed");
                 window.Caption.Widget.IsChecked=true;
                 await Wait(()=>Widget()?.Model is {CanWrite:true,PendingCount:1},"widget after scope change");
-                RecordingFolder.Select(recorder.Store,Path.Combine(root,"archive"));
+                if(RecordingFolder.Selected(recorder.Store,recorder.Reporter.Identity.Owner)!=Path.Combine(folderA,"好多鱼录音"))
+                    throw new IOException("A lost the original archive after signing in again");
                 await recorder.Toggle(Widget()!);
                 await Task.Delay(1200);
                 if(!recorder.IsRecording || recorder.Reporter.Scope!=new string('c',64) || window.Caption.QueueNotice!="")
@@ -212,6 +242,15 @@ internal static class LoginEvidence
                 capture.Mark("同账号工作区编号变化，空队列自动切换，挂件可写，已开始录音");
                 await Shot("13-new-scope-recording");
                 await recorder.Toggle(Widget()!);
+                var local=Reader().List().Single(r=>r.Unclassified);
+                await recorder.Classify(local.Id,"long",false,"合成归档检查");
+                await recorder.Retry(local.Id);
+                var original=Original(local.Id);
+                var copy=Directory.EnumerateFiles(folderA,RecordingFiles.Audio,SearchOption.AllDirectories).Single();
+                if(!File.ReadAllBytes(copy).SequenceEqual(File.ReadAllBytes(original)) ||
+                    Directory.EnumerateFiles(folderB,"*",SearchOption.AllDirectories).Any())
+                    throw new IOException("Archive crossed accounts or changed the original");
+                capture.Mark("同别名换号 B 另选目录，A 重新登录并重试，A 目录中的原声逐字节一致，B 目录为空");
                 return;
             }
             await LoginShot(phase=="login-expired"?"22-before-expiry":widgetOnly?"01-widget-launch":"03-cold-login");

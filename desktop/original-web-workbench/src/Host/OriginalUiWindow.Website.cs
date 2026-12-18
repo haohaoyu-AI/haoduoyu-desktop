@@ -104,6 +104,14 @@ internal sealed partial class OriginalUiWindow
         core.BasicAuthenticationRequested += (_, e) => e.Cancel = true;
         core.ClientCertificateRequested += (_, e) => { e.Cancel = true; e.Handled = true; };
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
+        // Revoke before the POST leaves WebView2. The site can sign out successfully
+        // and then lose the response without changing the DOM or clearing its cookie.
+        core.AddWebResourceRequestedFilter(WebsiteHome+"api/v1/auth/*",CoreWebView2WebResourceContext.All,CoreWebView2WebResourceRequestSourceKinds.All);
+        core.WebResourceRequested+=(_,e)=>{
+            if(!surfaceClosed && e.Request.Method=="POST" && IsWebsite(e.Request.Uri) &&
+                new Uri(e.Request.Uri).AbsolutePath is "/api/v1/auth/logout" or "/api/v1/auth/sign-out" or "/api/v1/auth/sign-out-everywhere")
+                LockNativeLogin();
+        };
         var toggleToken=Guid.NewGuid().ToString("N");
 #endif
         core.WebMessageReceived += (_, e) => {
@@ -116,12 +124,7 @@ internal sealed partial class OriginalUiWindow
                 return;
             }
             if(raw=="\"desktop-switch\"" || raw=="\"desktop-lock\""){
-                ++websiteGeneration;
-                websiteReady=false;
-                PauseNativeQueues();
-                ForgetRecordingSession();
-                caption.Widget.IsEnabled=false;
-                if(stickyWindow?.Content is Haoduoyu.NativeSticky.GlassTodoView pane)pane.RequireLogin(true);
+                LockNativeLogin();
                 if(raw=="\"desktop-switch\"")_=CheckWebsitePage();
                 return;
             }
@@ -167,7 +170,6 @@ internal sealed partial class OriginalUiWindow
                 const url=new URL(input instanceof Request?input.url:input,location.href);
                 const api=url.origin===location.origin && url.pathname.startsWith('/api/v1/');
                 const mine=generation;
-                if(api && url.pathname==='/api/v1/auth/logout')chrome.webview.postMessage('desktop-lock');
                 const response=await original.call(this,input,...args);
                 if(api && response.status===401 && mine===generation && document.querySelector('.shell[data-user]'))
                   chrome.webview.postMessage('desktop-rejected');
@@ -389,6 +391,16 @@ internal sealed partial class OriginalUiWindow
     }
 
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
+    private void LockNativeLogin()
+    {
+        ++websiteGeneration;
+        websiteReady=false;
+        ForgetRecordingSession();
+        PauseNativeQueues();
+        caption.Widget.IsEnabled=false;
+        if(stickyWindow?.Content is Haoduoyu.NativeSticky.GlassTodoView pane)pane.RequireLogin(true);
+    }
+
     private bool nativeQueuesReady;
     private void PauseNativeQueues()
     {

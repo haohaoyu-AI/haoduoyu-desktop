@@ -27,7 +27,7 @@ internal static class RecordingEvidence
         void Seed(string id,string day,string title,string text)
         {
             var dir=Directory.CreateDirectory(Path.Combine(store,id)).FullName;
-            File.WriteAllText(Path.Combine(dir,"job.json"),JsonSerializer.Serialize(new {Id=id,RecordingScope=scope,BusinessDay=day[..10],Mode=id==newest?"long":"diary",Started=day,Seconds=1,Phase="done",
+            File.WriteAllText(Path.Combine(dir,"job.json"),JsonSerializer.Serialize(new {Id=id,RecordingScope=scope,BusinessDay=day[..10],Mode=id==newest?"long":"diary",Started=day,Seconds=1,Phase="done",Library="done",
                 DriveIds=new System.Collections.Generic.Dictionary<string,string>{{id,"synthetic-folder"}}}));
             File.Copy(tone,Path.Combine(dir,"音频.mp3"),true);
             File.WriteAllText(Path.Combine(dir,"AI整理.md"),"## "+title+"\n\n"+text);
@@ -142,8 +142,25 @@ internal static class RecordingEvidence
             string syncRoot=Directory.CreateDirectory(Path.Combine(root,"synthetic-drive")).FullName;
             File.WriteAllText(Path.Combine(failedDir,"job.json"),JsonSerializer.Serialize(new {Id=broken,RecordingScope=scope,Started="2026-12-03T15:00:00+08:00",Seconds=1,Phase="audio",Paused=true,Attempts=1,
                 Status="录音文件不完整，没法转成文字。",SyncRoot=""}));
+            // Never carry a WebView reference over a reader open. Only accept the requested
+            // row in the current reader of the same verified account.
             Call("ShowRecordings",broken);
-            for(int i=0;i<80 && await core.ExecuteScriptAsync("!document.querySelector('#retry').hidden")!="true";i++)await Task.Delay(100);
+            for(int i=0;;i++){
+                if(i==120)throw new IOException("The active recording reader never selected the failed job");
+                var current=(WebView2CompositionControl?)typeof(OriginalUiWindow).GetField("recordingPage",flags)!.GetValue(window);
+                if(current?.CoreWebView2 is {} live){
+                    try{
+                        if(await live.ExecuteScriptAsync($"document.querySelector('[data-recording-id=\"{broken}\"]')?.getAttribute('aria-current')==='true' && !document.querySelector('#retry').hidden")=="true"){
+                            core=live;
+                            break;
+                        }
+                    }catch(InvalidOperationException) when(!ReferenceEquals(current,typeof(OriginalUiWindow).GetField("recordingPage",flags)!.GetValue(window))){}
+                }else if(current==null){
+                    var active=typeof(OriginalUiWindow).GetField("recordingIdentity",flags)!.GetValue(window);
+                    if(Equals(active,identity))Call("ShowRecordings",broken);
+                }
+                await Task.Delay(100);
+            }
             await Check("!!document.querySelector('#list .list-retry') && !document.querySelector('#retry').hidden && document.querySelector('#status').classList.contains('failed')");
             await Check("document.querySelector('.tabs').hidden && document.querySelector('#body').textContent.includes('没整理成功')");
             await Shot("delete-1-failed");
@@ -174,7 +191,10 @@ internal static class RecordingEvidence
             await Check("document.querySelector('#listNotice').textContent.includes('12-03 15:00')");
             await Shot("delete-4-removed");
             await core.ExecuteScriptAsync("document.querySelector('#back').click()");
-            await Task.Delay(150);
+            for(int n=0;typeof(OriginalUiWindow).GetField("recordingPage",flags)!.GetValue(window)!=null;n++){
+                if(n>=80)throw new IOException("Reader did not close before navigation");
+                await Task.Delay(50);
+            }
             Call("ShowRecordings",newest);
             CoreWebView2? reopened=null;
             for(int i=0;i<100;i++){
@@ -186,7 +206,10 @@ internal static class RecordingEvidence
             await Check("document.querySelectorAll('#list button').length===2 && !document.querySelector('#list').textContent.includes('12-03 15:00')");
             await Shot("delete-5-reopened");
             await core.ExecuteScriptAsync("document.querySelector('#back').click()");
-            await Task.Delay(150);
+            for(int n=0;typeof(OriginalUiWindow).GetField("recordingPage",flags)!.GetValue(window)!=null;n++){
+                if(n>=80)throw new IOException("Reader did not close before navigation");
+                await Task.Delay(50);
+            }
             await window.Core.ExecuteScriptAsync("document.querySelector('[data-nav=settings]').click()");
             foreach(var (tab,id,prefix) in new[]{("ai","desktop-ai-settings","04"),("todo","desktop-widget-tags-settings","05")}){
                 for(int n=0;;n++){

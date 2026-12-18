@@ -88,7 +88,6 @@ internal static class Program
         var keys=recorder.Keys;
         owner.AttachRecorder(recorder);
         bool fresh=workspace.EndsWith("fresh-recorder");
-        if(!fresh)RecordingFolder.Select(recorder.Store,Path.Combine(root,"同步文件夹"));
         var old=keys.List();
         if(old.Keys.Count==0 && workspace.EndsWith("preview-recording-walkthrough")){
             keys.Add("升级验收合成钥匙",Guid.NewGuid().ToString("N")+"1234");
@@ -119,6 +118,7 @@ internal static class Program
                 }
                 await Until("document.querySelectorAll('[data-desktop-record]').length===1 && !!document.querySelector('[data-desktop-record]+[data-nav=settings]')");
                 await Wait(()=>owner.Caption.Widget.IsEnabled && recorder.Reporter.Scope?.Length==64,20,"Recording identity was not verified");
+                if(!fresh)RecordingFolder.Select(recorder.Store,recorder.Reporter.Identity.Owner,Path.Combine(root,"同步文件夹"));
                 await owner.Core.ExecuteScriptAsync("document.querySelector('[data-desktop-record]').click()");
                 await Task.Delay(200);
                 if(recorder.IsRecording)throw new IOException("Synthetic script started the microphone");
@@ -443,15 +443,20 @@ internal static class Program
         await core.ExecuteScriptAsync("document.getElementById('delete').click()");
         await Until(core,"document.getElementById('confirmDelete').open && !document.getElementById('deleteLibrary').hidden");
         await Shot(core,"30-删除前-网站录音库30天能找回");
+        var deletions=Path.Combine(recorder.Store,"library-deletes");
+        var legacyReceipt=Path.Combine(deletions,"legacy.json");
+        var preserved=File.Exists(legacyReceipt)?File.ReadAllBytes(legacyReceipt):null;
         await core.ExecuteScriptAsync("document.getElementById('confirmButton').click()");
         await Until(core,"document.getElementById('listNotice').textContent.includes('已删除')");
         var uuid=Guid.ParseExact(lecture,"N").ToString("D");
         // 网站收到删除请求后，桌面端看到回执才去掉本机记下的待删条目。
-        var deletions=Path.Combine(recorder.Store,"library-deletes");
         await Wait(()=>{
             lock(model.Deletes){if(!model.Deletes.Contains(uuid+" {\"version\":1}"))return false;}
-            return !Directory.Exists(deletions) || !Directory.EnumerateFiles(deletions).Any();
+            return !File.Exists(Path.Combine(deletions,lecture+".json"));
         },90,"Website library deletion was not sent and confirmed");
+        if(preserved!=null && !File.ReadAllBytes(legacyReceipt).SequenceEqual(preserved))
+            throw new IOException("Deleting one recording changed the unowned receipt");
+        lock(model.Deletes)if(model.Deletes.Count!=1)throw new IOException("Unexpected extra recording deletion");
         if(Directory.Exists(library.DirectoryFor(lecture)))throw new IOException("Deletion left local files");
         await Shot(core,"31-已删除");
 
@@ -503,6 +508,8 @@ internal static class Program
             HttpResponseMessage Ok(object data)=>new(HttpStatusCode.OK){Content=new StringContent(JsonSerializer.Serialize(new {data}))};
             if(request.RequestUri!.Host!="haoduoyu.xyz")throw new IOException("Unexpected destination");
             var path=request.RequestUri.AbsolutePath;
+            if(path.StartsWith("/api/v1/recording") && request.Headers.GetValues("X-Recording-Owner").Single()!=new string('3',64))
+                throw new IOException("Recording request without the verified owner");
             if(path.StartsWith("/api/v1/recording") && path!="/api/v1/recording/process" &&
                 (request.Headers.GetValues("X-Public-Business").Single()!="1" || request.Headers.GetValues("Origin").Single()!="https://haoduoyu.xyz"))
                 throw new IOException("Recording library request without website headers");

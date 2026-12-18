@@ -345,6 +345,12 @@ internal sealed partial class OriginalUiWindow
             date=note.Date,category="life",text=note.Text,labels=Array.Empty<string>(),version=0,save_id=note.Id
         }),System.Text.Encoding.UTF8,"application/json");
         using var response=await RecorderOAuth.Http.SendAsync(request,cancel);
+        if((int)response.StatusCode==400){
+            using var error=JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancel));
+            if(error.RootElement.TryGetProperty("error",out var detail) &&
+                detail.TryGetProperty("code",out var code) && code.GetString()=="NOTES_TODAY_ONLY")
+                throw new NoteDayRejected();
+        }
         if(!response.IsSuccessStatusCode)return false;
         using var doc=JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancel));
         return doc.RootElement.GetProperty("data").TryGetProperty("id",out var saved) &&

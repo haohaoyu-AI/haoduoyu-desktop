@@ -7,6 +7,7 @@ using System.Text.RegularExpressions;
 
 namespace Haoduoyu.OriginalUi.Recorder;
 
+internal sealed class NoteDayRejected : Exception { }
 internal sealed record RecordingNote(string Id,string Date,string Text,string? RecordingScope=null);
 
 /// <summary>
@@ -60,20 +61,44 @@ internal sealed class RecordingReporter(string store,HttpClient http)
     private async Task SaveToNotes(RecordingJob job,string dir,CancellationToken cancel)
     {
         if(SaveNote==null)return;
-        var transcript=Path.Combine(dir,RecordingFiles.Transcript);
-        if(!File.Exists(transcript))return;
-        var today=Today(Now());
-        var text=NoteText(job,await File.ReadAllTextAsync(transcript,cancel),today);
-        if(text.Length==0){job.NoteSaved=true;job.Save(dir);return;}
-        // 编号和日期先落盘。回执丢了再试时用同一个编号，网站认出是同一条，不会记两遍。
-        if(job.NoteEntryId.Length==0)job.NoteEntryId=Guid.NewGuid().ToString("D");
-        if(job.NoteDate!=today){job.NoteDate=today;job.Save(dir);}
-        bool saved;
-        // 等不到回执就下次再存；编号不变，网站只记一次。
-        try{saved=await SaveNote(new RecordingNote(job.NoteEntryId,today,text,job.RecordingScope),cancel).WaitAsync(NoteTimeout,cancel);}
-        catch(TimeoutException){saved=false;}
-        cancel.ThrowIfCancellationRequested();
-        if(saved && Owns(job)){job.NoteSaved=true;job.Save(dir);}
+        // The server compares the entire PUT before checking today's date. A lost response
+        // must replay the original id, date and text even after a restart or midnight.
+        if(job.PendingNoteText==null){
+            var transcript=Path.Combine(dir,RecordingFiles.Transcript);
+            if(!File.Exists(transcript))return;
+            if(job.NoteDate.Length==0)job.NoteDate=Today(Now());
+            var text=NoteText(job,await File.ReadAllTextAsync(transcript,cancel),job.NoteDate);
+            if(text.Length==0){job.NoteSaved=true;job.Save(dir);return;}
+            if(job.NoteEntryId.Length==0)job.NoteEntryId=Guid.NewGuid().ToString("D");
+            job.PendingNoteText=text;
+            job.Save(dir);
+        }
+        for(int attempt=0;attempt<2;attempt++){
+            cancel.ThrowIfCancellationRequested();
+            if(!Owns(job))return;
+            var note=new RecordingNote(job.NoteEntryId,job.NoteDate,job.PendingNoteText!,job.RecordingScope);
+            using var timeout=CancellationTokenSource.CreateLinkedTokenSource(cancel);
+            timeout.CancelAfter(NoteTimeout);
+            try{
+                if(!await SaveNote(note,timeout.Token).WaitAsync(timeout.Token))return;
+                cancel.ThrowIfCancellationRequested();
+                if(Owns(job)){job.NoteSaved=true;job.PendingNoteText=null;job.Save(dir);}
+                return;
+            }
+            catch(OperationCanceledException) when(!cancel.IsCancellationRequested){return;}
+            catch(NoteDayRejected){
+                // NOTES_TODAY_ONLY is an explicit non-commit. No timeout, conflict or
+                // transport failure permits rewriting the pending request.
+                cancel.ThrowIfCancellationRequested();
+                string today=Today(Now());
+                if(attempt!=0 || job.NoteDate==today || !Owns(job))return;
+                var date=job.Started.ToOffset(TimeSpan.FromHours(8));
+                if(job.NoteDate==(job.BusinessDay.Length>0?job.BusinessDay:date.ToString("yyyy-MM-dd")))
+                    job.PendingNoteText=Fit($"{date.Month}月{date.Day}日 {date.Hour}:{date.Minute:00} 的录音\n"+note.Text,60000);
+                job.NoteDate=today;
+                job.Save(dir);
+            }
+        }
     }
 
     private async Task<bool> Enabled(string? owner,CancellationToken cancel)

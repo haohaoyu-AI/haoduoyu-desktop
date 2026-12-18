@@ -8,42 +8,31 @@ namespace Haoduoyu.OriginalUi.Recorder;
 internal static class RecordingFolder
 {
     private static readonly object SelectionLock=new();
-    internal static string? Selected(string store){
-        var config=Path.Combine(store,"sync-folder.txt");
-        return File.Exists(config)?File.ReadAllText(config):null;
+    // A Windows profile may host several logins. Neither the legacy shared setting
+    // nor a mounted Drive volume proves which account chose a destination.
+    internal static string SelectionFile(string store,string owner)
+    {
+        if(owner.Length!=64 || !owner.All(c=>c is >= '0' and <= '9' or >= 'a' and <= 'f'))
+            throw new RecordingIssue("请先核实录音账号");
+        var config=Path.Combine(store,"sync-folder-"+owner+".txt");
+        FileSystemTrust.RejectLinksInExistingPath(config);
+        FileSystemTrust.RejectLinksInExistingPath(config+".tmp");
+        return config;
     }
 
-    internal static string? Find(string store)
+    internal static string? Selected(string store,string owner)
     {
-        lock(SelectionLock)return FindRoot(store);
-    }
-    private static string? FindRoot(string store)
-    {
-        var config=Path.Combine(store,"sync-folder.txt");
-        if(File.Exists(config)){
-            var selected=File.ReadAllText(config);
-            return Directory.Exists(selected)?selected:null;
-        }
-        foreach(var drive in DriveInfo.GetDrives()){
-            foreach(var name in new[]{"我的云端硬盘","My Drive","我的雲端硬碟"}){
-                var root=Path.Combine(drive.Name,name);
-                if(!Directory.Exists(root))continue;
-                try{
-                    var archive=Directory.CreateDirectory(Path.Combine(root,"好多鱼录音")).FullName;
-                    Disk.Write(config,archive);return archive;
-                }
-                catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){continue;}
-            }
-        }
-        return null;
+        var config=SelectionFile(store,owner);
+        lock(SelectionLock)return File.Exists(config)?File.ReadAllText(config):null;
     }
 
-    internal static void Select(string store,string path)
+    internal static void Select(string store,string owner,string path)
     {
+        var config=SelectionFile(store,owner);
         path=Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
         if(Path.GetFileName(path)!="好多鱼录音")path=Path.Combine(path,"好多鱼录音");
         Directory.CreateDirectory(path);
-        lock(SelectionLock)Disk.Write(Path.Combine(store,"sync-folder.txt"),path);
+        lock(SelectionLock)Disk.Write(config,path);
     }
 
     internal static string DirectoryFor(string root,RecordingJob job)=>
