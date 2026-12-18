@@ -19,6 +19,16 @@ function Invoke-Installer($verb,$installer=$msi) {
     $process=Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/$verb `"$installer`" /qn /norestart /l*v `"$log`""
     if ($process.ExitCode -ne 0) {throw "msiexec /$verb failed: $($process.ExitCode)"}
 }
+# Measure the published host against the old website and its style restriction first.
+$baseline='Haoduoyu.Desktop-3.11.0-win-x64.msi'
+gh release download v3.11.0 --repo $env:GITHUB_REPOSITORY --pattern $baseline --dir $env:RUNNER_TEMP
+$baseline=Join-Path $env:RUNNER_TEMP $baseline
+if ($LASTEXITCODE -or (Get-FileHash $baseline).Hash -ine '0c8fa172371ae7a1152c0b5840ede4fd80e4c94a2e8a7bdd4d824dc6c82ab045') {throw 'Unexpected baseline MSI'}
+Invoke-Installer i $baseline
+$activation=(Get-Item 'HKCU:\Software\Classes\haoduoyudesktop\shell\open\command').GetValue('')
+if ($activation -notmatch '^"([^"]+)"') {throw 'Baseline executable missing'}
+& "$PSScriptRoot/Test-LatestWebsite.ps1" -AppDir (Split-Path -Parent $Matches[1]) -Phase layout-before -Evidence "$env:RUNNER_TEMP/window-evidence/layout-before"
+Invoke-Installer x $baseline
 $programs=[Environment]::GetFolderPath('Programs')
 $link=Join-Path $programs '好多鱼工作台 体验版/好多鱼工作台 体验版.lnk'
 # A tiny registered product with the real 3.0.5 upgrade family exercises MSI's
@@ -73,6 +83,7 @@ if ($widgetLogin -notmatch '^"([^"]+\\App\\Haoduoyu\.OriginalUi\.exe)" --widget$
 $activation=(Get-Item 'HKCU:\Software\Classes\haoduoyudesktoppreview\shell\open\command').GetValue('')
 if ($activation -notmatch '^"([^"]+)"') {throw 'Installed executable missing'}
 $installedApp=Split-Path -Parent $Matches[1]
+& "$PSScriptRoot/Test-LatestWebsite.ps1" -AppDir $installedApp -Phase layout-upgrade -Evidence "$env:RUNNER_TEMP/window-evidence/layout-upgrade"
 & (Join-Path $PSScriptRoot "Test-Login.ps1") -AppDir $installedApp
 & (Join-Path $PSScriptRoot 'Capture-WindowEvidence.ps1') -Phase after -Evidence "$env:RUNNER_TEMP/window-evidence" -Link $link
 & (Join-Path $PSScriptRoot 'Test-LiveWebsite.ps1') -AppDir $installedApp -Evidence "$env:RUNNER_TEMP/window-evidence/live"
@@ -107,6 +118,7 @@ if ($fresh -and $fresh.GetValue('HaoduoyuDesktopPreview.Widget')) {throw 'A fres
 $freshActivation=(Get-Item -LiteralPath $handler).GetValue('')
 if ($freshActivation -notmatch '^"([^"]+)"') {throw 'Fresh installation lacks executable'}
 $freshApp=Split-Path -Parent $Matches[1]
+& "$PSScriptRoot/Test-LatestWebsite.ps1" -AppDir $freshApp -Phase layout-fresh -Evidence "$env:RUNNER_TEMP/window-evidence/layout-fresh"
 dotnet run --project (Join-Path $PSScriptRoot '../tests/WindowEvidence/WindowEvidence.csproj') -c Release "-p:AppDir=$freshApp" -- $freshApp website-clean-install "$env:RUNNER_TEMP/window-evidence/live" "$env:RUNNER_TEMP/window-seed.js"
 if ($LASTEXITCODE) {throw 'Fresh offline installation did not preserve the first local draft'}
 & (Join-Path $PSScriptRoot 'Test-LiveWebsite.ps1') -AppDir $freshApp -Evidence "$env:RUNNER_TEMP/window-evidence/fresh-recorder" -FreshRecorder

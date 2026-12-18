@@ -37,7 +37,7 @@ function render() {
   const query = el('search').value.trim().toLocaleLowerCase();
   for (const button of filters) button.setAttribute('aria-pressed', String(filter === button.dataset.filter));
   const matches = rows.filter(r => (!filter || filter === (r.unclassified ? 'pending' : r.mode) ||
-    (filter === 'queue' && !r.unclassified && (!r.archived || r.canRetry || r.places?.some(p => !p.done)))) &&
+    (filter === 'queue' && !r.unclassified && (!r.archived || r.canRetry || r.pendingUpload))) &&
     [r.title,r.analysis,r.transcript,r.date].some(t => t.toLocaleLowerCase().includes(query)));
   const row = matches.find(r => r.id === selected) || matches[0];
   selected = row?.id || '';

@@ -34,7 +34,7 @@ jobs:
           Push-Location widget-baseline/desktop/native-sticky-prototype
           dotnet run --project Renderer -c Release -- --baseline "$env:RUNNER_TEMP/widget-design/baseline"
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && !contains(github.event.pull_request.body, 'desktop-evidence-key:')
         with:
           name: windows-widget-design
           path: ${{ runner.temp }}/widget-design/
@@ -102,6 +102,7 @@ jobs:
         working-directory: desktop/original-web-workbench
         run: dotnet run --project tests/QuickCapturePreview -c Release -- "$env:RUNNER_TEMP/capture-preview"
       - uses: actions/upload-artifact@v4
+        if: success() && !contains(github.event.pull_request.body, 'desktop-evidence-key:')
         with:
           name: windows-quick-capture
           path: ${{ runner.temp }}/capture-preview/
@@ -158,6 +159,18 @@ jobs:
           persist-credentials: false
       - name: Build the latest website for the 3.10 follow-the-website walkthrough
         working-directory: latest-website
+        run: |
+          npm ci
+          npm run build
+      - uses: actions/checkout@v4
+        with:
+          repository: haohaoyu-AI/haoduoyu-web
+          ref: 5ff8e9fb43cc28517959d105bd6f21ea33d1f45c
+          path: feedback-website
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build the isolated website for desktop layout checks
+        working-directory: feedback-website
         run: |
           npm ci
           npm run build

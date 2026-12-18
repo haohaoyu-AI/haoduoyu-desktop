@@ -58,6 +58,7 @@ internal static class Scenario
 #if LOGIN_ACCEPTANCE
         if(phase.StartsWith("login-",StringComparison.Ordinal))return LoginEvidence.Run(app,assets,profile,directory,phase);
 #endif
+        if(phase.StartsWith("layout-"))return LayoutEvidence.Run(app,assets,installed,data,directory,phase);
         if(phase=="latest-website")return LatestWebsiteEvidence.Run(app,assets,installed,directory);
         if(phase.StartsWith("website-",StringComparison.Ordinal))return WebsiteEvidence.Run(app,assets,phase,directory);
         if(phase=="close")return CloseEvidence.Run(app,assets,profile,directory);

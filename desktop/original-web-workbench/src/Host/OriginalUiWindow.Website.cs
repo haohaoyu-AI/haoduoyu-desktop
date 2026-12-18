@@ -247,6 +247,8 @@ internal sealed partial class OriginalUiWindow
                 const diary=nav.querySelector('[data-nav=diary],[data-nav=ideas]');
                 if(existing){
                   if(diary && diary.nextElementSibling!==existing)diary.after(existing);
+                  const history=!!document.querySelector('#notes-recordings:not([hidden])');
+                  existing.classList.toggle('active',history || document.documentElement.hasAttribute('data-desktop-recordings-open'));
                   return;
                 }
                 const link=document.createElement('a');
@@ -289,7 +291,7 @@ internal sealed partial class OriginalUiWindow
                 // documentElement only exists once parsing starts, so observe it here, not at document creation.
                 new MutationObserver(()=>{
                   const open=document.documentElement.hasAttribute('data-desktop-recordings-open');
-                  document.querySelector('[data-desktop-recordings]')?.classList.toggle('active',open);
+                  document.querySelector('[data-desktop-recordings]')?.classList.toggle('active',open || !!document.querySelector('#notes-recordings:not([hidden])'));
                 }).observe(document.documentElement,{attributes:true,attributeFilter:['data-desktop-recordings-open']});
                 // The website enforces style-src 'self'. Use a constructed sheet rather
                 // than inline style elements, without changing the site's policy.
@@ -297,7 +299,8 @@ internal sealed partial class OriginalUiWindow
                 sheet.replaceSync(`html[data-desktop-recordings-open] #site-nav .nav-item.active:not([data-desktop-recordings]){background:transparent;color:var(--ink-2)}html[data-desktop-recordings-open] #site-nav .nav-item.active:not([data-desktop-recordings])>svg{color:inherit}
                   #site-nav .sidebar-brand .brand,#app .mobile-brand,#app .mobile-bar .mobile-build-info{display:none}
                   @media(min-width:768px){
-                    html[data-desktop-library-ready]:has(#site-nav [data-desktop-recordings]) :is(#site-nav .library-link,#app [data-notes-view=recordings],#app .rl-new[data-rl-action=record]){display:none}
+                    html[data-desktop-library-ready]:has(#site-nav [data-desktop-recordings]) :is(#site-nav .library-link,#app .rl-new[data-rl-action=record]){display:none}
+                    html[data-desktop-library-ready]:has(#site-nav [data-desktop-recordings]):has(.library-link[data-rl-action=open-library]:enabled) #app [data-notes-view=recordings]{display:none}
                     #app #daily-notes .notes-daycard:not(:has(#daily-score,.diary-title-card)){
                       grid-template-columns:minmax(0,1fr) auto;padding-inline-end:0;border-inline-end:0}
                     #app #daily-notes .notes-daycard .notes-entry-toolbar{justify-self:end}
