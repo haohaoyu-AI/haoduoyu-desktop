@@ -41,6 +41,15 @@ const server = createServer({pfx: await readFile(resolve(temp,'website-test.pfx'
     if(req.headers['x-recording-owner'] && (req.headers['x-recording-owner']!==recordingScope || !req.headers.cookie?.includes(cookie))){
       res.writeHead(403).end();return;
     }
+    if(url.pathname==='/api/v1/speech/transcribe'){
+      if(req.method!=='POST' || req.headers['x-recording-owner']!==recordingScope ||
+         req.headers['content-type']!=='audio/mpeg'){res.writeHead(400).end();return;}
+      let length=0;
+      for await(const chunk of req)length+=chunk.length;
+      if(!length){res.writeHead(400).end();return;}
+      res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify({data:{text:'合成语音：下次带上速写本'}}));
+      return;
+    }
     delete req.headers.cookie;
     if (url.pathname.startsWith('/api/v1/')) {
       if(req.method==='PUT' && url.pathname.startsWith('/api/v1/todo-tags/') &&

@@ -132,6 +132,8 @@ try{
             await reports.locator('[data-ai-daily-tab=reports][aria-pressed=true]').waitFor();
             await reports.getByRole('button',{name:'周报',exact:true}).waitFor();
             await reports.locator('#ai-report-list').getByText('合成日报：整理了访谈提纲。',{exact:true}).waitFor();
+            // The reminder request can finish after the report list, especially on a cold runner.
+            await reports.locator('#ai-reminder-list .ai-decision-done').waitFor();
             // The provenance-pinned pair still renders an asynchronous archive.
             // Never compare two loading placeholders, or accept an error as ready.
             const archive=reports.locator('#ai-experiments');

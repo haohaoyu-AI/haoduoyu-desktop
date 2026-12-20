@@ -191,6 +191,12 @@ internal static class Program
                 await Until(fitsSidebar);
                 await PageShot(owner.Core,"00-first-launch");
                 if(fresh){
+                    await owner.Core.ExecuteScriptAsync("document.querySelector('[data-nav=settings]').click()");
+                    await Until("!!document.querySelector('[data-action=settings-tab][data-tab=todo]')");
+                    await owner.Core.ExecuteScriptAsync("document.querySelector('[data-action=settings-tab][data-tab=todo]').click()");
+                    await Until("[...document.querySelectorAll('#desktop-widget-tags-settings button')].some(b=>b.textContent==='Windows 录音设置与用量')");
+                    await owner.Core.ExecuteScriptAsync("document.querySelector('#desktop-widget-tags-settings').scrollIntoView({block:'center'})");
+                    await PageShot(owner.Core,"00-settings");
                     await Sidebar(owner);
                     await CheckFirstSecond(owner,recorder,"fresh install");
                     await Until(fitsSidebar+" && document.querySelector('[data-desktop-record] time').offsetWidth>0");
@@ -207,6 +213,22 @@ internal static class Program
                     if(!library.List().Single().Unclassified || model.Processing || await freshPage.ExecuteScriptAsync("!document.querySelector('#classify').hidden && !document.querySelector('#modes').open")!="true")
                         throw new IOException("Unclassified recording must stay local");
                     await PageShot(freshPage,"03-pending");
+                    if(await freshPage.ExecuteScriptAsync("document.querySelectorAll('.mode-card').length===2 && !document.querySelector('[data-mode=note],header #settings,header #history')")!="true")
+                        throw new IOException("Unexpected recording choices or duplicate navigation");
+                    // Supply exactly the JSON the host would post after the new site's recordingIndex.
+                    // The pinned old page stays unmodified. No cloud media request is issued.
+                    freshPage.PostWebMessageAsJson(JsonSerializer.Serialize(new {cloud=new object[]{
+                        new {id="archive:demo",source="dedao",title="合成访谈记录",business_day="2026-12-14",mode="long",status_label="可回听"},
+                        new {id="mobile-demo",source="app",title="合成手机日记",business_day="2026-12-15",mode="diary",status_label="已整理"},
+                        new {id="web-demo",source="web",title="合成网页录音",business_day="2026-12-16",localOnly=true,status="failed",status_label="失败，可重试"}
+                    }}));
+                    await freshPage.ExecuteScriptAsync("document.querySelector('[data-filter]').click()");
+                    for(int i=0;i<50 && await freshPage.ExecuteScriptAsync("document.querySelectorAll('[data-recording-id]').length===4")!="true";i++)await Task.Delay(100);
+                    if(await freshPage.ExecuteScriptAsync("document.querySelectorAll('[data-recording-id]').length===4 && document.querySelector('#list').innerText.includes('本机待传')")!="true")
+                        throw new IOException("Missing site, archive or pending row");
+                    await PageShot(freshPage,"04-merged-cards");
+                    await freshPage.ExecuteScriptAsync("document.querySelector('#back').click()");
+                    await RealMicrophone.CheckSpeech(owner,recorder,evidence);
                     await recorder.Shutdown();code=0;return;
                 }
                 if(local==null)throw new IOException("Missing migration fixture");

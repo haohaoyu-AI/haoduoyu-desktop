@@ -9,6 +9,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Input;
 using Haoduoyu.OriginalUi;
 using Haoduoyu.OriginalUi.Recorder;
 using Microsoft.Web.WebView2.Core;
@@ -157,6 +158,55 @@ internal static class RealMicrophone
         }
         finally{
             Save();
+            widget.Close();
+        }
+    }
+
+    internal static async Task CheckSpeech(OriginalUiWindow owner,WidgetRecorder recorder,string evidence)
+    {
+        owner.Activate();
+        owner.Caption.Widget.IsChecked=true;
+        await Wait(()=>Widget()!=null,30,"挂件没有打开");
+        var widget=Widget()!;
+        var view=(FrameworkElement)widget.Content;
+        T Find<T>(string name) where T:FrameworkElement=>(T)view.FindName(name);
+        var flag=Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"reject-widget-note");
+        var speech=Path.Combine(recorder.Store,"speech");
+        var mic=Find<Button>("HoldSpeech");
+        var retry=Find<Button>("RetrySpeech");
+        var input=Find<TextBox>("DraftBox");
+        var feedback=Find<TextBlock>("WidgetFeedback");
+        async Task Snap(string name){
+            widget.Activate();widget.UpdateLayout();await Task.Delay(250);
+            Screen(Path.Combine(evidence,name+".png"),widget);
+        }
+        try{
+            Find<RadioButton>("NoteTab").IsChecked=true;
+            await Wait(()=>mic.IsVisible && input.IsVisible,15,"没有碎碎念输入或语音按钮");
+            input.Text="合成打字草稿 #散步";
+            await Snap("05-widget-typing");
+            File.WriteAllText(flag,"reject");
+            mic.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice,Environment.TickCount,MouseButton.Left){
+                RoutedEvent=UIElement.PreviewMouseLeftButtonDownEvent});
+            await Wait(()=>feedback.Text.Contains("正在听"),8,"按住说话未启动");
+            await Snap("06-widget-speaking");
+            mic.ReleaseMouseCapture();
+            await Wait(()=>retry.IsVisible && !recorder.Changing,30,"模拟保存失败后没有重试");
+            var dir=Directory.GetDirectories(speech).Single();
+            var receipt=Path.Combine(dir,"pending.json");
+            var audio=Path.Combine(dir,RecordingFiles.Audio);
+            if(!File.Exists(audio) || !File.ReadAllText(receipt).Contains(Path.GetFileName(dir)))
+                throw new IOException("语音暂存或编号丢失");
+            await Snap("07-widget-retry");
+            File.Delete(flag);
+            retry.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Wait(()=>!recorder.Changing,30,"语音重试超时");
+            if(File.Exists(audio) || File.Exists(receipt) || retry.IsVisible || input.Text!="合成打字草稿 #散步")
+                throw new IOException("重试未确认或影响打字草稿 "+feedback.Text);
+            await Snap("08-widget-confirmed");
+        }finally{
+            File.Delete(flag);
+            mic.ReleaseMouseCapture();
             widget.Close();
         }
     }

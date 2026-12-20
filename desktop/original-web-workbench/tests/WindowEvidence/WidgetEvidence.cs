@@ -302,9 +302,13 @@ internal static class WidgetEvidence
             if(running.GetProperty("planned_seconds").ValueKind!=JsonValueKind.Null || running.GetProperty("todo_id").GetString()!=taggedId || !string.IsNullOrEmpty(running.GetProperty("label").GetString()))
                 throw new IOException("Website focus was not associated with selected todo without a focus label");
             await Wait(()=>((Button)view.FindName("FocusPause")).IsVisible,"running website focus");
+            widget.Activate();widget.UpdateLayout();await Task.Delay(250);
+            Shot(Path.Combine(directory,"widget-shared-running.png"));
             Click((Button)view.FindName("FocusPause"));
             var paused=await Session("paused");
             await Wait(()=>Equals(((Button)view.FindName("FocusPause")).Content,"继续"),"paused in widget");
+            widget.Activate();widget.UpdateLayout();await Task.Delay(250);
+            Shot(Path.Combine(directory,"widget-shared-paused.png"));
             using var secondDevice=new HttpClient(new HttpClientHandler {UseProxy=false,AllowAutoRedirect=false})
                 {BaseAddress=new Uri("https://haoduoyu.xyz/api/v1/")};
             secondDevice.DefaultRequestHeaders.Add("X-Public-Business","1");
@@ -316,6 +320,8 @@ internal static class WidgetEvidence
                 new {version=observed.GetProperty("version"),device="合成第二设备"});
             resume.EnsureSuccessStatusCode();
             await Wait(()=>Equals(((Button)view.FindName("FocusPause")).Content,"暂停"),"resumed on another device");
+            widget.Activate();widget.UpdateLayout();await Task.Delay(250);
+            Shot(Path.Combine(directory,"widget-shared-resumed.png"));
             Click((Button)view.FindName("FocusEnd"));
             for(int n=0;;n++){
                 var state=await evaluate("haoduoyuDesktop.focusCurrent()");
@@ -323,6 +329,8 @@ internal static class WidgetEvidence
                 if(n>=60)throw new IOException("Website focus did not finish");
                 await Task.Delay(200);
             }
+            widget.Activate();widget.UpdateLayout();await Task.Delay(250);
+            Shot(Path.Combine(directory,"widget-shared-ended.png"));
             File.WriteAllText(Path.Combine(directory,"widget-live-notes.txt"),"当天碎碎念经独立网站请求读回，失败时以原 ID 留存本机。");
             File.WriteAllText(Path.Combine(directory,"widget-live-focus.txt"),"挂件按待办启动并暂停专注，第二设备继续同一会话，挂件读回并结束。");
         } finally {widget.Close();}
