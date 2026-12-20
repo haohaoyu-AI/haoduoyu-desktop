@@ -8,7 +8,7 @@ using Haoduoyu.NativeSticky;
 
 namespace Haoduoyu.OriginalUi.Recorder;
 
-internal sealed class WidgetRecorder
+internal sealed partial class WidgetRecorder
 {
     private readonly string store;
     private readonly RecordingQueue queue;
@@ -29,9 +29,9 @@ internal sealed class WidgetRecorder
     internal RecordingKeys Keys {get;}
     internal string Store => store;
     internal RecordingReporter Reporter => queue.Reporter;
-    internal bool Changing=>changing;
+    internal bool Changing=>changing || speaking;
     internal event Action<string>? ClassificationRequested;
-    // 挂件标签只设置录后默认选项，不提前限制时长或上传。
+    // 只记住录后默认选项。
     private string? lastMode;
     internal string LastMode
     {
@@ -40,8 +40,8 @@ internal sealed class WidgetRecorder
             try{
                 var path=Path.Combine(store,"recording-mode.txt");
                 var saved=File.Exists(path)?File.ReadAllText(path).Trim():"";
-                return lastMode=RecordingModes.Known(saved)?saved:"note";
-            }catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){return "note";}
+                return lastMode=saved=="long"?"long":"diary";
+            }catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){return "diary";}
         }
         private set{
             if(lastMode==value)return;
@@ -80,7 +80,7 @@ internal sealed class WidgetRecorder
         PauseForLogin();
         Reporter.Identity=identity;
         access=new();
-        message="可以录音";
+        message="可以录音";RefreshSpeechRetry();
         RecoverInterrupted(identity);
         Paint();
     }
@@ -88,6 +88,7 @@ internal sealed class WidgetRecorder
     {
         session?.Cancel();
         session=null;
+        view?.ShowSpeechRetry([]);
         access?.Cancel();
         access=null;
         Reporter.Identity=RecordingIdentity.Locked;
@@ -159,7 +160,7 @@ internal sealed class WidgetRecorder
     internal event Action<bool,string>? StateChanged;
     internal async Task Toggle(Window owner)
     {
-        if(changing || closing || explaining)return;
+        if(speaking || changing || closing || explaining)return;
         if(capture!=null){await Stop();return;}
         if(!settingsOpen && access!=null)await StartExplained(owner);
     }
@@ -189,19 +190,20 @@ internal sealed class WidgetRecorder
     {
         view=(GlassTodoView)window.Content;
         view.EnableRecorder(()=>Toggle(window),()=>Settings(window),
-            ()=>SelectMode(LastMode switch {"note"=>"diary","diary"=>"long",_=>"note"}));
+            release=>Speak(release),id=>Speak(null,id));
+        RefreshSpeechRetry();
         window.Closed+=(_,_)=>view=null;
         Paint();
     }
     internal async Task Shutdown()
     {
         closing=true;timer.Stop();lifetime.Cancel();
-        while(changing) await Task.Delay(25);
+        while(changing || speaking) await Task.Delay(25);
         if(capture!=null)await Stop();
     }
     private string Dir=>Path.Combine(store,job!.Id);
-    private void Paint() { StateChanged?.Invoke(capture!=null && elapsed.IsRunning,message); view?.RecorderState(capture!=null && elapsed.IsRunning,changing,
-        elapsed.Elapsed,message.Length==0?queue.Notice:message,RecordingModes.Label(LastMode)); }
+    private void Paint() { StateChanged?.Invoke(capture!=null && elapsed.IsRunning,message); view?.RecorderState(capture!=null && elapsed.IsRunning,changing || speaking,
+        elapsed.Elapsed,message.Length==0?queue.Notice:message); }
     private async Task<RecordingStartProblem?> Start()
     {
         var startedBy=access;

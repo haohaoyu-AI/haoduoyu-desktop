@@ -1,6 +1,6 @@
 // Only used by the ephemeral Windows runner. Both shell versions use one synthetic Worker/D1.
 import {createServer} from 'node:https';
-import {readFile, writeFile, access, readdir} from 'node:fs/promises';
+import {appendFile, readFile, writeFile, access, readdir} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
 import {resolve, basename} from 'node:path';
 import {comparisonFixture} from './fixture.mjs';
@@ -41,6 +41,19 @@ const server = createServer({pfx: await readFile(resolve(temp,'website-test.pfx'
     if(req.headers['x-recording-owner'] && (req.headers['x-recording-owner']!==recordingScope || !req.headers.cookie?.includes(cookie))){
       res.writeHead(403).end();return;
     }
+    if(url.pathname==='/api/v1/speech/transcribe'){
+      if(req.method!=='POST' || req.headers['x-recording-owner']!==recordingScope ||
+         req.headers['content-type']!=='audio/mpeg'){res.writeHead(400).end();return;}
+      let length=0;
+      for await(const chunk of req)length+=chunk.length;
+      await appendFile(resolve(temp,'speech-trace'),'audio\n');
+      const mode=await readFile(resolve(temp,'reject-widget-note.speech'),'utf8').catch(()=>'');
+      if(mode==='offline'){res.writeHead(503).end();return;}
+      if(mode==='silent'){res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify({data:{text:'  '}}));return;}
+      if(!length){res.writeHead(400).end();return;}
+      res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify({data:{text:'合成语音：下次带上速写本'}}));
+      return;
+    }
     delete req.headers.cookie;
     if (url.pathname.startsWith('/api/v1/')) {
       if(req.method==='PUT' && url.pathname.startsWith('/api/v1/todo-tags/') &&
@@ -50,11 +63,26 @@ const server = createServer({pfx: await readFile(resolve(temp,'website-test.pfx'
       }
       if(req.method==='PUT' && url.pathname.startsWith('/api/v1/note-entries/') &&
         await access(resolve(temp,'reject-widget-note')).then(()=>true,()=>false)) {
+        await appendFile(resolve(temp,'speech-trace'),'rejected\n');
         res.writeHead(503,{'content-type':'application/json'}).end(JSON.stringify({error:{code:'FIXTURE_UNAVAILABLE'}}));
         return;
       }
       const chunks=[];
       for await (const part of req) chunks.push(part);
+      if(req.method==='PUT' && url.pathname.startsWith('/api/v1/note-entries/')){
+        const note=JSON.parse(Buffer.concat(chunks).toString());
+        if(note.text==='合成语音：下次带上速写本'){
+          if(note.save_id===await readFile(resolve(temp,'reject-widget-note.speech'),'utf8').catch(()=>'')){
+            await appendFile(resolve(temp,'speech-trace'),'conflict '+note.save_id+'\n');
+            res.writeHead(409,{'content-type':'application/json'}).end('{}');return;
+          }
+          await appendFile(resolve(temp,'speech-trace'),note.save_id+' '+note.date+'\n');
+          if(note.date!==new Date(Date.now()+8*3600000).toISOString().slice(0,10)){
+            res.writeHead(400,{'content-type':'application/json'}).end(JSON.stringify({error:{code:'NOTES_TODAY_ONLY'}}));
+            return;
+          }
+        }
+      }
       const result=await app.respond(url.pathname.slice(7)+url.search,req.method,
         chunks.length?JSON.parse(Buffer.concat(chunks).toString()):undefined,req.headers);
       res.writeHead(result.status,{'content-type':'application/json'}).end(Buffer.from(await result.arrayBuffer()));

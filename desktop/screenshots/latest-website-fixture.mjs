@@ -1,3 +1,4 @@
+import {existsSync} from 'node:fs';
 // 只在临时 Windows runner 上用：最新网站的 Worker 接合成 D1，本机 HTTPS 提供页面。
 // website-version.txt：A 给旧网站外壳（素描皮肤之前），B 给最新网站；C 是最新网站换了版本号的下一版（能正常打开），
 // X 也换了版本号，但首页不再加载 app.js（Service Worker 能装上，却画不出主界面）。用来验收桌面端自动跟上网站新版。
@@ -57,6 +58,14 @@ if (layout) {
     (id,user_id,mode,source,title,started_at,duration_ms,business_day,status,transcript,audio_store,drive_state,created_at,updated_at)
     VALUES(?,?,'long','web','合成读书会纪要',?,60000,?,'done','讨论了本周读书计划。','none','none',?,?)`)
     .bind(randomUUID(),owner,now,date,now,now).run();
+  if (phase === 'layout-bridge') for (const days of [35,65]) {
+    const at = now-days*86400000;
+    await app.db.prepare(`INSERT INTO matrix_recordings
+      (id,user_id,mode,source,title,started_at,duration_ms,business_day,status,audio_store,drive_state,created_at,updated_at)
+      VALUES(?,?,'long','web',?,?,60000,?,'done','none','none',?,?)`)
+      .bind(randomUUID(),owner,days===35?'合成次页录音':'合成最早录音',at,
+        new Date(Date.parse(date)-days*86400000).toISOString().slice(0,10),at,at).run();
+  }
   const lastMonday = Date.parse(date) - (7 + (new Date(date).getUTCDay()+6)%7)*86400000;
   for (let i = 0; i < 9; i++) {
     const id = randomUUID(), day = new Date(lastMonday + 86400000 * (i % 7)).toISOString().slice(0, 10);
@@ -93,10 +102,25 @@ const server = createServer({pfx: await readFile(resolve(temp, 'website-test.pfx
   try {
     const url = new URL(req.url, 'https://haoduoyu.xyz');
     if (req.headers.host !== 'haoduoyu.xyz') {res.writeHead(403).end(); return;}
+    if (phase === 'layout-bridge' && existsSync(resolve(temp,'bridge-offline'))) {
+      req.socket.destroy();
+      return;
+    }
     if (layout && url.pathname === '/') {
       res.setHeader('Content-Security-Policy', "style-src 'self'");
-      res.setHeader('Set-Cookie', session.cookie + '; Path=/; HttpOnly; Secure; SameSite=Strict');
+      res.setHeader('Set-Cookie', session.cookie + '; Path=/; HttpOnly; Secure; SameSite=Strict' + (phase === 'layout-bridge' ? '; Max-Age=1800' : ''));
     }
+    // Three small archive pages with the real site's offset/next contract. No Drive access.
+    if (phase==='layout-bridge' && url.pathname==='/api/v1/drive-archive/recordings') {
+      const offset=Number(url.searchParams.get('offset'));
+      const items=[{id:'folder-'+offset,title:'合成归档第'+(offset+1)+'页',source:'haoduoyu',
+        category:'02-长录音',date,created_at:Date.now(),snippet:'合成摘要',audio:[]}];
+      res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'})
+        .end(JSON.stringify({data:{items,next:offset<2?offset+1:null}}));
+      return;
+    }
+    if (phase==='layout-bridge' && url.pathname.startsWith('/api/v1/recordings') && req.method==='POST')
+      await writeFile(resolve(temp,'unexpected-upload'),'1');
     if (url.pathname.startsWith('/api/v1/')) {
       const chunks = [];
       for await (const part of req) chunks.push(part);
@@ -104,6 +128,12 @@ const server = createServer({pfx: await readFile(resolve(temp, 'website-test.pfx
         chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : undefined, req.headers);
       res.writeHead(result.status, {'content-type': result.headers.get('content-type') || 'application/json'})
         .end(Buffer.from(await result.arrayBuffer()));
+      return;
+    }
+    if (phase==='layout-bridge' && url.pathname==='/__fixture/focus-count') {
+      const row=await app.db.prepare("SELECT COUNT(*) AS n FROM matrix_focus_sessions WHERE user_id=? AND id=? AND status='finished' AND deleted_at IS NULL")
+        .bind(owner,url.searchParams.get('id')).first();
+      res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'}).end(JSON.stringify(row));
       return;
     }
     if (url.pathname === '/__fixture/tone.wav') {res.writeHead(200, {'content-type': 'audio/wav', 'cache-control': 'no-store'}).end(tone); return;}

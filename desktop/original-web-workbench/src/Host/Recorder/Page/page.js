@@ -1,9 +1,12 @@
+import {catalog} from './catalog.mjs';
+let local = [], cloud = [], bridge = false;
+const removedDesktop = new Set();
 import {renderSafeMarkdown} from './safe-markdown.mjs';
 
 const el = id => document.getElementById(id);
 const send = (action, id = selected) => chrome.webview.postMessage({action, id});
 let rows = [], selected = '', tab = 'analysis', source = '';
-let filter = '', chosen = 'note', yesterday = false, target = null;
+let filter = '', chosen = 'diary', yesterday = false, target = null;
 const filters = document.querySelectorAll('[data-filter]');
 for (const button of filters) button.onclick = () => {
   filter = button.dataset.filter;
@@ -37,7 +40,7 @@ function render() {
   const query = el('search').value.trim().toLocaleLowerCase();
   for (const button of filters) button.setAttribute('aria-pressed', String(filter === button.dataset.filter));
   const matches = rows.filter(r => (!filter || filter === (r.unclassified ? 'pending' : r.mode) ||
-    (filter === 'queue' && !r.unclassified && (!r.archived || r.canRetry || r.pendingUpload))) &&
+    (filter === 'queue' && !r.unclassified && ((!r.siteOnly && !r.archived) || r.canRetry || r.pendingUpload))) &&
     [r.title,r.analysis,r.transcript,r.date].some(t => t.toLocaleLowerCase().includes(query)));
   const row = matches.find(r => r.id === selected) || matches[0];
   selected = row?.id || '';
@@ -46,7 +49,7 @@ function render() {
     button.dataset.recordingId = r.id;
     button.classList.toggle('failed',r.failed);
     button.setAttribute('aria-current',String(r.id === selected));
-    for (const [tag,text] of [['strong',r.title],['small',r.date+' · '+r.duration],['small',r.status]]) {
+    for (const [tag,text] of [['strong',r.title],['small',r.date+' · '+r.duration],['small',r.listStatus || r.status]]) {
       const label = document.createElement(tag);
       label.textContent = text;
       if (tag === 'strong' && MODES[r.mode]) {
@@ -88,7 +91,10 @@ function render() {
   el('empty').hidden=!!row;
   el('empty').textContent=query || filter?'没有找到匹配的录音。':'还没有录音。';
   if (!row) return;
-  el('classify').hidden=!row.unclassified;
+  el('remote').hidden=!row.remote;
+  el('remote').onclick=()=>send('remote',row.remote);
+  el('delete').hidden=!!row.siteOnly;
+  el('classify').hidden=row.siteOnly || !row.unclassified;
   el('title').textContent=row.title;
   el('meta').textContent=row.date+' · '+row.duration;
   if (MODES[row.mode]) chip(row.mode, el('modeChip')); else el('modeChip').hidden = true;
@@ -111,8 +117,9 @@ function render() {
   el('restore').hidden=!row.archived || !!row[tab];
   el('summary').setAttribute('aria-pressed',String(tab==='analysis'));
   el('full').setAttribute('aria-pressed',String(tab==='transcript'));
-  document.querySelector('.tabs').hidden=row.unclassified || row.failed || !!row.setupHint;
-  if(row.unclassified)el('body').textContent='原音已存本机，可以先回听，再选择分类。';
+  document.querySelector('.tabs').hidden=row.siteOnly || row.unclassified || row.failed || !!row.setupHint;
+  if(row.siteOnly)el('body').textContent=row.analysis || '打开详情查看原声和整理进度。';
+  else if(row.unclassified)el('body').textContent='原音已存本机，可以先回听，再选择分类。';
   else if(row.failed)el('body').textContent='这条没整理成功：'+row.status.replace(/^失败 · /,'')+' 可以'+(row.canRetry?'点「重试」再试一次，或':'在保留原音后')+'删除它。';
   else if(row.setupHint)el('body').textContent=row.setupHint;
   else el('body').innerHTML=renderSafeMarkdown(row[tab] || (row.archived?'本机尚未缓存这份文字。':'处理完成后，文字会显示在这里。'));
@@ -148,7 +155,7 @@ el('confirmDelete').oncancel=e=>{if(busyDelete)e.preventDefault();};
 el('search').oninput=render;
 el('summary').onclick=()=>{tab='analysis';render()};
 el('full').onclick=()=>{tab='transcript';render()};
-for(const action of ['drive','retry','download','restore','settings','history','back']) el(action).onclick=()=>send(action);
+for(const action of ['drive','retry','download','restore','history','back']) el(action).onclick=()=>send(action);
 el('classify').onclick=()=>openModes(rows.find(r=>r.id===selected));
 function dayLabel(offset) {
   const day = new Date(target.date.slice(0,10)+'T00:00:00+08:00');
@@ -167,11 +174,11 @@ function openModes(row) {
   if(!row?.unclassified || el('confirmDelete').open)return;
   target=row;
   for(const card of document.querySelectorAll('.mode-card')){
-    card.disabled=(card.dataset.mode==='note' && row.seconds>600) || (card.dataset.mode==='diary' && row.seconds>1800);
+    card.disabled=(card.dataset.mode==='diary' && row.seconds>1800);
   }
   chosen=row.preferredMode;
-  if(!MODES[chosen] || document.querySelector('.mode-card[data-mode='+chosen+']').disabled)
-    chosen=row.seconds>600?'long':'note';
+  if(!['diary','long'].includes(chosen) || document.querySelector('.mode-card[data-mode='+chosen+']').disabled)
+    chosen=row.seconds>1800?'long':'diary';
   yesterday = false;
   el('longTitle').value = '';
   paintModes();
@@ -192,6 +199,10 @@ el('saveModes').onclick = () => {
 };
 el('copy').onclick=()=>send(tab==='analysis'?'copyAnalysis':'copyTranscript');
 chrome.webview.addEventListener('message',({data})=>{
+  if(data.deletedId){
+    local=local.filter(row=>row.id!==data.deletedId);
+    if(data.deletedSiteId)removedDesktop.add(data.deletedSiteId.toLowerCase());
+  }
   if(data.deletedId===deleteId){
     setDeleting(false);el('confirmDelete').close();
     el('listNotice').textContent=data.deletionWarning || '✓ 已删除「'+deleteTitle+'」';
@@ -205,9 +216,24 @@ chrome.webview.addEventListener('message',({data})=>{
       if(value && CSS.supports('color',value)) document.documentElement.style.setProperty('--'+name,value);
     if(data.scheme) document.documentElement.style.colorScheme=data.scheme;
   }
-  if(data.history!==undefined) el('history').hidden=!data.history;
+  if(typeof data.storageNotice==='string'){
+    el('storageNotice').textContent=data.storageNotice;
+    el('storageNotice').hidden=!data.storageNotice;
+  }
+  if(data.cloud){
+    cloud=data.cloud;
+    bridge=true;
+    el('catalogNotice').textContent=data.partial?'这里只显示部分录音。查找更早的记录，请点下方「最近删除与管理」。':'';
+  }
+  if(data.catalogNotice)el('catalogNotice').textContent=data.catalogNotice;
+  if(data.history!==undefined || bridge)el('history').hidden=!bridge && !data.history;
   if(data.sidebar!==undefined) el('back').hidden=!!data.sidebar;
-  if(data.rows) rows=data.rows;
+  if(data.rows)local=data.rows;
+  if(data.deletedId || data.rows || data.cloud){
+    // The website may still return its cached snapshot while the desktop deletion is queued.
+    cloud=cloud.filter(row=>row?.source!=='desktop' || !removedDesktop.has(String(row.id).toLowerCase()));
+    rows=catalog(local,cloud);
+  }
   if(data.select){filter='';el('search').value='';selected=data.select;}
   if(data.notice!==undefined && (!data.forId || data.forId===selected)) el('notice').textContent=data.notice;
   render();

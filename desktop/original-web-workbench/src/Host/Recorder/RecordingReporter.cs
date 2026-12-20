@@ -10,7 +10,7 @@ namespace Haoduoyu.OriginalUi.Recorder;
 internal sealed class NoteConflict : Exception { }
 internal sealed record NoteReceipt(string Date,bool Deleted);
 internal sealed class NoteDayRejected : Exception { }
-internal sealed record RecordingNote(string Id,string Date,string Text,string? RecordingScope=null);
+internal sealed record RecordingNote(string Id,string Date,string Text,string? RecordingScope=null,string? Label=null);
 
 /// <summary>
 /// 录完、四件套存进 Drive 以后：随手记存进今天的碎碎念，再把这一条报给网站录音库，网站和手机都能看到。

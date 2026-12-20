@@ -24,6 +24,11 @@ internal sealed partial class OriginalUiWindow
 
     private async Task ReadWebsiteFocus()
     {
+        // The browser may serve a cached response, or keep a request pending during network loss.
+        // An offline start must not depend on either response.
+        var generation=websiteGeneration;
+        if(await Core.ExecuteScriptAsync("navigator.onLine")=="false" || generation!=websiteGeneration)
+            throw new InvalidOperationException("当前离线");
         var data=await WebsiteCallAsync("focusCurrent",null);
         var today=data.GetProperty("today");
         websiteTodaySeconds=today.GetProperty("total_seconds").GetInt32();
@@ -31,6 +36,21 @@ internal sealed partial class OriginalUiWindow
         focusReadAt=FocusClock.GetUtcNow();
         websiteFocusSession=data.GetProperty("session").Clone();
         websiteFocusKnown=true;
+    }
+
+    private bool focusRefreshScheduled;
+    private async void ScheduleFocusRefresh()
+    {
+        if(focusRefreshScheduled)return;
+        focusRefreshScheduled=true;
+        var generation=websiteGeneration;
+        await Task.Delay(750);
+        focusRefreshScheduled=false;
+        if(generation!=websiteGeneration || surfaceClosed || loginPage)return;
+        var now=FocusClock.GetUtcNow();
+        if(now-focusReadAt<TimeSpan.FromMilliseconds(750))return;
+        nextFocusRead=now.AddSeconds(10);
+        await PollWebsiteFocus();
     }
 
     private async Task PollWebsiteFocus()
@@ -75,7 +95,9 @@ internal sealed partial class OriginalUiWindow
     {
         var local=Snapshot(now);
         if(focusReadAt==default){
-            view.DisplayFocus(local,now,focusFinished);return;
+            view.DisplayFocus(local,now,focusFinished);
+            if(local.Active)view.ShowLocalFocus();
+            return;
         }
         var beijing=now.ToOffset(TimeSpan.FromHours(8));
         var midnight=new DateTimeOffset(beijing.Date,beijing.Offset);
@@ -90,7 +112,7 @@ internal sealed partial class OriginalUiWindow
         if(local.Active){
             view.DisplayFocus(local,now,focusFinished);
             if(localFocusRecord!=null)total+=SinceMidnight(now,(int)(TimeSpan.FromMinutes(local.Planned)-local.Left(now)).TotalSeconds);
-            view.ShowWebsiteFocusTotal(total,websiteFocusKnown);
+            view.ShowLocalFocus();
             return;
         }
         var session=focus with {Remaining=TimeSpan.Zero,Started=null,Banked=TimeSpan.Zero};
@@ -110,13 +132,20 @@ internal sealed partial class OriginalUiWindow
     private async Task FocusAction(string action,GlassTodoView view,NativeTodo? row=null)
     {
 
+        var generation=websiteGeneration;
         var expected=websiteFocusSession;
         if(!await websiteFocusGate.WaitAsync(TimeSpan.FromSeconds(8)))return;
         try {
+            if(generation!=websiteGeneration || loginPage)return;
             if(LiveWebsite && websiteReady && !focus.Active){
                 try {await ReadWebsiteFocus();}catch(Exception){websiteFocusKnown=false;}
             }
-            if(!focus.Active && (websiteFocusKnown || HasWebsiteFocus)){
+            if(generation!=websiteGeneration || loginPage)return;
+            if(!focus.Active && !websiteFocusKnown && HasWebsiteFocus){
+                view.Feedback("离线中，联网后可继续操作共享专注",true);
+                return;
+            }
+            if(!focus.Active && websiteFocusKnown){
                 if(action is "start" or "again"){
                     if(HasWebsiteFocus)return;
                     await WebsiteCallAsync("focusStart",new {id=Guid.NewGuid(),plannedMinutes=action=="again"?5:focus.Unlimited?(int?)null:focus.Minutes,
@@ -137,8 +166,8 @@ internal sealed partial class OriginalUiWindow
                     "start"=>state.Start(now),"again"=>state.Again(now),"end"=>state.End(now),
                     _=>state.Started.HasValue?state.Pause(now):state.Resume(now)});
             }
-        } catch(Exception){SetWebsiteSyncStatus("专注操作等待网站确认，请核对当前状态。");}
-        finally {websiteFocusGate.Release();nextFocusRead=default;RefreshFocus();}
+        } catch(Exception){websiteFocusKnown=false;SetWebsiteSyncStatus("专注操作等待网站确认，请核对当前状态。");}
+        finally {websiteFocusGate.Release();nextFocusRead=FocusClock.GetUtcNow().AddSeconds(websiteFocusKnown?10:3);RefreshFocus();}
     }
 
     private void QueueFinishedFocus(FocusSession before,DateTimeOffset now)

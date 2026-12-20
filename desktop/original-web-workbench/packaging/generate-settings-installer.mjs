@@ -18,7 +18,7 @@ const appFiles = new Set([
   'Haoduoyu.Core.dll','Haoduoyu.NativeSticky.Core.dll','Haoduoyu.NativeSticky.Wpf.dll',
   'Microsoft.Windows.SDK.NET.dll','WinRT.Runtime.dll','WebView2Loader.dll','runtimes/win-x64/native/WebView2Loader.dll',
   ...['Core','Wpf','WinForms'].flatMap(part => ['dll','xml'].map(ext => `Microsoft.Web.WebView2.${part}.${ext}`)),
-  ...['index.html','page.css','page.js','safe-markdown.mjs','dom.mjs'].map(file => 'RecordingsPage/' + file),
+  ...['index.html','page.css','page.js','catalog.mjs','safe-markdown.mjs','dom.mjs'].map(file => 'RecordingsPage/' + file),
   ...['app.js','favicon.svg','glass.css','index.html','manifest.webmanifest','memos.css','mobile.css','offline.css',
     'review.css','style.css','sw-update.css','tokens.css','workbench.css'].map(site => 'site/' + site)
 ]);
@@ -97,7 +97,7 @@ export function generate({packageRoot, outputRoot}) {
   const family = manifest.profileProduct.slice('Haoduoyu'.length);
   const revision = family.slice('WindowsPreview20261118'.length);
   const title = preview ? '好多鱼工作台 体验版' : production ? '好多鱼工作台' : readonly ? `好多鱼 Windows 只读同步候选 ${revision}`.trimEnd() : '好多鱼 设置入口候选';
-  const version = production ? '3.11.1' : readonly ? '3.0.2' : '0.1.1';
+  const version = production ? '3.11.2' : readonly ? '3.0.2' : '0.1.1';
   const identity = `${version}${preview ? '-preview' : ''}-${manifestHash.slice(0,12)}`;
   const appId = manifest.profileProduct;
   const runKey=['Software','Microsoft','Windows','CurrentVersion','Run'].join(String.fromCharCode(92));

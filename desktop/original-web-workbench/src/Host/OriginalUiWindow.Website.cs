@@ -134,6 +134,22 @@ internal sealed partial class OriginalUiWindow
             if(raw.Length<120 && raw.StartsWith("\"desktop-settings/",StringComparison.Ordinal)){
                 DesktopSetting(JsonSerializer.Deserialize<string>(raw)!["desktop-settings/".Length..]);return;
             }
+            if(raw=="\"recording-notice-changed\""){
+                if(websiteReady && !loginPage && recordingPageReady)_=RefreshRecordingNotice();
+                return;
+            }
+            if(raw=="\"recording-settings\""){
+                var generation=websiteGeneration;
+                _=Dispatcher.InvokeAsync(()=>{
+                    if(!surfaceClosed && generation==websiteGeneration && websiteReady && !loginPage &&
+                        IsWebsite(core.Source))widgetRecorder?.Settings(this);
+                });
+                return;
+            }
+            if(raw=="\"focus-changed\""){
+                if(websiteReady && !loginPage)ScheduleFocusRefresh();
+                return;
+            }
             if (raw == JsonSerializer.Serialize(toggleToken)) {
                 if(websiteReady && !loginPage && widgetRecorder!=null)_=widgetRecorder.Toggle(this);
                 return;
@@ -215,6 +231,8 @@ internal sealed partial class OriginalUiWindow
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
         await core.AddScriptToExecuteOnDocumentCreatedAsync("""
             if(self===top && location.origin==='https://haoduoyu.xyz') {
+              Object.defineProperty(window,'__haoduoyuRecordingSettings',{value:true});
+              window.addEventListener('online',()=>chrome.webview.postMessage('focus-changed'));
               // Bind before site scripts run. A synthetic click or a plain web message cannot open the native mic.
               const toggle=chrome.webview.postMessage.bind(chrome.webview,'__TOGGLE__');
               let state={};
@@ -321,6 +339,15 @@ internal sealed partial class OriginalUiWindow
                 // documentElement only exists once parsing starts, so observe it here, not at document creation.
                 // The site can finish loading its recording flag, or replace its navigation,
                 // while the local library is already open.
+                // The site's persistent storage warning sits outside #app, beneath the WPF overlay.
+                let lastNotice='';
+                new MutationObserver(()=>{
+                  const text=document.getElementById('rl-held-notice')?.textContent || '';
+                  if(text===lastNotice)return;
+                  lastNotice=text;
+                  if(document.documentElement.hasAttribute('data-desktop-recordings-open'))
+                    chrome.webview.postMessage('recording-notice-changed');
+                }).observe(document.body,{childList:true,subtree:true,characterData:true});
                 let historyAvailable;
                 const syncHistory=()=>{
                   if(!document.documentElement.hasAttribute('data-desktop-recordings-open')){

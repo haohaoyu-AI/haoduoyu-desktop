@@ -194,17 +194,50 @@ public partial class GlassTodoView : UserControl
         else Pin.ClearValue(ForegroundProperty);
     }
 
-    public void EnableRecorder(Func<Task> toggle,Action settings,Action cycleMode)
+    public void EnableRecorder(Func<Task> toggle,Action settings,Func<Task,Task> speak,Func<string,Task> retry)
     {
         RecordButton.Visibility=RecordingSettings.Visibility=Visibility.Visible;
-        RecordingModeButton.Click+=(_,_)=>cycleMode();
+        HoldSpeech.Visibility=Visibility.Visible;
+        TaskCompletionSource<bool>? release=null;
+        HoldSpeech.PreviewMouseLeftButtonDown+=async (_,e)=>{
+            e.Handled=true;
+            if(release!=null || !HoldSpeech.CaptureMouse())return;
+            var held=release=new(TaskCreationOptions.RunContinuationsAsynchronously);
+            try{await speak(held.Task);}
+            finally{release=null;HoldSpeech.ReleaseMouseCapture();}
+        };
+        HoldSpeech.PreviewMouseLeftButtonUp+=(_,e)=>{e.Handled=true;HoldSpeech.ReleaseMouseCapture();};
+        HoldSpeech.LostMouseCapture+=(_,_)=>release?.TrySetResult(true);
+        RetrySpeech.Click+=async (_,_)=>{
+            if(speechChoices.Length==1){await retry(speechChoices[0].Id);return;}
+            if(speechChoices.Length==0)return;
+            var menu=new ContextMenu{PlacementTarget=RetrySpeech,Placement=System.Windows.Controls.Primitives.PlacementMode.Top};
+            RetrySpeech.ContextMenu=menu;
+            int index=0;
+            foreach(var choice in speechChoices){
+                var item=new MenuItem{Header=$"{++index}. {choice.Caption}",Tag=choice.Id};
+                item.Click+=async (_,_)=>{menu.IsOpen=false;await retry(choice.Id);};
+                menu.Items.Add(item);
+            }
+            menu.IsOpen=true;
+        };
         RecordButton.Click+=async (_,_)=>await toggle();
         RecordingSettings.Click+=(_,_)=>{MoreMenu.IsOpen=false;settings();};
     }
 
+    private (string Id,string Caption)[] speechChoices=[];
+    public void ShowSpeechRetry((string Id,string Caption)[] choices)
+    {
+        if(RetrySpeech.ContextMenu is {} menu)menu.IsOpen=false;
+        RetrySpeech.ContextMenu=null;
+        speechChoices=choices;
+        RetrySpeech.Content=choices.Length>1?$"重试 {choices.Length}":"重试";
+        RetrySpeech.Visibility=choices.Length>0?Visibility.Visible:Visibility.Collapsed;
+    }
+
     private string lastRecordingStatus="";
     private DateTimeOffset showRecordingStatusUntil;
-    public void RecorderState(bool recording,bool changing,TimeSpan elapsed,string status,string modeLabel)
+    public void RecorderState(bool recording,bool changing,TimeSpan elapsed,string status)
     {
         RecordButton.IsEnabled=!changing;
         RecordButton.Content=recording?"\uE71A":"\uE720";
@@ -222,8 +255,6 @@ public partial class GlassTodoView : UserControl
         RecordingClock.TextTrimming=TextTrimming.CharacterEllipsis;
         RecordingClock.ToolTip=status;
         RecordingClock.Visibility=show?Visibility.Visible:Visibility.Collapsed;
-        RecordingModeButton.Content=modeLabel;
-        RecordingModeButton.Visibility=show || changing?Visibility.Collapsed:Visibility.Visible;
         DateText.Visibility=show?Visibility.Collapsed:Visibility.Visible;
         CollapseButton.IsEnabled=!recording && !changing;
         if(recording)RecordButton.SetResourceReference(ForegroundProperty,"AccentBrush");

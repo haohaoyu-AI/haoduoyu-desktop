@@ -39,7 +39,8 @@ internal sealed class RecordingWebsite(HttpClient http)
         using var request=RecordingWebsite.Request(System.Net.Http.HttpMethod.Put,"note-entries/"+id.ToString("D"),note.RecordingScope);
         request.Headers.Add("X-Note-Labels-Version","3");
         request.Content=new System.Net.Http.StringContent(JsonSerializer.Serialize(new {
-            date=note.Date,category="life",text=note.Text,labels=Array.Empty<string>(),version=0,save_id=note.Id
+            date=note.Date,category=note.Label=="工作"?"work":"life",text=note.Text,
+            labels=note.Label switch {null=>Array.Empty<string>(),"生活" or "工作"=>new[]{note.Label},_=>new[]{"生活",note.Label}},version=0,save_id=note.Id
         }),System.Text.Encoding.UTF8,"application/json");
         using var response=await http.SendAsync(request,cancel);
         if((int)response.StatusCode==409)throw new NoteConflict();

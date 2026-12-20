@@ -159,7 +159,7 @@ internal static class Program
                     for(int i=0;i<200;i++){
                         var page=Children<WebView2CompositionControl>(owner).FirstOrDefault(b=>b.CoreWebView2?.Source?.Contains("library.recordings.invalid")==true)?.CoreWebView2;
                         if(page!=null && await page.ExecuteScriptAsync("document.querySelector('#modes')?.open")=="true"){
-                            await page.ExecuteScriptAsync("document.querySelector('[data-mode=note]').click();document.querySelector('#saveModes').click()");
+                            await page.ExecuteScriptAsync("document.querySelector('[data-mode=diary]').click();document.querySelector('#saveModes').click()");
                             return;
                         }
                         await Task.Delay(100);
@@ -189,8 +189,31 @@ internal static class Program
                     })()
                     """;
                 await Until(fitsSidebar);
+                await Until("window.__haoduoyuRecordingSettings===true && Object.getOwnPropertyDescriptor(window,'__haoduoyuRecordingSettings').writable===false");
                 await PageShot(owner.Core,"00-first-launch");
                 if(fresh){
+                    await owner.Core.ExecuteScriptAsync("document.querySelector('[data-nav=settings]').click()");
+                    await Until("!!document.querySelector('[data-action=settings-tab][data-tab=todo]')");
+                    await owner.Core.ExecuteScriptAsync("document.querySelector('[data-action=settings-tab][data-tab=todo]').click()");
+                    await Until("[...document.querySelectorAll('#desktop-widget-tags-settings button')].some(b=>b.textContent==='Windows 录音设置与用量')");
+                    await owner.Core.ExecuteScriptAsync("document.querySelector('#desktop-widget-tags-settings').scrollIntoView({block:'center'})");
+                    await PageShot(owner.Core,"00-settings");
+                    var target=JsonSerializer.Deserialize<double[]>(await owner.Core.ExecuteScriptAsync("""
+                        (()=>{
+                            const b=[...document.querySelectorAll('#desktop-widget-tags-settings button')].find(b=>b.textContent==='Windows 录音设置与用量');
+                            b.scrollIntoView({block:'center',behavior:'instant'});
+                            const r=b.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2];
+                        })()
+                        """))!;
+                    foreach(var type in new[]{"mousePressed","mouseReleased"})
+                        await owner.Core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent",JsonSerializer.Serialize(new{type,x=target[0],y=target[1],button="left",clickCount=1}));
+                    Window? SettingsDialog()=>Application.Current.Windows.OfType<Window>().FirstOrDefault(w=>w.Title=="录音设置" && w.IsVisible);
+                    await Wait(()=>SettingsDialog()!=null,12,"总设置未能打开录音设置");
+                    var settings=SettingsDialog()!;
+                    await Task.Delay(300);
+                    Shot(settings,evidence,"00-recording-settings");
+                    settings.Close();
+                    owner.Activate();
                     await Sidebar(owner);
                     await CheckFirstSecond(owner,recorder,"fresh install");
                     await Until(fitsSidebar+" && document.querySelector('[data-desktop-record] time').offsetWidth>0");
@@ -207,6 +230,22 @@ internal static class Program
                     if(!library.List().Single().Unclassified || model.Processing || await freshPage.ExecuteScriptAsync("!document.querySelector('#classify').hidden && !document.querySelector('#modes').open")!="true")
                         throw new IOException("Unclassified recording must stay local");
                     await PageShot(freshPage,"03-pending");
+                    if(await freshPage.ExecuteScriptAsync("document.querySelectorAll('.mode-card').length===2 && !document.querySelector('[data-mode=note],header #settings,header #history')")!="true")
+                        throw new IOException("Unexpected recording choices or duplicate navigation");
+                    // Supply exactly the JSON the host would post after the new site's recordingIndex.
+                    // The pinned old page stays unmodified. No cloud media request is issued.
+                    freshPage.PostWebMessageAsJson(JsonSerializer.Serialize(new {cloud=new object[]{
+                        new {id="archive:demo",source="dedao",title="合成访谈记录",business_day="2026-12-14",mode="long",status_label="可回听"},
+                        new {id="mobile-demo",source="app",title="合成手机日记",business_day="2026-12-15",mode="diary",status_label="已整理"},
+                        new {id="web-demo",source="web",title="合成网页录音",business_day="2026-12-16",localOnly=true,status="failed",status_label="失败，可重试"}
+                    }}));
+                    await freshPage.ExecuteScriptAsync("document.querySelector('[data-filter]').click()");
+                    for(int i=0;i<50 && await freshPage.ExecuteScriptAsync("document.querySelectorAll('[data-recording-id]').length===4")!="true";i++)await Task.Delay(100);
+                    if(await freshPage.ExecuteScriptAsync("document.querySelectorAll('[data-recording-id]').length===4 && document.querySelector('#list').innerText.includes('本机待传')")!="true")
+                        throw new IOException("Missing site, archive or pending row");
+                    await PageShot(freshPage,"04-merged-cards");
+                    await freshPage.ExecuteScriptAsync("document.querySelector('#back').click()");
+                    await RealMicrophone.CheckSpeech(owner,recorder,evidence);
                     await recorder.Shutdown();code=0;return;
                 }
                 if(local==null)throw new IOException("Missing migration fixture");
@@ -374,6 +413,13 @@ internal static class Program
             await Until(core,"document.getElementById('modes').open");
             var saved=Jobs().Except(before).Single();
             if(Read(saved)?.Phase!="unclassified" || Report(saved)!=null)throw new IOException("Recording processed before classification");
+            await Until(core,"document.querySelectorAll('.mode-card').length===2 && !document.querySelector('[data-mode=note]')");
+            if(mode=="note"){
+                // Replay the legacy queue path without exposing a new note choice.
+                await core.ExecuteScriptAsync("document.querySelector('#cancelModes').click()");
+                await recorder.Classify(saved,"note",false,"");
+                return saved;
+            }
             if(mode=="long"){
                 await core.ExecuteScriptAsync("document.querySelector('#cancelModes').click();document.querySelector('[data-filter=pending]').click()");
                 await Until(core,"!document.querySelector('#classify').hidden && document.querySelector('audio').duration>0");
@@ -425,7 +471,7 @@ internal static class Program
         // ① 随手记：存进今天的碎碎念，再报给网站录音库（带上碎碎念编号，网站就不会再记一遍）。
         model.Transcript="0:00 下午三点去楼下取快递，顺便买两瓶酱油。";
         model.Analysis="## 取快递和买酱油\n\n下午三点去楼下取快递，顺便买两瓶酱油。";
-        var note=await Record("note","21-选模式-随手记","22-随手记-录音中");
+        var note=await Record("note",null);
         await Finished(note,note:true,reported:true);
         var noteJob=library.Read(note);
         var noteReport=Report(note) ?? throw new IOException("随手记 was not reported");

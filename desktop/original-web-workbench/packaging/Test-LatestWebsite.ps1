@@ -1,5 +1,5 @@
 param([Parameter(Mandatory)][string]$AppDir,[Parameter(Mandatory)][string]$Evidence,
-      [ValidateSet('latest-website','layout-before','layout-fresh','layout-upgrade','layout-stable')][string]$Phase='latest-website')
+      [ValidateSet('latest-website','layout-before','layout-fresh','layout-upgrade','layout-stable','layout-bridge')][string]$Phase='latest-website')
 # 3.10 验收：安装好的桌面端打开最新网站；网站从旧版（素描皮肤之前）发到最新版后，窗口最小化时自动换上。
 $ErrorActionPreference='Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows') {throw 'Temporary Windows runner required'}
@@ -8,9 +8,11 @@ $temp=$env:RUNNER_TEMP
 $site=Join-Path $root 'latest-website'
 $old='78ef63a07564c650c682045957cfdfdeb052dced'
 if ($Phase -like 'layout-*') {
-    $site=Join-Path $root 'feedback-website'
+    $site=Join-Path $root $(if($Phase -eq 'layout-bridge'){'bridge-website'}else{'feedback-website'})
     $old='1ba15bdff3a21439e64bd6a167a9551bbef5cd53'
 }
+# Use the committed build 211 shell byte-for-byte, including its original manifest.
+if ($Phase -eq 'layout-bridge') { $old='0cba31e1b2ea282c4e0f3aa16eca27962091b43b' }
 git -C $site archive -o "$temp/$Phase-old.zip" $old public
 if($LASTEXITCODE){throw 'Cannot prepare the previous website'}
 Expand-Archive "$temp/$Phase-old.zip" "$temp/$Phase-old" -Force
@@ -57,6 +59,17 @@ try {
     }
     dotnet run --project (Join-Path $PSScriptRoot '../tests/WindowEvidence/WindowEvidence.csproj') -c Release "-p:AppDir=$AppDir" -- $AppDir $Phase $Evidence "$temp/window-seed.js"
     if($LASTEXITCODE){throw 'Latest website walkthrough failed'}
+    if ($Phase -eq 'layout-bridge') {
+        # Restart the installed host against its existing profile without any HTTP responses.
+        Set-Content "$temp/bridge-offline" 'offline'
+        try {
+            dotnet run --no-build --project (Join-Path $PSScriptRoot '../tests/WindowEvidence/WindowEvidence.csproj') -c Release "-p:AppDir=$AppDir" -- $AppDir $Phase "$Evidence/restart" "$temp/window-seed.js"
+            if($LASTEXITCODE){throw 'Cold offline restart or reconnection failed'}
+        } finally { Remove-Item "$temp/bridge-offline" -ErrorAction SilentlyContinue }
+        # Separate empty WebView2 profile. The same loopback fixture still serves the candidate.
+        dotnet run --no-build --project (Join-Path $PSScriptRoot '../tests/WindowEvidence/WindowEvidence.csproj') -c Release "-p:AppDir=$AppDir" -- $AppDir layout-bridge-clean "$Evidence/clean" "$temp/window-seed.js"
+        if($LASTEXITCODE){throw 'Fresh website profile failed'}
+    }
 } finally {
     Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
     Copy-Item "$temp/latest-fixture-errors.txt" (Join-Path $Evidence 'fixture-errors.txt') -ErrorAction SilentlyContinue

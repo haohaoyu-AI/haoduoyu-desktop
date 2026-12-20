@@ -57,7 +57,7 @@ jobs:
           }
           ./desktop/original-web-workbench/packaging/Build-ReadOnlyInstaller.ps1 @stamp -Production -Preview:$preview -OutputRoot $build -WixPath "$env:RUNNER_TEMP/wix/wix.exe"
           ./desktop/original-web-workbench/packaging/Prepare-GitHubRelease.ps1 -BuildRoot $build -Bundle "$env:GITHUB_WORKSPACE/release-assets" -Tag $env:RELEASE_TAG
-      - name: Upgrade the published 3.11.0 installation with the stable release asset
+      - name: Upgrade the published 3.11.1 installation with the stable release asset
         if: "!contains(github.ref_name, '-preview')"
         env:
           GH_TOKEN: ${{ github.token }}
@@ -89,6 +89,24 @@ jobs:
           Export-PfxCertificate -Cert $cert -FilePath "$temp/website-test.pfx" -Password $password | Out-Null
           Export-Certificate -Cert $cert -FilePath "$temp/website-test.cer" | Out-Null
           Import-Certificate -FilePath "$temp/website-test.cer" -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+      - if: github.event_name == 'pull_request' && github.head_ref == 'codex/desktop-141'
+        uses: actions/checkout@v4
+        with:
+          repository: haohaoyu-AI/haoduoyu-web
+          ref: bf47b06d17f3f38d65dd622322804c5c169064ab
+          path: bridge-website
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Exercise the installed Windows bridge against the isolated trial website
+        if: github.event_name == 'pull_request' && github.head_ref == 'codex/desktop-141'
+        working-directory: bridge-website
+        run: |
+          npm ci
+          npm run build
+          $command=(Get-Item 'HKCU:\Software\Classes\haoduoyudesktop\shell\open\command').GetValue('')
+          if($command -notmatch '^"([^"]+)"'){throw 'No installed stable application'}
+          $app=Split-Path -Parent $Matches[1]
+          ../desktop/original-web-workbench/packaging/Test-LatestWebsite.ps1 -AppDir $app -Evidence "$env:RUNNER_TEMP/update-evidence/bridge" -Phase layout-bridge
       - name: Capture settings, recorder and widget from the upgraded stable installation
         if: github.event_name == 'pull_request'
         run: |

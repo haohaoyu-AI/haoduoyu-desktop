@@ -30,9 +30,14 @@ internal static class LayoutEvidence
         var scope=File.ReadAllText(Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"layout-scope.txt"));
         string queued="";
         var tone=Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"recording-tone.mp3");
-        foreach(var stage in new[]{"unclassified","queued","done"}){
+        var offline=Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"bridge-offline");
+        bool restart=phase=="layout-bridge" && File.Exists(offline);
+        var jobIndex=offline+".jobs";
+        if(!restart && phase=="layout-bridge")File.WriteAllText(jobIndex,"");
+        if(!restart)foreach(var stage in new[]{"unclassified","queued","done"}){
             var id=Guid.NewGuid().ToString("N");
             var dir=Directory.CreateDirectory(Path.Combine(data,"WidgetRecordings",id)).FullName;
+            if(phase=="layout-bridge")File.AppendAllLines(jobIndex,new[]{dir});
             if(stage=="queued")queued=dir;
             File.Copy(tone,Path.Combine(dir,"音频.mp3"));
             if(stage=="done"){
@@ -75,11 +80,14 @@ internal static class LayoutEvidence
                               const r=el.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
                               if(!el.contains(document.elementFromPoint(x,y)))return null;
                               window.trustedHit=false;
-                              if(CLICK)window.addEventListener('click',e=>window.trustedHit=e.isTrusted&&e.composedPath().includes(el),
+                              // Data refreshes can replace a calendar or focus button between hover and click.
+                              // Check the actual trusted event path against the same selector.
+                              if(CLICK)window.addEventListener('click',e=>window.trustedHit=e.isTrusted&&
+                                e.composedPath().some(node=>node===el || node.matches?.(SELECTOR)),
                                 {once:true,capture:true});
                               return [x,y];
                             })(ELEMENT)
-                            """.Replace("ELEMENT",query).Replace("CLICK",click?"true":"false").Replace("SCROLL",scroll?"true":"false"));
+                            """.Replace("ELEMENT",query).Replace("SELECTOR",JsonSerializer.Serialize(selector)).Replace("CLICK",click?"true":"false").Replace("SCROLL",scroll?"true":"false"));
                         if(JsonSerializer.Deserialize<double[]>(json) is { Length:2 } point){
                             if(!click){capture.Mark("Visible "+selector+" "+json);return;}
                             async Task<bool> Hovered()=>await web.ExecuteScriptAsync(query+"?.matches(':hover')")=="true";
@@ -96,7 +104,7 @@ internal static class LayoutEvidence
                                 await Task.Delay(130);
                                 if(await Hovered()){
                                     capture.ClickCursor();
-                                    if(selector=="#history" || await Hit()){
+                                    if((selector=="#history" || selector=="#remote") || await Hit()){
                                         capture.Mark("Windows click "+selector+" "+json);
                                         return;
                                     }
@@ -118,10 +126,10 @@ internal static class LayoutEvidence
                                 capture.Mark($"WebView2 pointer {selector} {x},{y}");
                                 await Mouse("mousePressed");
                                 try{await Mouse("mouseReleased");}
-                                catch(Exception ex) when(selector=="#history" && ex is InvalidOperationException or System.Runtime.InteropServices.COMException){
+                                catch(Exception ex) when((selector=="#history" || selector=="#remote") && ex is InvalidOperationException or System.Runtime.InteropServices.COMException){
                                     // The history action disposes its own WebView. The main view must show the result.
                                 }
-                                if(selector=="#history" || await Hit())return;
+                                if((selector=="#history" || selector=="#remote") || await Hit())return;
                                 break;
                             }
                             throw new IOException("No trusted click: "+selector);
@@ -268,6 +276,14 @@ internal static class LayoutEvidence
                 window.Width=SystemParameters.WorkArea.Width;
                 window.Activate();
                 await Task.Delay(500);
+                if(phase=="layout-bridge-clean"){
+                    await BridgeEvidence.Check215(Js,Wait,capture);
+                    await capture.Still("00-clean-215");
+                    await BridgeEvidence.FirstNavigation(window,Js,Wait,capture);
+                }else if(phase=="layout-bridge"){
+                    if(restart)await BridgeEvidence.Restart(window,offline,capture,Js,Wait,Target);
+                    else await BridgeEvidence.Check(window,output,scope,capture,Js,Wait,Target);
+                }else{
                 await Target("#site-nav [data-nav=settings]");
                 await Wait("document.querySelector('#desktop-update-settings')");
                 await Task.Delay(650);
@@ -341,6 +357,7 @@ internal static class LayoutEvidence
                         await Target("#site-nav [data-nav=notes]");
                         await Library(prefix,false);
                     }
+                }
                 }
                 if(!passed)throw new IOException("Layout checks failed, see timeline");
                 exit=0;

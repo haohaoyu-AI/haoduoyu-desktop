@@ -9,6 +9,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Input;
 using Haoduoyu.OriginalUi;
 using Haoduoyu.OriginalUi.Recorder;
 using Microsoft.Web.WebView2.Core;
@@ -161,6 +162,132 @@ internal static class RealMicrophone
         }
     }
 
+    internal static async Task CheckSpeech(OriginalUiWindow owner,WidgetRecorder recorder,string evidence)
+    {
+        owner.Activate();
+        owner.Caption.Widget.IsChecked=true;
+        await Wait(()=>Widget()!=null,30,"挂件没有打开");
+        var widget=Widget()!;
+        var view=(FrameworkElement)widget.Content;
+        T Find<T>(string name) where T:FrameworkElement=>(T)view.FindName(name);
+        var flag=Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"reject-widget-note");
+        var trace=Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"speech-trace");
+        File.Delete(trace);
+        var speech=Path.Combine(recorder.Store,"speech");
+        var mic=Find<Button>("HoldSpeech");
+        var retry=Find<Button>("RetrySpeech");
+        var input=Find<TextBox>("DraftBox");
+        var feedback=Find<TextBlock>("WidgetFeedback");
+        async Task Snap(string name){
+            widget.Activate();widget.UpdateLayout();await Task.Delay(250);
+            Screen(Path.Combine(evidence,name+".png"),widget);
+        }
+        try{
+            Find<RadioButton>("NoteTab").IsChecked=true;
+            await Wait(()=>mic.IsVisible && input.IsVisible,15,"没有碎碎念输入或语音按钮");
+            input.Text="合成打字草稿 #散步";
+            await Snap("05-widget-typing");
+            File.WriteAllText(flag,"reject");
+            mic.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice,Environment.TickCount,MouseButton.Left){
+                RoutedEvent=UIElement.PreviewMouseLeftButtonDownEvent});
+            await Wait(()=>feedback.Text.Contains("正在听"),8,"按住说话未启动");
+            await Snap("06-widget-speaking");
+            var receiptPath=Path.Combine(Directory.GetDirectories(speech).Single(),"pending.json");
+            Directory.CreateDirectory(receiptPath+".tmp");
+            mic.ReleaseMouseCapture();
+            await Wait(()=>retry.IsVisible && !recorder.Changing,30,"回执写入失败后没有重试");
+            Directory.Delete(receiptPath+".tmp");
+            if(!File.Exists(Path.Combine(Path.GetDirectoryName(receiptPath)!,RecordingFiles.Audio)) ||
+                !File.ReadAllLines(trace).SequenceEqual(new[]{"audio"}))
+                throw new IOException("回执未落盘时不应保存文字或清除原声");
+            await Snap("07-widget-storage-failure");
+            retry.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Wait(()=>retry.IsVisible && !recorder.Changing,30,"模拟保存失败后没有重试");
+            var dir=Directory.GetDirectories(speech).Single();
+            var receipt=Path.Combine(dir,"pending.json");
+            var audio=Path.Combine(dir,RecordingFiles.Audio);
+            if(!File.Exists(audio) || !File.ReadAllText(receipt).Contains(Path.GetFileName(dir)))
+                throw new IOException("语音暂存或编号丢失");
+            await Snap("07-widget-retry");
+            var note=System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(receipt))!;
+            var today=DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8));
+            var yesterday=today.AddDays(-1).ToString("yyyy-MM-dd");
+            note["Date"]=yesterday;
+            File.WriteAllText(receipt,note.ToJsonString());
+            File.Delete(flag);
+            retry.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Wait(()=>!recorder.Changing,30,"语音重试超时");
+            if(File.Exists(audio) || File.Exists(receipt) || retry.IsVisible || input.Text!="合成打字草稿 #散步")
+                throw new IOException("重试未确认或影响打字草稿 "+feedback.Text);
+            var prefix=Path.GetFileName(dir)+" ";
+            if(!File.ReadAllLines(trace).SequenceEqual(new[]{"audio","audio","rejected",prefix+yesterday,prefix+today.ToString("yyyy-MM-dd")}))
+                throw new IOException("跨日重试必须沿用原编号且只转写一次");
+            await Snap("08-widget-confirmed");
+            // Both takes fail before transcription. The first stays silent, then conflicts repeatedly.
+            var mode=flag+".speech";
+            File.WriteAllText(mode,"offline");
+            async Task<string> OfflineTake(int count){
+                var previous=recorder.PendingSpeech().Select(x=>x.Id).ToHashSet();
+                mic.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice,Environment.TickCount,MouseButton.Left){
+                    RoutedEvent=UIElement.PreviewMouseLeftButtonDownEvent});
+                await Wait(()=>feedback.Text.Contains("正在听"),8,"合成离线按住说话未启动");
+                mic.ReleaseMouseCapture();
+                await Wait(()=>!recorder.Changing && recorder.PendingSpeech().Count()==count,20,"离线语音未保留");
+                return recorder.PendingSpeech().Single(x=>!previous.Contains(x.Id)).Id;
+            }
+            var first=await OfflineTake(1);
+            var second=await OfflineTake(2);
+            var account=recorder.Reporter.Identity;
+            var other=new RecordingIdentity(new string('b',64),"other");
+            MenuItem Choice(string id){
+                retry.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                return retry.ContextMenu!.Items.OfType<MenuItem>().Single(x=>Equals(x.Tag,id));
+            }
+            var stale=Choice(first);
+            recorder.Unlock(other);
+            stale.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            if(retry.IsVisible || recorder.PendingSpeech().Any() || recorder.Changing)
+                throw new IOException("换号后仍能访问旧语音");
+            recorder.Unlock(account);
+            File.WriteAllText(mode,"silent");
+            async Task RetryChoice(string id){
+                var item=Choice(id);
+                await Task.Delay(250);
+                if(id==second)Screen(Path.Combine(evidence,"09-select-speech.png"),null);
+                item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                await Wait(()=>!recorder.Changing,20,"单项语音重试未结束");
+            }
+            await RetryChoice(first);
+            if(recorder.PendingSpeech().Count()!=2)throw new IOException("静音丢失");
+            File.WriteAllText(mode,first);
+            await RetryChoice(first);
+            await RetryChoice(first);
+            await RetryChoice(second);
+            if(recorder.PendingSpeech().Single().Id!=first || !File.Exists(Path.Combine(speech,first,RecordingFiles.Audio)) ||
+                File.Exists(Path.Combine(speech,second,RecordingFiles.Audio)) || File.Exists(Path.Combine(speech,second,"pending.json")) ||
+                File.ReadAllLines(trace).Count(line=>line=="conflict "+first)!=2 ||
+                File.ReadAllLines(trace).Count(line=>line.StartsWith(second+" "))!=1 || input.Text!="合成打字草稿 #散步")
+                throw new IOException("多条暂存重试串号、丢失或重复提交");
+            await Snap("10-second-saved");
+            File.Delete(mode);
+            await recorder.Shutdown();
+            var restarted=new WidgetRecorder(Path.GetDirectoryName(recorder.Store)!);
+            try{
+                restarted.Unlock(other);
+                if(restarted.PendingSpeech().Any())throw new IOException("重启换号泄露旧暂存");
+                restarted.Unlock(account);
+                if(restarted.PendingSpeech().Single().Id!=first ||
+                    !new RecordingLibrary(restarted.Store,account).List().Single().Unclassified)
+                    throw new IOException("重启未恢复原账号的语音或待归类录音");
+            }finally{await restarted.Shutdown();}
+        }finally{
+            File.Delete(flag);
+            mic.ReleaseMouseCapture();
+            widget.Close();
+        }
+    }
+
     internal static async Task CheckModeSwitch(OriginalUiWindow owner,WidgetRecorder recorder,string previousDiary,string evidence)
     {
         // The migration index also contains unowned 3.10.0 jobs. Replay the exact
@@ -172,13 +299,10 @@ internal static class RealMicrophone
         await Wait(()=>Widget()!=null,30,"挂件没有打开");
         var widget=Widget()!;
         var view=(FrameworkElement)widget.Content;
-        var mode=(Button)view.FindName("RecordingModeButton");
+        if(view.FindName("RecordingModeButton")!=null)throw new IOException("录前仍有模式切换");
         var record=(Button)view.FindName("RecordButton");
         var timer=(TextBlock)view.FindName("RecordingClock");
         static void Click(Button button)=>button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        async Task Label(string expected){
-            await Wait(()=>mode.IsVisible && Equals(mode.Content,expected),45,"挂件与主窗口未同步到"+expected);
-        }
         async Task Snap(string name){
             widget.Activate();widget.UpdateLayout();await Task.Delay(300);
             Screen(Path.Combine(evidence,name+".png"),widget);
@@ -187,14 +311,8 @@ internal static class RealMicrophone
             var appearance=widget.GetType().GetMethod("SetAppearance")!;
             foreach(var skin in new[]{"Light","Dark"}){
                 appearance.Invoke(widget,[Enum.Parse(appearance.GetParameters()[0].ParameterType,skin)]);
-                foreach(var label in new[]{"随手记","日记","长录音"}){
-                    await Label(label);
-                    if(!mode.Focusable || !Equals(mode.ToolTip,"点一下切换录音模式"))throw new IOException("模式标签不能聚焦或缺少切换提示");
-                    await Snap("50-"+skin+"-"+label);
-                    Click(mode);
-                }
+                await Snap("50-"+skin+"-一点即录");
             }
-            await Label("随手记");
             await owner.Core.ExecuteScriptAsync("document.querySelector('[data-desktop-recordings]').click()");
             CoreWebView2? Reader()=>Children<WebView2CompositionControl>(owner)
                 .FirstOrDefault(b=>b.CoreWebView2?.Source?.Contains("library.recordings.invalid")==true)?.CoreWebView2;
@@ -205,9 +323,6 @@ internal static class RealMicrophone
                 throw new IOException("录音页未显示："+js);
             }
             await Until("document.readyState==='complete' && !document.getElementById('record')");
-            Click(mode);
-            await Label("日记");
-            await Snap("51-挂件切到日记");
             var existing=library.List();
             if(!existing.Any(r=>r.Id==previousDiary && r.Mode=="diary" && r.HasAudio))
                 throw new IOException("当前账号此前归档的日记缺失");
@@ -216,13 +331,13 @@ internal static class RealMicrophone
             var before=existing.Select(r=>r.Id).ToHashSet();
             Click(record);
             await Wait(()=>timer.IsVisible && timer.Text.StartsWith("● 00:") && timer.Text!="● 00:00" && recorder.Elapsed.TotalSeconds>=1.5,20,"未见录音计时");
-            if(mode.IsVisible || recorder.LastMode!="diary")throw new IOException("录音时还可切换模式或模式错误");
+
             await Snap("52-日记录音中");
             if(await owner.Core.ExecuteScriptAsync("document.querySelector('[data-desktop-record]').dataset.active==='true'")!="true")
                 throw new IOException("挂件录音没有反映到侧栏");
             await Program.Sidebar(owner);
-            await Until("document.querySelector('#modes').open && document.querySelector('[data-mode=diary]').getAttribute('aria-checked')==='true'");
-            await page.ExecuteScriptAsync("document.querySelector('#saveModes').click()");
+            await Until("document.querySelector('#modes').open && document.querySelectorAll('[data-mode]').length===2");
+            await page.ExecuteScriptAsync("document.querySelector('[data-mode=diary]').click();document.querySelector('#saveModes').click()");
             await Wait(()=>library.List().Any(r=>!before.Contains(r.Id) && r.HasAudio && r.Mode=="diary"),30,"日记未存入录音库");
             var id=library.List().Single(r=>!before.Contains(r.Id)).Id;
             var job=library.Read(id);
@@ -252,10 +367,6 @@ internal static class RealMicrophone
             }
             await PageShot("53-录音列表-今天的日记");
             await Until($"!document.querySelector(\"[data-recording-id='{unowned}']\")");
-            await Label("日记");
-            Click(mode);
-            await Label("长录音");
-            await Snap("55-挂件切到长录音");
             await page.ExecuteScriptAsync("document.getElementById('back').click()");
         }finally{widget.Close();}
     }
