@@ -37,6 +37,7 @@ $appDir=Split-Path -Parent $installedExe
 dotnet run --project "$PSScriptRoot/../tests/WidgetRecorder" -c Release
 if ($LASTEXITCODE) {throw 'Synthetic audio fixture failed'}
 function Check-RecordingUpgrade($phase,$installed) {
+    $appDir=Split-Path -Parent $installed
     $workspace=Join-Path $env:LOCALAPPDATA 'HaoduoyuDesktop/v1'
     dotnet run --project "$PSScriptRoot/../tests/StableUpdate" -c Release "-p:AppDir=$appDir" -- (Split-Path -Parent $installed) $phase $workspace "$env:RUNNER_TEMP/recording-tone.mp3"
     if ($LASTEXITCODE) {throw "Installed recording retention check failed: $phase"}
