@@ -314,15 +314,20 @@ internal static class BridgeEvidence
                 db.close();
                 window.originalTx=IDBDatabase.prototype.transaction;
                 IDBDatabase.prototype.transaction=function(...args){
-                  if(this.name==='haoduoyu-recording-outbox' && args[1]==='readwrite')
+                  if(this.name==='haoduoyu-recording-outbox' && args[1]==='readwrite'){
+                    window.deniedWrites++;
                     throw new DOMException('Synthetic full disk','QuotaExceededError');
-                  return originalTx.apply(this,args);
+                  }
+                  return window.originalTx.apply(this,args);
                 };
-                window.haoduoyuDesktop.openRecordingTools();
+                window.deniedWrites=0;
+                window.dispatchEvent(new Event('online'));
+                document.querySelector('#notes-recordings .rl-search').dispatchEvent(new Event('input',{bubbles:true}));
               };
             };
             """);
-        await wait("document.querySelector('#rl-held-notice')?.innerText.includes('旧版自动上传')");
+        await wait("window.deniedWrites>=2");
+        await wait("document.querySelector('#rl-held-notice')?.textContent.includes('旧版自动上传')");
         await Click("#site-nav [data-desktop-recordings]");
         await Until(()=>Field("recordingPage") is WebView2CompositionControl {CoreWebView2:not null},"risk overlay");
         page=(WebView2CompositionControl)Field("recordingPage")!;
@@ -332,7 +337,9 @@ internal static class BridgeEvidence
             await Task.Delay(100);
         }
         await capture.Still("08-storage-warning",page);
-        await js("IDBDatabase.prototype.transaction=window.originalTx");
+        await js("IDBDatabase.prototype.transaction=window.originalTx;window.dispatchEvent(new Event('online'))");
+        await wait("!document.querySelector('#rl-held-notice')");
+        await Until(()=>Field("siteRecordingIds")!=null,"tools after storage recovery");
         await Click("#history",page);
         await wait("!document.querySelector('#rl-held-notice') && !document.documentElement.hasAttribute('data-desktop-recordings-open')");
 
