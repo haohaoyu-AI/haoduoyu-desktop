@@ -88,7 +88,7 @@ internal sealed partial class WidgetRecorder
     {
         session?.Cancel();
         session=null;
-        view?.ShowSpeechRetry(false);
+        view?.ShowSpeechRetry([]);
         access?.Cancel();
         access=null;
         Reporter.Identity=RecordingIdentity.Locked;
@@ -190,7 +190,7 @@ internal sealed partial class WidgetRecorder
     {
         view=(GlassTodoView)window.Content;
         view.EnableRecorder(()=>Toggle(window),()=>Settings(window),
-            release=>Speak(release),()=>Speak(null));
+            release=>Speak(release),id=>Speak(null,id));
         RefreshSpeechRetry();
         window.Closed+=(_,_)=>view=null;
         Paint();

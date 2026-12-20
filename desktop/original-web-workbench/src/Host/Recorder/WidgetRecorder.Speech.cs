@@ -1,4 +1,7 @@
 #if DESKTOP_PRODUCTION && DESKTOP_NATIVE_STICKY_CANDIDATE
+using Haoduoyu.OriginalUi.Policy;
+using System.Collections.Generic;
+using System.Linq;
 using System.IO;
 using System.Net.Http;
 using System.Text.Json;
@@ -8,28 +11,35 @@ namespace Haoduoyu.OriginalUi.Recorder;
 internal sealed partial class WidgetRecorder
 {
     private bool speaking;
-    private string? PendingSpeech()
+    internal IEnumerable<(string Id,string Caption)> PendingSpeech()
     {
-        if(access==null)return null;
+        if(access==null)yield break;
         var root=Path.Combine(store,"speech");
-        if(!Directory.Exists(root))return null;
+        if(!Directory.Exists(root))yield break;
         foreach(var dir in Directory.EnumerateDirectories(root)){
+            (string Id,string Caption)? item=null;
             try{
+                FileSystemTrust.RejectLinksInExistingPath(Path.Combine(dir,"pending.json"));
+                FileSystemTrust.RejectLinksInExistingPath(Path.Combine(dir,RecordingFiles.Audio));
                 var note=JsonSerializer.Deserialize<RecordingNote>(File.ReadAllText(Path.Combine(dir,"pending.json")));
-                if(note!=null && Reporter.Identity.Owns(note.RecordingScope) && Path.GetFileName(dir)==note.Id &&
-                    new FileInfo(Path.Combine(dir,RecordingFiles.Audio)) is {Exists:true,Length:>0})return dir;
-            }catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or JsonException){}
+                if(note!=null && Guid.TryParseExact(note.Id,"D",out _) && Reporter.Identity.Owns(note.RecordingScope) && Path.GetFileName(dir)==note.Id &&
+                    new FileInfo(Path.Combine(dir,RecordingFiles.Audio)) is {Exists:true,Length:>0} audio){
+                    var time=audio.LastWriteTimeUtc.AddHours(8).ToString("MM-dd HH:mm:ss");
+                    var label=string.IsNullOrWhiteSpace(note.Text)?"待转文字":note.Text.Trim().ReplaceLineEndings(" ");
+                    item=(note.Id,$"{time}  {label[..Math.Min(label.Length,18)]}");
+                }
+            }catch(Exception ex) when(ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException){}
+            if(item is {} pending)yield return pending;
         }
-        return null;
     }
 
     private void RefreshSpeechRetry()
     {
-        try{view?.ShowSpeechRetry(PendingSpeech()!=null);}
+        try{view?.ShowSpeechRetry(PendingSpeech().OrderBy(x=>x.Caption).ThenBy(x=>x.Id).ToArray());}
         catch(Exception){view?.Feedback("暂存目录不可读");}
     }
 
-    private async Task Speak(Task? release)
+    private async Task Speak(Task? release,string? retryId=null)
     {
         if(speaking || changing || closing || capture!=null || access==null || view==null)return;
         using var work=LocalWork();
@@ -59,8 +69,8 @@ internal sealed partial class WidgetRecorder
                 await mic.Stop();
                 if(interrupted.Task.IsCompleted)throw new IOException();
             }else{
-                if(PendingSpeech() is not {} pending)return;
-                dir=pending;
+                if(retryId==null || !PendingSpeech().Any(x=>x.Id==retryId))return;
+                dir=Path.Combine(store,"speech",retryId);
                 note=JsonSerializer.Deserialize<RecordingNote>(File.ReadAllText(Path.Combine(dir,"pending.json")))!;
             }
             token.ThrowIfCancellationRequested();
@@ -68,7 +78,7 @@ internal sealed partial class WidgetRecorder
             var audio=Path.Combine(dir,RecordingFiles.Audio);
             var receipt=Path.Combine(dir,"pending.json");
             view?.Feedback("正在保存碎碎念…");
-            if(note.Text.Length==0){
+            if(string.IsNullOrWhiteSpace(note.Text)){
                 using var request=RecordingWebsite.Request(HttpMethod.Post,"speech/transcribe",note.RecordingScope);
                 request.Content=new ByteArrayContent(await File.ReadAllBytesAsync(audio,token));
                 request.Content.Headers.ContentType=new("audio/mpeg");
@@ -79,10 +89,12 @@ internal sealed partial class WidgetRecorder
                 Disk.Write(receipt,JsonSerializer.Serialize(note));
             }
             token.ThrowIfCancellationRequested();
-            if(Reporter.SaveNote is not {} save)throw new IOException();
+            if(!Reporter.Identity.Owns(note.RecordingScope) || Reporter.SaveNote is not {} save)throw new IOException();
             try{
                 if(!await save(note,token))throw new IOException();
             }catch(NoteDayRejected){
+                token.ThrowIfCancellationRequested();
+                if(!Reporter.Identity.Owns(note.RecordingScope))return;
                 note=note with {Date=DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8)).ToString("yyyy-MM-dd")};
                 Disk.Write(receipt,JsonSerializer.Serialize(note));
                 if(!await save(note,token))throw new IOException();

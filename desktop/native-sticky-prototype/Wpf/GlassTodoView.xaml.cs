@@ -194,7 +194,7 @@ public partial class GlassTodoView : UserControl
         else Pin.ClearValue(ForegroundProperty);
     }
 
-    public void EnableRecorder(Func<Task> toggle,Action settings,Func<Task,Task> speak,Func<Task> retry)
+    public void EnableRecorder(Func<Task> toggle,Action settings,Func<Task,Task> speak,Func<string,Task> retry)
     {
         RecordButton.Visibility=RecordingSettings.Visibility=Visibility.Visible;
         HoldSpeech.Visibility=Visibility.Visible;
@@ -208,12 +208,32 @@ public partial class GlassTodoView : UserControl
         };
         HoldSpeech.PreviewMouseLeftButtonUp+=(_,e)=>{e.Handled=true;HoldSpeech.ReleaseMouseCapture();};
         HoldSpeech.LostMouseCapture+=(_,_)=>release?.TrySetResult(true);
-        RetrySpeech.Click+=async (_,_)=>await retry();
+        RetrySpeech.Click+=async (_,_)=>{
+            if(speechChoices.Length==1){await retry(speechChoices[0].Id);return;}
+            if(speechChoices.Length==0)return;
+            var menu=new ContextMenu{PlacementTarget=RetrySpeech,Placement=System.Windows.Controls.Primitives.PlacementMode.Top};
+            RetrySpeech.ContextMenu=menu;
+            int index=0;
+            foreach(var choice in speechChoices){
+                var item=new MenuItem{Header=$"{++index}. {choice.Caption}",Tag=choice.Id};
+                item.Click+=async (_,_)=>{menu.IsOpen=false;await retry(choice.Id);};
+                menu.Items.Add(item);
+            }
+            menu.IsOpen=true;
+        };
         RecordButton.Click+=async (_,_)=>await toggle();
         RecordingSettings.Click+=(_,_)=>{MoreMenu.IsOpen=false;settings();};
     }
 
-    public void ShowSpeechRetry(bool pending)=>RetrySpeech.Visibility=pending?Visibility.Visible:Visibility.Collapsed;
+    private (string Id,string Caption)[] speechChoices=[];
+    public void ShowSpeechRetry((string Id,string Caption)[] choices)
+    {
+        if(RetrySpeech.ContextMenu is {} menu)menu.IsOpen=false;
+        RetrySpeech.ContextMenu=null;
+        speechChoices=choices;
+        RetrySpeech.Content=choices.Length>1?$"重试 {choices.Length}":"重试";
+        RetrySpeech.Visibility=choices.Length>0?Visibility.Visible:Visibility.Collapsed;
+    }
 
     private string lastRecordingStatus="";
     private DateTimeOffset showRecordingStatusUntil;

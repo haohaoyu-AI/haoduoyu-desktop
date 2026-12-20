@@ -367,7 +367,9 @@ internal sealed partial class OriginalUiWindow
                 string? deletionWarning;
                 try{cancel.ThrowIfCancellationRequested();deletionWarning=await widgetRecorder!.Delete(id,action=="deleteIncludingDrive");}
                 finally{restoreGate.Release();}
-                await RefreshRecordingIndex();cancel.ThrowIfCancellationRequested();PostRecording(new {deletedId=id,deletionWarning});
+                cancel.ThrowIfCancellationRequested();
+                PostRecording(new {deletedId=id,deletionWarning,deletedSiteId=job.Library=="done"?job.RecordingUuid:null});
+                await RefreshRecordingIndex();
                 }catch(Exception ex){if(!cancel.IsCancellationRequested)PostRecording(new {deleteFailed=id,notice=ex is RecordingIssue?ex.Message:"文件正在使用或无法访问，请稍后重试。"});}
                 break;
             case "drive":

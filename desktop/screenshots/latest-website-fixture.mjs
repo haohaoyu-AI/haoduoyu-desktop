@@ -130,6 +130,12 @@ const server = createServer({pfx: await readFile(resolve(temp, 'website-test.pfx
         .end(Buffer.from(await result.arrayBuffer()));
       return;
     }
+    if (phase==='layout-bridge' && url.pathname==='/__fixture/focus-count') {
+      const row=await app.db.prepare("SELECT COUNT(*) AS n FROM matrix_focus_sessions WHERE user_id=? AND id=? AND status='finished' AND deleted_at IS NULL")
+        .bind(owner,url.searchParams.get('id')).first();
+      res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'}).end(JSON.stringify(row));
+      return;
+    }
     if (url.pathname === '/__fixture/tone.wav') {res.writeHead(200, {'content-type': 'audio/wav', 'cache-control': 'no-store'}).end(tone); return;}
     const name = url.pathname === '/' ? 'index.html' : basename(url.pathname);
     if (url.pathname !== '/' && url.pathname !== '/' + name) {res.writeHead(404).end(); return;}

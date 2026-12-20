@@ -223,6 +223,64 @@ internal static class RealMicrophone
             if(!File.ReadAllLines(trace).SequenceEqual(new[]{"audio","audio","rejected",prefix+yesterday,prefix+today.ToString("yyyy-MM-dd")}))
                 throw new IOException("跨日重试必须沿用原编号且只转写一次");
             await Snap("08-widget-confirmed");
+            // Both takes fail before transcription. The first stays silent, then conflicts repeatedly.
+            var mode=flag+".speech";
+            File.WriteAllText(mode,"offline");
+            async Task<string> OfflineTake(int count){
+                var previous=recorder.PendingSpeech().Select(x=>x.Id).ToHashSet();
+                mic.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice,Environment.TickCount,MouseButton.Left){
+                    RoutedEvent=UIElement.PreviewMouseLeftButtonDownEvent});
+                await Wait(()=>feedback.Text.Contains("正在听"),8,"合成离线按住说话未启动");
+                mic.ReleaseMouseCapture();
+                await Wait(()=>!recorder.Changing && recorder.PendingSpeech().Count()==count,20,"离线语音未保留");
+                return recorder.PendingSpeech().Single(x=>!previous.Contains(x.Id)).Id;
+            }
+            var first=await OfflineTake(1);
+            var second=await OfflineTake(2);
+            var account=recorder.Reporter.Identity;
+            var other=new RecordingIdentity(new string('b',64),"other");
+            MenuItem Choice(string id){
+                retry.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                return retry.ContextMenu!.Items.OfType<MenuItem>().Single(x=>Equals(x.Tag,id));
+            }
+            var stale=Choice(first);
+            recorder.Unlock(other);
+            stale.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            if(retry.IsVisible || recorder.PendingSpeech().Any() || recorder.Changing)
+                throw new IOException("换号后仍能访问旧语音");
+            recorder.Unlock(account);
+            File.WriteAllText(mode,"silent");
+            async Task RetryChoice(string id){
+                var item=Choice(id);
+                await Task.Delay(250);
+                if(id==second)Screen(Path.Combine(evidence,"09-select-speech.png"),null);
+                item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                await Wait(()=>!recorder.Changing,20,"单项语音重试未结束");
+            }
+            await RetryChoice(first);
+            if(recorder.PendingSpeech().Count()!=2)throw new IOException("静音丢失");
+            File.WriteAllText(mode,first);
+            await RetryChoice(first);
+            await RetryChoice(first);
+            await RetryChoice(second);
+            if(recorder.PendingSpeech().Single().Id!=first || !File.Exists(Path.Combine(speech,first,RecordingFiles.Audio)) ||
+                File.Exists(Path.Combine(speech,second,RecordingFiles.Audio)) || File.Exists(Path.Combine(speech,second,"pending.json")) ||
+                File.ReadAllLines(trace).Count(line=>line=="conflict "+first)!=2 ||
+                File.ReadAllLines(trace).Count(line=>line.StartsWith(second+" "))!=1 || input.Text!="合成打字草稿 #散步")
+                throw new IOException("多条暂存重试串号、丢失或重复提交");
+            await Snap("10-second-saved");
+            File.Delete(mode);
+            await recorder.Shutdown();
+            var restarted=new WidgetRecorder(Path.GetDirectoryName(recorder.Store)!);
+            try{
+                restarted.Unlock(other);
+                if(restarted.PendingSpeech().Any())throw new IOException("重启换号泄露旧暂存");
+                restarted.Unlock(account);
+                if(restarted.PendingSpeech().Single().Id!=first ||
+                    !new RecordingLibrary(restarted.Store,account).List().Single().Unclassified)
+                    throw new IOException("重启未恢复原账号的语音或待归类录音");
+            }finally{await restarted.Shutdown();}
         }finally{
             File.Delete(flag);
             mic.ReleaseMouseCapture();

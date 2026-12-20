@@ -32,9 +32,12 @@ internal static class LayoutEvidence
         var tone=Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"recording-tone.mp3");
         var offline=Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"bridge-offline");
         bool restart=phase=="layout-bridge" && File.Exists(offline);
+        var jobIndex=offline+".jobs";
+        if(!restart && phase=="layout-bridge")File.WriteAllText(jobIndex,"");
         if(!restart)foreach(var stage in new[]{"unclassified","queued","done"}){
             var id=Guid.NewGuid().ToString("N");
             var dir=Directory.CreateDirectory(Path.Combine(data,"WidgetRecordings",id)).FullName;
+            if(phase=="layout-bridge")File.AppendAllLines(jobIndex,new[]{dir});
             if(stage=="queued")queued=dir;
             File.Copy(tone,Path.Combine(dir,"音频.mp3"));
             if(stage=="done"){
@@ -274,7 +277,7 @@ internal static class LayoutEvidence
                 window.Activate();
                 await Task.Delay(500);
                 if(phase=="layout-bridge"){
-                    if(restart)await BridgeEvidence.Restart(window,offline,capture,Js,Wait);
+                    if(restart)await BridgeEvidence.Restart(window,offline,capture,Js,Wait,Target);
                     else await BridgeEvidence.Check(window,output,scope,capture,Js,Wait,Target);
                 }else{
                 await Target("#site-nav [data-nav=settings]");

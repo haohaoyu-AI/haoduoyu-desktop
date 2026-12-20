@@ -13,7 +13,7 @@ using Microsoft.Web.WebView2.Wpf;
 internal static class BridgeEvidence
 {
     internal static async Task Restart(OriginalUiWindow window,string offline,LiveCapture capture,
-        Func<string,Task<string>> js,Func<string,Task> wait)
+        Func<string,Task<string>> js,Func<string,Task> wait,Func<string,WebView2CompositionControl?,bool,bool,Task> target)
     {
         var expected=File.ReadAllText(offline+".version");
         const string shell="document.querySelector('meta[name=haoduoyu-shell-version]')?.content";
@@ -30,6 +30,20 @@ internal static class BridgeEvidence
         await wait("!window.loginRestored && document.documentElement.hasAttribute('data-desktop-library-ready') && window.__haoduoyuRecordingSettings && window.haoduoyuDesktop?.recordingIndex");
         if(await js(shell)!=JsonSerializer.Serialize(expected))throw new IOException("Cache reverted after reconnect");
         await capture.Still("10-reconnected");
+        var unclassified=File.ReadAllLines(offline+".jobs")[0];
+        var id=Path.GetFileName(unclassified);
+        if(!File.Exists(Path.Combine(unclassified,"音频.mp3")))throw new IOException("Unclassified audio lost on restart");
+        await target("#site-nav [data-desktop-recordings]",null,true,true);
+        for(int i=0;i<150;i++){
+            if(typeof(OriginalUiWindow).GetField("recordingPage",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(window)
+                is WebView2CompositionControl {CoreWebView2:not null} page &&
+                await page.CoreWebView2.ExecuteScriptAsync("document.querySelector('[data-filter=pending]')?.click();!!document.querySelector('[data-recording-id=\""+id+"\"]')")=="true"){
+                await capture.Still("11-pending-after-restart",page);
+                break;
+            }
+            if(i==149)throw new IOException("Pending job missing after offline restart");
+            await Task.Delay(100);
+        }
         capture.Mark("Login verified on loopback and candidate bridge restored after reconnect");
     }
 
@@ -149,6 +163,7 @@ internal static class BridgeEvidence
         Task Network(bool offline)=>core.CallDevToolsProtocolMethodAsync("Network.emulateNetworkConditions",
             JsonSerializer.Serialize(new {offline,latency=0,downloadThroughput=-1,uploadThroughput=-1}));
         await core.CallDevToolsProtocolMethodAsync("Network.enable","{}");
+        Guid replayId=Guid.Empty;
         await Network(true);
         try{
             await wait("!navigator.onLine");
@@ -175,12 +190,18 @@ internal static class BridgeEvidence
             await Until(()=>((TextBlock)view.FindName("FocusToday")).Text=="仅本机","local widget timer");
             widget.Activate();await Task.Delay(1350);
             LatestWebsiteEvidence.ShotAround(widget,Path.Combine(output,"04-widget-offline.png"));
+            var active=Field("localFocusRecord") ?? throw new IOException("No offline focus id");
+            replayId=(Guid)active.GetType().GetProperty("Id")!.GetValue(active)!;
             Press("FocusEnd");
+            await Until(()=>Field("pendingFocus") is System.Collections.ICollection {Count:1},"queued offline focus");
         }finally{await Network(false);}
         await wait("navigator.onLine");
         await js("haoduoyuDesktop.focusCurrent().then(r=>window.reconnected=r.session===null)");
         await wait("window.reconnected");
         await Until(()=>Field("websiteFocusKnown") is true && Field("pendingFocus") is System.Collections.ICollection {Count:0},"offline replay",250);
+        await js($"fetch('/__fixture/focus-count?id={replayId:D}',{{cache:'no-store'}}).then(r=>r.json()).then(r=>window.focusCount=r.n)");
+        await wait("window.focusCount===1");
+        capture.Mark("One finished D1 record for the offline widget session id "+replayId);
         widget.Close();window.Activate();
         await capture.Still("04-recovered");
         await Click("#overlay [data-action=close-modal]");
@@ -340,6 +361,35 @@ internal static class BridgeEvidence
         await js("IDBDatabase.prototype.transaction=window.originalTx;window.dispatchEvent(new Event('online'))");
         await wait("!document.querySelector('#rl-held-notice')");
         await Until(()=>Field("siteRecordingIds")!=null,"tools after storage recovery");
+        var doneDir=File.ReadAllLines(Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"bridge-offline.jobs"))[2];
+        var doneId=Path.GetFileName(doneDir);
+        var cloudId=Guid.ParseExact(doneId,"N").ToString("D");
+        var snapshot=JsonSerializer.Serialize(new {cloud=new[]{
+            new {id=cloudId,source="desktop",title="合成待删除"},
+            new {id="keep",source="web",title="合成保留"}
+        }});
+        async Task PageWait(string expression){
+            for(int i=0;i<100;i++){
+                if(await page.CoreWebView2.ExecuteScriptAsync(expression)=="true")return;
+                await Task.Delay(100);
+            }
+            throw new IOException("Library timeout: "+expression);
+        }
+        page.CoreWebView2.PostWebMessageAsJson(snapshot);
+        await PageWait("document.querySelector('#list').innerText.includes('合成保留') && document.querySelectorAll('[data-recording-id]').length===4");
+        await Click("[data-recording-id='"+doneId+"']",page);
+        await Click("#delete",page);
+        var block=Directory.CreateDirectory(Path.Combine(doneDir,"synthetic-block")).FullName;
+        await Click("#confirmButton",page);
+        await PageWait("document.querySelector('#deleteError').textContent.length>0 && document.querySelectorAll('[data-recording-id]').length===4");
+        await capture.Still("08-delete-failed",page);
+        Directory.Delete(block);
+        await Click("#confirmButton",page);
+        await PageWait("!document.querySelector('#confirmDelete').open && document.querySelectorAll('[data-recording-id]').length===3");
+        page.CoreWebView2.PostWebMessageAsJson(snapshot);
+        await Task.Delay(300);
+        await PageWait("!document.querySelector('#list').innerText.includes('合成待删除') && document.querySelector('#list').innerText.includes('合成保留') && document.querySelectorAll('[data-recording-id]').length===3");
+        await capture.Still("08-delete-success",page);
         await Click("#history",page);
         await wait("!document.querySelector('#rl-held-notice') && !document.documentElement.hasAttribute('data-desktop-recordings-open')");
 

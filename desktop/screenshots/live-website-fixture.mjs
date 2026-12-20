@@ -47,6 +47,9 @@ const server = createServer({pfx: await readFile(resolve(temp,'website-test.pfx'
       let length=0;
       for await(const chunk of req)length+=chunk.length;
       await appendFile(resolve(temp,'speech-trace'),'audio\n');
+      const mode=await readFile(resolve(temp,'reject-widget-note.speech'),'utf8').catch(()=>'');
+      if(mode==='offline'){res.writeHead(503).end();return;}
+      if(mode==='silent'){res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify({data:{text:'  '}}));return;}
       if(!length){res.writeHead(400).end();return;}
       res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify({data:{text:'合成语音：下次带上速写本'}}));
       return;
@@ -69,6 +72,10 @@ const server = createServer({pfx: await readFile(resolve(temp,'website-test.pfx'
       if(req.method==='PUT' && url.pathname.startsWith('/api/v1/note-entries/')){
         const note=JSON.parse(Buffer.concat(chunks).toString());
         if(note.text==='合成语音：下次带上速写本'){
+          if(note.save_id===await readFile(resolve(temp,'reject-widget-note.speech'),'utf8').catch(()=>'')){
+            await appendFile(resolve(temp,'speech-trace'),'conflict '+note.save_id+'\n');
+            res.writeHead(409,{'content-type':'application/json'}).end('{}');return;
+          }
           await appendFile(resolve(temp,'speech-trace'),note.save_id+' '+note.date+'\n');
           if(note.date!==new Date(Date.now()+8*3600000).toISOString().slice(0,10)){
             res.writeHead(400,{'content-type':'application/json'}).end(JSON.stringify({error:{code:'NOTES_TODAY_ONLY'}}));

@@ -1,5 +1,6 @@
 import {catalog} from './catalog.mjs';
 let local = [], cloud = [], bridge = false;
+const removedDesktop = new Set();
 import {renderSafeMarkdown} from './safe-markdown.mjs';
 
 const el = id => document.getElementById(id);
@@ -198,6 +199,10 @@ el('saveModes').onclick = () => {
 };
 el('copy').onclick=()=>send(tab==='analysis'?'copyAnalysis':'copyTranscript');
 chrome.webview.addEventListener('message',({data})=>{
+  if(data.deletedId){
+    local=local.filter(row=>row.id!==data.deletedId);
+    if(data.deletedSiteId)removedDesktop.add(data.deletedSiteId.toLowerCase());
+  }
   if(data.deletedId===deleteId){
     setDeleting(false);el('confirmDelete').close();
     el('listNotice').textContent=data.deletionWarning || '✓ 已删除「'+deleteTitle+'」';
@@ -224,7 +229,11 @@ chrome.webview.addEventListener('message',({data})=>{
   if(data.history!==undefined || bridge)el('history').hidden=!bridge && !data.history;
   if(data.sidebar!==undefined) el('back').hidden=!!data.sidebar;
   if(data.rows)local=data.rows;
-  if(data.rows || data.cloud)rows=catalog(local,cloud);
+  if(data.deletedId || data.rows || data.cloud){
+    // The website may still return its cached snapshot while the desktop deletion is queued.
+    cloud=cloud.filter(row=>row?.source!=='desktop' || !removedDesktop.has(String(row.id).toLowerCase()));
+    rows=catalog(local,cloud);
+  }
   if(data.select){filter='';el('search').value='';selected=data.select;}
   if(data.notice!==undefined && (!data.forId || data.forId===selected)) el('notice').textContent=data.notice;
   render();
