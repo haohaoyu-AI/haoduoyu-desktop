@@ -12,13 +12,13 @@ using Microsoft.Web.WebView2.Wpf;
 // Installed MSI, pinned web build and disposable D1 on the isolated Windows runner.
 internal static class BridgeEvidence
 {
-    internal static async Task Check213(Func<string,Task<string>> js,Func<string,Task> wait,LiveCapture capture)
+    internal static async Task Check214(Func<string,Task<string>> js,Func<string,Task> wait,LiveCapture capture)
     {
-        await wait("document.querySelector('meta[name=haoduoyu-web-build]')?.content==='213' && window.haoduoyuDesktop?.recordingIndex");
+        await wait("document.querySelector('meta[name=haoduoyu-web-build]')?.content==='214' && window.haoduoyuDesktop?.recordingIndex");
         await js("""
             (async()=>{
               const version=document.querySelector('meta[name=haoduoyu-shell-version]').content;
-              if(version!=='45dcc08eac3e868fe3362a3e1cbec8967f447d684ee12bf98786c25759f3c96d')return;
+              if(version!=='5097f6e0048367427e436710b76766309cfed5f597f50d4564ff34388d2789c5')return;
               await navigator.serviceWorker.ready;
               const cache=await caches.open('haoduoyu-shell-v1-'+version);
               const response=await cache.match(location.origin+'/app.js');
@@ -26,8 +26,8 @@ internal static class BridgeEvidence
               window.checkedApp=Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('');
             })()
             """);
-        await wait("window.checkedApp==='42353be5cb7bc464bfcb57e00eca27b6b9cd2d9c92cb53a8fcf9cfcabc8044f4'");
-        capture.Mark("Verified web 213 shell 45dcc08e and cached /app.js SHA-256 "+await js("window.checkedApp"));
+        await wait("window.checkedApp==='3b441c0dac274ba070e68541960ba9d638ad30ee05b2ac6731fc40411545d3d2'");
+        capture.Mark("Verified web 214 shell 5097f6e0 and cached /app.js SHA-256 "+await js("window.checkedApp"));
     }
 
     internal static async Task Restart(OriginalUiWindow window,string offline,LiveCapture capture,
@@ -39,7 +39,7 @@ internal static class BridgeEvidence
         if(await js(shell)!=JsonSerializer.Serialize(expected))throw new IOException("Wrong cached shell on restart");
         await js("fetch('/api/v1/auth/me',{cache:'no-store'}).catch(()=>window.wasOffline=true)");
         await wait("window.wasOffline");
-        await Check213(js,wait,capture);
+        await Check214(js,wait,capture);
         await capture.Still("09-offline-restart");
         capture.Mark("Offline restart with candidate "+expected);
         File.Delete(offline);
@@ -48,7 +48,7 @@ internal static class BridgeEvidence
         window.Core.Navigate("https://haoduoyu.xyz/");
         await wait("!window.loginRestored && document.documentElement.hasAttribute('data-desktop-library-ready') && window.__haoduoyuRecordingSettings && window.haoduoyuDesktop?.recordingIndex");
         if(await js(shell)!=JsonSerializer.Serialize(expected))throw new IOException("Cache reverted after reconnect");
-        await Check213(js,wait,capture);
+        await Check214(js,wait,capture);
         await capture.Still("10-reconnected");
         var unclassified=File.ReadAllLines(offline+".jobs")[0];
         var id=Path.GetFileName(unclassified);
@@ -120,7 +120,7 @@ internal static class BridgeEvidence
         window.WindowState=WindowState.Normal;
         window.Activate();
         await wait(ready);
-        await Check213(js,wait,capture);
+        await Check214(js,wait,capture);
         if(await js(version)!=JsonSerializer.Serialize(latest))throw new IOException("Did not activate candidate");
         capture.Mark("Cached website upgrade "+previous+" to "+latest);
         File.WriteAllText(Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"bridge-offline.version"),latest);

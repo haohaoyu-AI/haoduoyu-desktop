@@ -277,8 +277,8 @@ internal static class LayoutEvidence
                 window.Activate();
                 await Task.Delay(500);
                 if(phase=="layout-bridge-clean"){
-                    await BridgeEvidence.Check213(Js,Wait,capture);
-                    await capture.Still("00-clean-213");
+                    await BridgeEvidence.Check214(Js,Wait,capture);
+                    await capture.Still("00-clean-214");
                 }else if(phase=="layout-bridge"){
                     if(restart)await BridgeEvidence.Restart(window,offline,capture,Js,Wait,Target);
                     else await BridgeEvidence.Check(window,output,scope,capture,Js,Wait,Target);
