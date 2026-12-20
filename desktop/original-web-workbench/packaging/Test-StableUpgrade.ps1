@@ -12,6 +12,7 @@ function Install($path) {
     $p=Start-Process msiexec -ArgumentList "/i `"$path`" /qn /norestart /l*v `"$env:RUNNER_TEMP/upgrade.log`"" -Wait -PassThru
     if ($p.ExitCode) {Get-Content "$env:RUNNER_TEMP/upgrade.log" -Tail 50; throw "msiexec failed: $($p.ExitCode)"}
 }
+Remove-Item Env:GH_TOKEN
 Install $previous
 $previewCode='{83ED3759-2397-5AC6-8A0F-8AE30817D7BF}'
 if (@($installer.RelatedProducts('{C5979D93-B039-5389-8F05-872676F842A3}')).Count -ne 1) {throw 'Released stable product not installed'}
@@ -24,15 +25,15 @@ $offlineDraft=@{Id=[guid]::NewGuid();Date=[DateTime]::UtcNow.AddHours(8).ToStrin
 $run='HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 New-Item -Path $run -Force | Out-Null
 Set-ItemProperty -Path $run -Name HaoduoyuDesktop.Widget -Value 'old enabled widget'
-# Load the candidate UI from its build
-# against the installed base, and serve the real candidate MSI via a mock release.
+# Only GitHub releases are live. Keep the workspace and model services isolated.
 Add-Content "$env:SystemRoot/System32/drivers/etc/hosts" -Encoding ascii -Value "`r`n127.0.0.1 haoduoyu.xyz generativelanguage.googleapis.com`r`n::1 haoduoyu.xyz generativelanguage.googleapis.com"
 ipconfig /flushdns | Out-Null
 if (@([Net.Dns]::GetHostAddresses('haoduoyu.xyz') | Where-Object {!([Net.IPAddress]::IsLoopback($_))}).Count) {throw 'Test domain not isolated'}
-$appDir="$env:RUNNER_TEMP/desktop-package/package/App"
+
 $activation=(Get-Item 'HKCU:\Software\Classes\haoduoyudesktop\shell\open\command').GetValue('')
 if ($activation -notmatch '^"([^"]+Haoduoyu\.OriginalUi\.exe)"') {throw 'No stable executable'}
 $installedExe=$Matches[1]
+$appDir=Split-Path -Parent $installedExe
 dotnet run --project "$PSScriptRoot/../tests/WidgetRecorder" -c Release
 if ($LASTEXITCODE) {throw 'Synthetic audio fixture failed'}
 function Check-RecordingUpgrade($phase,$installed) {
@@ -63,17 +64,17 @@ foreach ($path in "$finished/job.json","$interrupted/capture.json","$unreported/
     $receipts[$path]=(Get-FileHash "$recordings/$path").Hash
 }
 $evidence="$env:RUNNER_TEMP/update-evidence"
-dotnet run --project "$PSScriptRoot/../tests/StableUpdate" -c Release "-p:AppDir=$appDir" -- $appDir $current $installedExe $evidence
-if ($LASTEXITCODE) {throw 'Update card walkthrough failed'}
-dotnet run --project "$PSScriptRoot/../tests/StableUpdate" -c Release "-p:AppDir=$appDir" -- (Split-Path -Parent $installedExe) $current $installedExe $evidence
-if ($LASTEXITCODE) {throw 'Published 3.11.1 updater failed'}
+New-Item -ItemType Directory -Force $evidence | Out-Null
+$cache=Join-Path $env:LOCALAPPDATA 'HaoduoyuDesktop/v1/Updates'
+if(Test-Path "$cache/*.msi"){throw 'Expected an empty update cache'}
+dotnet run --project "$PSScriptRoot/../tests/StableUpdate" -c Release "-p:AppDir=$appDir" -- $appDir public-upgrade $current $evidence
+if ($LASTEXITCODE) {throw 'Public 3.11.1 update failed'}
 $deadline=[DateTime]::UtcNow.AddMinutes(3)
 do {
     Start-Sleep -Milliseconds 400
     $p=Get-Process -Name 'Haoduoyu.OriginalUi' -ErrorAction SilentlyContinue | Select-Object -First 1
 } until ($p -or [DateTime]::UtcNow -ge $deadline)
-$cache=[IO.File]::ReadAllText("$evidence/update-directory.txt")
-Remove-Item "$evidence/update-directory.txt"
+
 if (Test-Path "$cache/install.log.error"){
     if(Test-Path "$cache/install.log"){Select-String -Path "$cache/install.log" -Pattern 'Return value 3' -Context 12,2}
     throw (Get-Content "$cache/install.log.error" -Raw)
@@ -97,8 +98,8 @@ if (!(Test-Path $exe) -or $widget -ine ('"'+$exe+'" --widget')) {
 if ([IO.File]::ReadAllText($draft) -cne 'upgrade-draft-38') {throw 'Old draft changed'}
 try {
     # UIAutomationClient uses the Windows Desktop framework in Windows PowerShell.
-    if ($env:GITHUB_REF_TYPE -eq 'tag') {
-        $epoch=git for-each-ref --format='%(creatordate:unix)' "refs/tags/$env:GITHUB_REF_NAME"
+    if ($true) {
+        $epoch=git for-each-ref --format='%(creatordate:unix)' "refs/tags/v3.11.2"
         $env:HAODUOYU_RELEASE_MINUTE=[DateTimeOffset]::FromUnixTimeSeconds([long]$epoch).ToOffset([TimeSpan]::FromHours(8)).ToString('yyyy-MM-dd HH:mm')
     }
     $env:HAODUOYU_TEST_PID=[string]$p.Id

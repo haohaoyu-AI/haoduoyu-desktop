@@ -29,6 +29,7 @@ internal static class Program
         };
         NativeLibrary.Load(Path.Combine(args[0],"WebView2Loader.dll"));
         AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY",args[0]+Path.DirectorySeparatorChar);
+        if(args[1]=="public-upgrade")return PublishedExe(args[0],args[2],args[3]);
         if (args[1] is "seed-recording" or "verify-recording"){
             if(args[1]=="seed-recording" && Environment.GetEnvironmentVariable("GITHUB_EVENT_NAME")=="pull_request")
                 CheckInstalledDraft(args[0]);
@@ -39,6 +40,32 @@ internal static class Program
         if(string.Equals(args[0],Path.GetDirectoryName(args[2]),StringComparison.OrdinalIgnoreCase))
             return RunPublishedUpdater(args[0],args[1],args[3]);
         return Run(args[0],args[1],args[2],args[3]);
+    }
+    static int PublishedExe(string installed,string msi,string evidence){
+        var cache=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "HaoduoyuDesktop","v1","Updates",Path.GetFileName(msi));
+        using var process=Process.Start(new ProcessStartInfo(Path.Combine(installed,"Haoduoyu.OriginalUi.exe")){
+            UseShellExecute=false})!;
+        var watch=Stopwatch.StartNew();
+        while(watch.Elapsed<TimeSpan.FromMinutes(4)){
+            System.Threading.Thread.Sleep(500);
+            process.Refresh();
+            if(process.HasExited)throw new IOException("3.11.1 exited before user confirmation");
+            if(process.MainWindowHandle==IntPtr.Zero)continue;
+            var root=AutomationElement.FromHandle(process.MainWindowHandle);
+            var controls=root.FindAll(TreeScope.Descendants,System.Windows.Automation.Condition.TrueCondition).Cast<AutomationElement>().ToList();
+            if(!controls.Any(c=>c.Current.Name=="3.11.1 → 3.11.2"))continue;
+            var install=controls.FirstOrDefault(c=>c.Current.Name=="更新" && c.Current.ControlType==ControlType.Button && !c.Current.IsOffscreen);
+            if(install==null)continue;
+            if(!File.ReadAllBytes(cache).SequenceEqual(File.ReadAllBytes(msi)))throw new IOException("Updater bytes differ from published MSI");
+            Console.WriteLine("Public EXE discovered 3.11.2, identical cached MSI after "+watch.Elapsed);
+            Shot(evidence,"01-public-update");
+            ((InvokePattern)install.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
+            if(!process.WaitForExit(60000))throw new IOException("3.11.1 did not hand off");
+            return 0;
+        }
+        Shot(evidence,"01-missing-card");
+        throw new IOException("Public update card not found, cache present="+File.Exists(cache));
     }
     // Launch the real old EXE in the disposable runner's default profile. After the MSI
     // handoff Test-StableUpgrade verifies the identical synthetic draft in the new EXE.
