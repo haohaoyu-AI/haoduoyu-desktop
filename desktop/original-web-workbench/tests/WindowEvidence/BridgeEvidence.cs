@@ -45,9 +45,12 @@ internal static class BridgeEvidence
             throw new IOException("Missing "+name);
         }
         const string ready="window.__haoduoyuRecordingSettings===true && document.documentElement.hasAttribute('data-desktop-library-ready') && typeof window.haoduoyuDesktop?.recordingIndex==='function'";
-        await wait(ready);
+        await wait("window.__haoduoyuRecordingSettings===true && window.haoduoyuDesktop?.version===1 && document.documentElement.hasAttribute('data-desktop-library-ready')");
+        await wait("document.querySelector('meta[name=haoduoyu-web-build]')?.content==='211' && !window.haoduoyuDesktop.recordingIndex");
         const string version="document.querySelector('meta[name=haoduoyu-shell-version]')?.content";
         var previous=await js(version);
+        if(previous!=JsonSerializer.Serialize("461e7819bc8fc26b6abd6d2b7f95d5ad0d468b2f4ba9b6cc4a7c4a9a5e931ea9"))
+            throw new IOException("Not the published 211 shell");
         await js("navigator.serviceWorker.ready.then(()=>window.workerReady=true)");
         await wait("window.workerReady");
         await capture.Still("00-before-upgrade");
@@ -68,6 +71,7 @@ internal static class BridgeEvidence
         window.WindowState=WindowState.Normal;
         window.Activate();
         await wait(ready);
+        await wait("document.querySelector('meta[name=haoduoyu-web-build]')?.content==='212'");
         if(await js(version)!=JsonSerializer.Serialize(latest))throw new IOException("Did not activate candidate");
         capture.Mark("Cached website upgrade "+previous+" to "+latest);
         File.WriteAllText(Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"bridge-offline.version"),latest);
@@ -149,7 +153,10 @@ internal static class BridgeEvidence
             await Click("#focus-panel [data-action=focus-resume]");
             await Click("#focus-panel [data-action=focus-finish]");
             await wait("document.querySelector('#focus-panel [data-action=focus-start]')?.offsetWidth");
+            capture.Mark("Before offline start: "+Control("FocusStart").IsVisible+" / "+Field("websiteFocusKnown"));
             Press("FocusStart");
+            await Task.Delay(500);
+            capture.Mark("Offline timer: "+((TextBlock)view.FindName("FocusToday")).Text+" / "+Field("websiteFocusKnown"));
             await Until(()=>((TextBlock)view.FindName("FocusToday")).Text=="仅本机","local widget timer");
             widget.Activate();await Task.Delay(1350);
             LatestWebsiteEvidence.ShotAround(widget,Path.Combine(output,"04-widget-offline.png"));

@@ -228,6 +228,7 @@ internal sealed partial class OriginalUiWindow
         await core.AddScriptToExecuteOnDocumentCreatedAsync("""
             if(self===top && location.origin==='https://haoduoyu.xyz') {
               Object.defineProperty(window,'__haoduoyuRecordingSettings',{value:true});
+              window.addEventListener('online',()=>chrome.webview.postMessage('focus-changed'));
               // Bind before site scripts run. A synthetic click or a plain web message cannot open the native mic.
               const toggle=chrome.webview.postMessage.bind(chrome.webview,'__TOGGLE__');
               let state={};

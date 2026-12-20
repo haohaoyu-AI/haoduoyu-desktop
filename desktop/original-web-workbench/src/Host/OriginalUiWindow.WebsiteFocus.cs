@@ -24,6 +24,11 @@ internal sealed partial class OriginalUiWindow
 
     private async Task ReadWebsiteFocus()
     {
+        // The browser may serve a cached response, or keep a request pending during network loss.
+        // An offline start must not depend on either response.
+        var generation=websiteGeneration;
+        if(await Core.ExecuteScriptAsync("navigator.onLine")=="false" || generation!=websiteGeneration)
+            throw new InvalidOperationException("当前离线");
         var data=await WebsiteCallAsync("focusCurrent",null);
         var today=data.GetProperty("today");
         websiteTodaySeconds=today.GetProperty("total_seconds").GetInt32();
@@ -136,7 +141,11 @@ internal sealed partial class OriginalUiWindow
                 try {await ReadWebsiteFocus();}catch(Exception){websiteFocusKnown=false;}
             }
             if(generation!=websiteGeneration || loginPage)return;
-            if(!focus.Active && (websiteFocusKnown || HasWebsiteFocus)){
+            if(!focus.Active && !websiteFocusKnown && HasWebsiteFocus){
+                view.Feedback("离线中，联网后可继续操作共享专注",true);
+                return;
+            }
+            if(!focus.Active && websiteFocusKnown){
                 if(action is "start" or "again"){
                     if(HasWebsiteFocus)return;
                     await WebsiteCallAsync("focusStart",new {id=Guid.NewGuid(),plannedMinutes=action=="again"?5:focus.Unlimited?(int?)null:focus.Minutes,
