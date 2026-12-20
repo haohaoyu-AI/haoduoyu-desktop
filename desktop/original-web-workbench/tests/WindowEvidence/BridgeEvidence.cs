@@ -181,7 +181,7 @@ internal static class BridgeEvidence
               open.onupgradeneeded=()=>open.result.createObjectStore('pending',{keyPath:'id'});
               open.onsuccess=()=>{
                 const db=open.result,tx=db.transaction('pending','readwrite'),recordingId=crypto.randomUUID();
-                for(const seq of [2,1])tx.objectStore('pending').put({id:recordingId+':'+seq,recordingId,pick:'pending',seq,
+                for(const seq of [2,1])tx.objectStore('pending').put({id:recordingId+':'+seq,recordingId,pick:'hold',mode:'pick',localOnly:true,seq,startMs:(seq-1)*3000,
                   title:'合成网页待归类',startedAt:Date.now(),durationMs:3000,owner:JSON.stringify(['login','SCOPE']),
                   blob:new Blob([wave],{type:'audio/wav'})});
                 tx.oncomplete=()=>{db.close();window.seeded=true};
