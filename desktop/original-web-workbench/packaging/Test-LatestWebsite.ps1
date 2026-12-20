@@ -1,5 +1,5 @@
 param([Parameter(Mandatory)][string]$AppDir,[Parameter(Mandatory)][string]$Evidence,
-      [ValidateSet('latest-website','layout-before','layout-fresh','layout-upgrade','layout-stable')][string]$Phase='latest-website')
+      [ValidateSet('latest-website','layout-before','layout-fresh','layout-upgrade','layout-stable','layout-bridge')][string]$Phase='latest-website')
 # 3.10 验收：安装好的桌面端打开最新网站；网站从旧版（素描皮肤之前）发到最新版后，窗口最小化时自动换上。
 $ErrorActionPreference='Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows') {throw 'Temporary Windows runner required'}
@@ -8,13 +8,13 @@ $temp=$env:RUNNER_TEMP
 $site=Join-Path $root 'latest-website'
 $old='78ef63a07564c650c682045957cfdfdeb052dced'
 if ($Phase -like 'layout-*') {
-    $site=Join-Path $root 'feedback-website'
+    $site=Join-Path $root $(if($Phase -eq 'layout-bridge'){'bridge-website'}else{'feedback-website'})
     $old='1ba15bdff3a21439e64bd6a167a9551bbef5cd53'
 }
 git -C $site archive -o "$temp/$Phase-old.zip" $old public
 if($LASTEXITCODE){throw 'Cannot prepare the previous website'}
 Expand-Archive "$temp/$Phase-old.zip" "$temp/$Phase-old" -Force
-Set-Content "$temp/website-version.txt" $(if ($Phase -in 'layout-fresh','layout-upgrade','layout-stable') {'B'} else {'A'})
+Set-Content "$temp/website-version.txt" $(if ($Phase -in 'layout-fresh','layout-upgrade','layout-stable','layout-bridge') {'B'} else {'A'})
 New-Item -ItemType Directory -Force $Evidence | Out-Null
 Remove-Item "$temp/website-ready.txt" -ErrorAction SilentlyContinue
 $p=Start-Process node -PassThru -ArgumentList @("$root/desktop/screenshots/latest-website-fixture.mjs",$site,"$temp/$Phase-old/public",$temp,$Phase) -RedirectStandardError "$temp/latest-fixture-errors.txt" -RedirectStandardOutput "$temp/latest-fixture-log.txt"

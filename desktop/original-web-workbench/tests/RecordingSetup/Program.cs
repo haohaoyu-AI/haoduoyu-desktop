@@ -189,6 +189,7 @@ internal static class Program
                     })()
                     """;
                 await Until(fitsSidebar);
+                await Until("window.__haoduoyuRecordingSettings===true && Object.getOwnPropertyDescriptor(window,'__haoduoyuRecordingSettings').writable===false");
                 await PageShot(owner.Core,"00-first-launch");
                 if(fresh){
                     await owner.Core.ExecuteScriptAsync("document.querySelector('[data-nav=settings]').click()");
@@ -197,6 +198,22 @@ internal static class Program
                     await Until("[...document.querySelectorAll('#desktop-widget-tags-settings button')].some(b=>b.textContent==='Windows 录音设置与用量')");
                     await owner.Core.ExecuteScriptAsync("document.querySelector('#desktop-widget-tags-settings').scrollIntoView({block:'center'})");
                     await PageShot(owner.Core,"00-settings");
+                    var target=JsonSerializer.Deserialize<double[]>(await owner.Core.ExecuteScriptAsync("""
+                        (()=>{
+                            const b=[...document.querySelectorAll('#desktop-widget-tags-settings button')].find(b=>b.textContent==='Windows 录音设置与用量');
+                            b.scrollIntoView({block:'center',behavior:'instant'});
+                            const r=b.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2];
+                        })()
+                        """))!;
+                    foreach(var type in new[]{"mousePressed","mouseReleased"})
+                        await owner.Core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent",JsonSerializer.Serialize(new{type,x=target[0],y=target[1],button="left",clickCount=1}));
+                    Window? SettingsDialog()=>Application.Current.Windows.OfType<Window>().FirstOrDefault(w=>w.Title=="录音设置" && w.IsVisible);
+                    await Wait(()=>SettingsDialog()!=null,12,"总设置未能打开录音设置");
+                    var settings=SettingsDialog()!;
+                    await Task.Delay(300);
+                    Shot(settings,evidence,"00-recording-settings");
+                    settings.Close();
+                    owner.Activate();
                     await Sidebar(owner);
                     await CheckFirstSecond(owner,recorder,"fresh install");
                     await Until(fitsSidebar+" && document.querySelector('[data-desktop-record] time').offsetWidth>0");

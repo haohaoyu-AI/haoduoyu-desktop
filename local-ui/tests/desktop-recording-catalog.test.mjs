@@ -21,3 +21,10 @@ test('归档和网页端失败待传不产生本机文件操作',()=>{
   assert.ok(rows.every(r=>r.siteOnly && !r.hasAudio && !r.canRetry));
   assert.ok(rows.find(r=>r.remote==='tmp').pendingUpload);
 });
+
+test('网页 pending 进入待归类筛选，归类操作留给原网页',()=>{
+  const [item]=catalog([], [{id:'web-pending',mode:'pending',localOnly:true}]);
+  assert.equal(item.unclassified,true);
+  assert.equal(item.siteOnly,true);
+  assert.equal(item.remote,'web-pending');
+});

@@ -96,7 +96,7 @@ internal static class LayoutEvidence
                                 await Task.Delay(130);
                                 if(await Hovered()){
                                     capture.ClickCursor();
-                                    if(selector=="#history" || await Hit()){
+                                    if((selector=="#history" || selector=="#remote") || await Hit()){
                                         capture.Mark("Windows click "+selector+" "+json);
                                         return;
                                     }
@@ -118,10 +118,10 @@ internal static class LayoutEvidence
                                 capture.Mark($"WebView2 pointer {selector} {x},{y}");
                                 await Mouse("mousePressed");
                                 try{await Mouse("mouseReleased");}
-                                catch(Exception ex) when(selector=="#history" && ex is InvalidOperationException or System.Runtime.InteropServices.COMException){
+                                catch(Exception ex) when((selector=="#history" || selector=="#remote") && ex is InvalidOperationException or System.Runtime.InteropServices.COMException){
                                     // The history action disposes its own WebView. The main view must show the result.
                                 }
-                                if(selector=="#history" || await Hit())return;
+                                if((selector=="#history" || selector=="#remote") || await Hit())return;
                                 break;
                             }
                             throw new IOException("No trusted click: "+selector);
@@ -268,6 +268,9 @@ internal static class LayoutEvidence
                 window.Width=SystemParameters.WorkArea.Width;
                 window.Activate();
                 await Task.Delay(500);
+                if(phase=="layout-bridge"){
+                    await BridgeEvidence.Check(window,output,scope,capture,Js,Wait,Target);
+                }else{
                 await Target("#site-nav [data-nav=settings]");
                 await Wait("document.querySelector('#desktop-update-settings')");
                 await Task.Delay(650);
@@ -341,6 +344,7 @@ internal static class LayoutEvidence
                         await Target("#site-nav [data-nav=notes]");
                         await Library(prefix,false);
                     }
+                }
                 }
                 if(!passed)throw new IOException("Layout checks failed, see timeline");
                 exit=0;

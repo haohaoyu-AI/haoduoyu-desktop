@@ -22,7 +22,7 @@ export function catalog(local, items) {
     rows.push({id:'site:'+c.id, remote:c.id, siteOnly:true, mode:c.mode, date,
       duration:seconds > 0 ? Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0') : origin,
       title:String(c.title || c.preview || '录音'), analysis:String(c.preview || ''), transcript:'',
-      pendingUpload:c.localOnly || c.status==='failed', unclassified:c.status==='unclassified',
+      pendingUpload:c.localOnly || c.status==='failed', unclassified:c.mode==='pending' || c.status==='unclassified',
       status:origin+' · '+(c.status_label || (c.status==='failed'?'失败，可重试':'查看详情'))});
   }
   return rows.sort((a,b)=>b.date.localeCompare(a.date));

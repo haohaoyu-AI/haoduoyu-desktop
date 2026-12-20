@@ -135,7 +135,11 @@ internal sealed partial class OriginalUiWindow
                 DesktopSetting(JsonSerializer.Deserialize<string>(raw)!["desktop-settings/".Length..]);return;
             }
             if(raw=="\"recording-settings\""){
-                if(websiteReady && !loginPage)widgetRecorder?.Settings(this);
+                var generation=websiteGeneration;
+                _=Dispatcher.InvokeAsync(()=>{
+                    if(!surfaceClosed && generation==websiteGeneration && websiteReady && !loginPage &&
+                        IsWebsite(core.Source))widgetRecorder?.Settings(this);
+                });
                 return;
             }
             if(raw=="\"focus-changed\""){
@@ -223,6 +227,7 @@ internal sealed partial class OriginalUiWindow
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
         await core.AddScriptToExecuteOnDocumentCreatedAsync("""
             if(self===top && location.origin==='https://haoduoyu.xyz') {
+              Object.defineProperty(window,'__haoduoyuRecordingSettings',{value:true});
               // Bind before site scripts run. A synthetic click or a plain web message cannot open the native mic.
               const toggle=chrome.webview.postMessage.bind(chrome.webview,'__TOGGLE__');
               let state={};
