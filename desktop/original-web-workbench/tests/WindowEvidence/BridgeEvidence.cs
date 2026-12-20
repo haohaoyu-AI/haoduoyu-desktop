@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Text.Json;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Controls;
 using Haoduoyu.OriginalUi;
 using Microsoft.Web.WebView2.Wpf;
 
@@ -24,9 +25,31 @@ internal static class BridgeEvidence
         }
         const string ready="window.__haoduoyuRecordingSettings===true && document.documentElement.hasAttribute('data-desktop-library-ready') && typeof window.haoduoyuDesktop?.recordingIndex==='function'";
         await wait(ready);
-        await js("window.beforeBridgeReload=true");
-        core.Reload();
-        await wait("!window.beforeBridgeReload && "+ready);
+        const string version="document.querySelector('meta[name=haoduoyu-shell-version]')?.content";
+        var previous=await js(version);
+        await js("navigator.serviceWorker.ready.then(()=>window.workerReady=true)");
+        await wait("window.workerReady");
+        await capture.Still("00-before-upgrade");
+        File.WriteAllText(Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"website-version.txt"),"B");
+        var host=typeof(OriginalUiWindow);
+        for(int i=0;i<60 && Field("followTarget")==null;i++){
+            host.GetField("nextFollowProbe",flags)!.SetValue(window,DateTime.MinValue);
+            await (Task)host.GetMethod("FollowTickAsync",flags)!.Invoke(window,null)!;
+            await Task.Delay(500);
+        }
+        if(Field("followTarget") is not string latest || await js(version)!=previous)
+            throw new IOException("Website upgrade was not staged while foreground");
+        window.WindowState=WindowState.Minimized;
+        for(int i=0;i<375;i++){
+            await Task.Delay(200);
+            try{if(await js(version)==JsonSerializer.Serialize(latest))break;}catch(Exception){}
+        }
+        window.WindowState=WindowState.Normal;
+        window.Activate();
+        await wait(ready);
+        if(await js(version)!=JsonSerializer.Serialize(latest))throw new IOException("Did not activate candidate");
+        capture.Mark("Cached website upgrade "+previous+" to "+latest);
+        await capture.Still("00-after-upgrade");
         await Click("#site-nav [data-nav=settings]");
         await Click("[data-action=settings-tab][data-tab=todo]");
         const string button="[data-rl-action=desktop-settings]";
@@ -48,15 +71,75 @@ internal static class BridgeEvidence
         capture.Mark("Calendar geometry "+await js("JSON.stringify([innerWidth,innerHeight,document.querySelector('.dj-calendar').getBoundingClientRect()])"));
         await Click(".dj-calendar [data-dj=unpick]");
 
+        await Click("#site-nav [data-nav=notes]");
+        await Click(".notes-add-entry");
+        await wait("document.querySelector('#notes-active-entry textarea')?.offsetWidth && document.querySelector('#app-voice-button')?.offsetWidth");
+        await wait("document.querySelectorAll('#site-nav [data-desktop-record]').length===1 && !document.querySelector('#site-nav [data-rl-action=nav-record]')");
+        await capture.Still("04-inputs");
+        await Click("#site-nav [data-nav=todos]");
+        await Click("#page-header [data-action=focus-open]");
         int signals=0;
         core.WebMessageReceived+=(_,e)=>{if(e.Source==core.Source && e.WebMessageAsJson=="\"focus-changed\"")signals++;};
         await Task.Delay(1100);
-        await js("window.haoduoyuDesktop.focusStart({plannedMinutes:15}).then(()=>window.started=true)");
+        await Click("#focus-panel [data-action=focus-start]");
         await Until(()=>signals>0 && Field("websiteFocusSession") is JsonElement {ValueKind:JsonValueKind.Object},"focus-changed and host session",50);
+        var session=((JsonElement)Field("websiteFocusSession")!).GetProperty("id").GetString();
         await capture.Still("04-focus");
-        await js("haoduoyuDesktop.focusCurrent().then(({session})=>haoduoyuDesktop.focusFinish(session))");
+        await (Task)host.GetMethod("ToggleWidgetAsync",flags)!.Invoke(window,null)!;
+        await Until(()=>Field("stickyWindow") is Window {IsVisible:true},"widget");
+        var widget=(Window)Field("stickyWindow")!;
+        var view=(FrameworkElement)widget.Content;
+        Button Control(string name)=>(Button)view.FindName(name);
+        void Press(string name)=>Control(name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Until(()=>Control("FocusPause").IsVisible,"widget running");
+        Press("FocusPause");
+        await wait("document.querySelector('#focus-panel [data-action=focus-resume]')?.offsetWidth");
+        await capture.Still("04-paused-from-widget");
+        await Click("#focus-panel [data-action=focus-resume]");
+        await Until(()=>Equals(Control("FocusPause").Content,"暂停") &&
+            ((JsonElement)Field("websiteFocusSession")!).GetProperty("id").GetString()==session,"same session resumed");
+        widget.Activate();await Task.Delay(350);
+        LatestWebsiteEvidence.ShotAround(widget,Path.Combine(output,"04-widget-resumed.png"));
+        Press("FocusEnd");
+        await wait("document.querySelector('#focus-panel [data-action=focus-start]')?.offsetWidth");
         await Until(()=>signals>=2 && Field("websiteFocusSession") is JsonElement {ValueKind:JsonValueKind.Null},"ended session",50);
-        capture.Mark("Focus started and ended via web bridge, both changes received in Windows");
+        capture.Mark("Web start, widget pause, web resume and widget finish in same session");
+        Task Network(bool offline)=>core.CallDevToolsProtocolMethodAsync("Network.emulateNetworkConditions",
+            JsonSerializer.Serialize(new {offline,latency=0,downloadThroughput=-1,uploadThroughput=-1}));
+        await core.CallDevToolsProtocolMethodAsync("Network.enable","{}");
+        await Network(true);
+        try{
+            await wait("!navigator.onLine");
+            await js("""
+                (async()=>{
+                  const version=document.querySelector('meta[name=haoduoyu-shell-version]').content;
+                  const cache=await caches.open('haoduoyu-shell-v1-'+version);
+                  const html=await cache.match(location.origin+'/');
+                  window.offlineReady=(await html.text()).includes(version) && !!(await cache.match(location.origin+'/app.js'));
+                })()
+                """);
+            await wait("window.offlineReady");
+            await Click("#focus-panel [data-action=focus-start]");
+            await wait("document.querySelector('#focus-panel').innerText.includes('仅本机')");
+            await capture.Still("04-offline");
+            await Click("#focus-panel [data-action=focus-pause]");
+            await Click("#focus-panel [data-action=focus-resume]");
+            await Click("#focus-panel [data-action=focus-finish]");
+            await wait("document.querySelector('#focus-panel [data-action=focus-start]')?.offsetWidth");
+            Press("FocusStart");
+            await Until(()=>((TextBlock)view.FindName("FocusToday")).Text=="仅本机","local widget timer");
+            widget.Activate();await Task.Delay(1350);
+            LatestWebsiteEvidence.ShotAround(widget,Path.Combine(output,"04-widget-offline.png"));
+            Press("FocusEnd");
+        }finally{await Network(false);}
+        await wait("navigator.onLine");
+        await js("haoduoyuDesktop.focusCurrent().then(r=>window.reconnected=r.session===null)");
+        await wait("window.reconnected");
+        await Until(()=>Field("websiteFocusKnown") is true && Field("pendingFocus") is System.Collections.ICollection {Count:0},"offline replay",250);
+        widget.Close();window.Activate();
+        await capture.Still("04-recovered");
+        await Click("#overlay [data-action=close-modal]");
+        capture.Mark("Offline shell assets readable, local timers ended and replay drained without a shared session");
 
         await js("""
             (()=>{

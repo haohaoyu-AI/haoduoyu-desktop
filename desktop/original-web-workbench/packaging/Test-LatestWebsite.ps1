@@ -11,10 +11,11 @@ if ($Phase -like 'layout-*') {
     $site=Join-Path $root $(if($Phase -eq 'layout-bridge'){'bridge-website'}else{'feedback-website'})
     $old='1ba15bdff3a21439e64bd6a167a9551bbef5cd53'
 }
+if ($Phase -eq 'layout-bridge') { $old='4d64dd091dffd168f8b6ec364975f16751f6c065' }
 git -C $site archive -o "$temp/$Phase-old.zip" $old public
 if($LASTEXITCODE){throw 'Cannot prepare the previous website'}
 Expand-Archive "$temp/$Phase-old.zip" "$temp/$Phase-old" -Force
-Set-Content "$temp/website-version.txt" $(if ($Phase -in 'layout-fresh','layout-upgrade','layout-stable','layout-bridge') {'B'} else {'A'})
+Set-Content "$temp/website-version.txt" $(if ($Phase -in 'layout-fresh','layout-upgrade','layout-stable') {'B'} else {'A'})
 New-Item -ItemType Directory -Force $Evidence | Out-Null
 Remove-Item "$temp/website-ready.txt" -ErrorAction SilentlyContinue
 $p=Start-Process node -PassThru -ArgumentList @("$root/desktop/screenshots/latest-website-fixture.mjs",$site,"$temp/$Phase-old/public",$temp,$Phase) -RedirectStandardError "$temp/latest-fixture-errors.txt" -RedirectStandardOutput "$temp/latest-fixture-log.txt"
