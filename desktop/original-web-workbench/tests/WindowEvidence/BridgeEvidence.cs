@@ -12,6 +12,24 @@ using Microsoft.Web.WebView2.Wpf;
 // Installed MSI, pinned web build and disposable D1 on the isolated Windows runner.
 internal static class BridgeEvidence
 {
+    internal static async Task Check213(Func<string,Task<string>> js,Func<string,Task> wait,LiveCapture capture)
+    {
+        await wait("document.querySelector('meta[name=haoduoyu-web-build]')?.content==='213' && window.haoduoyuDesktop?.recordingIndex");
+        await js("""
+            (async()=>{
+              const version=document.querySelector('meta[name=haoduoyu-shell-version]').content;
+              if(version!=='45dcc08eac3e868fe3362a3e1cbec8967f447d684ee12bf98786c25759f3c96d')return;
+              await navigator.serviceWorker.ready;
+              const cache=await caches.open('haoduoyu-shell-v1-'+version);
+              const response=await cache.match(location.origin+'/app.js');
+              const hash=await crypto.subtle.digest('SHA-256',await response.arrayBuffer());
+              window.checkedApp=Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('');
+            })()
+            """);
+        await wait("window.checkedApp==='42353be5cb7bc464bfcb57e00eca27b6b9cd2d9c92cb53a8fcf9cfcabc8044f4'");
+        capture.Mark("Verified web 213 shell 45dcc08e and cached /app.js SHA-256 "+await js("window.checkedApp"));
+    }
+
     internal static async Task Restart(OriginalUiWindow window,string offline,LiveCapture capture,
         Func<string,Task<string>> js,Func<string,Task> wait,Func<string,WebView2CompositionControl?,bool,bool,Task> target)
     {
@@ -21,6 +39,7 @@ internal static class BridgeEvidence
         if(await js(shell)!=JsonSerializer.Serialize(expected))throw new IOException("Wrong cached shell on restart");
         await js("fetch('/api/v1/auth/me',{cache:'no-store'}).catch(()=>window.wasOffline=true)");
         await wait("window.wasOffline");
+        await Check213(js,wait,capture);
         await capture.Still("09-offline-restart");
         capture.Mark("Offline restart with candidate "+expected);
         File.Delete(offline);
@@ -29,6 +48,7 @@ internal static class BridgeEvidence
         window.Core.Navigate("https://haoduoyu.xyz/");
         await wait("!window.loginRestored && document.documentElement.hasAttribute('data-desktop-library-ready') && window.__haoduoyuRecordingSettings && window.haoduoyuDesktop?.recordingIndex");
         if(await js(shell)!=JsonSerializer.Serialize(expected))throw new IOException("Cache reverted after reconnect");
+        await Check213(js,wait,capture);
         await capture.Still("10-reconnected");
         var unclassified=File.ReadAllLines(offline+".jobs")[0];
         var id=Path.GetFileName(unclassified);
@@ -100,7 +120,7 @@ internal static class BridgeEvidence
         window.WindowState=WindowState.Normal;
         window.Activate();
         await wait(ready);
-        await wait("document.querySelector('meta[name=haoduoyu-web-build]')?.content==='212'");
+        await Check213(js,wait,capture);
         if(await js(version)!=JsonSerializer.Serialize(latest))throw new IOException("Did not activate candidate");
         capture.Mark("Cached website upgrade "+previous+" to "+latest);
         File.WriteAllText(Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"bridge-offline.version"),latest);
@@ -148,12 +168,60 @@ internal static class BridgeEvidence
         Button Control(string name)=>(Button)view.FindName(name);
         void Press(string name)=>Control(name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await Until(()=>Control("FocusPause").IsVisible,"widget running");
+        widget.Activate();
+        await js("""
+            (()=>{
+              const original=window.fetch,gate=new Promise(resolve=>window.releaseStats=resolve);
+              window.resumeWrites=[];window.resumeEvents=[];
+              window.restoreFetch=()=>window.fetch=original;
+              window.fetch=async function(url,init){
+                const path=new URL(url.url||url,location.href).pathname;
+                if(path.endsWith('/resume') && init?.method==='POST')window.resumeWrites.push(path);
+                const response=await original.call(this,url,init);
+                if(path==='/api/v1/focus/summary')await gate;
+                return response;
+              };
+            })()
+            """);
         Press("FocusPause");
         await wait("document.querySelector('#focus-panel [data-action=focus-resume]')?.offsetWidth");
         await capture.Still("04-paused-from-widget");
-        await Click("#focus-panel [data-action=focus-resume]");
+        window.Activate();
+        // The first pointer contact after returning from the widget must survive a real summary redraw.
+        var point=JsonSerializer.Deserialize<double[]>(await js("""
+            (()=>{
+              const button=window.resumeTarget=document.querySelector('#focus-panel [data-action=focus-resume]');
+              const rect=window.resumeRect=button.getBoundingClientRect();
+              window.oldStats=document.querySelector('#focus-panel .focus-stats');
+              for(const kind of ['pointerdown','pointerup','click'])
+                button.addEventListener(kind,e=>{if(e.isTrusted)window.resumeEvents.push(e.type)});
+              return [rect.x+rect.width/2,rect.y+rect.height/2];
+            })()
+            """))!;
+        Task Mouse(string type)=>core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent",
+            JsonSerializer.Serialize(new{type,x=point[0],y=point[1],button="left",buttons=type=="mousePressed"?1:0,clickCount=1}));
+        await Mouse("mousePressed");
+        try{
+            await wait("window.resumeEvents.join()==='pointerdown'");
+            await js("window.releaseStats()");
+            await wait("!window.oldStats.isConnected && document.querySelector('#focus-panel .focus-bar-fill')");
+            if(await js("""
+                (()=>{
+                  const r=resumeTarget.getBoundingClientRect(),old=resumeRect;
+                  return resumeTarget.isConnected && ['x','y','width','height'].every(k=>r[k]===old[k]) &&
+                    resumeTarget.contains(document.elementFromPoint(old.x+old.width/2,old.y+old.height/2)) &&
+                    resumeEvents.join()==='pointerdown' && !resumeWrites.length;
+                })()
+                """)!="true")throw new IOException("Summary moved or replaced the pressed resume button");
+            await capture.Still("04-resume-while-pressed");
+        }finally{await Mouse("mouseReleased");}
         await Until(()=>Equals(Control("FocusPause").Content,"暂停") &&
             ((JsonElement)Field("websiteFocusSession")!).GetProperty("id").GetString()==session,"same session resumed");
+        await wait("document.querySelector('#focus-panel [data-action=focus-pause]')?.offsetWidth");
+        if(await js("resumeEvents.join()==='pointerdown,pointerup,click' && resumeWrites.length===1 && resumeWrites[0]==='/api/v1/focus/sessions/"+session+"/resume'")!="true")
+            throw new IOException("Expected a single resume write for the original session");
+        await js("window.restoreFetch()");
+        capture.Mark("One trusted pointerdown, statistics redraw at unchanged coordinates, pointerup and one resume POST for "+session);
         widget.Activate();await Task.Delay(350);
         LatestWebsiteEvidence.ShotAround(widget,Path.Combine(output,"04-widget-resumed.png"));
         Press("FocusEnd");

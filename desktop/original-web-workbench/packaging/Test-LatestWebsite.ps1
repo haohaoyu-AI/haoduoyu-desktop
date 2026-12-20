@@ -66,6 +66,9 @@ try {
             dotnet run --no-build --project (Join-Path $PSScriptRoot '../tests/WindowEvidence/WindowEvidence.csproj') -c Release "-p:AppDir=$AppDir" -- $AppDir $Phase "$Evidence/restart" "$temp/window-seed.js"
             if($LASTEXITCODE){throw 'Cold offline restart or reconnection failed'}
         } finally { Remove-Item "$temp/bridge-offline" -ErrorAction SilentlyContinue }
+        # Separate empty WebView2 profile. The same loopback fixture still serves the candidate.
+        dotnet run --no-build --project (Join-Path $PSScriptRoot '../tests/WindowEvidence/WindowEvidence.csproj') -c Release "-p:AppDir=$AppDir" -- $AppDir layout-bridge-clean "$Evidence/clean" "$temp/window-seed.js"
+        if($LASTEXITCODE){throw 'Fresh website profile failed'}
     }
 } finally {
     Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue

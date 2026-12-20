@@ -57,7 +57,7 @@ jobs:
           }
           ./desktop/original-web-workbench/packaging/Build-ReadOnlyInstaller.ps1 @stamp -Production -Preview:$preview -OutputRoot $build -WixPath "$env:RUNNER_TEMP/wix/wix.exe"
           ./desktop/original-web-workbench/packaging/Prepare-GitHubRelease.ps1 -BuildRoot $build -Bundle "$env:GITHUB_WORKSPACE/release-assets" -Tag $env:RELEASE_TAG
-      - name: Upgrade the published 3.11.0 installation with the stable release asset
+      - name: Upgrade the published 3.11.1 installation with the stable release asset
         if: "!contains(github.ref_name, '-preview')"
         env:
           GH_TOKEN: ${{ github.token }}
@@ -93,7 +93,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: haohaoyu-AI/haoduoyu-web
-          ref: e89876310448a8c3cd7df25cc28899a8a9f3df0a
+          ref: af43f93ffbee99f90bfd2f05cb18d59b316f0b82
           path: bridge-website
           fetch-depth: 0
           persist-credentials: false
