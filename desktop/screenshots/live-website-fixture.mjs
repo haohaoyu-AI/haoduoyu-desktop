@@ -60,6 +60,7 @@ const server = createServer({pfx: await readFile(resolve(temp,'website-test.pfx'
       }
       if(req.method==='PUT' && url.pathname.startsWith('/api/v1/note-entries/') &&
         await access(resolve(temp,'reject-widget-note')).then(()=>true,()=>false)) {
+        await appendFile(resolve(temp,'speech-trace'),'rejected\n');
         res.writeHead(503,{'content-type':'application/json'}).end(JSON.stringify({error:{code:'FIXTURE_UNAVAILABLE'}}));
         return;
       }

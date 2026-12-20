@@ -192,7 +192,16 @@ internal static class RealMicrophone
                 RoutedEvent=UIElement.PreviewMouseLeftButtonDownEvent});
             await Wait(()=>feedback.Text.Contains("正在听"),8,"按住说话未启动");
             await Snap("06-widget-speaking");
+            var receiptPath=Path.Combine(Directory.GetDirectories(speech).Single(),"pending.json");
+            Directory.CreateDirectory(receiptPath+".tmp");
             mic.ReleaseMouseCapture();
+            await Wait(()=>retry.IsVisible && !recorder.Changing,30,"回执写入失败后没有重试");
+            Directory.Delete(receiptPath+".tmp");
+            if(!File.Exists(Path.Combine(Path.GetDirectoryName(receiptPath)!,RecordingFiles.Audio)) ||
+                !File.ReadAllLines(trace).SequenceEqual(new[]{"audio"}))
+                throw new IOException("回执未落盘时不应保存文字或清除原声");
+            await Snap("07-widget-storage-failure");
+            retry.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Wait(()=>retry.IsVisible && !recorder.Changing,30,"模拟保存失败后没有重试");
             var dir=Directory.GetDirectories(speech).Single();
             var receipt=Path.Combine(dir,"pending.json");
@@ -211,7 +220,7 @@ internal static class RealMicrophone
             if(File.Exists(audio) || File.Exists(receipt) || retry.IsVisible || input.Text!="合成打字草稿 #散步")
                 throw new IOException("重试未确认或影响打字草稿 "+feedback.Text);
             var prefix=Path.GetFileName(dir)+" ";
-            if(!File.ReadAllLines(trace).SequenceEqual(new[]{"audio",prefix+yesterday,prefix+today.ToString("yyyy-MM-dd")}))
+            if(!File.ReadAllLines(trace).SequenceEqual(new[]{"audio","audio","rejected",prefix+yesterday,prefix+today.ToString("yyyy-MM-dd")}))
                 throw new IOException("跨日重试必须沿用原编号且只转写一次");
             await Snap("08-widget-confirmed");
         }finally{

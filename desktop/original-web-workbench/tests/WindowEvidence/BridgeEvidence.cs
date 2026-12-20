@@ -192,6 +192,17 @@ internal static class BridgeEvidence
               const header=new DataView(wave);
               header.setUint32(4,wave.byteLength-8,true);
               header.setUint32(40,wave.byteLength-44,true);
+              // Simulate an interrupted 211 choice left by another tab after the upgrade.
+              await new Promise(resolve=>{
+                const legacy=indexedDB.open('haoduoyu-recording-outbox',1);
+                legacy.onsuccess=()=>{
+                  const db=legacy.result,tx=db.transaction('pending','readwrite'),recordingId=crypto.randomUUID();
+                  tx.objectStore('pending').put({id:recordingId+':1',recordingId,mode:'pick',pick:'ask',localOnly:true,
+                    seq:1,startMs:0,title:'合成旧待归类',startedAt:Date.now(),durationMs:3000,
+                    owner:JSON.stringify(['login','SCOPE']),blob:new Blob([wave],{type:'audio/wav'})});
+                  tx.oncomplete=()=>{db.close();resolve()};
+                };
+              });
               const open=indexedDB.open('haoduoyu-recording-outbox-212',1);
               open.onupgradeneeded=()=>open.result.createObjectStore('pending',{keyPath:'id'});
               open.onsuccess=()=>{
@@ -204,12 +215,30 @@ internal static class BridgeEvidence
             })()
             """.Replace("SCOPE",scope));
         await wait("window.seeded");
+        // The full library refresh runs the site's legacy outbox protection.
+        await js("window.haoduoyuDesktop.openRecordingTools().then(()=>window.toolsReady=true)");
+        await wait("window.toolsReady && document.querySelector('#notes-recordings')?.innerText.includes('合成旧待归类')");
+        await js("""
+            const check=setInterval(()=>{
+              const open=indexedDB.open('haoduoyu-recording-outbox');
+              open.onsuccess=()=>{
+                const db=open.result,rows=db.transaction('pending').objectStore('pending').getAll();
+                rows.onsuccess=()=>{
+                  db.close();
+                  if(rows.result.some(row=>row.finish && row.guard212?.stage==='hold' && !row.owner)){
+                    clearInterval(check); window.guarded=true;
+                  }
+                };
+              };
+            },200)
+            """);
+        await wait("window.guarded");
         async Task<WebView2CompositionControl> Open(){
             await Click("#site-nav [data-desktop-recordings]");
             await Until(()=>Field("recordingPage") is WebView2CompositionControl {CoreWebView2:not null},"library");
             var page=(WebView2CompositionControl)Field("recordingPage")!;
             for(int n=0;n<150;n++){
-                if(await page.CoreWebView2.ExecuteScriptAsync("document.querySelectorAll('[data-recording-id]').length===7 && ['合成旧待传','合成次页录音','合成网页待归类'].every(t=>document.querySelector('#list').textContent.includes(t)) && !document.querySelector('#list').textContent.includes('合成最早录音') && document.querySelector('#catalogNotice').textContent.includes('最近删除与管理')")== "true")return page;
+                if(await page.CoreWebView2.ExecuteScriptAsync("document.querySelectorAll('[data-recording-id]').length===10 && ['合成归档第2页','合成旧待归类','合成旧待传','合成次页录音','合成网页待归类'].every(t=>document.querySelector('#list').textContent.includes(t)) && !/合成最早录音|合成归档第3页/.test(document.querySelector('#list').textContent) && document.querySelector('#catalogNotice').textContent.includes('最近删除与管理')")== "true")return page;
                 await Task.Delay(100);
             }
             await capture.Still("missing-cards",page);
@@ -218,7 +247,7 @@ internal static class BridgeEvidence
         var page=await Open();
         await capture.Still("05-catalog",page);
         await Click("[data-filter=pending]",page);
-        if(await page.CoreWebView2.ExecuteScriptAsync("document.querySelectorAll('[data-recording-id]').length===2")!="true")
+        if(await page.CoreWebView2.ExecuteScriptAsync("document.querySelectorAll('[data-recording-id]').length===3")!="true")
             throw new IOException("Expected both local and web pending cards");
         await capture.Still("06-pending",page);
         await page.CoreWebView2.ExecuteScriptAsync("[...document.querySelectorAll('[data-recording-id]')].find(b=>b.textContent.includes('合成网页待归类')).click()");
@@ -236,6 +265,14 @@ internal static class BridgeEvidence
         await wait("document.querySelector('[data-rl-action=listen-local]')?.textContent==='回听本机原声'");
         capture.Mark("Pending WAV playback progressed from part 1 through pause and resume to part 2 and stopped");
         page=await Open();
+        await page.CoreWebView2.ExecuteScriptAsync("[...document.querySelectorAll('[data-recording-id]')].find(b=>b.textContent.includes('合成旧待归类')).click()");
+        await Click("#remote",page);
+        await wait("document.querySelector('.rl-detail')?.innerText.includes('合成旧待归类') && document.querySelector('[data-rl-action=listen-local]')?.offsetWidth");
+        await Click(listen);
+        await wait("document.querySelector('[data-rl-action=listen-local]')?.textContent.includes('暂停回听')");
+        await capture.Still("06-legacy-audio");
+        await wait("document.querySelector('[data-rl-action=listen-local]')?.textContent==='回听本机原声'");
+        page=await Open();
         await page.CoreWebView2.ExecuteScriptAsync("[...document.querySelectorAll('[data-recording-id]')].find(b=>b.textContent.includes('合成读书会纪要')).click()");
         await Click("#remote",page);
         await wait("!document.documentElement.hasAttribute('data-desktop-recordings-open') && document.querySelector('.rl-detail')?.innerText.includes('合成读书会纪要')");
@@ -243,6 +280,7 @@ internal static class BridgeEvidence
         page=await Open();
         await Click("#history",page);
         await wait("!document.documentElement.hasAttribute('data-desktop-recordings-open') && document.querySelector('#notes-recordings')?.offsetWidth");
+        await wait("document.querySelector('#notes-recordings').innerText.includes('合成归档第3页')");
         await capture.Still("08-tools");
         await wait("document.querySelector('[data-rl-action=more]')?.offsetWidth");
         await Click("[data-rl-action=more]");
@@ -256,9 +294,9 @@ internal static class BridgeEvidence
               const open=indexedDB.open('haoduoyu-recording-outbox'+suffix);
               open.onsuccess=()=>{
                 const db=open.result,rows=db.transaction('pending').objectStore('pending').getAll();
-                rows.onsuccess=()=>{db.close();resolve(rows.result.map(r=>r.title))};
+                rows.onsuccess=()=>{db.close();resolve(rows.result.filter(r=>!r.finish).map(r=>r.title))};
               };
-            }))).then(([old,next])=>window.queuesIntact=old.length===1 && old[0]==='合成旧待传' &&
+            }))).then(([old,next])=>window.queuesIntact=old.length===2 && old.includes('合成旧待传') && old.includes('合成旧待归类') &&
               next.length===2 && next.every(t=>t==='合成网页待归类'))
             """);
         await wait("window.queuesIntact");

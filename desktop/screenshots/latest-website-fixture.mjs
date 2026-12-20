@@ -110,6 +110,15 @@ const server = createServer({pfx: await readFile(resolve(temp, 'website-test.pfx
       res.setHeader('Content-Security-Policy', "style-src 'self'");
       res.setHeader('Set-Cookie', session.cookie + '; Path=/; HttpOnly; Secure; SameSite=Strict' + (phase === 'layout-bridge' ? '; Max-Age=1800' : ''));
     }
+    // Three small archive pages with the real site's offset/next contract. No Drive access.
+    if (phase==='layout-bridge' && url.pathname==='/api/v1/drive-archive/recordings') {
+      const offset=Number(url.searchParams.get('offset'));
+      const items=[{id:'folder-'+offset,title:'合成归档第'+(offset+1)+'页',source:'haoduoyu',
+        category:'02-长录音',date,created_at:Date.now(),snippet:'合成摘要',audio:[]}];
+      res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'})
+        .end(JSON.stringify({data:{items,next:offset<2?offset+1:null}}));
+      return;
+    }
     if (phase==='layout-bridge' && url.pathname.startsWith('/api/v1/recordings') && req.method==='POST')
       await writeFile(resolve(temp,'unexpected-upload'),'1');
     if (url.pathname.startsWith('/api/v1/')) {
