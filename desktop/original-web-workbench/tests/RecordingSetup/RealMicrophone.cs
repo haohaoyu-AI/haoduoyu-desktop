@@ -172,13 +172,10 @@ internal static class RealMicrophone
         await Wait(()=>Widget()!=null,30,"挂件没有打开");
         var widget=Widget()!;
         var view=(FrameworkElement)widget.Content;
-        var mode=(Button)view.FindName("RecordingModeButton");
+        if(view.FindName("RecordingModeButton")!=null)throw new IOException("录前仍有模式切换");
         var record=(Button)view.FindName("RecordButton");
         var timer=(TextBlock)view.FindName("RecordingClock");
         static void Click(Button button)=>button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        async Task Label(string expected){
-            await Wait(()=>mode.IsVisible && Equals(mode.Content,expected),45,"挂件与主窗口未同步到"+expected);
-        }
         async Task Snap(string name){
             widget.Activate();widget.UpdateLayout();await Task.Delay(300);
             Screen(Path.Combine(evidence,name+".png"),widget);
@@ -187,14 +184,8 @@ internal static class RealMicrophone
             var appearance=widget.GetType().GetMethod("SetAppearance")!;
             foreach(var skin in new[]{"Light","Dark"}){
                 appearance.Invoke(widget,[Enum.Parse(appearance.GetParameters()[0].ParameterType,skin)]);
-                foreach(var label in new[]{"随手记","日记","长录音"}){
-                    await Label(label);
-                    if(!mode.Focusable || !Equals(mode.ToolTip,"点一下切换录音模式"))throw new IOException("模式标签不能聚焦或缺少切换提示");
-                    await Snap("50-"+skin+"-"+label);
-                    Click(mode);
-                }
+                await Snap("50-"+skin+"-一点即录");
             }
-            await Label("随手记");
             await owner.Core.ExecuteScriptAsync("document.querySelector('[data-desktop-recordings]').click()");
             CoreWebView2? Reader()=>Children<WebView2CompositionControl>(owner)
                 .FirstOrDefault(b=>b.CoreWebView2?.Source?.Contains("library.recordings.invalid")==true)?.CoreWebView2;
@@ -205,9 +196,6 @@ internal static class RealMicrophone
                 throw new IOException("录音页未显示："+js);
             }
             await Until("document.readyState==='complete' && !document.getElementById('record')");
-            Click(mode);
-            await Label("日记");
-            await Snap("51-挂件切到日记");
             var existing=library.List();
             if(!existing.Any(r=>r.Id==previousDiary && r.Mode=="diary" && r.HasAudio))
                 throw new IOException("当前账号此前归档的日记缺失");
@@ -216,13 +204,13 @@ internal static class RealMicrophone
             var before=existing.Select(r=>r.Id).ToHashSet();
             Click(record);
             await Wait(()=>timer.IsVisible && timer.Text.StartsWith("● 00:") && timer.Text!="● 00:00" && recorder.Elapsed.TotalSeconds>=1.5,20,"未见录音计时");
-            if(mode.IsVisible || recorder.LastMode!="diary")throw new IOException("录音时还可切换模式或模式错误");
+
             await Snap("52-日记录音中");
             if(await owner.Core.ExecuteScriptAsync("document.querySelector('[data-desktop-record]').dataset.active==='true'")!="true")
                 throw new IOException("挂件录音没有反映到侧栏");
             await Program.Sidebar(owner);
-            await Until("document.querySelector('#modes').open && document.querySelector('[data-mode=diary]').getAttribute('aria-checked')==='true'");
-            await page.ExecuteScriptAsync("document.querySelector('#saveModes').click()");
+            await Until("document.querySelector('#modes').open && document.querySelectorAll('[data-mode]').length===2");
+            await page.ExecuteScriptAsync("document.querySelector('[data-mode=diary]').click();document.querySelector('#saveModes').click()");
             await Wait(()=>library.List().Any(r=>!before.Contains(r.Id) && r.HasAudio && r.Mode=="diary"),30,"日记未存入录音库");
             var id=library.List().Single(r=>!before.Contains(r.Id)).Id;
             var job=library.Read(id);
@@ -252,10 +240,6 @@ internal static class RealMicrophone
             }
             await PageShot("53-录音列表-今天的日记");
             await Until($"!document.querySelector(\"[data-recording-id='{unowned}']\")");
-            await Label("日记");
-            Click(mode);
-            await Label("长录音");
-            await Snap("55-挂件切到长录音");
             await page.ExecuteScriptAsync("document.getElementById('back').click()");
         }finally{widget.Close();}
     }

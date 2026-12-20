@@ -180,6 +180,7 @@ internal sealed partial class OriginalUiWindow
     private void CloseRecordings()
     {
         ++indexRevision;
+        siteRecordingIds=null;
         libraryLifetime.Cancel();
         libraryLifetime=new();
         requestedRecording=classifyRecording=null;
@@ -270,6 +271,24 @@ internal sealed partial class OriginalUiWindow
             caption.ApplyPalette(System.Windows.Media.Color.FromRgb((byte)(rgb>>16),(byte)(rgb>>8),(byte)rgb),SystemParameters.HighContrast);
     }
 
+    private HashSet<string>? siteRecordingIds;
+
+    private async Task LoadSiteRecordings(CancellationToken cancel)
+    {
+        try{
+            if(await Core.ExecuteScriptAsync("['recordingIndex','openRecording','openRecordingTools'].every(k=>typeof window.haoduoyuDesktop?.[k]==='function')")!="true")
+                throw new InvalidOperationException();
+            cancel.ThrowIfCancellationRequested();
+            var result=await WebsiteCallAsync("recordingIndex",new {});
+            cancel.ThrowIfCancellationRequested();
+            var items=result.GetProperty("items");
+            siteRecordingIds=items.EnumerateArray().Select(item=>item.GetProperty("id").GetString()!).ToHashSet();
+            PostRecording(new {cloud=items,partial=result.TryGetProperty("partial",out var flag) && flag.ValueKind==JsonValueKind.True});
+        }catch(Exception){
+            if(!cancel.IsCancellationRequested)PostRecording(new {catalogNotice="暂时只显示本机录音。可重新打开刷新，或从管理查看网站记录。"});
+        }
+    }
+
     private async Task<bool> HasWebsiteHistory() =>
         await Core.ExecuteScriptAsync("!!document.querySelector('.library-link[data-rl-action=open-library]:enabled,#daily-notes [data-notes-view=recordings]:enabled')")=="true";
 
@@ -281,8 +300,17 @@ internal sealed partial class OriginalUiWindow
         if(action=="classify"){
             string Text(string name)=>message.ValueKind==JsonValueKind.Object && message.TryGetProperty(name,out var value) && value.ValueKind==JsonValueKind.String ? value.GetString()! : "";
             bool yesterday=message.ValueKind==JsonValueKind.Object && message.TryGetProperty("yesterday",out var day) && day.ValueKind==JsonValueKind.True;
+            if(Text("mode") is not ("diary" or "long"))return;
             await widgetRecorder!.Classify(id,Text("mode"),yesterday,Text("title"));
             await RefreshRecordingIndex();
+            return;
+        }
+        if(action=="remote" || action=="history" && siteRecordingIds!=null){
+            if(action=="remote" && siteRecordingIds?.Contains(id)!=true)return;
+            var result=await WebsiteCallAsync(action=="remote"?"openRecording":"openRecordingTools",new {id});
+            cancel.ThrowIfCancellationRequested();
+            if(result.TryGetProperty("opened",out var ok) && ok.ValueKind==JsonValueKind.True)CloseRecordings();
+            else PostRecording(new {notice="暂时打不开，重新打开录音库后再试。"});
             return;
         }
         if(action=="history"){
@@ -303,6 +331,7 @@ internal sealed partial class OriginalUiWindow
             cancel.ThrowIfCancellationRequested();
             await ApplyRecordingTheme();
             cancel.ThrowIfCancellationRequested();
+            _=LoadSiteRecordings(cancel);
             await CacheHistoricalText();
             return;
         }

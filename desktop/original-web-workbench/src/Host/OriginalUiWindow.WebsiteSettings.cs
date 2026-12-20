@@ -98,6 +98,8 @@ internal sealed partial class OriginalUiWindow
                 for(const key of ['R','M','F9'])select.add(new Option('Ctrl+Alt+'+key,key));
                 select.onchange=e=>{if(e.isTrusted)send('shortcut/'+select.value)};
                 label.append('录音快捷键 ',select);section.append(label);
+                if(typeof window.haoduoyuDesktop?.recordingIndex!=='function')
+                  button('Windows 录音设置与用量','recording').onclick=e=>{if(e.isTrusted)chrome.webview.postMessage('recording-settings')};
                 button('查看本机旧记录','legacy');button('打开本机备份','backup');button('打开关窗草稿','drafts');
                 button('查看未同步原文','pending');
                 const info=document.createElement('p');info.id='desktop-settings-info';info.className='hint';section.append(actions,info);

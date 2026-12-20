@@ -90,7 +90,7 @@ dialog footer{display:flex;justify-content:flex-end;gap:10px;margin-top:20px}
 .sheet-head{display:flex;align-items:center;justify-content:space-between}
 .sheet-head h2{margin:0;font-size:20px}
 button.round{width:34px;height:34px;min-height:0;padding:0;border-radius:50%;color:var(--text-secondary);background:var(--surface-muted)}
-.mode-row{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.mode-row{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}
 .mode-card{display:grid;grid-template-columns:1fr auto;align-content:start;justify-items:start;gap:8px;padding:16px;min-height:0;border-radius:18px;border:1.5px solid var(--divider);background:var(--surface);text-align:left;white-space:normal;font-weight:400}
 .mode-card:hover{background:var(--surface);border-color:var(--primary-muted)}
 .mode-card[aria-checked=true]{border-color:var(--primary);box-shadow:0 0 0 3px var(--primary-muted)}
@@ -133,3 +133,6 @@ header .head-actions{flex-wrap:wrap;justify-content:flex-end}
   header .head-actions{gap:4px}
   header button{padding-inline:6px}
 }
+
+#catalogNotice{font-size:13px;margin:6px 0;color:var(--text-secondary)}
+#catalogNotice:empty{display:none}

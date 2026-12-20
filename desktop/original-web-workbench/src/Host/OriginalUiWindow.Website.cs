@@ -134,6 +134,14 @@ internal sealed partial class OriginalUiWindow
             if(raw.Length<120 && raw.StartsWith("\"desktop-settings/",StringComparison.Ordinal)){
                 DesktopSetting(JsonSerializer.Deserialize<string>(raw)!["desktop-settings/".Length..]);return;
             }
+            if(raw=="\"recording-settings\""){
+                if(websiteReady && !loginPage)widgetRecorder?.Settings(this);
+                return;
+            }
+            if(raw=="\"focus-changed\""){
+                if(websiteReady && !loginPage)ScheduleFocusRefresh();
+                return;
+            }
             if (raw == JsonSerializer.Serialize(toggleToken)) {
                 if(websiteReady && !loginPage && widgetRecorder!=null)_=widgetRecorder.Toggle(this);
                 return;

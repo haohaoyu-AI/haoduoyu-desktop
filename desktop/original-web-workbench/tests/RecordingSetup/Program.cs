@@ -159,7 +159,7 @@ internal static class Program
                     for(int i=0;i<200;i++){
                         var page=Children<WebView2CompositionControl>(owner).FirstOrDefault(b=>b.CoreWebView2?.Source?.Contains("library.recordings.invalid")==true)?.CoreWebView2;
                         if(page!=null && await page.ExecuteScriptAsync("document.querySelector('#modes')?.open")=="true"){
-                            await page.ExecuteScriptAsync("document.querySelector('[data-mode=note]').click();document.querySelector('#saveModes').click()");
+                            await page.ExecuteScriptAsync("document.querySelector('[data-mode=diary]').click();document.querySelector('#saveModes').click()");
                             return;
                         }
                         await Task.Delay(100);
@@ -374,6 +374,13 @@ internal static class Program
             await Until(core,"document.getElementById('modes').open");
             var saved=Jobs().Except(before).Single();
             if(Read(saved)?.Phase!="unclassified" || Report(saved)!=null)throw new IOException("Recording processed before classification");
+            await Until(core,"document.querySelectorAll('.mode-card').length===2 && !document.querySelector('[data-mode=note]')");
+            if(mode=="note"){
+                // Replay the legacy queue path without exposing a new note choice.
+                await core.ExecuteScriptAsync("document.querySelector('#cancelModes').click()");
+                await recorder.Classify(saved,"note",false,"");
+                return saved;
+            }
             if(mode=="long"){
                 await core.ExecuteScriptAsync("document.querySelector('#cancelModes').click();document.querySelector('[data-filter=pending]').click()");
                 await Until(core,"!document.querySelector('#classify').hidden && document.querySelector('audio').duration>0");
@@ -425,7 +432,7 @@ internal static class Program
         // ① 随手记：存进今天的碎碎念，再报给网站录音库（带上碎碎念编号，网站就不会再记一遍）。
         model.Transcript="0:00 下午三点去楼下取快递，顺便买两瓶酱油。";
         model.Analysis="## 取快递和买酱油\n\n下午三点去楼下取快递，顺便买两瓶酱油。";
-        var note=await Record("note","21-选模式-随手记","22-随手记-录音中");
+        var note=await Record("note",null);
         await Finished(note,note:true,reported:true);
         var noteJob=library.Read(note);
         var noteReport=Report(note) ?? throw new IOException("随手记 was not reported");

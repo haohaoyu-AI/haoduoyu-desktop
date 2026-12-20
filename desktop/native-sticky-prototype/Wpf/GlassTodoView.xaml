@@ -304,8 +304,6 @@
      </Viewbox>
      <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,-8,0" shell:WindowChrome.IsHitTestVisibleInChrome="True">
       <TextBlock x:Name="RecordingClock" Visibility="Collapsed" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" FontSize="14"/>
-      <Button x:Name="RecordingModeButton" Visibility="Collapsed" Style="{StaticResource IconButton}" Width="48"
-       FontFamily="Segoe UI, Microsoft YaHei UI" FontSize="13" Foreground="{DynamicResource AccentBrush}" ToolTip="点一下切换录音模式"/>
       <Button x:Name="RecordButton" Visibility="Collapsed" Style="{StaticResource IconButton}" Content="&#xE720;" ToolTip="开始录音" AutomationProperties.Name="开始录音"/>
       <Button x:Name="Pin" ToolTipService.InitialShowDelay="0" Style="{StaticResource PinButton}" Content="&#xE718;" ToolTip="置顶" AutomationProperties.Name="置顶" Click="PinClicked"/>
       <Button x:Name="OpenMain" Style="{StaticResource IconButton}" Content="&#xE8A7;" ToolTip="打开主窗口" AutomationProperties.Name="打开主窗口" Click="OpenClicked"/>
@@ -377,7 +375,7 @@
       <Style.Triggers><Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter Property="BorderBrush" Value="{DynamicResource FocusStrokeBrush}"/></Trigger></Style.Triggers>
      </Style></Border.Style>
      <Grid Margin="11,0,3,0">
-      <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="28"/></Grid.ColumnDefinitions>
+      <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="28"/></Grid.ColumnDefinitions>
       <Button x:Name="CategoryChip" Style="{StaticResource PlainButton}" Height="24" Padding="7,0" Margin="-7,0,8,0" Background="{DynamicResource TrackBrush}"
        Foreground="{DynamicResource InkBrush}" Visibility="Collapsed" Click="CategoryClicked" ToolTip="切换碎碎念分类"
        AutomationProperties.Name="{Binding CategoryLabel, StringFormat='分类：{0}'}">
@@ -399,7 +397,11 @@
         Foreground="{DynamicResource InkBrush}" CaretBrush="{DynamicResource InkBrush}" VerticalContentAlignment="Center" Padding="0"
         AutomationProperties.Name="{Binding Placeholder}"/>
       </Grid>
-      <Button x:Name="SaveDraft" Grid.Column="2" Style="{StaticResource IconButton}" Click="AddClicked" IsEnabled="{Binding CanInteract}"
+      <StackPanel Grid.Column="2" Orientation="Horizontal" Visibility="{Binding Visibility,ElementName=CategoryChip}">
+       <Button x:Name="RetrySpeech" Visibility="Collapsed" Style="{StaticResource PlainButton}" Content="重试" ToolTip="重试本机暂存的语音"/>
+       <Button x:Name="HoldSpeech" Visibility="Collapsed" Style="{StaticResource IconButton}" Content="&#xE720;" ToolTip="按住说话，松开保存文字" AutomationProperties.Name="按住说话"/>
+      </StackPanel>
+      <Button x:Name="SaveDraft" Grid.Column="3" Style="{StaticResource IconButton}" Click="AddClicked" IsEnabled="{Binding CanInteract}"
        ToolTip="保存" AutomationProperties.Name="保存">
        <Path Data="M10.5,1 V5 A1.5,1.5 0 0 1 9,6.5 H1.5 M4,4 L1.5,6.5 L4,9" Stroke="{DynamicResource IconBrush}" Opacity=".6" StrokeThickness="1.2"
         StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>

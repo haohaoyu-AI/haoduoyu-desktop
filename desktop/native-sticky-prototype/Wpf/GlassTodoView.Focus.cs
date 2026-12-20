@@ -5,10 +5,16 @@ namespace Haoduoyu.NativeSticky;
 public partial class GlassTodoView
 {
     public Action<NativeTodo>? RowFocusRequested {get;set;}
+    public void ShowLocalFocus()
+    {
+        FocusToday.Text="仅本机";
+        FocusToday.ToolTip="本次专注只在这台电脑计时，结束后联网补记。";
+    }
     public void ShowWebsiteFocusTotal(int seconds,bool confirmed)
     {
         int minutes=seconds/60;
         FocusToday.Text=minutes<60?$"今天 {minutes} 分":$"今天 {minutes/60} 小时 {minutes%60} 分";
+        if(!confirmed)FocusToday.Text="上次同步";
         FocusToday.ToolTip=confirmed?"网站多设备合计":"上次读取的网站合计";
     }
 
