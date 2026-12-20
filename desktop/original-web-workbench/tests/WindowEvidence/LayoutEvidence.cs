@@ -30,7 +30,9 @@ internal static class LayoutEvidence
         var scope=File.ReadAllText(Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"layout-scope.txt"));
         string queued="";
         var tone=Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"recording-tone.mp3");
-        foreach(var stage in new[]{"unclassified","queued","done"}){
+        var offline=Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"bridge-offline");
+        bool restart=phase=="layout-bridge" && File.Exists(offline);
+        if(!restart)foreach(var stage in new[]{"unclassified","queued","done"}){
             var id=Guid.NewGuid().ToString("N");
             var dir=Directory.CreateDirectory(Path.Combine(data,"WidgetRecordings",id)).FullName;
             if(stage=="queued")queued=dir;
@@ -269,7 +271,8 @@ internal static class LayoutEvidence
                 window.Activate();
                 await Task.Delay(500);
                 if(phase=="layout-bridge"){
-                    await BridgeEvidence.Check(window,output,scope,capture,Js,Wait,Target);
+                    if(restart)await BridgeEvidence.Restart(window,offline,capture,Js,Wait);
+                    else await BridgeEvidence.Check(window,output,scope,capture,Js,Wait,Target);
                 }else{
                 await Target("#site-nav [data-nav=settings]");
                 await Wait("document.querySelector('#desktop-update-settings')");

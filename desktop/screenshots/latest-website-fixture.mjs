@@ -1,3 +1,4 @@
+import {existsSync} from 'node:fs';
 // 只在临时 Windows runner 上用：最新网站的 Worker 接合成 D1，本机 HTTPS 提供页面。
 // website-version.txt：A 给旧网站外壳（素描皮肤之前），B 给最新网站；C 是最新网站换了版本号的下一版（能正常打开），
 // X 也换了版本号，但首页不再加载 app.js（Service Worker 能装上，却画不出主界面）。用来验收桌面端自动跟上网站新版。
@@ -93,9 +94,13 @@ const server = createServer({pfx: await readFile(resolve(temp, 'website-test.pfx
   try {
     const url = new URL(req.url, 'https://haoduoyu.xyz');
     if (req.headers.host !== 'haoduoyu.xyz') {res.writeHead(403).end(); return;}
+    if (phase === 'layout-bridge' && existsSync(resolve(temp,'bridge-offline'))) {
+      req.socket.destroy();
+      return;
+    }
     if (layout && url.pathname === '/') {
       res.setHeader('Content-Security-Policy', "style-src 'self'");
-      res.setHeader('Set-Cookie', session.cookie + '; Path=/; HttpOnly; Secure; SameSite=Strict');
+      res.setHeader('Set-Cookie', session.cookie + '; Path=/; HttpOnly; Secure; SameSite=Strict' + (phase === 'layout-bridge' ? '; Max-Age=1800' : ''));
     }
     if (url.pathname.startsWith('/api/v1/')) {
       const chunks = [];

@@ -12,6 +12,27 @@ using Microsoft.Web.WebView2.Wpf;
 // Installed MSI, pinned web build and disposable D1 on the isolated Windows runner.
 internal static class BridgeEvidence
 {
+    internal static async Task Restart(OriginalUiWindow window,string offline,LiveCapture capture,
+        Func<string,Task<string>> js,Func<string,Task> wait)
+    {
+        var expected=File.ReadAllText(offline+".version");
+        const string shell="document.querySelector('meta[name=haoduoyu-shell-version]')?.content";
+        await wait("navigator.serviceWorker.controller && document.querySelector('.shell[data-user]') && window.__haoduoyuRecordingSettings");
+        if(await js(shell)!=JsonSerializer.Serialize(expected))throw new IOException("Wrong cached shell on restart");
+        await js("fetch('/api/v1/auth/me',{cache:'no-store'}).catch(()=>window.wasOffline=true)");
+        await wait("window.wasOffline");
+        await capture.Still("09-offline-restart");
+        capture.Mark("Offline restart with candidate "+expected);
+        File.Delete(offline);
+        await js("fetch('/api/v1/auth/me',{cache:'no-store'}).then(r=>r.json()).then(r=>window.loginRestored=r.data?.login===true)");
+        await wait("window.loginRestored");
+        window.Core.Navigate("https://haoduoyu.xyz/");
+        await wait("!window.loginRestored && document.documentElement.hasAttribute('data-desktop-library-ready') && window.__haoduoyuRecordingSettings && window.haoduoyuDesktop?.recordingIndex");
+        if(await js(shell)!=JsonSerializer.Serialize(expected))throw new IOException("Cache reverted after reconnect");
+        await capture.Still("10-reconnected");
+        capture.Mark("Login verified on loopback and candidate bridge restored after reconnect");
+    }
+
     internal static async Task Check(OriginalUiWindow window,string output,string scope,LiveCapture capture,
         Func<string,Task<string>> js,Func<string,Task> wait,Func<string,WebView2CompositionControl?,bool,bool,Task> target)
     {
@@ -49,6 +70,7 @@ internal static class BridgeEvidence
         await wait(ready);
         if(await js(version)!=JsonSerializer.Serialize(latest))throw new IOException("Did not activate candidate");
         capture.Mark("Cached website upgrade "+previous+" to "+latest);
+        File.WriteAllText(Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"bridge-offline.version"),latest);
         await capture.Still("00-after-upgrade");
         await Click("#site-nav [data-nav=settings]");
         await Click("[data-action=settings-tab][data-tab=todo]");
@@ -142,14 +164,18 @@ internal static class BridgeEvidence
         capture.Mark("Offline shell assets readable, local timers ended and replay drained without a shared session");
 
         await js("""
-            (()=>{
+            (async()=>{
+              const wave=(await (await fetch('/__fixture/tone.wav')).arrayBuffer()).slice(0,44+3*16000);
+              const header=new DataView(wave);
+              header.setUint32(4,wave.byteLength-8,true);
+              header.setUint32(40,wave.byteLength-44,true);
               const open=indexedDB.open('haoduoyu-recording-outbox',1);
               open.onupgradeneeded=()=>open.result.createObjectStore('pending',{keyPath:'id'});
               open.onsuccess=()=>{
                 const db=open.result,tx=db.transaction('pending','readwrite'),recordingId=crypto.randomUUID();
-                tx.objectStore('pending').put({id:recordingId+':1',recordingId,pick:'pending',seq:1,
-                  title:'合成网页待归类',startedAt:Date.now(),durationMs:1000,owner:JSON.stringify(['login','SCOPE']),
-                  blob:new Blob(['fixture'],{type:'audio/webm'})});
+                for(const seq of [2,1])tx.objectStore('pending').put({id:recordingId+':'+seq,recordingId,pick:'pending',seq,
+                  title:'合成网页待归类',startedAt:Date.now(),durationMs:3000,owner:JSON.stringify(['login','SCOPE']),
+                  blob:new Blob([wave],{type:'audio/wav'})});
                 tx.oncomplete=()=>{db.close();window.seeded=true};
               };
             })()
@@ -172,7 +198,21 @@ internal static class BridgeEvidence
         if(await page.CoreWebView2.ExecuteScriptAsync("document.querySelectorAll('[data-recording-id]').length===2")!="true")
             throw new IOException("Expected both local and web pending cards");
         await capture.Still("06-pending",page);
-        await Click("[data-filter]",page);
+        await page.CoreWebView2.ExecuteScriptAsync("[...document.querySelectorAll('[data-recording-id]')].find(b=>b.textContent.includes('合成网页待归类')).click()");
+        await Click("#remote",page);
+        const string listen="[data-rl-action=listen-local]";
+        await wait("!document.documentElement.hasAttribute('data-desktop-recordings-open') && document.querySelector('[data-rl-action=listen-local]')?.offsetWidth");
+        await Click(listen);
+        await wait("document.querySelector('[data-rl-action=listen-local]')?.textContent.includes('第 1 段')");
+        await capture.Still("06-audio-first");
+        await Click(listen);
+        await wait("document.querySelector('[data-rl-action=listen-local]')?.textContent==='继续回听'");
+        await Click(listen);
+        await wait("document.querySelector('[data-rl-action=listen-local]')?.textContent.includes('第 2 段')");
+        await capture.Still("06-audio-second");
+        await wait("document.querySelector('[data-rl-action=listen-local]')?.textContent==='回听本机原声'");
+        capture.Mark("Pending WAV playback progressed from part 1 through pause and resume to part 2 and stopped");
+        page=await Open();
         await page.CoreWebView2.ExecuteScriptAsync("[...document.querySelectorAll('[data-recording-id]')].find(b=>b.textContent.includes('合成读书会纪要')).click()");
         await Click("#remote",page);
         await wait("!document.documentElement.hasAttribute('data-desktop-recordings-open') && document.querySelector('.rl-detail')?.innerText.includes('合成读书会纪要')");

@@ -11,10 +11,23 @@ if ($Phase -like 'layout-*') {
     $site=Join-Path $root $(if($Phase -eq 'layout-bridge'){'bridge-website'}else{'feedback-website'})
     $old='1ba15bdff3a21439e64bd6a167a9551bbef5cd53'
 }
-if ($Phase -eq 'layout-bridge') { $old='4d64dd091dffd168f8b6ec364975f16751f6c065' }
-git -C $site archive -o "$temp/$Phase-old.zip" $old public
-if($LASTEXITCODE){throw 'Cannot prepare the previous website'}
-Expand-Archive "$temp/$Phase-old.zip" "$temp/$Phase-old" -Force
+if ($Phase -eq 'layout-bridge') {
+    # The historical commit only checked in its JS bundle. Run its real build to
+    # generate matching shell metadata, exactly as for the candidate.
+    git -C $site worktree add --detach "$temp/$Phase-old" 4d64dd091dffd168f8b6ec364975f16751f6c065
+    if ($LASTEXITCODE) {throw 'Could not check out the baseline website'}
+    Push-Location "$temp/$Phase-old"
+    try {
+        npm ci
+        if ($LASTEXITCODE) {throw 'Baseline website dependency install failed'}
+        npm run build
+        if ($LASTEXITCODE) {throw 'Baseline shell generation failed'}
+    } finally { Pop-Location }
+} else {
+    git -C $site archive -o "$temp/$Phase-old.zip" $old public
+    if($LASTEXITCODE){throw 'Cannot prepare the previous website'}
+    Expand-Archive "$temp/$Phase-old.zip" "$temp/$Phase-old" -Force
+}
 Set-Content "$temp/website-version.txt" $(if ($Phase -in 'layout-fresh','layout-upgrade','layout-stable') {'B'} else {'A'})
 New-Item -ItemType Directory -Force $Evidence | Out-Null
 Remove-Item "$temp/website-ready.txt" -ErrorAction SilentlyContinue
@@ -58,6 +71,14 @@ try {
     }
     dotnet run --project (Join-Path $PSScriptRoot '../tests/WindowEvidence/WindowEvidence.csproj') -c Release "-p:AppDir=$AppDir" -- $AppDir $Phase $Evidence "$temp/window-seed.js"
     if($LASTEXITCODE){throw 'Latest website walkthrough failed'}
+    if ($Phase -eq 'layout-bridge') {
+        # Restart the installed host against its existing profile without any HTTP responses.
+        Set-Content "$temp/bridge-offline" 'offline'
+        try {
+            dotnet run --no-build --project (Join-Path $PSScriptRoot '../tests/WindowEvidence/WindowEvidence.csproj') -c Release "-p:AppDir=$AppDir" -- $AppDir $Phase "$Evidence/restart" "$temp/window-seed.js"
+            if($LASTEXITCODE){throw 'Cold offline restart or reconnection failed'}
+        } finally { Remove-Item "$temp/bridge-offline" -ErrorAction SilentlyContinue }
+    }
 } finally {
     Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
     Copy-Item "$temp/latest-fixture-errors.txt" (Join-Path $Evidence 'fixture-errors.txt') -ErrorAction SilentlyContinue
