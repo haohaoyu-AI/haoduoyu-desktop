@@ -77,11 +77,14 @@ internal static class LayoutEvidence
                               const r=el.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
                               if(!el.contains(document.elementFromPoint(x,y)))return null;
                               window.trustedHit=false;
-                              if(CLICK)window.addEventListener('click',e=>window.trustedHit=e.isTrusted&&e.composedPath().includes(el),
+                              // Data refreshes can replace a calendar or focus button between hover and click.
+                              // Check the actual trusted event path against the same selector.
+                              if(CLICK)window.addEventListener('click',e=>window.trustedHit=e.isTrusted&&
+                                e.composedPath().some(node=>node===el || node.matches?.(SELECTOR)),
                                 {once:true,capture:true});
                               return [x,y];
                             })(ELEMENT)
-                            """.Replace("ELEMENT",query).Replace("CLICK",click?"true":"false").Replace("SCROLL",scroll?"true":"false"));
+                            """.Replace("ELEMENT",query).Replace("SELECTOR",JsonSerializer.Serialize(selector)).Replace("CLICK",click?"true":"false").Replace("SCROLL",scroll?"true":"false"));
                         if(JsonSerializer.Deserialize<double[]>(json) is { Length:2 } point){
                             if(!click){capture.Mark("Visible "+selector+" "+json);return;}
                             async Task<bool> Hovered()=>await web.ExecuteScriptAsync(query+"?.matches(':hover')")=="true";

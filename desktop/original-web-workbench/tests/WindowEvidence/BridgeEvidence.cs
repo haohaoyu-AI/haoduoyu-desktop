@@ -92,6 +92,7 @@ internal static class BridgeEvidence
         await capture.Still("03-calendar");
         capture.Mark("Calendar geometry "+await js("JSON.stringify([innerWidth,innerHeight,document.querySelector('.dj-calendar').getBoundingClientRect()])"));
         await Click(".dj-calendar [data-dj=unpick]");
+        await wait("!document.querySelector('.dj-calendar')?.offsetWidth");
 
         await Click("#site-nav [data-nav=notes]");
         await Click(".notes-add-entry");
