@@ -93,7 +93,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: haohaoyu-AI/haoduoyu-web
-          ref: 479f15fa8b5e73612d2d32d8798a944f5f857ce9
+          ref: e89876310448a8c3cd7df25cc28899a8a9f3df0a
           path: bridge-website
           fetch-depth: 0
           persist-credentials: false

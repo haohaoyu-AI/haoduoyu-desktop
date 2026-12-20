@@ -136,3 +136,5 @@ header .head-actions{flex-wrap:wrap;justify-content:flex-end}
 
 #catalogNotice{font-size:13px;margin:6px 0;color:var(--text-secondary)}
 #catalogNotice:empty{display:none}
+
+#storageNotice{flex:none;font-size:14px;font-weight:600;line-height:1.5;padding:8px 12px;margin:0 0 10px;border:1px solid currentColor;border-radius:8px}

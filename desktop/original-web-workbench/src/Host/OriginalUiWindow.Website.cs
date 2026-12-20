@@ -134,6 +134,10 @@ internal sealed partial class OriginalUiWindow
             if(raw.Length<120 && raw.StartsWith("\"desktop-settings/",StringComparison.Ordinal)){
                 DesktopSetting(JsonSerializer.Deserialize<string>(raw)!["desktop-settings/".Length..]);return;
             }
+            if(raw=="\"recording-notice-changed\""){
+                if(websiteReady && !loginPage && recordingPageReady)_=RefreshRecordingNotice();
+                return;
+            }
             if(raw=="\"recording-settings\""){
                 var generation=websiteGeneration;
                 _=Dispatcher.InvokeAsync(()=>{
@@ -335,6 +339,15 @@ internal sealed partial class OriginalUiWindow
                 // documentElement only exists once parsing starts, so observe it here, not at document creation.
                 // The site can finish loading its recording flag, or replace its navigation,
                 // while the local library is already open.
+                // The site's persistent storage warning sits outside #app, beneath the WPF overlay.
+                let lastNotice='';
+                new MutationObserver(()=>{
+                  const text=document.getElementById('rl-held-notice')?.textContent || '';
+                  if(text===lastNotice)return;
+                  lastNotice=text;
+                  if(document.documentElement.hasAttribute('data-desktop-recordings-open'))
+                    chrome.webview.postMessage('recording-notice-changed');
+                }).observe(document.body,{childList:true,subtree:true,characterData:true});
                 let historyAvailable;
                 const syncHistory=()=>{
                   if(!document.documentElement.hasAttribute('data-desktop-recordings-open')){

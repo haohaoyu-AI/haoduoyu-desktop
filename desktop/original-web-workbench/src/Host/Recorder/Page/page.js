@@ -211,6 +211,10 @@ chrome.webview.addEventListener('message',({data})=>{
       if(value && CSS.supports('color',value)) document.documentElement.style.setProperty('--'+name,value);
     if(data.scheme) document.documentElement.style.colorScheme=data.scheme;
   }
+  if(typeof data.storageNotice==='string'){
+    el('storageNotice').textContent=data.storageNotice;
+    el('storageNotice').hidden=!data.storageNotice;
+  }
   if(data.cloud){
     cloud=data.cloud;
     bridge=true;

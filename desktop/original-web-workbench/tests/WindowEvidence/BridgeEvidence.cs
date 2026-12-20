@@ -300,6 +300,42 @@ internal static class BridgeEvidence
               next.length===2 && next.every(t=>t==='合成网页待归类'))
             """);
         await wait("window.queuesIntact");
+        // Simulate a second 211 tab leaving a choice when even a minimal guard no longer fits.
+        await js("""
+            const openRisk=indexedDB.open('haoduoyu-recording-outbox');
+            openRisk.onsuccess=()=>{
+              const db=openRisk.result,tx=db.transaction('pending','readwrite'),store=tx.objectStore('pending');
+              const rows=store.getAll();
+              rows.onsuccess=()=>{
+                const part=rows.result.find(r=>r.title==='合成旧待归类'),recordingId=crypto.randomUUID();
+                store.put({...part,recordingId,id:recordingId+':1',title:'合成空间不足'});
+              };
+              tx.oncomplete=()=>{
+                db.close();
+                window.originalTx=IDBDatabase.prototype.transaction;
+                IDBDatabase.prototype.transaction=function(...args){
+                  if(this.name==='haoduoyu-recording-outbox' && args[1]==='readwrite')
+                    throw new DOMException('Synthetic full disk','QuotaExceededError');
+                  return originalTx.apply(this,args);
+                };
+                window.haoduoyuDesktop.openRecordingTools();
+              };
+            };
+            """);
+        await wait("document.querySelector('#rl-held-notice')?.innerText.includes('旧版自动上传')");
+        await Click("#site-nav [data-desktop-recordings]");
+        await Until(()=>Field("recordingPage") is WebView2CompositionControl {CoreWebView2:not null},"risk overlay");
+        page=(WebView2CompositionControl)Field("recordingPage")!;
+        for(int n=0;n<100;n++){
+            if(await page.CoreWebView2.ExecuteScriptAsync("document.querySelector('#storageNotice')?.offsetHeight>0 && document.querySelector('#storageNotice').innerText.includes('旧版自动上传')")=="true")break;
+            if(n==99)throw new IOException("Missing legacy storage warning over recording window");
+            await Task.Delay(100);
+        }
+        await capture.Still("08-storage-warning",page);
+        await js("IDBDatabase.prototype.transaction=window.originalTx");
+        await Click("#history",page);
+        await wait("!document.querySelector('#rl-held-notice') && !document.documentElement.hasAttribute('data-desktop-recordings-open')");
+
         if(File.Exists(Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"unexpected-upload")))
             throw new IOException("Unexpected recording upload during local playback");
     }

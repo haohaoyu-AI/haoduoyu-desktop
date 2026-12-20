@@ -273,6 +273,17 @@ internal sealed partial class OriginalUiWindow
 
     private HashSet<string>? siteRecordingIds;
 
+    private async Task RefreshRecordingNotice()
+    {
+        var page=recordingPage;
+        var generation=websiteGeneration;
+        try{
+            var notice=await Core.ExecuteScriptAsync("document.getElementById('rl-held-notice')?.textContent?.slice(0,300) || ''");
+            if(page==recordingPage && generation==websiteGeneration && IsWebsite(Core.Source))
+                PostRecording(new {storageNotice=JsonSerializer.Deserialize<string>(notice) ?? ""});
+        }catch(Exception) when(surfaceClosed || page!=recordingPage || generation!=websiteGeneration){}
+    }
+
     private async Task LoadSiteRecordings(CancellationToken cancel)
     {
         try{
@@ -324,6 +335,7 @@ internal sealed partial class OriginalUiWindow
         if(action=="back"){CloseRecordings();return;}
         if(action=="ready"){
             recordingPageReady=true;
+            _=RefreshRecordingNotice();
             bool history=await HasWebsiteHistory();
             cancel.ThrowIfCancellationRequested();
             PostRecording(new {sidebar=recordingPage?.Margin.Left>0,history});
