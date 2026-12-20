@@ -214,7 +214,7 @@ chrome.webview.addEventListener('message',({data})=>{
   if(data.cloud){
     cloud=data.cloud;
     bridge=true;
-    el('catalogNotice').textContent=data.partial?'部分来源暂不可用，重新打开可刷新。':'';
+    el('catalogNotice').textContent=data.partial?'这里只显示部分录音。查找更早的记录，请点下方「最近删除与管理」。':'';
   }
   if(data.catalogNotice)el('catalogNotice').textContent=data.catalogNotice;
   if(data.history!==undefined || bridge)el('history').hidden=!bridge && !data.history;

@@ -58,6 +58,14 @@ if (layout) {
     (id,user_id,mode,source,title,started_at,duration_ms,business_day,status,transcript,audio_store,drive_state,created_at,updated_at)
     VALUES(?,?,'long','web','合成读书会纪要',?,60000,?,'done','讨论了本周读书计划。','none','none',?,?)`)
     .bind(randomUUID(),owner,now,date,now,now).run();
+  if (phase === 'layout-bridge') for (const days of [35,65]) {
+    const at = now-days*86400000;
+    await app.db.prepare(`INSERT INTO matrix_recordings
+      (id,user_id,mode,source,title,started_at,duration_ms,business_day,status,audio_store,drive_state,created_at,updated_at)
+      VALUES(?,?,'long','web',?,?,60000,?,'done','none','none',?,?)`)
+      .bind(randomUUID(),owner,days===35?'合成次页录音':'合成最早录音',at,
+        new Date(Date.parse(date)-days*86400000).toISOString().slice(0,10),at,at).run();
+  }
   const lastMonday = Date.parse(date) - (7 + (new Date(date).getUTCDay()+6)%7)*86400000;
   for (let i = 0; i < 9; i++) {
     const id = randomUUID(), day = new Date(lastMonday + 86400000 * (i % 7)).toISOString().slice(0, 10);
@@ -102,6 +110,8 @@ const server = createServer({pfx: await readFile(resolve(temp, 'website-test.pfx
       res.setHeader('Content-Security-Policy', "style-src 'self'");
       res.setHeader('Set-Cookie', session.cookie + '; Path=/; HttpOnly; Secure; SameSite=Strict' + (phase === 'layout-bridge' ? '; Max-Age=1800' : ''));
     }
+    if (phase==='layout-bridge' && url.pathname.startsWith('/api/v1/recordings') && req.method==='POST')
+      await writeFile(resolve(temp,'unexpected-upload'),'1');
     if (url.pathname.startsWith('/api/v1/')) {
       const chunks = [];
       for await (const part of req) chunks.push(part);

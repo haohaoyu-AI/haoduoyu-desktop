@@ -171,6 +171,8 @@ internal static class RealMicrophone
         var view=(FrameworkElement)widget.Content;
         T Find<T>(string name) where T:FrameworkElement=>(T)view.FindName(name);
         var flag=Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"reject-widget-note");
+        var trace=Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"speech-trace");
+        File.Delete(trace);
         var speech=Path.Combine(recorder.Store,"speech");
         var mic=Find<Button>("HoldSpeech");
         var retry=Find<Button>("RetrySpeech");
@@ -198,11 +200,19 @@ internal static class RealMicrophone
             if(!File.Exists(audio) || !File.ReadAllText(receipt).Contains(Path.GetFileName(dir)))
                 throw new IOException("语音暂存或编号丢失");
             await Snap("07-widget-retry");
+            var note=System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(receipt))!;
+            var today=DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8));
+            var yesterday=today.AddDays(-1).ToString("yyyy-MM-dd");
+            note["Date"]=yesterday;
+            File.WriteAllText(receipt,note.ToJsonString());
             File.Delete(flag);
             retry.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Wait(()=>!recorder.Changing,30,"语音重试超时");
             if(File.Exists(audio) || File.Exists(receipt) || retry.IsVisible || input.Text!="合成打字草稿 #散步")
                 throw new IOException("重试未确认或影响打字草稿 "+feedback.Text);
+            var prefix=Path.GetFileName(dir)+" ";
+            if(!File.ReadAllLines(trace).SequenceEqual(new[]{"audio",prefix+yesterday,prefix+today.ToString("yyyy-MM-dd")}))
+                throw new IOException("跨日重试必须沿用原编号且只转写一次");
             await Snap("08-widget-confirmed");
         }finally{
             File.Delete(flag);

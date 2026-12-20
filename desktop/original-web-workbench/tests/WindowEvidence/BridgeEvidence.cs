@@ -53,6 +53,21 @@ internal static class BridgeEvidence
             throw new IOException("Not the published 211 shell");
         await js("navigator.serviceWorker.ready.then(()=>window.workerReady=true)");
         await wait("window.workerReady");
+        await js("""
+            (async()=>{
+              const blob=await (await fetch('/__fixture/tone.wav')).blob();
+              const open=indexedDB.open('haoduoyu-recording-outbox',1);
+              open.onupgradeneeded=()=>open.result.createObjectStore('pending',{keyPath:'id'});
+              open.onsuccess=()=>{
+                const db=open.result,tx=db.transaction('pending','readwrite'),recordingId=crypto.randomUUID();
+                tx.objectStore('pending').put({id:recordingId+':1',recordingId,mode:'long',localOnly:true,seq:1,startMs:0,
+                  refused:{message:'合成失败'},title:'合成旧待传',startedAt:Date.now(),durationMs:90000,
+                  owner:JSON.stringify(['login','SCOPE']),blob});
+                tx.oncomplete=()=>{db.close();window.legacyReady=true};
+              };
+            })()
+            """.Replace("SCOPE",scope));
+        await wait("window.legacyReady");
         await capture.Still("00-before-upgrade");
         File.WriteAllText(Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"website-version.txt"),"B");
         var host=typeof(OriginalUiWindow);
@@ -177,7 +192,7 @@ internal static class BridgeEvidence
               const header=new DataView(wave);
               header.setUint32(4,wave.byteLength-8,true);
               header.setUint32(40,wave.byteLength-44,true);
-              const open=indexedDB.open('haoduoyu-recording-outbox',1);
+              const open=indexedDB.open('haoduoyu-recording-outbox-212',1);
               open.onupgradeneeded=()=>open.result.createObjectStore('pending',{keyPath:'id'});
               open.onsuccess=()=>{
                 const db=open.result,tx=db.transaction('pending','readwrite'),recordingId=crypto.randomUUID();
@@ -194,7 +209,7 @@ internal static class BridgeEvidence
             await Until(()=>Field("recordingPage") is WebView2CompositionControl {CoreWebView2:not null},"library");
             var page=(WebView2CompositionControl)Field("recordingPage")!;
             for(int n=0;n<150;n++){
-                if(await page.CoreWebView2.ExecuteScriptAsync("document.querySelectorAll('[data-recording-id]').length===5")== "true")return page;
+                if(await page.CoreWebView2.ExecuteScriptAsync("document.querySelectorAll('[data-recording-id]').length===7 && ['合成旧待传','合成次页录音','合成网页待归类'].every(t=>document.querySelector('#list').textContent.includes(t)) && !document.querySelector('#list').textContent.includes('合成最早录音') && document.querySelector('#catalogNotice').textContent.includes('最近删除与管理')")== "true")return page;
                 await Task.Delay(100);
             }
             await capture.Still("missing-cards",page);
@@ -229,5 +244,25 @@ internal static class BridgeEvidence
         await Click("#history",page);
         await wait("!document.documentElement.hasAttribute('data-desktop-recordings-open') && document.querySelector('#notes-recordings')?.offsetWidth");
         await capture.Still("08-tools");
+        await wait("document.querySelector('[data-rl-action=more]')?.offsetWidth");
+        await Click("[data-rl-action=more]");
+        await wait("document.querySelector('#notes-recordings').innerText.includes('合成次页录音')");
+        await Click("[data-rl-action=more]");
+        await wait("document.querySelector('#notes-recordings').innerText.includes('合成最早录音')");
+        await js("document.querySelector('#notes-recordings').scrollIntoView({block:'end'})");
+        await capture.Still("08-earlier");
+        await js("""
+            Promise.all(['','-212'].map(suffix=>new Promise(resolve=>{
+              const open=indexedDB.open('haoduoyu-recording-outbox'+suffix);
+              open.onsuccess=()=>{
+                const db=open.result,rows=db.transaction('pending').objectStore('pending').getAll();
+                rows.onsuccess=()=>{db.close();resolve(rows.result.map(r=>r.title))};
+              };
+            }))).then(([old,next])=>window.queuesIntact=old.length===1 && old[0]==='合成旧待传' &&
+              next.length===2 && next.every(t=>t==='合成网页待归类'))
+            """);
+        await wait("window.queuesIntact");
+        if(File.Exists(Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"unexpected-upload")))
+            throw new IOException("Unexpected recording upload during local playback");
     }
 }
