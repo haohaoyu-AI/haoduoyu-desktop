@@ -171,7 +171,8 @@ function setDeleting(value){
   el('confirmButton').textContent=value?'删除中…':'删除录音';
 }
 el('confirmDelete').oncancel=e=>{if(busyDelete)e.preventDefault();};
-el('search').oninput=()=>{managementId='';render();};
+// Keep an explicitly opened legacy recording while searching. Clearing the query restores the player.
+el('search').oninput=render;
 el('summary').onclick=()=>{tab='analysis';render()};
 el('full').onclick=()=>{tab='transcript';render()};
 for(const action of ['drive','retry','download','restore','history','back']) el(action).onclick=()=>send(action);
