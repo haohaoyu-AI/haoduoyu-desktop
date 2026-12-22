@@ -106,7 +106,7 @@ internal static class BridgeEvidence
         for(int i=0;i<150;i++){
             if(typeof(OriginalUiWindow).GetField("recordingPage",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(window)
                 is WebView2CompositionControl {CoreWebView2:not null} page &&
-                await page.CoreWebView2.ExecuteScriptAsync("document.querySelector('[data-filter=pending]')?.click();!!document.querySelector('[data-recording-id=\""+id+"\"]')")=="true"){
+                await page.CoreWebView2.ExecuteScriptAsync("document.querySelector('#recovery:not([open]) summary')?.click();!!document.querySelector('[data-recording-id=\""+id+"\"]')")=="true"){
                 await capture.Still("11-pending-after-restart",page);
                 break;
             }
@@ -384,8 +384,8 @@ internal static class BridgeEvidence
         }
         var page=await Open();
         await capture.Still("05-catalog",page);
-        await Click("[data-filter=pending]",page);
-        if(await page.CoreWebView2.ExecuteScriptAsync("document.querySelectorAll('[data-recording-id]').length===3")!="true")
+        await Click("#recovery summary",page);
+        if(await page.CoreWebView2.ExecuteScriptAsync("document.querySelectorAll('#recovery [data-recording-id]').length===3")!="true")
             throw new IOException("Expected both local and web pending cards");
         await capture.Still("06-pending",page);
         await page.CoreWebView2.ExecuteScriptAsync("[...document.querySelectorAll('[data-recording-id]')].find(b=>b.textContent.includes('合成网页待归类')).click()");
@@ -403,6 +403,7 @@ internal static class BridgeEvidence
         await wait("document.querySelector('[data-rl-action=listen-local]')?.textContent==='回听本机原声'");
         capture.Mark("Pending WAV playback progressed from part 1 through pause and resume to part 2 and stopped");
         page=await Open();
+        await Click("#recovery summary",page);
         await page.CoreWebView2.ExecuteScriptAsync("[...document.querySelectorAll('[data-recording-id]')].find(b=>b.textContent.includes('合成旧待归类')).click()");
         await Click("#remote",page);
         await wait("document.querySelector('.rl-detail')?.innerText.includes('合成旧待归类') && document.querySelector('[data-rl-action=listen-local]')?.offsetWidth");
@@ -482,8 +483,8 @@ internal static class BridgeEvidence
         var doneId=Path.GetFileName(doneDir);
         var cloudId=Guid.ParseExact(doneId,"N").ToString("D");
         var snapshot=JsonSerializer.Serialize(new {cloud=new[]{
-            new {id=cloudId,source="desktop",title="合成待删除"},
-            new {id="keep",source="web",title="合成保留"}
+            new {id=cloudId,source="desktop",mode="long",title="合成待删除"},
+            new {id="keep",source="web",mode="diary",title="合成保留"}
         }});
         async Task PageWait(string expression){
             for(int i=0;i<100;i++){

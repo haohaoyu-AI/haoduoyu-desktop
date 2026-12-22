@@ -225,21 +225,21 @@ internal static class Program
                     var freshPage=Children<WebView2CompositionControl>(owner).Single(b=>b.CoreWebView2?.Source?.Contains("library.recordings.invalid")==true).CoreWebView2;
                     for(int i=0;i<200 && await freshPage.ExecuteScriptAsync("document.querySelector('#modes')?.open")!="true";i++)await Task.Delay(100);
                     await PageShot(freshPage,"02-after-stop");
-                    await freshPage.ExecuteScriptAsync("document.querySelector('#cancelModes').click();document.querySelector('[data-filter=pending]').click()");
+                    await freshPage.ExecuteScriptAsync("document.querySelector('#cancelModes').click();document.querySelector('#recovery:not([open]) summary')?.click();document.querySelector('#recovery [data-recording-id]').click()");
                     await recorder.Retry(original.Id);
                     if(!library.List().Single().Unclassified || model.Processing || await freshPage.ExecuteScriptAsync("!document.querySelector('#classify').hidden && !document.querySelector('#modes').open")!="true")
                         throw new IOException("Unclassified recording must stay local");
                     await PageShot(freshPage,"03-pending");
-                    if(await freshPage.ExecuteScriptAsync("document.querySelectorAll('.mode-card').length===2 && !document.querySelector('[data-mode=note],header #settings,header #history')")!="true")
+                    if(await freshPage.ExecuteScriptAsync("Array.from(document.querySelectorAll('[data-filter]'),x=>x.dataset.filter).join(',')==='diary,long' && document.querySelectorAll('.mode-card').length===2 && !document.querySelector('[data-mode=note],header #settings,header #history')")!="true")
                         throw new IOException("Unexpected recording choices or duplicate navigation");
                     // Supply exactly the JSON the host would post after the new site's recordingIndex.
                     // The pinned old page stays unmodified. No cloud media request is issued.
                     freshPage.PostWebMessageAsJson(JsonSerializer.Serialize(new {cloud=new object[]{
                         new {id="archive:demo",source="dedao",title="合成访谈记录",business_day="2026-12-14",mode="long",status_label="可回听"},
                         new {id="mobile-demo",source="app",title="合成手机日记",business_day="2026-12-15",mode="diary",status_label="已整理"},
-                        new {id="web-demo",source="web",title="合成网页录音",business_day="2026-12-16",localOnly=true,status="failed",status_label="失败，可重试"}
+                        new {id="web-demo",source="web",mode="long",title="合成网页录音",business_day="2026-12-16",localOnly=true,status="failed",status_label="失败，可重试"}
                     }}));
-                    await freshPage.ExecuteScriptAsync("document.querySelector('[data-filter]').click()");
+                    await freshPage.ExecuteScriptAsync("document.querySelector('#recovery[open] summary')?.click()");
                     for(int i=0;i<50 && await freshPage.ExecuteScriptAsync("document.querySelectorAll('[data-recording-id]').length===4")!="true";i++)await Task.Delay(100);
                     if(await freshPage.ExecuteScriptAsync("document.querySelectorAll('[data-recording-id]').length===4 && document.querySelector('#list').innerText.includes('本机待传')")!="true")
                         throw new IOException("Missing site, archive or pending row");
@@ -421,10 +421,10 @@ internal static class Program
                 return saved;
             }
             if(mode=="long"){
-                await core.ExecuteScriptAsync("document.querySelector('#cancelModes').click();document.querySelector('[data-filter=pending]').click()");
+                await core.ExecuteScriptAsync("document.querySelector('#cancelModes').click();document.querySelector('#recovery:not([open]) summary')?.click();document.querySelector('#recovery [data-recording-id]').click()");
                 await Until(core,"!document.querySelector('#classify').hidden && document.querySelector('audio').duration>0");
                 await Shot(core,"待归类回听");
-                await core.ExecuteScriptAsync("document.querySelector('[data-filter]').click();document.querySelector('#classify').click()");
+                await core.ExecuteScriptAsync("document.querySelector('#classify').click()");
                 await Until(core,"document.getElementById('modes').open");
             }
             await core.ExecuteScriptAsync($"document.querySelector('.mode-card[data-mode={mode}]').click()");

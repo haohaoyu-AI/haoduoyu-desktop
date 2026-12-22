@@ -27,3 +27,19 @@ export function catalog(local, items) {
   }
   return rows.sort((a,b)=>b.date.localeCompare(a.date));
 }
+
+// Keep unfinished audio reachable outside the two regular categories.
+export function libraryRows(rows, filter, query) {
+  const items = [], recovery = [];
+  for (const row of rows) {
+    const classified = !row.unclassified && ['diary','long'].includes(row.mode);
+    if (!classified) {
+      if (!filter && !query && (row.unclassified || row.canRetry || row.pendingUpload || row.failed ||
+          (!row.siteOnly && !row.archived))) recovery.push(row);
+      continue;
+    }
+    if (filter && row.mode !== filter) continue;
+    if ([row.title,row.analysis,row.transcript,row.date].some(t => String(t ?? '').toLocaleLowerCase().includes(query))) items.push(row);
+  }
+  return {items, recovery};
+}
