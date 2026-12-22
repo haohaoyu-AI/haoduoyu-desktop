@@ -115,7 +115,8 @@ internal static class ModeTests
             syncFolder:owner=>RecordingFolder.Selected(store,owner));
         queue.Reporter.Identity=Session;
         var announced=new List<string>();
-        queue.Changed+=(_,status,complete)=>{if(complete)announced.Add(status);};
+        var working=new List<bool>();
+        queue.Changed+=(id,status,complete)=>{if(complete)announced.Add(status);if(status=="转写中")working.Add(queue.Active==id);};
         var start=new DateTimeOffset(2026,12,20,9,0,0,TimeSpan.FromHours(8));
         var library=new RecordingLibrary(store,Session);
         string Folder(RecordingJob item)=>library.DirectoryFor(item.Id);
@@ -173,6 +174,13 @@ internal static class ModeTests
         await queue.Run(true,default,job.Id);
         Expect(site.Processed==2 && site.Reports.Count==0 && announced.SequenceEqual(new[]{RecordingFolder.Unfiled,RecordingFolder.Unfiled}) &&
             File.GetLastWriteTimeUtc(Path.Combine(Folder(job),"job.json"))==receipt,"Waiting for a folder repeated work");
+
+        // 「转写中」只给真的在转的那条。上次中断留下的写明在等，并留着「重试」。
+        Expect(working.Count==2 && working.All(w=>w) && queue.Active==null,"Queue does not say which recording it is working on");
+        var stale=row with {Status="转写中",CanRetry=false,NeedsFolder=false};
+        Expect(RecordingLibrary.Show(stale,false,stale.Id) is {Status:"转写中",CanRetry:false} && RecordingLibrary.Show(stale,true,null).Status=="转写中" &&
+            RecordingLibrary.Show(stale,false,null) is {Status:RecordingLibrary.Queued,CanRetry:true,Failed:false} && RecordingLibrary.Show(row,false,row.Id)==row,
+            "Interrupted recording looks busy or has no retry");
 
         // 选好文件夹：转过的只归档，再各报一次；以前没转的照旧版的规矩开始整理。
         site.Archived=()=>Directory.GetFiles(Path.Combine(store,"later"),RecordingFiles.Transcript,SearchOption.AllDirectories).Length;

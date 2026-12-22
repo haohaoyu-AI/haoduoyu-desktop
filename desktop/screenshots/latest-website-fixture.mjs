@@ -121,6 +121,12 @@ const server = createServer({pfx: await readFile(resolve(temp, 'website-test.pfx
     }
     if (phase==='layout-bridge' && url.pathname.startsWith('/api/v1/recordings') && req.method==='POST')
       await writeFile(resolve(temp,'unexpected-upload'),'1');
+    // No transcriber here: read the audio, then refuse it like an unavailable site.
+    if (layout && url.pathname === '/api/v1/recording/process') {
+      for await (const part of req) void part;
+      res.writeHead(503, {'content-type': 'application/json'}).end(JSON.stringify({error: {code: 'FIXTURE_UNAVAILABLE'}}));
+      return;
+    }
     if (url.pathname.startsWith('/api/v1/')) {
       const chunks = [];
       for await (const part of req) chunks.push(part);

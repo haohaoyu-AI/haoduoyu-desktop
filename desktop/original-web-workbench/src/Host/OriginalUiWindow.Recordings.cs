@@ -247,7 +247,7 @@ internal sealed partial class OriginalUiWindow
         {
             var rows=await Task.Run(recordingLibrary.List);
             if(revision!=indexRevision || !recordingPageReady)return;
-            PostRecording(new {rows=rows.Select(r=>processing.Contains(r.Id)?r with {Status="转写中",CanRetry=false,Failed=false,SetupHint=null,NeedsStart=false}:r),select=requestedRecording,classify=classifyRecording});
+            PostRecording(new {rows=rows.Select(r=>RecordingLibrary.Show(r,processing.Contains(r.Id),widgetRecorder?.Active)),select=requestedRecording,classify=classifyRecording});
             classifyRecording=null;
             requestedRecording=null;
         }
@@ -354,6 +354,7 @@ internal sealed partial class OriginalUiWindow
         switch(action)
         {
             case "retry":
+                if(!widgetRecorder!.Connected)throw new RecordingIssue("还没连上网站，原音还在这台电脑。连上后再点一次。");
                 if(job.Paused && job.Status.Contains("计费") &&
                     MessageBox.Show(this,job.Status+"。再次提交？","重试这一条录音",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
                 cancel.ThrowIfCancellationRequested();

@@ -59,6 +59,12 @@ internal sealed class RecordingLibrary(string store,RecordingIdentity? identity)
         return places.ToArray();
     }
 
+    internal const string Queued="等待整理 · 点「重试」可马上开始";
+    /// <summary>列表里只有真的在处理的才写「转写中」。中断留下的或还在排队的，说清楚并留着「重试」。</summary>
+    internal static RecordingEntry Show(RecordingEntry row,bool requested,string? active)=>
+        requested || row.Status=="转写中" && row.Id==active?row with {Status="转写中",CanRetry=false,Failed=false,SetupHint=null,NeedsStart=false}:
+        row.Status=="转写中"?row with {Status=Queued,CanRetry=true}:row;
+
     private static string Status(RecordingJob job)
     {
         if(job.Phase=="done")return "整理好了";

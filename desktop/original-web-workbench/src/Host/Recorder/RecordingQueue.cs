@@ -12,6 +12,8 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
     internal RecordingReporter Reporter { get; }=new(store,http);
     internal string Notice { get; private set; }="可以录音";
     internal event Action<string,string,bool>? Changed;
+    /// <summary>此刻真的在处理的那一条。存盘的「转写中」可能是上次中断留下的，不能当作还在转。</summary>
+    internal volatile string? Active;
     private void Report(RecordingJob job,string dir,string status,bool complete=false)
     {
         Notice=status;
@@ -138,6 +140,7 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
                 // 只差归档的，等主人选好文件夹再动，不重新转写。
                 if(job.Unfiled && job.SyncRoot.Length==0 && syncFolder!=null && syncFolder(job.RecordingScope!)==null)continue;
                 if(!online() && syncFolder==null){Report(job,dir,"已存本机 · 等待联网");continue;}
+                Active=job.Id;
                 try
                 {
                     bool oldUpload=job.DriveIds.Count>0 && job.SyncRoot.Length==0;
@@ -227,9 +230,10 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
                     Report(job,dir,job.Status);
                 }
             }
+            Active=null;
             if(online())await Publish(onlyId,cancel,afterLogin,retry);
         }
-        finally {gate.Release();}
+        finally {Active=null;gate.Release();}
     }
 
     // 录完的随手记存进碎碎念、各模式报给网站录音库。失败只记下次再试，不改录音本身的状态。

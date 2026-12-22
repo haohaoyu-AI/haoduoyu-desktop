@@ -137,6 +137,8 @@ internal sealed partial class WidgetRecorder
         _=Sync(false,afterLogin:true);
     }
     internal Task Retry(string id) => Sync(true,id);
+    internal bool Connected=>session!=null;
+    internal string? Active=>queue.Active;
     internal WidgetRecorder(string root, Func<Action,IRecordingCapture>? captureFactory=null,System.Net.Http.HttpClient? modelHttp=null)
     {
         makeCapture=captureFactory??(interrupted=>new MicrophoneCapture(interrupted));

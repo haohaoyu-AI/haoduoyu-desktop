@@ -245,13 +245,33 @@ internal static class LayoutEvidence
                             await Target("#cancelModes",page);
                         }else{
                             // Without a folder the job now goes to the isolated site first, which refuses audio here.
-                            // The retry must stay available and the original must not change.
+                            // The receipt already changes when the retry starts, so follow the page itself: it must
+                            // show progress without a button, then the site's refusal with a usable retry.
                             if(Directory.EnumerateFiles(Path.Combine(data,"WidgetRecordings"),"sync-folder-*.txt").Any())
                                 throw new IOException("Retry fixture must not have a sync destination");
                             var receipt=Path.Combine(queued,"job.json");
                             var modified=File.GetLastWriteTimeUtc(receipt);
+                            await reader.ExecuteScriptAsync("""
+                                (()=>{const status=document.querySelector('#status'),retry=document.querySelector('#retry');
+                                window.retryStates=[];
+                                new MutationObserver(()=>window.retryStates.push([status.textContent,retry.hidden])).observe(status,{childList:true})})()
+                                """);
                             await Target("#retry",page);
-                            for(int i=0;i<60 && File.GetLastWriteTimeUtc(receipt)==modified;i++)await Task.Delay(100);
+                            const string refused="""
+                                (()=>{const states=window.retryStates,last=states.at(-1);
+                                return states.some(([text,hidden])=>text==='转写中' && hidden) &&
+                                  last[0]==='失败 · 原音已保存，网站暂不可用，稍后自动整理' && !last[1] &&
+                                  document.querySelector('#retry').textContent==='重试' &&
+                                  document.querySelector('#status').classList.contains('failed')})()
+                                """;
+                            var waited=System.Diagnostics.Stopwatch.StartNew();
+                            while(await reader.ExecuteScriptAsync(refused)!="true"){
+                                if(waited.Elapsed>TimeSpan.FromSeconds(60))
+                                    throw new IOException("Retry did not end with a reason and a button: "+
+                                        await reader.ExecuteScriptAsync("window.retryStates")+" "+File.ReadAllText(receipt));
+                                await Task.Delay(100);
+                            }
+                            capture.Mark($"Site refusal shown after {waited.ElapsedMilliseconds} ms");
                             if(File.GetLastWriteTimeUtc(receipt)==modified ||
                                !File.ReadAllBytes(Path.Combine(queued,"音频.mp3")).SequenceEqual(File.ReadAllBytes(tone)))
                                 throw new IOException("Retry did not retain the synthetic audio and update the receipt");
