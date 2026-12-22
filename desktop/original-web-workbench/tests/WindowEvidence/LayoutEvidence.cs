@@ -232,8 +232,10 @@ internal static class LayoutEvidence
                         capture.Mark("Site history refreshed in the open local library");
                     }
                     foreach(var (filter,action) in new[]{("pending","classify"),("queue","retry")}){
-                        await Target("[data-filter="+filter+"]",page);
-                        if(await reader.ExecuteScriptAsync("document.querySelectorAll('[data-recording-id]').length===1")!="true")
+                        if (filter=="pending") await Target("#recovery summary",page);
+                        var selector=filter=="pending"?"#recovery [data-recording-id]":"#list .needs-setup [data-recording-id]";
+                        await Target(selector,page);
+                        if(await reader.ExecuteScriptAsync("document.querySelectorAll('"+selector+"').length===1")!="true")
                             throw new IOException("Inaccessible recording: "+filter);
                         await Target("#"+action,page,false);
                         await capture.Still(prefix+"library-"+filter,page);
@@ -256,7 +258,7 @@ internal static class LayoutEvidence
                             capture.Mark("Retried folderless job, original MP3 bytes unchanged");
                         }
                     }
-                    await Target("[data-filter]",page);
+                    await Target("#recovery summary",page);
                     if(await reader.ExecuteScriptAsync("document.querySelectorAll('[data-recording-id]').length===3")!="true")
                         throw new IOException("Missing local history");
                     await capture.Still(prefix+"library",page);

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {catalog} from '../../desktop/original-web-workbench/src/Host/Recorder/Page/catalog.mjs';
+import {catalog,libraryRows} from '../../desktop/original-web-workbench/src/Host/Recorder/Page/catalog.mjs';
 
 const id='12345678-1234-4567-8234-123456789abc';
 const local={id:id.replaceAll('-',''),title:'同名',date:'2026-12-20 12:00',status:'待归类',unclassified:true};
@@ -27,4 +27,14 @@ test('网页 pending 进入待归类筛选，归类操作留给原网页',()=>{
   assert.equal(item.unclassified,true);
   assert.equal(item.siteOnly,true);
   assert.equal(item.remote,'web-pending');
+});
+
+test('only diary and long enter search; incomplete local recordings stay recoverable',()=>{
+  const diary={mode:'diary',title:'样本',pendingUpload:true}, long={mode:'long',title:'样本',canRetry:true};
+  const pending={unclassified:true}, old={mode:'note',title:'样本',archived:true};
+  const rows=[diary,pending,old,long,{mode:'note',siteOnly:true,title:'样本'}];
+  assert.deepEqual(libraryRows(rows,'',''),{items:[diary,long],recovery:[pending]});
+  assert.deepEqual(libraryRows(rows,'','样本'),{items:[diary,long],recovery:[]});
+  assert.deepEqual(libraryRows(rows,'long','').items,[long]);
+  assert.deepEqual(libraryRows(rows,'diary','').items,[diary]);
 });

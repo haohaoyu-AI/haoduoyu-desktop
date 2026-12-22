@@ -138,3 +138,9 @@ header .head-actions{flex-wrap:wrap;justify-content:flex-end}
 #catalogNotice:empty{display:none}
 
 #storageNotice{flex:none;font-size:14px;font-weight:600;line-height:1.5;padding:8px 12px;margin:0 0 10px;border:1px solid currentColor;border-radius:8px}
+
+.filters button {flex:1;min-height:36px}
+.filters [data-filter=long]:not([aria-pressed=true]) {background:transparent;color:inherit;font-weight:400}
+.filters button[aria-pressed=true] {background:var(--primary-muted);color:var(--primary);font-weight:650}
+#recovery {border-top:1px solid var(--divider);margin-top:8px}
+#recovery summary {cursor:pointer;padding:10px 6px;color:var(--text-secondary)}

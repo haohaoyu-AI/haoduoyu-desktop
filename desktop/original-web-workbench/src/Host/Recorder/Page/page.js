@@ -1,15 +1,17 @@
-import {catalog} from './catalog.mjs';
+import {catalog,libraryRows} from './catalog.mjs';
 let local = [], cloud = [], bridge = false;
 const removedDesktop = new Set();
 import {renderSafeMarkdown} from './safe-markdown.mjs';
 
 const el = id => document.getElementById(id);
 const send = (action, id = selected) => chrome.webview.postMessage({action, id});
+let managementId = '';
 let rows = [], selected = '', tab = 'analysis', source = '';
 let filter = '', chosen = 'diary', yesterday = false, target = null;
 const filters = document.querySelectorAll('[data-filter]');
 for (const button of filters) button.onclick = () => {
-  filter = button.dataset.filter;
+  filter = filter === button.dataset.filter ? '' : button.dataset.filter;
+  managementId = '';
   render();
 };
 const MODES = {note: '随手记', diary: '日记', long: '长录音'};
@@ -39,12 +41,14 @@ const requestedAudio = new Set();
 function render() {
   const query = el('search').value.trim().toLocaleLowerCase();
   for (const button of filters) button.setAttribute('aria-pressed', String(filter === button.dataset.filter));
-  const matches = rows.filter(r => (!filter || filter === (r.unclassified ? 'pending' : r.mode) ||
-    (filter === 'queue' && !r.unclassified && ((!r.siteOnly && !r.archived) || r.canRetry || r.pendingUpload))) &&
-    [r.title,r.analysis,r.transcript,r.date].some(t => t.toLocaleLowerCase().includes(query)));
-  const row = matches.find(r => r.id === selected) || matches[0];
+  const {items, recovery} = libraryRows(rows,filter,query);
+  // An explicit host request may reopen a single older job for repair or readback.
+  const requested = rows.find(item => item.id === managementId);
+  if (requested && !query && !filter && !items.includes(requested) && !recovery.includes(requested)) recovery.push(requested);
+  const open = el('recovery')?.open || recovery.some(item => item.id === managementId);
+  const row = items.find(r => r.id === selected) || (open && recovery.find(r => r.id === selected)) || items[0] || (open && recovery[0]) || null;
   selected = row?.id || '';
-  el('list').replaceChildren(...matches.map(r => {
+  const card = r => {
     const button = document.createElement('button');
     button.dataset.recordingId = r.id;
     button.classList.toggle('failed',r.failed);
@@ -79,7 +83,22 @@ function render() {
     setup.onclick=event=>{event.preventDefault();send('settings',r.id);};
     item.append(setup);
     return item;
-  }));
+  };
+  el('list').replaceChildren(...items.map(card));
+  if (recovery.length) {
+    const details = document.createElement('details'), summary = document.createElement('summary');
+    details.id = 'recovery';
+    details.open = !!open;
+    summary.textContent = '录音管理 · ' + recovery.length;
+    details.append(summary, ...recovery.map(card));
+    details.ontoggle = () => {
+      if (!details.open && details.isConnected && recovery.some(item => item.id === selected)) {
+        managementId = selected = '';
+        render();
+      }
+    };
+    el('list').append(details);
+  }
   const next = row?.hasAudio ? 'https://audio.recordings.invalid/'+row.id+'/'+encodeURIComponent('音频.mp3') : '';
   if (source !== next) {
     source = next;
@@ -89,7 +108,7 @@ function render() {
   }
   el('detail').hidden=!row;
   el('empty').hidden=!!row;
-  el('empty').textContent=query || filter?'没有找到匹配的录音。':'还没有录音。';
+  el('empty').textContent=query || filter?'没有找到匹配的录音。':recovery.length?'展开录音管理可处理未完成的录音。':'还没有录音。';
   if (!row) return;
   el('remote').hidden=!row.remote;
   el('remote').onclick=()=>send('remote',row.remote);
@@ -152,7 +171,7 @@ function setDeleting(value){
   el('confirmButton').textContent=value?'删除中…':'删除录音';
 }
 el('confirmDelete').oncancel=e=>{if(busyDelete)e.preventDefault();};
-el('search').oninput=render;
+el('search').oninput=()=>{managementId='';render();};
 el('summary').onclick=()=>{tab='analysis';render()};
 el('full').onclick=()=>{tab='transcript';render()};
 for(const action of ['drive','retry','download','restore','history','back']) el(action).onclick=()=>send(action);
@@ -234,7 +253,7 @@ chrome.webview.addEventListener('message',({data})=>{
     cloud=cloud.filter(row=>row?.source!=='desktop' || !removedDesktop.has(String(row.id).toLowerCase()));
     rows=catalog(local,cloud);
   }
-  if(data.select){filter='';el('search').value='';selected=data.select;}
+  if(data.select){filter='';el('search').value='';selected=managementId=data.select;}
   if(data.notice!==undefined && (!data.forId || data.forId===selected)) el('notice').textContent=data.notice;
   render();
   if(data.classify)openModes(rows.find(r=>r.id===data.classify));

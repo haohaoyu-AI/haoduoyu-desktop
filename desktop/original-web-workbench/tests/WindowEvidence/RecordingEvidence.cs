@@ -126,7 +126,7 @@ internal static class RecordingEvidence
             await core.ExecuteScriptAsync("document.querySelector('[data-filter=long]').click()");
             await Check("document.querySelectorAll('#list button').length===1 && document.querySelector('#title').textContent==='植物观察册的第一页'");
             await Shot("long-filter");
-            await core.ExecuteScriptAsync("document.querySelector('[data-filter]').click()");
+            await core.ExecuteScriptAsync("document.querySelector('[data-filter=long]').click()");
             await Shot("analysis");
             await core.ExecuteScriptAsync("document.querySelector('#full').click()");
             await Check("document.querySelector('article').textContent.includes('放大镜')");
