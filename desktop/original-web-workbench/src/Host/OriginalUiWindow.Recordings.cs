@@ -247,7 +247,7 @@ internal sealed partial class OriginalUiWindow
         {
             var rows=await Task.Run(recordingLibrary.List);
             if(revision!=indexRevision || !recordingPageReady)return;
-            PostRecording(new {rows=rows.Select(r=>processing.Contains(r.Id)?r with {Status="转写中",CanRetry=false,Failed=false,SetupHint=null}:r),select=requestedRecording,classify=classifyRecording});
+            PostRecording(new {rows=rows.Select(r=>processing.Contains(r.Id)?r with {Status="转写中",CanRetry=false,Failed=false,SetupHint=null,NeedsStart=false}:r),select=requestedRecording,classify=classifyRecording});
             classifyRecording=null;
             requestedRecording=null;
         }

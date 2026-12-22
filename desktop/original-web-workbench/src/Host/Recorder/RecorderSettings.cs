@@ -63,7 +63,7 @@ internal sealed class RecorderSettings : RecordingDialog
         Draw();
         void Draw(){
             first.Text="① 录音保存到哪"+(folder==null?"":"  ✓");
-            location.Text=folder??"没找到 Google 云端硬盘。点击「选择文件夹」，选电脑上的「我的云端硬盘」。没安装的话，也可以选其他文件夹。不选也会照常转成文字，只是不归档。";
+            location.Text=folder??"没找到 Google 云端硬盘。点击「选择文件夹」，选电脑上的「我的云端硬盘」。没安装的话，也可以选其他文件夹。不选也会把新录音转成文字，但只存在这台电脑，网站和手机看不到。选好后，以前等着的录音也会自动转成文字。";
         }
     }
 

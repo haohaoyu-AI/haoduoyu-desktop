@@ -288,7 +288,7 @@ internal sealed partial class WidgetRecorder
                 if(!closing && ReferenceEquals(current,capture))EndRecording("麦克风断开或录不下去了，录音已停止，录到的已存在本机");
             }));
             capture=current;
-            job=new RecordingJob{Scope=Reporter.Scope,RecordingScope=Reporter.Identity!.Owner};Directory.CreateDirectory(Dir);
+            job=new RecordingJob{AutoTranscribe=true,Scope=Reporter.Scope,RecordingScope=Reporter.Identity!.Owner};Directory.CreateDirectory(Dir);
             job.Started=DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8));
             job.NeedsClassification=true;
             job.PreferredMode=LastMode;

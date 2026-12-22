@@ -148,7 +148,7 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
                     bool unfiled=false;
                     if(folder==null){
                         // A new job with no selected folder must not inherit the last Windows Drive grant.
-                        // The website still transcribes it; only the archive waits for a folder.
+                        // The website still transcribes it; the archive and the library report wait for a folder.
                         var token=syncFolder!=null && (!oldUpload || job.Account.Length==0)?null:await accessToken(cancel);
                         if(token==null && oldUpload){Report(job,dir,"已存本机 · 等待连接原来的云端硬盘");continue;}
                         if(token==null)unfiled=true;
@@ -158,6 +158,17 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
                         if(folder==null)return await drive!.Archive(job,dir,complete,cancel);
                         await RecordingFolder.Archive(folder,job,dir,complete,cancel);
                         return false;
+                    }
+                    if(unfiled && job.Phase!="text" && !job.AutoTranscribe){
+                        // 以前录的不自己开始花钱。主人点了这一条才转，之后断网重试也算这一次。
+                        if(!retry || onlyId!=job.Id){
+                            if(!job.Paused && job.Status!=RecordingFolder.Earlier){
+                                job.Status=RecordingFolder.Earlier;job.Save(dir);
+                                Changed?.Invoke(job.Id,job.Status,false);
+                            }
+                            continue;
+                        }
+                        job.AutoTranscribe=true;job.Save(dir);
                     }
                     if(unfiled && !online()){Report(job,dir,"已存本机 · 等待联网");continue;}
                     if(unfiled && job.Phase=="queued"){job.Progress();job.Phase="audio";job.Save(dir);}
@@ -182,7 +193,7 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
                         job.Progress();job.Phase="text";job.ArchivePending=unfiled;job.Save(dir);
                     }
                     if(unfiled){
-                        // 走到这里时文字已经在本机。旧版停在「请选择文件夹」的也从这里接上。
+                        // 走到这里时文字已经在本机。网站要写明已归档的位置，所以等真的归档了再报。
                         job.Progress();job.ArchivePending=true;Report(job,dir,RecordingFolder.Unfiled,true);
                         continue;
                     }

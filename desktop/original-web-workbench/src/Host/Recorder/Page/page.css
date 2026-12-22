@@ -52,7 +52,7 @@ article a{color:var(--primary)}
 pre{white-space:pre-wrap}
 #empty{color:var(--text-secondary);text-align:center;margin-top:18vh}
 [hidden]{display:none!important}
-#list .failed small:last-child{white-space:normal}
+#list .failed small:last-child,#list .needs-setup small:last-child{white-space:normal}
 #listNotice{color:var(--primary);margin:8px 2px 0;font-size:13px}
 #listNotice:empty{display:none}
 #list .needs-setup{display:flex;flex-direction:column;align-items:flex-start;padding-bottom:4px}

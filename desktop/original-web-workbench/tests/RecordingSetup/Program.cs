@@ -247,6 +247,20 @@ internal static class Program
                     if(await freshPage.ExecuteScriptAsync("document.querySelectorAll('[data-recording-id]').length===4 && document.querySelector('#list').innerText.includes('本机待传')")!="true")
                         throw new IOException("Missing site, archive or pending row");
                     await PageShot(freshPage,"04-merged-cards");
+                    // 更新前录的、没选文件夹的一条：队列走过也不转写，写明点哪里开始。
+                    var earlier=new RecordingJob{RecordingScope=recorder.Reporter.Identity.Owner,Mode="diary",Phase="queued",Seconds=1,Status=RecordingFolder.EarlierUnsorted};
+                    var earlierDir=Directory.CreateDirectory(library.DirectoryFor(earlier.Id)).FullName;
+                    File.Copy(tone,Path.Combine(earlierDir,RecordingFiles.Audio));
+                    earlier.Save(earlierDir);
+                    recorder.Resume();
+                    await Wait(()=>library.Read(earlier.Id).Status==RecordingFolder.Earlier,70,"以前的录音没有停下来等主人");
+                    var earlierRow="document.querySelector('[data-recording-id=\""+earlier.Id+"\"]')";
+                    for(int i=0;i<100 && await freshPage.ExecuteScriptAsync("!!"+earlierRow)!="true";i++)await Task.Delay(100);
+                    await freshPage.ExecuteScriptAsync(earlierRow+"?.click()");
+                    if(await freshPage.ExecuteScriptAsync("document.querySelector('#status').textContent==='"+RecordingFolder.Earlier+"' && !document.querySelector('#retry').hidden && document.querySelector('#retry').textContent==='转成文字' && document.querySelector('#list .list-retry').textContent==='转成文字' && !document.querySelector('#status').classList.contains('failed')")!="true" || model.Processing)
+                        throw new IOException("以前的录音没有「转成文字」按钮，或自己开始转写了");
+                    await PageShot(freshPage,"05-earlier-recording");
+                    await recorder.Delete(earlier.Id,false);
                     await freshPage.ExecuteScriptAsync("document.querySelector('#back').click()");
                     await RealMicrophone.CheckSpeech(owner,recorder,evidence);
                     await recorder.Shutdown();code=0;return;

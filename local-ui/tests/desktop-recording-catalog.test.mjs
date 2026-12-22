@@ -30,10 +30,18 @@ test('网页 pending 进入待归类筛选，归类操作留给原网页',()=>{
 });
 
 test('没选保存文件夹的录音照常列在分类里，保留选文件夹的提示',()=>{
-  const row={...local,unclassified:false,mode:'diary',status:'整理好了 · 选好保存文件夹后自动归档',needsFolder:true,archived:false};
+  const row={...local,unclassified:false,mode:'diary',status:'已在这台电脑转成文字 · 选好保存文件夹后进网站录音库',needsFolder:true,archived:false};
   const {items,recovery}=libraryRows(catalog([row],[]),'','');
   assert.equal(items.length,1);
   assert.equal(items[0].needsFolder,true);
+  assert.deepEqual(recovery,[]);
+});
+
+test('更新前录的录音留在分类里，等主人点「转成文字」',()=>{
+  const row={...local,unclassified:false,mode:'diary',status:'以前的录音，点「转成文字」再开始',canRetry:true,needsStart:true,archived:false};
+  const {items,recovery}=libraryRows(catalog([row],[]),'','');
+  assert.equal(items[0].listStatus,'本机 · 以前的录音，点「转成文字」再开始');
+  assert.equal(items[0].needsStart,true);
   assert.deepEqual(recovery,[]);
 });
 

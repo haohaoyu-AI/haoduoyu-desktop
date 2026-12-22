@@ -71,7 +71,7 @@ function render() {
     if(r.canRetry){
       const retry=document.createElement('button');
       retry.className='list-retry';
-      retry.textContent='重试';
+      retry.textContent=r.needsStart?'转成文字':'重试';
       retry.onclick=()=>send('retry',r.id);
       item.append(retry);
     }
@@ -127,6 +127,7 @@ function render() {
   el('status').classList.toggle('failed',row.failed);
   el('drive').hidden=!row.hasFolder;
   el('retry').hidden=!row.canRetry;
+  el('retry').textContent=row.needsStart?'转成文字':'重试';
   el('player').hidden=!row.hasAudio;
   el('download').hidden=row.hasAudio || !row.hasFolder;
   if (row.archived && row.hasFolder && !row.hasAudio && !requestedAudio.has(row.id)) {
@@ -136,10 +137,11 @@ function render() {
   el('restore').hidden=!row.archived || !!row[tab];
   el('summary').setAttribute('aria-pressed',String(tab==='analysis'));
   el('full').setAttribute('aria-pressed',String(tab==='transcript'));
-  document.querySelector('.tabs').hidden=row.siteOnly || row.unclassified || row.failed || !!row.setupHint;
+  document.querySelector('.tabs').hidden=row.siteOnly || row.unclassified || row.failed || row.needsStart || !!row.setupHint;
   if(row.siteOnly)el('body').textContent=row.analysis || '打开详情查看原声和整理进度。';
   else if(row.unclassified)el('body').textContent='原音已存本机，可以先回听，再选择分类。';
   else if(row.failed)el('body').textContent='这条没整理成功：'+row.status.replace(/^失败 · /,'')+' 可以'+(row.canRetry?'点「重试」再试一次，或':'在保留原音后')+'删除它。';
+  else if(row.needsStart)el('body').textContent='这条是更新前录的，还没转成文字。点「转成文字」只整理这一条，会用网站上的 API 额度。';
   else if(row.setupHint)el('body').textContent=row.setupHint;
   else el('body').innerHTML=renderSafeMarkdown(row[tab] || (row.archived?'本机尚未缓存这份文字。':'处理完成后，文字会显示在这里。'));
   el('copy').disabled=!row[tab];
