@@ -13,7 +13,7 @@ internal sealed class NoteDayRejected : Exception { }
 internal sealed record RecordingNote(string Id,string Date,string Text,string? RecordingScope=null,string? Label=null);
 
 /// <summary>
-/// 录完、四件套存进 Drive 以后：随手记存进今天的碎碎念，再把这一条报给网站录音库，网站和手机都能看到。
+/// 录完、整理成文字以后（选了文件夹的先归档，没选的先报、归档留到选好以后）：随手记存进今天的碎碎念，再把这一条报给网站录音库，网站和手机都能看到。
 /// 网站录音库的开关关着、接口不可用或连不上时什么也不提示，下次再试；本机列表和 Drive 四件套照旧。
 /// </summary>
 internal sealed class RecordingReporter(string store,HttpClient http)
@@ -43,7 +43,7 @@ internal sealed class RecordingReporter(string store,HttpClient http)
     internal static string Today(DateTimeOffset now)=>now.ToOffset(TimeSpan.FromHours(8)).ToString("yyyy-MM-dd");
 
     /// <summary>录完的一条还差什么：随手记的碎碎念，或报给网站录音库。</summary>
-    internal static bool Pending(RecordingJob job,bool manual=false)=>(manual || !job.NoteNeedsCheck) && job.Phase=="done" && RecordingModes.Known(job.Mode) &&
+    internal static bool Pending(RecordingJob job,bool manual=false)=>(manual || !job.NoteNeedsCheck) && (job.Phase=="done" || job.Unfiled) && RecordingModes.Known(job.Mode) &&
         (job.Mode=="note" && !job.NoteSaved || job.Library.Length==0);
 
     internal async Task Publish(RecordingJob job,string dir,CancellationToken cancel,bool manual=false)
@@ -157,6 +157,7 @@ internal sealed class RecordingReporter(string store,HttpClient http)
                 // 自动停在上限时会多出零点几秒，按模式的上限报。
                 ["duration_ms"]=Math.Min((long)Math.Round(job.Seconds*1000),RecordingModes.Minutes(job.Mode)*60_000L),
                 ["transcript"]=Clip(job.Mode=="long"?transcript:RecordingFiles.Plain(transcript),200_000),
+                // 网站要求写明归档位置。还没选文件夹的，写选好以后会放的地方。
                 ["drive_path"]=job.DrivePath,
             };
             if(job.BusinessDay.Length>0){body["business_day"]=job.BusinessDay;body["day_basis"]=job.DayBasis.Length>0?job.DayBasis:"recording";}

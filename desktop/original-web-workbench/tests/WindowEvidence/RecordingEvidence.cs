@@ -183,7 +183,8 @@ internal static class RecordingEvidence
                 await Check("document.querySelector('#status').textContent.includes('转写中')");
                 await Shot("retry-processing");
             }finally{gate.Release();}
-            const string setupState="document.querySelector('#list .needs-setup a')?.textContent==='去设置' && document.querySelector('#status').textContent.startsWith('失败') && document.querySelector('#status').classList.contains('failed') && !document.querySelector('#retry').hidden";
+            // 没选文件夹也照样整理。这条合成录音没有音频文件，重试后仍是失败，但不再要求先选文件夹。
+            const string setupState="!document.querySelector('#list .needs-setup a') && document.querySelector('#status').textContent.startsWith('失败') && document.querySelector('#status').classList.contains('failed') && !document.querySelector('#retry').hidden";
             for(int i=0;i<80 && await core.ExecuteScriptAsync(setupState)!="true";i++)await Task.Delay(100);
             await Check(setupState);
             await core.ExecuteScriptAsync("document.querySelector('#delete').click()");

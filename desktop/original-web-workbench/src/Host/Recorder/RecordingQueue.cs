@@ -135,6 +135,8 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
                 }
                 if(retry && onlyId==job.Id)job.RetryAfter=default;
                 if(job.Blocked || job.Paused && !retry || !retry && job.RetryAfter>DateTimeOffset.UtcNow) continue;
+                // 只差归档的，等主人选好文件夹再动，不重新转写。
+                if(job.Unfiled && job.SyncRoot.Length==0 && syncFolder!=null && syncFolder(job.RecordingScope!)==null)continue;
                 if(!online() && syncFolder==null){Report(job,dir,"已存本机 · 等待联网");continue;}
                 try
                 {
@@ -143,19 +145,22 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
                     cancel.ThrowIfCancellationRequested();
                     if(folder!=null)RecordingFolder.CheckMount(folder);
                     RecordingDrive? drive=null;
+                    bool unfiled=false;
                     if(folder==null){
                         // A new job with no selected folder must not inherit the last Windows Drive grant.
+                        // The website still transcribes it; only the archive waits for a folder.
                         var token=syncFolder!=null && (!oldUpload || job.Account.Length==0)?null:await accessToken(cancel);
-                        if(token==null){
-                            Report(job,dir,oldUpload?"已存本机 · 等待连接原来的云端硬盘":"已存本机 · 请选择录音保存文件夹");continue;
-                        }
-                        drive=new RecordingDrive(http,token,store,uploadHttp);
+                        if(token==null && oldUpload){Report(job,dir,"已存本机 · 等待连接原来的云端硬盘");continue;}
+                        if(token==null)unfiled=true;
+                        else drive=new RecordingDrive(http,token,store,uploadHttp);
                     }
                     async Task<bool> Archive(bool complete){
                         if(folder==null)return await drive!.Archive(job,dir,complete,cancel);
                         await RecordingFolder.Archive(folder,job,dir,complete,cancel);
                         return false;
                     }
+                    if(unfiled && !online()){Report(job,dir,"已存本机 · 等待联网");continue;}
+                    if(unfiled && job.Phase=="queued"){job.Progress();job.Phase="audio";job.Save(dir);}
                     if(job.Phase=="queued")
                     {
                         Report(job,dir,"上传中");
@@ -174,12 +179,20 @@ internal sealed class RecordingQueue(string store,HttpClient http,Func<Cancellat
                         Report(job,dir,"转写中");
                         await new RecordingWebsite(http).Generate(job,dir,cancel);
                         cancel.ThrowIfCancellationRequested();
-                        job.Progress();job.Phase="text";job.Save(dir);
+                        job.Progress();job.Phase="text";job.ArchivePending=unfiled;job.Save(dir);
+                    }
+                    if(unfiled){
+                        // 走到这里时文字已经在本机。旧版停在「请选择文件夹」的也从这里接上。
+                        job.Progress();job.ArchivePending=true;Report(job,dir,RecordingFolder.Unfiled,true);
+                        continue;
                     }
                     Report(job,dir,"正在保存整理结果");
                     await Archive(true);
                     cancel.ThrowIfCancellationRequested();
-                    job.Progress();job.Phase="done";Report(job,dir,job.WebsiteNotice.Length==0?"整理好了":"整理好了 · "+job.WebsiteNotice,true);
+                    // 补归档的那次不再弹「整理好了」，主人之前已经看过文字。
+                    bool first=!job.ArchivePending;
+                    job.Progress();job.ArchivePending=false;job.Phase="done";
+                    Report(job,dir,job.WebsiteNotice.Length==0?"整理好了":"整理好了 · "+job.WebsiteNotice,first);
                     foreach(var file in Directory.EnumerateFiles(dir,"segment-*.json")) File.Delete(file);
 
                 }

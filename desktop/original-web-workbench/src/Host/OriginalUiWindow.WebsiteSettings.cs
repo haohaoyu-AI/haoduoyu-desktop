@@ -38,73 +38,122 @@ internal sealed partial class OriginalUiWindow
           const updateSheet=new CSSStyleSheet();
           updateSheet.replaceSync('#desktop-update-spin{display:inline-block}#desktop-update.is-checking #desktop-update-spin{animation:desktop-update-spin .8s linear infinite}#desktop-update:disabled{opacity:.72;cursor:default}@keyframes desktop-update-spin{to{transform:rotate(360deg)}}');
           document.adoptedStyleSheets.push(updateSheet);
-          function attach(){
-            if(document.querySelector('[data-action=settings-tab]') && !document.getElementById('desktop-update-settings')){
-              const anchor=document.querySelector('#page-content');
-              if(anchor){
-                const section=document.createElement('section');section.className='card panel';section.id='desktop-update-settings';
-                const heading=document.createElement('h2');heading.textContent='桌面端更新';
-                const line=document.createElement('p');line.id='desktop-update-line';line.className='hint';
-                const actions=document.createElement('div');actions.className='head-actions';
-                const check=document.createElement('button');check.className='btn small';check.id='desktop-update';
-                const spin=document.createElement('span');spin.id='desktop-update-spin';spin.setAttribute('aria-hidden','true');spin.textContent='⟳';
-                const label=document.createElement('span');label.id='desktop-update-label';label.textContent=' 检查更新';
-                check.append(spin,label);
-                // 点下去先在页面上转起来，不等桌面端回话。
-                const checkNow=()=>{updateState={...updateState,phase:'checking'};paintUpdate();send('check-update')};
-                check.onclick=e=>{if(e.isTrusted&&!check.disabled)checkNow()};
-                const retry=document.createElement('button');retry.className='btn small';retry.textContent='重试';retry.id='desktop-update-retry';
-                retry.hidden=true;retry.style.display='none';
-                retry.onclick=e=>{if(e.isTrusted&&!retry.disabled)checkNow()};
-                const install=document.createElement('button');install.className='btn small primary';install.textContent='立即更新';install.id='desktop-update-install';
-                install.style.display='none';install.onclick=e=>{if(e.isTrusted)send('update-install')};
-                actions.append(check,retry,install);section.append(heading,line,actions);
-                document.querySelector('#page-content').before(section);paintUpdate();send('update-read');
-              }
+          // 新版网站在设置的「通用、录音、关于」里各留了一个位置；旧版没有，仍放在原来的标签页里。
+          const slot=name=>document.querySelector('[data-client-slot="'+name+'"]');
+          const slotted=()=>!!document.querySelector('[data-client-slot],[data-action=settings-tab][data-tab=about]');
+          // where 是父节点和放在谁前面。没有位置时，这一块跟着收起来。
+          function place(id,where,build){
+            const existing=document.getElementById(id);
+            if(!where){existing?.remove();return;}
+            if(existing){
+              if(existing.parentNode===where.parent)return;
+              existing.remove();
             }
-            for(const [id,title] of [['ai-settings','录音 API'],['widget-tags-settings','Windows 桌面']]){
-              const tab=id==='ai-settings'?'ai':'todo';
-              const selected=document.querySelector('[data-action=settings-tab][aria-pressed=true]')?.dataset.tab;
-              const existing=document.getElementById('desktop-'+id);
-              if(selected!==tab){existing?.remove();continue;}
+            const section=document.createElement('section');
+            section.className='card panel';section.id=id;
+            build(section);where.parent.insertBefore(section,where.before);
+            // 只在新放上去时画，不然会和下面盯着页面变化的观察者互相触发。
+            if(id==='desktop-update-settings'){paintUpdate();send('update-read');}
+            else send('read');
+          }
+          function heading(section,text){const h=document.createElement('h2');h.textContent=text;section.append(h);}
+          function buttons(section){
+            const actions=document.createElement('div');actions.className='head-actions';section.append(actions);
+            return (label,command)=>{
+              const b=document.createElement('button');b.type='button';b.className='btn small';b.textContent=label;
+              b.onclick=e=>{if(e.isTrusted)send(command)};actions.append(b);return b;
+            };
+          }
+          function hint(section,id){
+            const p=document.createElement('p');p.id=id;p.className='hint';p.style.whiteSpace='pre-line';section.append(p);return p;
+          }
+          function picker(section,text,id,options,command){
+            const label=document.createElement('label'),select=document.createElement('select');
+            select.id=id;select.className='input';label.className='form-field field-spaced';
+            for(const [name,value] of options)select.add(new Option(name,value));
+            select.onchange=e=>{if(e.isTrusted)send(command+'/'+select.value)};
+            label.append(text+' ',select);section.append(label);
+          }
+          function updateCard(section){
+            heading(section,'桌面端更新');
+            const line=document.createElement('p');line.id='desktop-update-line';line.className='hint';
+            const actions=document.createElement('div');actions.className='head-actions';
+            const check=document.createElement('button');check.className='btn small';check.id='desktop-update';
+            const spin=document.createElement('span');spin.id='desktop-update-spin';spin.setAttribute('aria-hidden','true');spin.textContent='⟳';
+            const label=document.createElement('span');label.id='desktop-update-label';label.textContent=' 检查更新';
+            check.append(spin,label);
+            // 点下去先在页面上转起来，不等桌面端回话。
+            const checkNow=()=>{updateState={...updateState,phase:'checking'};paintUpdate();send('check-update')};
+            check.onclick=e=>{if(e.isTrusted&&!check.disabled)checkNow()};
+            const retry=document.createElement('button');retry.className='btn small';retry.textContent='重试';retry.id='desktop-update-retry';
+            retry.hidden=true;retry.style.display='none';
+            retry.onclick=e=>{if(e.isTrusted&&!retry.disabled)checkNow()};
+            const install=document.createElement('button');install.className='btn small primary';install.textContent='立即更新';install.id='desktop-update-install';
+            install.style.display='none';install.onclick=e=>{if(e.isTrusted)send('update-install')};
+            actions.append(check,retry,install);section.append(line,actions);
+          }
+          function choices(section){
+            for(const [key,title] of Object.entries({startup:'登录 Windows 时启动主窗口',alerts:'北京时间 09:00 后提醒今日工作和待办',resident:'关闭主窗口时保留托盘',widgetStartup:'登录 Windows 时只显示挂件',keepWidget:'关闭主窗口时保留挂件'})){
+              const line=document.createElement('div'),label=document.createElement('label'),box=document.createElement('input');
+              box.type='checkbox';box.dataset.desktopChoice=key;box.onchange=e=>{if(e.isTrusted)send(key+'/'+box.checked)};
+              label.className='check-option';label.append(box,' '+title);line.append(label);section.append(line);
+            }
+          }
+          function shortcuts(section){
+            picker(section,'录音快捷键','desktop-record-key',['R','M','F9'].map(key=>['Ctrl+Alt+'+key,key]),'shortcut');
+            picker(section,'快速记录快捷键','desktop-capture-key',[['Ctrl+Alt+空格','Space'],['Ctrl+Alt+J','J'],['Ctrl+Alt+K','K']],'capture');
+            hint(section,'desktop-note-key').textContent='挂件碎碎念快捷键 Ctrl+Alt+N';
+            const status=hint(section,'desktop-shortcut-status');
+            status.setAttribute('role','status');status.style.color='var(--color-danger,#ad4132)';
+          }
+          function zoom(section){
+            picker(section,'页面大小','desktop-zoom',[75,85,100,110,125,150,175,200].map(size=>[size+'%',String(size)]),'zoom');
+          }
+          function localData(section){
+            const button=buttons(section);
+            button('查看本机旧记录','legacy');button('打开本机备份','backup');button('打开关窗草稿','drafts');button('查看未同步原文','pending');
+            hint(section,'desktop-settings-info');
+          }
+          function recordingButton(section){
+            const button=buttons(section)('Windows 录音设置与用量','recording');
+            button.dataset.desktopRecordingSettings='';
+            button.onclick=e=>{if(e.isTrusted)chrome.webview.postMessage('recording-settings')};
+          }
+          function keys(section){
+            const rows=document.createElement('p');rows.id='desktop-record-keys';rows.style.whiteSpace='pre-line';
+            rows.textContent='正在读取网站钥匙…';
+            const notice=document.createElement('p');notice.id='desktop-migration-notice';notice.className='hint';
+            section.append(rows,notice);
+            const button=buttons(section);
+            button('去网站管理','manage-keys');
+            const migrate=button('一键搬到网站','import-keys');migrate.id='desktop-import-keys';migrate.style.display='none';
+            migrate.onclick=e=>{if(e.isTrusted){migrate.disabled=true;notice.textContent='正在搬迁…';send('import-keys')}};
+            send('key-list');
+          }
+          function attach(){
+            if(slotted()){
+              const into=name=>{const parent=slot(name);return parent && {parent,before:null}};
+              place('desktop-general-settings',into('general'),section=>{heading(section,'Windows 桌面');choices(section);shortcuts(section);zoom(section);});
+              place('desktop-ai-settings',into('recording'),section=>{heading(section,'Windows 录音');recordingButton(section);keys(section);});
+              place('desktop-update-settings',into('about'),updateCard);
+              place('desktop-local-data',into('about'),section=>{heading(section,'这台电脑上的资料');localData(section);});
+              // 网站自己画了同一个按钮时，不重复摆一个。
+              const own=document.querySelector('[data-desktop-recording-settings]');
+              if(own){
+                const site=document.querySelector('[data-rl-action=desktop-settings]:not([hidden])'),display=site?'none':'';
+                if(own.style.display!==display)own.style.display=display;
+              }
+            }else{
               const anchor=document.querySelector('#page-content');
-              if(!anchor || existing)continue;
-              const section=document.createElement('section');
-              section.className='card panel';section.id='desktop-'+id;
-              const heading=document.createElement('h2');heading.textContent=title;section.append(heading);
-              const actions=document.createElement('div');actions.className='head-actions';
-              function button(label,command){
-                const b=document.createElement('button');b.className='btn small';b.textContent=label;
-                b.onclick=e=>{if(e.isTrusted)send(command)};actions.append(b);return b;
-              }
-              if(id==='ai-settings'){
-                const rows=document.createElement('p');rows.id='desktop-record-keys';rows.style.whiteSpace='pre-line';
-                rows.textContent='正在读取网站钥匙…';
-                const notice=document.createElement('p');notice.id='desktop-migration-notice';notice.className='hint';
-                section.append(rows,notice);
-                button('去网站管理','manage-keys');
-                const migrate=button('一键搬到网站','import-keys');migrate.id='desktop-import-keys';migrate.style.display='none';
-                migrate.onclick=e=>{if(e.isTrusted){migrate.disabled=true;notice.textContent='正在搬迁…';send('import-keys')}};
-                send('key-list');
-                section.append(actions);
-              }else{
-                for(const [key,title] of Object.entries({startup:'登录 Windows 时启动主窗口',alerts:'北京时间 09:00 后提醒今日工作和待办',resident:'关闭主窗口时保留托盘',widgetStartup:'登录 Windows 时只显示挂件',keepWidget:'关闭主窗口时保留挂件'})){
-                  const line=document.createElement('div'),label=document.createElement('label'),box=document.createElement('input');
-                  box.type='checkbox';box.dataset.desktopChoice=key;box.onchange=e=>{if(e.isTrusted)send(key+'/'+box.checked)};
-                  label.className='check-option';label.append(box,' '+title);line.append(label);section.append(line);
-                }
-                const label=document.createElement('label'),select=document.createElement('select');
-                select.id='desktop-record-key';select.className='input';label.className='form-field field-spaced';
-                for(const key of ['R','M','F9'])select.add(new Option('Ctrl+Alt+'+key,key));
-                select.onchange=e=>{if(e.isTrusted)send('shortcut/'+select.value)};
-                label.append('录音快捷键 ',select);section.append(label);
-                if(typeof window.haoduoyuDesktop?.recordingIndex!=='function')
-                  button('Windows 录音设置与用量','recording').onclick=e=>{if(e.isTrusted)chrome.webview.postMessage('recording-settings')};
-                button('查看本机旧记录','legacy');button('打开本机备份','backup');button('打开关窗草稿','drafts');
-                button('查看未同步原文','pending');
-                const info=document.createElement('p');info.id='desktop-settings-info';info.className='hint';section.append(actions,info);
-              }
-              anchor.before(section);send('read');
+              const before=anchor && {parent:anchor.parentNode,before:anchor};
+              const selected=document.querySelector('[data-action=settings-tab][aria-pressed=true]')?.dataset.tab;
+              place('desktop-update-settings',document.querySelector('[data-action=settings-tab]') && before,updateCard);
+              place('desktop-ai-settings',selected==='ai' && before,section=>{heading(section,'录音 API');keys(section);});
+              place('desktop-widget-tags-settings',selected==='todo' && before,section=>{
+                heading(section,'Windows 桌面');choices(section);shortcuts(section);zoom(section);
+                if(typeof window.haoduoyuDesktop?.recordingIndex!=='function')recordingButton(section);
+                localData(section);
+              });
             }
           }
           chrome.webview.addEventListener('message',({data})=>{
@@ -122,7 +171,16 @@ internal sealed partial class OriginalUiWindow
             }
             if(data.kind!=='desktop-options')return;
             document.querySelectorAll('[data-desktop-choice]').forEach(box=>box.checked=data[box.dataset.desktopChoice]);
-            const key=document.querySelector('#desktop-record-key');if(key)key.value=data.recordKey;
+            const pick=(id,value)=>{
+              const select=document.getElementById(id);if(!select)return;
+              // 旧版选过、现在不再给出的那个也照实显示。
+              if(![...select.options].some(option=>option.value===value))select.add(new Option('Ctrl+Alt+'+value,value));
+              select.value=value;
+            };
+            pick('desktop-record-key',data.recordKey);pick('desktop-capture-key',data.captureKey);
+            const size=document.getElementById('desktop-zoom');if(size)size.value=String(data.zoom);
+            const status=document.querySelector('#desktop-shortcut-status');
+            if(status){status.textContent=data.status;status.hidden=!data.status;}
             const info=document.querySelector('#desktop-settings-info');if(info)info.textContent=data.info;
           });
           function retryKeys(){if(document.querySelector('#desktop-record-keys')?.textContent==='暂未连上网站，联网后自动同步')send('key-list')}
@@ -162,7 +220,7 @@ internal sealed partial class OriginalUiWindow
                 case "update-read":PublishUpdateState();return;
                 case "update-install":installUpdate?.Invoke();PublishUpdateState();return;
                 case "key-list":case "import-keys":_=PublishRecordingKeys(command=="import-keys");return;
-                case "manage-keys":OpenExternal("https://haoduoyu.xyz/?page=settings&tab=ai#ai-key-settings");return;
+                case "manage-keys":OpenWebsiteKeys();return;
                 case "legacy" when legacyWarning==null:ShowLegacyReview();break;
                 case "backup" when legacyWarning==null:OpenFolder(LegacyFolder);break;
                 case "drafts":OpenFolder(DraftFolder);break;
@@ -171,16 +229,57 @@ internal sealed partial class OriginalUiWindow
                     var parts=command.Split('/');
                     if(parts.Length!=2)break;
                     if(parts[0]=="shortcut" && parts[1] is ("R" or "M" or "F9")){
-                        if(!SetRecordKey(Enum.Parse<Key>(parts[1])))error="快捷键已被占用，请换一个。";
+                        if(!SetRecordKey(Enum.Parse<Key>(parts[1])))error=KeyRefused(parts[1],recordKey);
+                        ShowShortcutProblems();
+                    }else if(parts[0]=="capture" && parts[1] is ("Space" or "J" or "K")){
+                        if(!ChangeCaptureKey(Enum.Parse<Key>(parts[1])))error=KeyRefused(parts[1],captureKey);
+                        ShowShortcutProblems();
+                    }else if(parts[0]=="zoom" && int.TryParse(parts[1],out var zoom) && ZoomLevels.Contains(zoom)){
+                        userZoom=zoom;browser.ZoomFactor=zoom/100d;SavePlacement();
                     }else if(parts[0] is "startup" or "alerts" or "resident" or "widgetStartup" or "keepWidget"){
-                        SystemSetting("haoduoyu:system:"+parts[0]+":"+parts[1]);
+                        if(SystemSetting("haoduoyu:system:"+parts[0]+":"+parts[1]) is {Length:>0} reason)error="没有改成："+reason;
                     }
                     break;
             }
         }catch(Exception){error="操作未完成，请检查本机设置。";}
-        Core.PostWebMessageAsJson(JsonSerializer.Serialize(new {kind="desktop-options",recordKey=recordKey.ToString(),
+        PostDesktopOptions(error);
+    }
+    private string systemNotice="";
+    private static string KeyRefused(string wanted,Key kept)=>
+        $"{Shortcut(Enum.Parse<Key>(wanted))} 已被占用，没有改，仍是 {Shortcut(kept)}。请换一个。";
+    // 占用解除后，托盘上的提示也要跟着去掉。
+    private void ShowShortcutProblems()
+    {
+        var problems=ShortcutProblems();
+        if(problems.Length>0 || systemNotice.Contains("快捷键"))SetWebsiteSyncStatus(problems);
+    }
+    /// <summary>把桌面端的选择、快捷键占用和其他要主人知道的情况写进网站设置页。</summary>
+    private void PostDesktopOptions(string? error=null)
+    {
+        if(surfaceClosed || browser.CoreWebView2 is not {} core || !IsWebsite(core.Source))return;
+        var problems=ShortcutProblems();
+        var status=string.Join("\n",new[]{error,problems,systemNotice==problems?null:systemNotice}.Where(line=>!string.IsNullOrEmpty(line)));
+        core.PostWebMessageAsJson(JsonSerializer.Serialize(new {kind="desktop-options",recordKey=recordKey.ToString(),captureKey=captureKey.ToString(),zoom=userZoom,status,
             updateFallback=checkUpdate!=null && tray?.Visible!=true,startup=AutoStarts(),alerts=preferences.Alerts,resident=preferences.Resident,widgetStartup=preferences.WidgetStartup,
             keepWidget=preferences.KeepWidget,info=error??legacyWarning??("安装包 "+WorkbenchCaption.VersionLabel)}));
+    }
+    /// <summary>在主窗口里打开网站设置的「API 钥匙」，不开外面的浏览器，也不重新载入页面。</summary>
+    private async void OpenWebsiteKeys()
+    {
+        if(!websiteReady || loginPage)return;
+        CloseRecordings();
+        try{
+            await Core.ExecuteScriptAsync("""
+                (()=>{
+                  const tab=()=>document.querySelector('[data-action=settings-tab][data-tab=ai]');
+                  const show=()=>{tab().click();setTimeout(()=>document.querySelector('#ai-key-settings')?.scrollIntoView({block:'start'}),500);};
+                  if(tab()){show();return;}
+                  document.querySelector('[data-nav=settings]')?.click();
+                  let tries=0;
+                  const timer=setInterval(()=>{if(tab()){clearInterval(timer);show();}else if(++tries>50)clearInterval(timer);},100);
+                })()
+                """);
+        }catch(Exception ex) when(ex is InvalidOperationException or System.Runtime.InteropServices.COMException){}
     }
     private readonly SemaphoreSlim keyRequests=new(1);
     private async Task PublishRecordingKeys(bool import)

@@ -22,10 +22,13 @@ internal sealed partial class OriginalUiWindow
     {
         Brush paper=SystemParameters.HighContrast?SystemColors.WindowBrush:new SolidColorBrush(Color.FromRgb(250,247,239));
         var brand=new StackPanel { HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center,
-            Margin=new Thickness(0,-16,0,0) };
+            Margin=new Thickness(0,16,0,0) }; // 下面那行字占 32，鱼仍在原来的高度
         brand.Children.Add(new PencilFish());
         return new Border {Background=paper,Child=brand};
     }
+    // 开屏等久了才出现的一行字，位置一直留着，出现时鱼不会跳。
+    private readonly TextBlock splashText=new(){Height=24,Margin=new Thickness(0,8,0,0),FontSize=14,HorizontalAlignment=HorizontalAlignment.Center,
+        Visibility=Visibility.Hidden,Foreground=SystemParameters.HighContrast?SystemColors.WindowTextBrush:new SolidColorBrush(Color.FromRgb(98,94,86))};
     private bool revealed;
     private bool surfaceClosed;
     private int userZoom=100;
@@ -92,6 +95,7 @@ internal sealed partial class OriginalUiWindow
         if (content is DockPanel dock) { DockPanel.SetDock(caption, Dock.Top); dock.Children.Insert(0, caption); }
         // The caption row stays usable while the page loads: the startup surface starts below it.
         splash.Margin = new Thickness(0, WorkbenchCaption.RowHeight, 0, 0);
+        ((Panel)splash.Child).Children.Add(splashText);
         windowSurface.Children.Add(content);windowSurface.Children.Add(splash);Content=windowSurface;
         InstallCaption();
         Background=splash.Background;

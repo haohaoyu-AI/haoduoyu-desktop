@@ -23,7 +23,8 @@ internal sealed partial class OriginalUiWindow
         if(surfaceClosed || widgetRecorder is not {} recorder || browser.CoreWebView2 is not {} core || !IsWebsite(core.Source))return;
         var time=recorder.Elapsed;
         core.PostWebMessageAsJson(JsonSerializer.Serialize(new {kind="desktop-record",locked=recorder.Reporter.Identity==RecordingIdentity.Locked,active=recorder.IsRecording,
-            busy=recorder.Changing,clock=$"{(int)time.TotalMinutes:00}:{time.Seconds:00}"}));
+            busy=recorder.Changing,paused=recorder.IsPaused,hint=recorder.Hint,
+            note=DateTime.UtcNow<recordingNoteUntil?recordingNote:recorder.Hint,clock=$"{(int)time.TotalMinutes:00}:{time.Seconds:00}"}));
     }
     private string? requestedRecording;
     private bool recordingPageReady;
@@ -45,12 +46,7 @@ internal sealed partial class OriginalUiWindow
         }
         recorder.Reporter.UseNotes(RecorderOAuth.Http);
         recorder.StateChanged+=(_,_)=>PaintSidebarRecorder();
-        recorder.ClassificationRequested+=id=>{
-            if(surfaceClosed || loginPage || !websiteReady || recordingLibrary==null)return;
-            classifyRecording=id;
-            ShowWorkspace();
-            ShowRecordings(id);
-        };
+        WatchRecorder(recorder);
         widgetRecorder.Changed+=RecordingChanged;
         if (stickyWindow is not null) recorder.Attach(stickyWindow);
         Loaded+=(_,_)=>OpenRecordingActions();
@@ -85,7 +81,8 @@ internal sealed partial class OriginalUiWindow
         {
             string id=Path.GetFileNameWithoutExtension(path);
             if(!Guid.TryParseExact(id,"N",out _) || !File.Exists(Path.Combine(recordingLibrary.DirectoryFor(id),"job.json")))continue;
-            try{recordingLibrary.Read(id);}
+            // 点的是「录音已存」那条通知：直接打开归类。
+            try{if(recordingLibrary.Read(id).Phase=="unclassified")classifyRecording=id;}
             catch(Exception){continue;}
             ShowWorkspace();ShowRecordings(id);File.Delete(path);
         }
@@ -227,7 +224,6 @@ internal sealed partial class OriginalUiWindow
         if(recordingPage==page && Math.Abs(page.Margin.Left-left)>0.5)
         {
             page.Margin=new Thickness(left,WorkbenchCaption.RowHeight,0,0);
-            PostRecording(new {sidebar=left>0});
         }
     }
 
@@ -332,13 +328,13 @@ internal sealed partial class OriginalUiWindow
             Core.PostWebMessageAsJson("""{"kind":"open-site-history"}""");
             return;
         }
-        if(action=="back"){CloseRecordings();return;}
+        if(action=="back"){RepeatedBack("key");CloseRecordings();return;}
         if(action=="ready"){
             recordingPageReady=true;
             _=RefreshRecordingNotice();
             bool history=await HasWebsiteHistory();
             cancel.ThrowIfCancellationRequested();
-            PostRecording(new {sidebar=recordingPage?.Margin.Left>0,history});
+            PostRecording(new {history});
             await RefreshRecordingIndex();
             cancel.ThrowIfCancellationRequested();
             await ApplyRecordingTheme();

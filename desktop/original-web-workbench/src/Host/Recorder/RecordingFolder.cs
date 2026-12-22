@@ -38,6 +38,7 @@ internal static class RecordingFolder
     internal static string DirectoryFor(string root,RecordingJob job)=>
         Path.Combine(root,job.Classification,job.Started.ToString("yyyy-MM"),job.FolderName);
 
+    internal const string Unfiled="整理好了 · 选好保存文件夹后自动归档";
     internal const string Waiting="已存本机 · 等云端硬盘重新连接后自动整理";
     internal static void CheckMount(string root){
         if(!Directory.Exists(root))throw new RecordingIssue(Waiting,true);

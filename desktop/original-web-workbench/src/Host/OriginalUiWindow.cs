@@ -362,8 +362,8 @@ internal sealed partial class OriginalUiWindow : Window
     {
         args.Cancel = true; args.Handled = true; BlockedDownloads++;
         MessageBox.Show(this,
-            "此测试版本尚未启用安全的本机文件导出，文件没有保存。页面里的已保存内容仍保留在独立本机数据库中。\n\n请勿因此删除本机记录；正式导出需要完成临时文件校验及原子保存测试后才能开放。",
-            "导出尚未开放", MessageBoxButton.OK, MessageBoxImage.Information);
+            "离线页面不能把文件存到电脑上，这次没有保存。页面里的记录都还在，请不要因此删除。\n\n需要导出时，请联网打开网站版再下载。",
+            "没有保存文件", MessageBoxButton.OK, MessageBoxImage.Information);
     }
     private async void OnClosing(object? sender, CancelEventArgs args)
     {

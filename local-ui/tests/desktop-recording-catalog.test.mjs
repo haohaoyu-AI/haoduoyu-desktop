@@ -29,6 +29,14 @@ test('网页 pending 进入待归类筛选，归类操作留给原网页',()=>{
   assert.equal(item.remote,'web-pending');
 });
 
+test('没选保存文件夹的录音照常列在分类里，保留选文件夹的提示',()=>{
+  const row={...local,unclassified:false,mode:'diary',status:'整理好了 · 选好保存文件夹后自动归档',needsFolder:true,archived:false};
+  const {items,recovery}=libraryRows(catalog([row],[]),'','');
+  assert.equal(items.length,1);
+  assert.equal(items[0].needsFolder,true);
+  assert.deepEqual(recovery,[]);
+});
+
 test('only diary and long enter search; incomplete local recordings stay recoverable',()=>{
   const diary={mode:'diary',title:'样本',pendingUpload:true}, long={mode:'long',title:'样本',canRetry:true};
   const pending={unclassified:true}, old={mode:'note',title:'样本',archived:true};

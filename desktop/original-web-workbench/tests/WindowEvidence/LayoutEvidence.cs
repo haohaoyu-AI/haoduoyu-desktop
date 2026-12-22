@@ -26,7 +26,7 @@ internal static class LayoutEvidence
         host.GetProperty("IsolatedWebsiteFixture",Members)!.SetValue(window,true);
         using var icon=System.Drawing.Icon.ExtractIcon(Path.Combine(installed,"Haoduoyu.OriginalUi.exe"),0,32);
         if(icon!=null)window.Icon=Imaging.CreateBitmapSourceFromHIcon(icon.Handle,Int32Rect.Empty,System.Windows.Media.Imaging.BitmapSizeOptions.FromEmptyOptions());
-        // Exercise classification, waiting for a folder, and archived audio without processing anything.
+        // Exercise classification, a job without a folder, and archived audio. The isolated site has no transcriber.
         var scope=File.ReadAllText(Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"layout-scope.txt"));
         string queued="";
         var tone=Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"recording-tone.mp3");
@@ -244,7 +244,8 @@ internal static class LayoutEvidence
                             await Target("#classify",page);
                             await Target("#cancelModes",page);
                         }else{
-                            // An isolated, folderless job stops before any transfer or model call.
+                            // Without a folder the job now goes to the isolated site first, which refuses audio here.
+                            // The retry must stay available and the original must not change.
                             if(Directory.EnumerateFiles(Path.Combine(data,"WidgetRecordings"),"sync-folder-*.txt").Any())
                                 throw new IOException("Retry fixture must not have a sync destination");
                             var receipt=Path.Combine(queued,"job.json");

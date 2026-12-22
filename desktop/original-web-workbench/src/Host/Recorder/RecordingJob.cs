@@ -43,6 +43,9 @@ internal sealed class RecordingJob
     public DateTimeOffset RetryAfter { get; set; }
     public string Account { get; set; } = "";
     public string SyncRoot { get; set; } = "";
+    // 没选保存文件夹：文字已经整理好，也报给网站了，只差归档。选好文件夹后接着归档，不重新转写。
+    public bool ArchivePending { get; set; }
+    internal bool Unfiled => ArchivePending && Phase=="text";
     public string RootId { get; set; } = "";
     public Dictionary<string,string> DriveIds { get; set; } = new();
     // 3.9.8 起录音页选的模式。旧版本录的没有模式，照旧进 01-语音速记、不报网站录音库。
