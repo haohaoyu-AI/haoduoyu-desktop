@@ -43,6 +43,11 @@ internal sealed class RecordingJob
     public DateTimeOffset RetryAfter { get; set; }
     public string Account { get; set; } = "";
     public string SyncRoot { get; set; } = "";
+    // 3.11.4 起录的才有这个标记：没选保存文件夹也自动转成文字。以前录的没有，等主人点「转成文字」才转，免得更新后自己花 API 的钱。
+    public bool AutoTranscribe { get; set; }
+    // 没选保存文件夹：文字已经在本机，还没归档，也没报给网站。选好文件夹后接着归档再报，不重新转写。
+    public bool ArchivePending { get; set; }
+    internal bool Unfiled => ArchivePending && Phase=="text";
     public string RootId { get; set; } = "";
     public Dictionary<string,string> DriveIds { get; set; } = new();
     // 3.9.8 起录音页选的模式。旧版本录的没有模式，照旧进 01-语音速记、不报网站录音库。

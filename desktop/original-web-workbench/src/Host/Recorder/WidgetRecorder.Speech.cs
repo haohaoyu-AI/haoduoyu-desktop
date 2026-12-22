@@ -1,6 +1,7 @@
 #if DESKTOP_PRODUCTION && DESKTOP_NATIVE_STICKY_CANDIDATE
 using Haoduoyu.OriginalUi.Policy;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.IO;
 using System.Net.Http;
@@ -41,10 +42,12 @@ internal sealed partial class WidgetRecorder
 
     private async Task Speak(Task? release,string? retryId=null)
     {
-        if(speaking || changing || closing || capture!=null || access==null || view==null)return;
+        if(capture!=null && !speaking){view?.Feedback("正在录音，停止后才能按住说话",true);return;}
+        if(speaking || changing || closing || access==null || view==null)return;
         using var work=LocalWork();
         var token=work.Token;
         speaking=true;
+        bool full=false;
         try{
             if(release!=null && await Task.WhenAny(release,Task.Delay(300,token))==release){
                 view.FocusNote();return;
@@ -64,8 +67,14 @@ internal sealed partial class WidgetRecorder
                 using var mic=makeCapture(()=>interrupted.TrySetResult(true));
                 view.Feedback("正在打开麦克风…");
                 await mic.Start(dir);
-                view?.Feedback("正在听 · 松开保存文字");
-                await Task.WhenAny(release,interrupted.Task,Task.Delay(TimeSpan.FromSeconds(50),token));
+                var held=Stopwatch.StartNew();
+                string shown="";
+                while(!release.IsCompleted && !interrupted.Task.IsCompleted && !token.IsCancellationRequested && !full){
+                    var hint=RecordingLimits.SpeechHint(held.Elapsed);
+                    if(hint!=shown)view?.Feedback(shown=hint);
+                    await Task.WhenAny(release,interrupted.Task,Task.Delay(200,token));
+                    full=held.Elapsed>=RecordingLimits.Speech;
+                }
                 await mic.Stop();
                 if(interrupted.Task.IsCompleted)throw new IOException();
             }else{
@@ -77,7 +86,7 @@ internal sealed partial class WidgetRecorder
             if(!Reporter.Identity.Owns(note.RecordingScope) || note.Id!=Path.GetFileName(dir))return;
             var audio=Path.Combine(dir,RecordingFiles.Audio);
             var receipt=Path.Combine(dir,"pending.json");
-            view?.Feedback("正在保存碎碎念…");
+            view?.Feedback(full?RecordingLimits.SpeechReached:"正在保存碎碎念…");
             if(string.IsNullOrWhiteSpace(note.Text)){
                 using var request=RecordingWebsite.Request(HttpMethod.Post,"speech/transcribe",note.RecordingScope);
                 request.Content=new ByteArrayContent(await File.ReadAllBytesAsync(audio,token));
@@ -102,7 +111,7 @@ internal sealed partial class WidgetRecorder
             token.ThrowIfCancellationRequested();
             File.Delete(audio);
             File.Delete(receipt);
-            view?.Feedback("碎碎念已保存",true);
+            view?.Feedback(full?"碎碎念已保存 · 说到 50 秒就停了，后面的请再说一条":"碎碎念已保存",true);
         }
         catch(OperationCanceledException) when(token.IsCancellationRequested){}
         catch(Exception){

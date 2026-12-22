@@ -35,7 +35,7 @@ internal static class Program
         AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY",args[0]+Path.DirectorySeparatorChar);
         return Run(args[0],args[1],args[2]);
     }
-    static IEnumerable<T> Children<T>(DependencyObject node) where T:FrameworkElement{
+    internal static IEnumerable<T> Children<T>(DependencyObject node) where T:FrameworkElement{
         for(int i=0;i<VisualTreeHelper.GetChildrenCount(node);i++){
             var child=VisualTreeHelper.GetChild(node,i);
             if(child is T match && match.IsVisible)yield return match;
@@ -43,27 +43,28 @@ internal static class Program
         }
     }
     static void Click(Window w,string name)=>Children<Button>(w).First(b=>Equals(b.Content,name)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-    static void Shot(Window w,string evidence,string name){
+    internal static void Shot(Window w,string evidence,string name){
         w.UpdateLayout();
         var image=new RenderTargetBitmap((int)Math.Ceiling(w.ActualWidth),(int)Math.Ceiling(w.ActualHeight),96,96,PixelFormats.Pbgra32);
         image.Render(w);var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(image));
         using var output=File.Create(Path.Combine(evidence,name+".png"));encoder.Save(output);
     }
-    static async Task Wait(Func<bool> ready,int seconds=10,string what="Expected recording setup state not reached"){
+    internal static async Task Wait(Func<bool> ready,int seconds=10,string what="Expected recording setup state not reached"){
         for(int i=0;i<seconds*20;i++){if(ready())return;await Task.Delay(50);}
         throw new IOException(what);
     }
-    internal static async Task Sidebar(OriginalUiWindow owner)
+    internal static Task Sidebar(OriginalUiWindow owner)=>Press(owner,"[data-desktop-record]");
+    internal static async Task Press(OriginalUiWindow owner,string selector)
     {
-        const string position="""
+        string position="""
             (()=>{
-                const b=document.querySelector('[data-desktop-record]');
+                const b=document.querySelector('SELECTOR');
                 if(!b?.offsetWidth || b.disabled)return null;
                 b.scrollIntoView({block:'nearest',behavior:'instant'});
                 const r=b.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
                 return b.contains(document.elementFromPoint(x,y))?[x,y]:null;
             })()
-            """;
+            """.Replace("SELECTOR",selector);
         var core=owner.Core;
         for(int i=0;i<50;i++){
             if(JsonSerializer.Deserialize<double[]>(await core.ExecuteScriptAsync(position)) is {Length:2} xy){
@@ -74,13 +75,13 @@ internal static class Program
                 await Task.Delay(80);
                 if(await core.ExecuteScriptAsync("""
                     (()=>{
-                        const b=document.querySelector('[data-desktop-record]:enabled:hover');
+                        const b=document.querySelector('SELECTOR:enabled:hover');
                         if(!b)return false;
                         window.recorderHit=false;
                         b.addEventListener('click',e=>window.recorderHit=e.isTrusted,{once:true,capture:true});
                         return true;
                     })()
-                    """)=="true"){
+                    """.Replace("SELECTOR",selector))=="true"){
                     await Mouse("mousePressed");
                     await Mouse("mouseReleased");
                     if(await core.ExecuteScriptAsync("window.recorderHit")!="true")
@@ -140,7 +141,9 @@ internal static class Program
         using var http=new HttpClient(model);
         // 走查前面用合成音轨；最后一步换成真麦克风，复现「点录音就失败」。
         var microphone=false;
-        var recorder=new WidgetRecorder(workspace,interrupted=>microphone?(IRecordingCapture)new MicrophoneCapture(interrupted):new Tone(tone),http);
+        var recorder=new WidgetRecorder(workspace,interrupted=>microphone?(IRecordingCapture)new MicrophoneCapture(interrupted):new Tone(tone,interrupted),http);
+        // Actions 的窗口不一定拿得到前台。默认按主人正在看主窗口走，后台录音那几步再改。
+        owner.RecordingInFront=()=>true;
         var library=new RecordingLibrary(recorder.Store);
         var keys=recorder.Keys;
         owner.AttachRecorder(recorder);
@@ -244,6 +247,20 @@ internal static class Program
                     if(await freshPage.ExecuteScriptAsync("document.querySelectorAll('[data-recording-id]').length===4 && document.querySelector('#list').innerText.includes('本机待传')")!="true")
                         throw new IOException("Missing site, archive or pending row");
                     await PageShot(freshPage,"04-merged-cards");
+                    // 更新前录的、没选文件夹的一条：队列走过也不转写，写明点哪里开始。
+                    var earlier=new RecordingJob{RecordingScope=recorder.Reporter.Identity.Owner,Mode="diary",Phase="queued",Seconds=1,Status=RecordingFolder.EarlierUnsorted};
+                    var earlierDir=Directory.CreateDirectory(library.DirectoryFor(earlier.Id)).FullName;
+                    File.Copy(tone,Path.Combine(earlierDir,RecordingFiles.Audio));
+                    earlier.Save(earlierDir);
+                    recorder.Resume();
+                    await Wait(()=>library.Read(earlier.Id).Status==RecordingFolder.Earlier,70,"以前的录音没有停下来等主人");
+                    var earlierRow="document.querySelector('[data-recording-id=\""+earlier.Id+"\"]')";
+                    for(int i=0;i<100 && await freshPage.ExecuteScriptAsync("!!"+earlierRow)!="true";i++)await Task.Delay(100);
+                    await freshPage.ExecuteScriptAsync(earlierRow+"?.click()");
+                    if(await freshPage.ExecuteScriptAsync("document.querySelector('#status').textContent==='"+RecordingFolder.Earlier+"' && !document.querySelector('#retry').hidden && document.querySelector('#retry').textContent==='转成文字' && document.querySelector('#list .list-retry').textContent==='转成文字' && !document.querySelector('#status').classList.contains('failed')")!="true" || model.Processing)
+                        throw new IOException("以前的录音没有「转成文字」按钮，或自己开始转写了");
+                    await PageShot(freshPage,"05-earlier-recording");
+                    await recorder.Delete(earlier.Id,false);
                     await freshPage.ExecuteScriptAsync("document.querySelector('#back').click()");
                     await RealMicrophone.CheckSpeech(owner,recorder,evidence);
                     await recorder.Shutdown();code=0;return;
@@ -348,6 +365,7 @@ internal static class Program
                 var previousDiary=await ModeWalkthrough(owner,recorder,library,model,evidence,Explorer);
                 if(!workspace.EndsWith("preview-recording-walkthrough"))
                     await RealMicrophone.CheckModeSwitch(owner,recorder,previousDiary,evidence);
+                await Background.Check(owner,recorder,library,evidence);
                 microphone=true;
                 await RealMicrophone.Run(owner,recorder,evidence);
                 await recorder.Shutdown();code=0;
@@ -595,9 +613,17 @@ internal static class Program
         await Reader()!.ExecuteScriptAsync("document.getElementById('back').click()");
         return diary;
     }
-    sealed class Tone(string source):IRecordingCapture{
-        public Task Start(string dir){File.Copy(source,Path.Combine(dir,RecordingFiles.Audio));return Task.CompletedTask;}
-        public Task Stop()=>Task.CompletedTask;
+    /// <summary>合成麦克风。记下暂停、继续和停止的次序，也能模拟录到一半设备断开。</summary>
+    internal sealed class Tone(string source,Action interrupted):IRecordingCapture{
+        internal static Tone? Last;
+        internal readonly List<string> Calls=new();
+        internal bool RefuseResume;
+        internal void Interrupt()=>interrupted();
+        public Task Start(string dir){Last=this;Calls.Add("start");File.Copy(source,Path.Combine(dir,RecordingFiles.Audio));return Task.CompletedTask;}
+        public Task Stop(){Calls.Add("stop");return Task.CompletedTask;}
+        public Task Pause(){Calls.Add("pause");return Task.CompletedTask;}
+        public Task Resume(){Calls.Add("resume");return RefuseResume?Task.FromException(new IOException("合成设备断开")):Task.CompletedTask;}
+        public double? Level=>.3;
         public void Dispose(){}
     }
     sealed class Model:HttpMessageHandler{

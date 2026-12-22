@@ -79,16 +79,18 @@ internal sealed partial class OriginalUiWindow
             websiteReady = false;
             loginPage=false;
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
-            PauseNativeQueues();
+            // 刷新和重新载入多半还是同一个账号：正在录的接着往本机录，核对完再上传。
+            PauseNativeQueues(keepRecording:true);
             caption.Widget.IsEnabled=false;
 #endif
             if(e.Uri!=cachedNavigation)cacheTried=false;
+            reconnectTimer.Stop();
             _ = WatchWebsiteAsync(++websiteGeneration);
         };
         core.NewWindowRequested += (_, e) => { e.Handled = true; if (e.IsUserInitiated) OpenExternal(e.Uri); };
         core.FrameNavigationStarting += (_, e) => e.Cancel = true;
         core.LaunchingExternalUriScheme += (_, e) => e.Cancel = true;
-        core.DownloadStarting += OnDownloadStarting;
+        core.DownloadStarting += OnWebsiteDownload;
         core.FrameCreated += (_, frame) => frame.Frame.PermissionRequested += (_, e) => {
             e.SavesInProfile = false;
             e.State = CoreWebView2PermissionState.Deny;
@@ -96,7 +98,9 @@ internal sealed partial class OriginalUiWindow
         };
         core.PermissionRequested += (_, e) => {
             e.SavesInProfile = false;
-            e.State = e.PermissionKind == CoreWebView2PermissionKind.Microphone && IsWebsite(e.Uri) && IsWebsite(core.Source)
+            // 一段长录音分几个文件下载时会问「允许多个文件」，每个文件仍然单独选存到哪里。
+            e.State = e.PermissionKind is CoreWebView2PermissionKind.Microphone or CoreWebView2PermissionKind.MultipleAutomaticDownloads &&
+                IsWebsite(e.Uri) && IsWebsite(core.Source)
                 ? CoreWebView2PermissionState.Allow : CoreWebView2PermissionState.Deny;
             e.Handled = true;
         };
@@ -151,9 +155,11 @@ internal sealed partial class OriginalUiWindow
                 return;
             }
             if (raw == JsonSerializer.Serialize(toggleToken)) {
-                if(websiteReady && !loginPage && widgetRecorder!=null)_=widgetRecorder.Toggle(this);
+                // 正在录的随时能停，开始录要等账号核实。
+                if(widgetRecorder is {} recorder && (recorder.IsRecording || websiteReady && !loginPage))_=ToggleRecordingFromPage(recorder);
                 return;
             }
+            if (raw == JsonSerializer.Serialize(toggleToken+":pause")) { _=widgetRecorder?.TogglePause(); return; }
             if (raw == "\"record-state\"") { PaintSidebarRecorder(); return; }
             if (raw == "\"fit-recordings\"") { FitRecordingPage(); return; }
             // Only refresh the affordance. RecordingAction checks the live site again on click.
@@ -166,7 +172,7 @@ internal sealed partial class OriginalUiWindow
                 else ShowRecordings(null);
                 return;
             }
-            if (raw == "\"close-recordings\"") { CloseRecordings(); return; }
+            if (raw == "\"close-recordings\"") { RepeatedBack("key"); CloseRecordings(); return; }
             if (raw == "\"widget-changed\"") { refreshWidget?.Invoke(); return; }
 #endif
             if (raw.Length > 1024 * 1024 || !raw.StartsWith("[\"app-edit-state\",", StringComparison.Ordinal)) return;
@@ -177,7 +183,13 @@ internal sealed partial class OriginalUiWindow
         };
         core.NavigationCompleted += async (_, e) => {
             if (e.WebErrorStatus == CoreWebView2WebErrorStatus.OperationCanceled) return;
-            if (!e.IsSuccess) { await TryWebsiteRecovery(websiteGeneration); return; }
+            if (!e.IsSuccess) {
+                // 点链接下载文件时，换页也算「失败」，但原来的页面还在。等一下，看是不是变成了下载。
+                var attempt = websiteGeneration;
+                if (downloadGeneration != attempt) await Task.Delay(300);
+                if (surfaceClosed || attempt != websiteGeneration) return;
+                if (downloadGeneration != attempt) { await TryWebsiteRecovery(attempt); return; }
+            }
             await CheckWebsitePage();
         };
         core.ProcessFailed += (_, e) => {
@@ -228,6 +240,8 @@ internal sealed partial class OriginalUiWindow
             """);
         InstallCapture();
         InstallSystemTray();
+        await InstallBackInputAsync(core);
+        browser.ZoomFactor=userZoom/100d;
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
         await core.AddScriptToExecuteOnDocumentCreatedAsync("""
             if(self===top && location.origin==='https://haoduoyu.xyz') {
@@ -235,6 +249,7 @@ internal sealed partial class OriginalUiWindow
               window.addEventListener('online',()=>chrome.webview.postMessage('focus-changed'));
               // Bind before site scripts run. A synthetic click or a plain web message cannot open the native mic.
               const toggle=chrome.webview.postMessage.bind(chrome.webview,'__TOGGLE__');
+              const togglePause=chrome.webview.postMessage.bind(chrome.webview,'__TOGGLE__:pause');
               let state={};
               const sharedLibrary='.library-link[data-rl-action=open-library]:enabled';
               const historyButton=()=>document.querySelector(sharedLibrary) ||
@@ -245,16 +260,33 @@ internal sealed partial class OriginalUiWindow
               const paint=()=>{
                 const button=document.querySelector('[data-desktop-record]');
                 if(!button)return;
-                const label=state.busy?'请稍候':state.active?'停止':'开始录音';
+                const label=state.busy && !state.active?'请稍候':state.active?'停止':'开始录音';
                 document.documentElement.toggleAttribute('data-desktop-library-ready',state.locked===false);
-                button.disabled=!!state.busy || !!state.locked;
+                // 刷新页面、账号还没核实时，正在录的也要能停。
+                button.disabled=!!state.busy || !!state.locked && !state.active;
                 button.dataset.active=String(!!state.active);
-                button.title=state.locked?'请先登录并核实录音账号':state.active?'停止并保存录音':'开始录音 · 录完再归类';
-                button.setAttribute('aria-label',state.active?'停止录音 '+state.clock:label);
+                button.title=state.active?'停止并保存录音'+(state.hint?' · '+state.hint:''):state.locked?'请先登录并核实录音账号':'开始录音 · 录完再归类';
+                button.setAttribute('aria-label',state.active?'停止录音 '+state.clock+(state.paused?' 已暂停':''):label);
                 const text=button.querySelector('span');
                 if(text.textContent!==label)text.textContent=label;
                 const clock=button.querySelector('time'),value=state.active?state.clock:'';
                 if(clock.textContent!==value)clock.textContent=value;
+                if(!state.active || state.paused)paintLevel(null);
+                const pause=document.querySelector('[data-desktop-record-pause]');
+                if(pause){
+                  pause.hidden=!state.active;pause.disabled=!!state.busy;
+                  const action=state.paused?'继续录音':'暂停录音';
+                  if(pause.textContent!==action)pause.textContent=action;
+                }
+                const note=document.querySelector('[data-desktop-record-note]'),said=state.note||'';
+                if(note){note.hidden=!said;if(note.textContent!==said)note.textContent=said;}
+              };
+              // 音量条：读不到音量时不显示。
+              const paintLevel=level=>{
+                const button=document.querySelector('[data-desktop-record]');
+                if(!button)return;
+                button.toggleAttribute('data-desktop-level',level!==null);
+                if(level!==null)button.querySelector('i b').style.transform='scaleX('+level+')';
               };
               const attach=()=>{
                 // Keep the semantic heading and form names. Only the native caption supplies branding.
@@ -271,9 +303,14 @@ internal sealed partial class OriginalUiWindow
                 if(settings && !settings.parentNode.querySelector('[data-desktop-record]')){
                   const button=document.createElement('button');
                   button.type='button';button.dataset.desktopRecord='';
-                  button.innerHTML='<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M9 11V6a3 3 0 0 1 6 0v5a3 3 0 0 1-6 0M5 11a7 7 0 0 0 14 0M12 18v3"/><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></svg><span></span><time></time>';
+                  button.innerHTML='<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M9 11V6a3 3 0 0 1 6 0v5a3 3 0 0 1-6 0M5 11a7 7 0 0 0 14 0M12 18v3"/><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></svg><span></span><time></time><i aria-hidden="true"><b></b></i>';
                   button.addEventListener('click',e=>{if(e.isTrusted){e.stopPropagation();toggle();}});
-                  settings.before(button);paint();chrome.webview.postMessage('record-state');
+                  const pause=document.createElement('button');
+                  pause.type='button';pause.dataset.desktopRecordPause='';pause.hidden=true;
+                  pause.addEventListener('click',e=>{if(e.isTrusted){e.stopPropagation();togglePause();}});
+                  const note=document.createElement('p');
+                  note.dataset.desktopRecordNote='';note.hidden=true;note.setAttribute('role','status');
+                  settings.before(note,pause,button);paint();chrome.webview.postMessage('record-state');
                 }
                 const existing=nav.querySelector('[data-desktop-recordings]');
                 const diary=nav.querySelector('[data-nav=diary],[data-nav=ideas]');
@@ -325,6 +362,7 @@ internal sealed partial class OriginalUiWindow
               };
               chrome.webview.addEventListener('message',({data})=>{
                 if(data?.kind==='desktop-record'){state=data;paint();return;}
+                if(data?.kind==='desktop-record-level'){paintLevel(typeof data.level==='number'?data.level:null);return;}
                 if(data?.kind!=='desktop-update')return;
                 updateVersion=typeof data.version==='string' && data.version?data.version:null;paintUpdate();
               });
@@ -413,11 +451,21 @@ internal sealed partial class OriginalUiWindow
                   [data-desktop-record] svg{flex:none}
                   [data-desktop-record] span{white-space:nowrap}
                   [data-desktop-record] time:empty{display:none}
+                  #site-nav [data-desktop-record]{position:relative}
+                  [data-desktop-record] i{display:none;position:absolute;left:12px;right:12px;bottom:3px;height:3px;border-radius:2px;overflow:hidden;background:var(--color-surface-muted,rgba(128,128,128,.2))}
+                  [data-desktop-record][data-desktop-level] i{display:block}
+                  [data-desktop-record] i b{display:block;height:100%;background:currentColor;transform:scaleX(0);transform-origin:left}
+                  #site-nav [data-desktop-record-pause]{display:block;width:100%;min-height:34px;padding:4px 12px;margin:0 0 4px;text-align:center;
+                    color:var(--color-text,currentColor);background:var(--color-surface-muted,rgba(128,128,128,.1));border:0;border-radius:var(--skin-radius-control,12px);font:inherit;cursor:pointer}
+                  #site-nav [data-desktop-record-note]{margin:0 0 6px;padding:0 4px;color:var(--color-danger,#ad4132);font-size:12px;line-height:1.5;overflow-wrap:anywhere}
+                  #site-nav :is([data-desktop-record-pause],[data-desktop-record-note])[hidden]{display:none}
                   #site-nav .sidebar-bottom{container-type:inline-size}
                   @container (max-width:132px){
                     #site-nav [data-desktop-record]{flex-direction:column;justify-content:center;gap:1px;padding:3px 0;font-size:min(12px,20cqi);line-height:1.2}
                     #site-nav [data-desktop-record] svg{width:22px;height:22px}
                     #site-nav [data-desktop-record][data-active=true] span{display:none}
+                    #site-nav [data-desktop-record-pause]{padding:4px 0;font-size:min(12px,20cqi)}
+                    #site-nav [data-desktop-record-note]{padding:0;font-size:11px}
                   }
                 `);
                 document.adoptedStyleSheets.push(sheet);
@@ -434,6 +482,7 @@ internal sealed partial class OriginalUiWindow
         EnableNativeStickyEntry(core);
 #endif
         await InstallWebsiteFollowAsync(core);
+        InstallReconnect();
         core.Navigate(WebsiteHome);
     }
     private const string PageState = """
@@ -479,8 +528,7 @@ internal sealed partial class OriginalUiWindow
             websiteReady = true;
             try { await RememberWebsiteVersion(generation); } catch (IOException) { /* The live page remains usable. */ }
             if (generation!=websiteGeneration || surfaceClosed)return;
-            if (websiteError != null) windowSurface.Children.Remove(websiteError);
-            websiteError = null;
+            ClearWebsiteRecovery();
             RevealContent();
             PublishUpdateState();
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
@@ -529,8 +577,7 @@ internal sealed partial class OriginalUiWindow
         caption.Widget.IsEnabled=false;
         if(stickyWindow?.Content is Haoduoyu.NativeSticky.GlassTodoView view)view.RequireLogin(true);
 #endif
-        if(websiteError!=null)windowSurface.Children.Remove(websiteError);
-        websiteError=null;
+        ClearWebsiteRecovery();
         RevealContent();
         if(loadingOffscreen)ShowWorkspace();
     }
@@ -563,14 +610,15 @@ internal sealed partial class OriginalUiWindow
     }
 
     private bool nativeQueuesReady;
-    private void PauseNativeQueues()
+    /// <summary>账号没核实前停下本机队列和录音库。keepRecording 时正在录的接着往本机录，核对完账号再说。</summary>
+    private void PauseNativeQueues(bool keepRecording=false)
     {
         Interlocked.Increment(ref SiteLogin.RecordingEpoch);
         nativeQueuesReady=false;
         recordingIdentity=Haoduoyu.OriginalUi.Recorder.RecordingIdentity.Locked;
         recordingLibrary=null;
         CloseRecordings();
-        widgetRecorder?.PauseForLogin();
+        widgetRecorder?.PauseForLogin(keepRecording);
     }
 
     private async Task ResumeNativeQueues(int generation)
@@ -593,6 +641,7 @@ internal sealed partial class OriginalUiWindow
             }
             ClearLogoutNotice();
             if(account.Owner==null)ForgetRecordingSession();
+            else widgetRecorder?.ConfirmOwner(account.Owner);
             bool granted=false;
             try{
                 if(scope!=null && !account.Offline){
@@ -606,7 +655,8 @@ internal sealed partial class OriginalUiWindow
                 caption.QueueNotice=" · 账号未能核实，原音仍在本机";
             }
             if(!granted && recordingIdentity!=Haoduoyu.OriginalUi.Recorder.RecordingIdentity.Locked){
-                PauseNativeQueues();
+                // 这一轮只是没问清楚是谁（网站出错或断续联网），不是换了账号：正在录的接着往本机录。
+                PauseNativeQueues(keepRecording:true);
                 ForgetRecordingSession();
                 caption.Widget.IsEnabled=false;
                 if(stickyWindow?.Content is Haoduoyu.NativeSticky.GlassTodoView covered)covered.RequireLogin(true);
@@ -620,6 +670,7 @@ internal sealed partial class OriginalUiWindow
                 if(stickyWindow?.Content is Haoduoyu.NativeSticky.GlassTodoView view)view.RequireLogin(false);
                 refreshWidget?.Invoke();
                 _=OpenWidgetWhenReadyAsync();
+                OfferWaitingClassification();
             }
             if(nativeQueuesReady){
                 if(File.Exists(OriginFile))_=ShowSkippedItems(nativeScope!,generation);
@@ -721,10 +772,11 @@ internal sealed partial class OriginalUiWindow
     }
     private void ShowWebsiteRecovery()
     {
-        if (surfaceClosed || websiteError != null) return;
+        if (surfaceClosed) return;
+        if (websiteError != null) { WebsiteAttemptFailed(); return; }
         websiteReady = false;
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
-        PauseNativeQueues();
+        PauseNativeQueues(keepRecording:true);
 #endif
         RevealContent();
         var panel = new StackPanel { Margin = new Thickness(32), MaxWidth = 600 };
@@ -739,7 +791,9 @@ internal sealed partial class OriginalUiWindow
         }
         var editor = new TextBox { IsReadOnly=!draftReadable, Text = draft.Text, MaxLength = 500, MinHeight = 96, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap };
         var status = new TextBlock();
+        recoveryEditor = editor;
         editor.TextChanged += (_, _) => {
+            recoveryEditedAt = DateTime.UtcNow;
             try {
                 var tmp = WebsiteDraft + ".tmp";
                 FileSystemTrust.RejectLinksInExistingPath(tmp);
@@ -752,7 +806,9 @@ internal sealed partial class OriginalUiWindow
         panel.Children.Add(editor);
         panel.Children.Add(status);
         var retry = new Button { Content = "重试", Margin = new Thickness(0,12,0,4) };
-        retry.Click += (_, _) => { if(!offlineDraftUnsaved)Core.Navigate(WebsiteHome); };
+        retry.Click += (_, _) => RetryWebsite(byOwner: true);
+        reconnectStatus = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0,12,0,0) };
+        System.Windows.Automation.AutomationProperties.SetLiveSetting(reconnectStatus, System.Windows.Automation.AutomationLiveSetting.Polite);
         var cache = new Button { Content = "用上次缓存" };
         cache.Click += async (_, _) => {
             if(offlineDraftUnsaved)return;
@@ -772,10 +828,12 @@ internal sealed partial class OriginalUiWindow
             button.HorizontalAlignment=HorizontalAlignment.Left;
         }
         if(!SystemParameters.HighContrast)System.Windows.Documents.TextElement.SetForeground(panel,ink);
+        panel.Children.Add(reconnectStatus);
         panel.Children.Add(retry);
         panel.Children.Add(cache);
         websiteError = new Border { Margin = new Thickness(0,WorkbenchCaption.RowHeight,0,0), Background = SystemParameters.HighContrast?SystemColors.WindowBrush:new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(247,246,242)), Child = panel };
         windowSurface.Children.Add(websiteError);
+        WebsiteAttemptFailed();
     }
 }
 #endif

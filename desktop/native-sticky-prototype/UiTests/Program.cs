@@ -249,6 +249,44 @@ internal static class Program
         Check(Ink(view) == SystemColors.WindowTextColor, "high contrast uses system colours");
         view.SetSurface(window.AcrylicRequestAccepted, highContrast: false, dark: false);
 
+        // Recording: clock, level bar, pause and the limit reminder fit the narrowest widget; the choice stays until it is saved.
+        var pauses = 0;
+        view.EnableRecorder(() => Task.CompletedTask, () => { }, _ => Task.CompletedTask, _ => Task.CompletedTask, () => { pauses++; return Task.CompletedTask; });
+        var clock = Find<TextBlock>("RecordingClock");
+        var meter = Find<Border>("RecordingMeter");
+        var pause = Find<Button>("PauseRecording");
+        var reminder = Find<TextBlock>("RecordingHint");
+        var choice = Find<StackPanel>("RecordingChoice");
+        Check(!pause.IsVisible && !meter.IsVisible && !choice.IsVisible, "no recording controls before a recording");
+        window.Width = window.MinWidth;
+        view.RecorderState(true, false, TimeSpan.FromSeconds(12), "录音中", hint: "超过 30 分钟，只能存成长录音");
+        view.RecorderLevel(.5);
+        view.UpdateLayout();
+        Check(clock.Text == "● 00:12" && pause.IsVisible && meter.IsVisible && meter.ActualWidth > 20 && reminder.IsVisible &&
+            Find<ScaleTransform>("RecordingLevelScale").ScaleX == .5, "a recording shows its clock, level, pause button and limit reminder");
+        Check(RightEdge(Find<Button>("More")) <= view.ActualWidth && clock.TransformToAncestor(view).Transform(new Point(0, 0)).X >= 0,
+            "the recording header fits the narrowest widget");
+        Click(pause);
+        view.RecorderState(true, false, TimeSpan.FromSeconds(12), "已暂停", paused: true);
+        view.UpdateLayout();
+        Check(pauses == 1 && clock.Text == "暂停 00:12" && Equals(pause.ToolTip, "继续录音") && !meter.IsVisible && !reminder.IsVisible,
+            "a paused recording says so and offers to continue");
+        view.RecorderState(false, false, TimeSpan.Zero, "已存本机 · 待归类");
+        var chosen = new List<string>();
+        view.OfferRecordingChoice(false, kind => { chosen.Add(kind); return Task.FromResult(kind == "later" ? (false, "没存成") : (true, "已存成长录音")); });
+        view.UpdateLayout();
+        Check(!pause.IsVisible && choice.IsVisible && !Find<Button>("ChooseDiary").IsEnabled && Find<Button>("ChooseLong").IsEnabled,
+            "over 30 minutes only 长录音 is offered");
+        Click(Find<Button>("ChooseLater"));
+        await Until(() => choice.IsEnabled, "failed choice settled");
+        Check(choice.IsVisible && Find<TextBlock>("WidgetFeedback").Text == "没存成", "a choice that was not saved can be made again");
+        Click(Find<Button>("ChooseLong"));
+        await Until(() => !choice.IsVisible, "saved choice closes");
+        Check(chosen.SequenceEqual(new[] { "later", "long" }), "each press asks once");
+        view.RecorderState(false, false, TimeSpan.Zero, "可以录音");
+        view.Feedback("");
+        window.Width = size.Width;
+
         var work=SystemParameters.WorkArea;
         window.Left=work.Left+6; window.Top=work.Top+6; FinishMove(window);
         Check(window.Corner==WidgetCorner.TopLeft && window.AutoSnapped && !window.CornerLocked,"drag snaps without locking");

@@ -8,7 +8,8 @@ namespace Haoduoyu.OriginalUi;
 
 internal sealed partial class QuickCaptureWindow : Window
 {
-    internal static readonly Key[] Keys = [Key.Space, Key.J, Key.N];
+    // N 是旧版的选择，现在归挂件碎碎念用，设置里不再给出。
+    internal static readonly Key[] Keys = [Key.Space, Key.J, Key.K, Key.N];
     private readonly Func<string,string,Guid,string,Task<bool>> save;
     private bool composing, saving, shuttingDown, note;
     private Guid id = Guid.NewGuid();

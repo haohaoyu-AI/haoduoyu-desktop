@@ -2,11 +2,11 @@
 $ErrorActionPreference='Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows') {throw 'Ephemeral Windows runner required'}
 $installer = New-Object -ComObject WindowsInstaller.Installer
-$previous = 'Haoduoyu.Desktop-3.11.2-win-x64.msi'
-gh release download v3.11.2 --repo $env:GITHUB_REPOSITORY --pattern $previous --dir $env:RUNNER_TEMP
-if ($LASTEXITCODE) {throw 'Could not download the released 3.11.2 installer'}
+$previous = 'Haoduoyu.Desktop-3.11.3-win-x64.msi'
+gh release download v3.11.3 --repo $env:GITHUB_REPOSITORY --pattern $previous --dir $env:RUNNER_TEMP
+if ($LASTEXITCODE) {throw 'Could not download the released 3.11.3 installer'}
 $previous = Join-Path $env:RUNNER_TEMP $previous
-if ((Get-FileHash $previous).Hash -ine 'd23e1e39926a147f404999995f1e3d9be8773326e9ae49ab16b3ae08d35700de') {throw 'Unexpected 3.11.2 installer'}
+if ((Get-FileHash $previous).Hash -ine 'dca4f68c47e84481419ed122eee2d1e9b2e5475319c65a9bd3be64c8e32de8aa') {throw 'Unexpected 3.11.3 installer'}
 $current = (Get-ChildItem -LiteralPath $Bundle -Filter 'Haoduoyu.Desktop-*.msi').FullName
 function Install($path) {
     $p=Start-Process msiexec -ArgumentList "/i `"$path`" /qn /norestart /l*v `"$env:RUNNER_TEMP/upgrade.log`"" -Wait -PassThru
@@ -66,7 +66,7 @@ $evidence="$env:RUNNER_TEMP/update-evidence"
 dotnet run --project "$PSScriptRoot/../tests/StableUpdate" -c Release "-p:AppDir=$appDir" -- $appDir $current $installedExe $evidence
 if ($LASTEXITCODE) {throw 'Update card walkthrough failed'}
 dotnet run --project "$PSScriptRoot/../tests/StableUpdate" -c Release "-p:AppDir=$appDir" -- (Split-Path -Parent $installedExe) $current $installedExe $evidence
-if ($LASTEXITCODE) {throw 'Published 3.11.2 updater failed'}
+if ($LASTEXITCODE) {throw 'Published 3.11.3 updater failed'}
 $deadline=[DateTime]::UtcNow.AddMinutes(3)
 do {
     Start-Sleep -Milliseconds 400
@@ -80,8 +80,8 @@ if (Test-Path "$cache/install.log.error"){
 }
 if (!$p) {throw 'Updater did not restart the installed application'}
 $stable=@($installer.RelatedProducts('{C5979D93-B039-5389-8F05-872676F842A3}'))
-if ($stable.Count -ne 1 -or $installer.ProductInfo($stable[0],'VersionString') -ne '3.11.3' -or @($installer.RelatedProducts($previewCode)).Count) {
-    throw 'Expected only stable 3.11.3 after the in-place upgrade'
+if ($stable.Count -ne 1 -or $installer.ProductInfo($stable[0],'VersionString') -ne '3.11.4' -or @($installer.RelatedProducts($previewCode)).Count) {
+    throw 'Expected only stable 3.11.4 after the in-place upgrade'
 }
 $programs=[Environment]::GetFolderPath('Programs')
 $link=Join-Path $programs '好多鱼工作台/好多鱼工作台.lnk'
@@ -120,7 +120,7 @@ try {
                 $pattern=$null
                 $_.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern,[ref]$pattern) -and $pattern.Current.Value -ceq 'retained-offline-draft-38'
             }
-            $caption=$names | Where-Object {$_ -match '3\.11\.3 · \d{4}-\d{2}-\d{2} \d{2}:\d{2}$'}
+            $caption=$names | Where-Object {$_ -match '3\.11\.4 · \d{4}-\d{2}-\d{2} \d{2}:\d{2}$'}
             if ($oldDraftShown -and $caption -and (!$env:HAODUOYU_RELEASE_MINUTE -or $caption -like "*$env:HAODUOYU_RELEASE_MINUTE") -and $window.Current.Name -ceq '好多鱼工作台') {Write-Output $caption; exit 0}
         } while ([DateTime]::UtcNow -lt $deadline)
         throw "Expected formal release caption and retained offline draft, visible controls: $names"
@@ -154,5 +154,5 @@ foreach ($id in $finished,$interrupted,$unreported) {
     }
     Remove-Item -LiteralPath $rescued
 }
-'3.11.2 原声、中断件、旧待传、待删回执保留。错误凭据被拒，按独立音轨逐条导出后逐字节校验并撤销副本。' | Set-Content "$evidence/legacy-rescue.txt"
-Write-Output '3.11.2 -> 3.11.3 passed: one installed product, stable title and release time, original workspace, retained draft and widget startup.'
+'3.11.3 原声、中断件、旧待传、待删回执保留。错误凭据被拒，按独立音轨逐条导出后逐字节校验并撤销副本。' | Set-Content "$evidence/legacy-rescue.txt"
+Write-Output '3.11.3 -> 3.11.4 passed: one installed product, stable title and release time, original workspace, retained draft and widget startup.'

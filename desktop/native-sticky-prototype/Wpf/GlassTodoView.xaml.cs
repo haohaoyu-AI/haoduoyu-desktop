@@ -21,6 +21,8 @@ public partial class GlassTodoView : UserControl
     public event EventHandler<NativeTodo?>? OpenRequested;
     public string AnimationTag => SystemParameters.ClientAreaAnimation ? "animate" : "";
     public bool Collapsed { get; private set; }
+    /// <summary>没被「请到主窗口登录」盖住，按钮和提示看得见。</summary>
+    public bool TakesInput => LoginPrompt.Visibility != Visibility.Visible;
 
     public GlassTodoView(StickyViewModel model)
     {
@@ -194,8 +196,11 @@ public partial class GlassTodoView : UserControl
         else Pin.ClearValue(ForegroundProperty);
     }
 
-    public void EnableRecorder(Func<Task> toggle,Action settings,Func<Task,Task> speak,Func<string,Task> retry)
+    public void EnableRecorder(Func<Task> toggle,Action settings,Func<Task,Task> speak,Func<string,Task> retry,Func<Task> pause)
     {
+        PauseRecording.Click+=async (_,_)=>await pause();
+        foreach(var button in new[]{ChooseDiary,ChooseLong,ChooseMore,ChooseLater})
+            button.Click+=async (_,_)=>await ChooseRecording((string)button.Tag);
         RecordButton.Visibility=RecordingSettings.Visibility=Visibility.Visible;
         HoldSpeech.Visibility=Visibility.Visible;
         TaskCompletionSource<bool>? release=null;
@@ -237,8 +242,18 @@ public partial class GlassTodoView : UserControl
 
     private string lastRecordingStatus="";
     private DateTimeOffset showRecordingStatusUntil;
-    public void RecorderState(bool recording,bool changing,TimeSpan elapsed,string status)
+    /// <summary>recording 包括暂停中。hint 是录音中要一直看得到的时长提醒，没有就是空的。</summary>
+    public void RecorderState(bool recording,bool changing,TimeSpan elapsed,string status,bool paused=false,string hint="")
     {
+        PauseRecording.Visibility=recording?Visibility.Visible:Visibility.Collapsed;
+        PauseRecording.IsEnabled=!changing;
+        PauseRecording.Content=paused?"\uE768":"\uE769";
+        PauseRecording.ToolTip=paused?"继续录音":"暂停录音";
+        AutomationProperties.SetName(PauseRecording,paused?"继续录音":"暂停录音");
+        if(!recording || paused)RecorderLevel(null);
+        RecordingHint.Text=hint;
+        RecordingHint.Visibility=hint.Length>0?Visibility.Visible:Visibility.Collapsed;
+        if(recording)HideRecordingChoice();
         RecordButton.IsEnabled=!changing;
         RecordButton.Content=recording?"\uE71A":"\uE720";
         string action=recording?"停止并保存录音":"开始录音";
@@ -250,7 +265,7 @@ public partial class GlassTodoView : UserControl
         }
         bool show=recording || status is "上传中" or "转写中" or "正在保存整理结果" ||
             status.Length>0 && status!="可以录音" && DateTimeOffset.UtcNow<showRecordingStatusUntil;
-        RecordingClock.Text=recording?$"● {(int)elapsed.TotalMinutes:00}:{elapsed.Seconds:00}":status;
+        RecordingClock.Text=recording?$"{(paused?"暂停":"●")} {(int)elapsed.TotalMinutes:00}:{elapsed.Seconds:00}":status;
         RecordingClock.MaxWidth=110;
         RecordingClock.TextTrimming=TextTrimming.CharacterEllipsis;
         RecordingClock.ToolTip=status;
@@ -259,6 +274,41 @@ public partial class GlassTodoView : UserControl
         CollapseButton.IsEnabled=!recording && !changing;
         if(recording)RecordButton.SetResourceReference(ForegroundProperty,"AccentBrush");
         else RecordButton.ClearValue(ForegroundProperty);
+    }
+
+    /// <summary>0 到 1 的音量条，null 时收起。</summary>
+    public void RecorderLevel(double? level)
+    {
+        RecordingMeter.Visibility=level is null?Visibility.Collapsed:Visibility.Visible;
+        RecordingLevelScale.ScaleX=Math.Clamp(level??0,0,1);
+    }
+
+    private Func<string,Task<(bool Done,string Text)>>? chooseRecording;
+    /// <summary>录音停下后在挂件里问存到哪里。没存成时按钮留着，可以再选。</summary>
+    public void OfferRecordingChoice(bool diaryAllowed,Func<string,Task<(bool Done,string Text)>> choose)
+    {
+        chooseRecording=choose;
+        ChooseDiary.IsEnabled=diaryAllowed;
+        RecordingChoiceText.Text=diaryAllowed?"录音已存本机，存到哪里？":"录音已存本机。超过 30 分钟，只能存成长录音。";
+        RecordingChoice.IsEnabled=true;
+        RecordingChoice.Visibility=Visibility.Visible;
+    }
+    public void HideRecordingChoice()
+    {
+        chooseRecording=null;
+        RecordingChoice.Visibility=Visibility.Collapsed;
+    }
+    private async Task ChooseRecording(string choice)
+    {
+        if(chooseRecording is not {} choose)return;
+        RecordingChoice.IsEnabled=false;
+        try{
+            var (done,text)=await choose(choice);
+            if(chooseRecording!=choose)return;
+            if(done)HideRecordingChoice();
+            if(text.Length>0)Feedback(text,transient:done);
+        }
+        finally{RecordingChoice.IsEnabled=true;}
     }
 
     public void SetVersion(string label) => VersionInfo.Text = label;
@@ -425,7 +475,7 @@ public partial class GlassTodoView : UserControl
 
     public void RequireLogin(bool required)
     {
-        if(required)Model.SaveTodoDraft();
+        if(required){Model.SaveTodoDraft();HideRecordingChoice();}
         LoginPrompt.Visibility=required ? Visibility.Visible : Visibility.Collapsed;
         LoginPrompt.Content=Collapsed ? "登录" : "请到主窗口登录 · 输入已保留";
         MoreMenu.IsOpen=TagPopup.IsOpen=false;

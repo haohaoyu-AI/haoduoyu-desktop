@@ -13,7 +13,8 @@ internal sealed class NoteDayRejected : Exception { }
 internal sealed record RecordingNote(string Id,string Date,string Text,string? RecordingScope=null,string? Label=null);
 
 /// <summary>
-/// 录完、四件套存进 Drive 以后：随手记存进今天的碎碎念，再把这一条报给网站录音库，网站和手机都能看到。
+/// 录完、整理成文字以后：随手记存进今天的碎碎念；四件套真的归档以后，再把这一条报给网站录音库，网站和手机都能看到。
+/// 网站收到就记成「已存 Drive」，没有只报文字的办法，所以没选保存文件夹的先不报。
 /// 网站录音库的开关关着、接口不可用或连不上时什么也不提示，下次再试；本机列表和 Drive 四件套照旧。
 /// </summary>
 internal sealed class RecordingReporter(string store,HttpClient http)
@@ -43,8 +44,8 @@ internal sealed class RecordingReporter(string store,HttpClient http)
     internal static string Today(DateTimeOffset now)=>now.ToOffset(TimeSpan.FromHours(8)).ToString("yyyy-MM-dd");
 
     /// <summary>录完的一条还差什么：随手记的碎碎念，或报给网站录音库。</summary>
-    internal static bool Pending(RecordingJob job,bool manual=false)=>(manual || !job.NoteNeedsCheck) && job.Phase=="done" && RecordingModes.Known(job.Mode) &&
-        (job.Mode=="note" && !job.NoteSaved || job.Library.Length==0);
+    internal static bool Pending(RecordingJob job,bool manual=false)=>(manual || !job.NoteNeedsCheck) && RecordingModes.Known(job.Mode) &&
+        ((job.Phase=="done" || job.Unfiled) && job.Mode=="note" && !job.NoteSaved || job.Phase=="done" && job.Library.Length==0);
 
     internal async Task Publish(RecordingJob job,string dir,CancellationToken cancel,bool manual=false)
     {
@@ -54,7 +55,7 @@ internal sealed class RecordingReporter(string store,HttpClient http)
             // 先存好碎碎念再报网站，网站就不会再替这一条记一遍碎碎念。
             if(!job.NoteSaved)return;
         }
-        if(job.Library.Length==0 && job.LibraryRetryAfter<=Now())await Report(job,dir,cancel);
+        if(job.Phase=="done" && job.Library.Length==0 && job.LibraryRetryAfter<=Now())await Report(job,dir,cancel);
     }
 
     internal static string NoteText(RecordingJob job,string transcript,string today)

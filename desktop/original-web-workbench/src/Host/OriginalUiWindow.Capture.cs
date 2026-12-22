@@ -25,13 +25,14 @@ internal sealed partial class OriginalUiWindow
     private Key recordKey=Key.R;
     private string RecordSetting=>Path.Combine(profileDirectory,"record-key.txt");
     private bool BindRecorder(Key key)=>RegisterHotKey(captureSource!.Handle,RecordId,0x4003,(uint)KeyInterop.VirtualKeyFromKey(key));
+    private bool recordTaken,noteTaken;
     private bool SetRecordKey(Key key)
     {
         if(captureSource==null)return false;
         UnregisterHotKey(captureSource.Handle,RecordId);
-        if(!BindRecorder(key)){BindRecorder(recordKey);return false;}
-        try {File.WriteAllText(RecordSetting,key.ToString());recordKey=key;return true;}
-        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){UnregisterHotKey(captureSource.Handle,RecordId);BindRecorder(recordKey);return false;}
+        if(!BindRecorder(key)){recordTaken=!BindRecorder(recordKey);return false;}
+        try {File.WriteAllText(RecordSetting,key.ToString());recordKey=key;recordTaken=false;return true;}
+        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){UnregisterHotKey(captureSource.Handle,RecordId);recordTaken=!BindRecorder(recordKey);return false;}
     }
     private async Task FocusWidgetNote()
     {
@@ -42,6 +43,21 @@ internal sealed partial class OriginalUiWindow
         ((Haoduoyu.NativeSticky.GlassTodoView)window.Content).FocusNote();
     }
 #endif
+    private bool captureTaken;
+    private static string Shortcut(Key key)=>"Ctrl+Alt+"+(key==Key.Space?"空格":key.ToString());
+    /// <summary>哪些快捷键被别的程序占着、现在按了没用。没有就是空的。</summary>
+    private string ShortcutProblems()
+    {
+        var taken=new List<string>();
+#if DESKTOP_NATIVE_STICKY_CANDIDATE
+        if(recordTaken)taken.Add($"录音快捷键 {Shortcut(recordKey)} 被其他程序占用，现在按了没用，请换一个。");
+#endif
+        if(captureTaken)taken.Add($"快速记录快捷键 {Shortcut(captureKey)} 被其他程序占用，现在按了没用，请换一个。");
+#if DESKTOP_NATIVE_STICKY_CANDIDATE
+        if(noteTaken)taken.Add("挂件碎碎念快捷键 Ctrl+Alt+N 被其他程序占用，现在按了没用。");
+#endif
+        return string.Join("\n",taken);
+    }
     private void InstallCapture()
     {
         captureSource = HwndSource.FromHwnd(new WindowInteropHelper(this).Handle);
@@ -51,15 +67,15 @@ internal sealed partial class OriginalUiWindow
         try {
             if(File.Exists(RecordSetting) && Enum.TryParse<Key>(File.ReadAllText(RecordSetting),out var saved) && saved is (Key.R or Key.M or Key.F9))recordKey=saved;
         }catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){ }
-        if(!BindRecorder(recordKey))SetWebsiteSyncStatus("录音快捷键被占用，请在桌面设置更换。");
-        if(!RegisterHotKey(captureSource.Handle,NoteId,0x4003,0x4e))SetWebsiteSyncStatus("挂件碎碎念快捷键 Ctrl+Alt+N 被占用。");
+        recordTaken=!BindRecorder(recordKey);
+        noteTaken=!RegisterHotKey(captureSource.Handle,NoteId,0x4003,0x4e);
         Closed+=(_,_)=>{UnregisterHotKey(captureSource.Handle,NoteId);UnregisterHotKey(captureSource.Handle,RecordId);};
 #endif
         try {
             if (File.Exists(CaptureSetting) && Enum.TryParse<Key>(File.ReadAllText(CaptureSetting), out var key)
                 && QuickCaptureWindow.Keys.Contains(key)) captureKey = key;
         } catch (IOException) { }
-        if (!BindCapture(captureKey)) SetWebsiteSyncStatus("快速记录快捷键已被占用。可从 Ctrl+K 打开快速记录，在设置页更换快捷键。");
+        captureTaken = !BindCapture(captureKey);
         Closed += (_, _) => {
             UnregisterHotKey(captureSource.Handle, CaptureId);
             captureSource.RemoveHook(CaptureHook);
@@ -72,20 +88,22 @@ internal sealed partial class OriginalUiWindow
     {
         if (captureSource is null) return false;
         UnregisterHotKey(captureSource.Handle, CaptureId);
-        if (!BindCapture(key)) { BindCapture(captureKey); return false; }
+        if (!BindCapture(key)) { captureTaken = !BindCapture(captureKey); return false; }
         try { File.WriteAllText(CaptureSetting, key.ToString()); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
-            UnregisterHotKey(captureSource.Handle, CaptureId); BindCapture(captureKey); return false;
+            UnregisterHotKey(captureSource.Handle, CaptureId); captureTaken = !BindCapture(captureKey); return false;
         }
-        captureKey = key; return true;
+        captureKey = key; captureTaken = false; return true;
     }
     private IntPtr CaptureHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
         if (msg == 0x0312 && wParam.ToInt32() == CaptureId) { handled = true; OpenCapture(); }
         #if DESKTOP_NATIVE_STICKY_CANDIDATE
         if(msg==0x0312 && wParam.ToInt32()==NoteId){handled=true;_=FocusWidgetNote();}
-        if(msg==0x0312 && wParam.ToInt32()==RecordId && widgetRecorder!=null){handled=true;ShowWorkspace();_=widgetRecorder.Toggle(this);}
+        if(msg==0x0312 && wParam.ToInt32()==RecordId && widgetRecorder!=null){handled=true;_=ToggleRecordingFromShortcut();}
 #endif
+        // WM_APPCOMMAND 的「返回」：键盘和鼠标上的返回键在网页外按下时从这里来。
+        if(msg==0x0319 && LiveWebsite && (((long)lParam>>16)&0xFFF)==1){handled=true;GoBack("command");return 1;}
         return IntPtr.Zero;
     }
     private void OpenCapture()

@@ -38,6 +38,9 @@ internal static class WebsiteEvidence
             return Task.CompletedTask;
         }
         public Task Stop() => Task.CompletedTask;
+        public Task Pause() => Task.CompletedTask;
+        public Task Resume() => Task.CompletedTask;
+        public double? Level => .3;
         public void Dispose() { }
     }
 

@@ -67,7 +67,8 @@ internal sealed partial class OriginalUiWindow
         using var key = Registry.CurrentUser.OpenSubKey(RunKey);
         return key?.GetValue(App.ProductionWorkspaceName) is string value && !string.IsNullOrWhiteSpace(value);
     }
-    private void SystemSetting(string message) {
+    /// <summary>改一项启动、关闭或提醒的选择。没改成时返回原因。</summary>
+    private string SystemSetting(string message) {
         string error="";
         try {
             var parts=message.Split(':');
@@ -98,7 +99,9 @@ internal sealed partial class OriginalUiWindow
         } catch (Exception ex) {
             Core.PostWebMessageAsJson(JsonSerializer.Serialize(new {kind="system-settings",resident=preferences.Resident,
                 widgetStartup=preferences.WidgetStartup,keepWidget=preferences.KeepWidget,startup=false,alerts=preferences.Alerts,error=ex.Message}));
+            return ex.Message;
         }
+        return error;
     }
     private void InstallSystemTray() {
         try {
@@ -132,6 +135,7 @@ internal sealed partial class OriginalUiWindow
             systemTimer.Tick+=async (_,_)=>await ProcessSystemAsync();
             systemTimer.Start();
             Closed+=(_,_)=>{systemTimer.Stop();trayMenu?.Dispose();tray.Dispose();icon.Dispose();};
+            if(ShortcutProblems() is {Length:>0} taken)SetWebsiteSyncStatus(taken);
         }catch(Exception e){ SetWebsiteSyncStatus("系统托盘不可用："+e.Message); }
     }
     private DateTimeOffset workRemindersChecked;
@@ -212,6 +216,7 @@ internal sealed partial class OriginalUiWindow
             return true;
         }catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){return false;}
     }
+    private const string AlertsUnavailable="系统提醒暂不可用：";
     private async Task ProcessSystemAsync() {
         if(systemBusy||!ready.Task.IsCompletedSuccessfully||failed||flushingClose)return;
         systemBusy=true;
@@ -244,6 +249,7 @@ internal sealed partial class OriginalUiWindow
             if(!preferences.Alerts||DateTime.UtcNow.AddHours(8).Hour<9)return;
             var data=(await EvaluateSystem("alerts",null)).Deserialize<TraySnapshot>(SystemJson);
             if(data is null)throw new InvalidOperationException();
+            if(WebsiteSyncStatus.StartsWith(AlertsUnavailable,StringComparison.Ordinal))SetWebsiteSyncStatus("");
             foreach(var old in notices.Where(p=>p.Value.Row.Date!=data.Day).Select(p=>p.Key).ToArray())notices.Remove(old);
             foreach(var row in data.Alerts){
                 var key=row.Date+"|"+row.Kind+"|"+row.Id;
@@ -254,7 +260,7 @@ internal sealed partial class OriginalUiWindow
                 catch {notices.Remove(key);SaveSystem("notices.json",notices);throw;}
                 break; // Space notifications across timer ticks.
             }
-        }catch(Exception e){SetWebsiteSyncStatus("系统提醒暂不可用："+e.Message);}
+        }catch(Exception e){SetWebsiteSyncStatus(AlertsUnavailable+e.Message);}
         finally{systemBusy=false;}
     }
     private static void ShowNotification(Notice notice){

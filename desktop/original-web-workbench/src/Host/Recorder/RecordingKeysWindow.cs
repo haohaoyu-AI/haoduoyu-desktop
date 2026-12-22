@@ -7,6 +7,7 @@ namespace Haoduoyu.OriginalUi.Recorder;
 
 internal sealed class RecordingKeysWindow : RecordingDialog
 {
+    internal bool Manage;
     internal RecordingKeysWindow(RecordingKeys keys){
         Title="录音 API";Width=420;MaxHeight=580;SizeToContent=SizeToContent.Height;
         WindowStartupLocation=WindowStartupLocation.CenterOwner;
@@ -17,7 +18,7 @@ internal sealed class RecordingKeysWindow : RecordingDialog
         var migrate=new Button{Content="一键搬到网站",Visibility=Visibility.Collapsed};
         panel.Children.Add(rows);panel.Children.Add(notice);panel.Children.Add(migrate);
         var manage=new Button{Content="去网站管理"};panel.Children.Add(manage);
-        manage.Click+=(_,_)=>System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://haoduoyu.xyz/?page=settings&tab=ai#ai-key-settings"){UseShellExecute=true});
+        manage.Click+=(_,_)=>{Manage=true;Close();};
         var timer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(30)};
         bool busy=false;
         async Task Refresh(bool import){

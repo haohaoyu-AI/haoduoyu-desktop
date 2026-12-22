@@ -65,8 +65,13 @@ internal sealed partial class OriginalUiWindow
     private void SetWebsiteSyncStatus(string text)
     {
         WebsiteSyncStatus = text;
-        if(tray is not null){var tip=App.ProductTitle+" · "+text;tray.Text=tip.Length<=63?tip:tip[..62]+"…";}
+        var line=text.ReplaceLineEndings(" ");
+        if(tray is not null){var tip=line.Length==0?App.ProductTitle:App.ProductTitle+" · "+line;tray.Text=tip.Length<=63?tip:tip[..62]+"…";}
         PostDesktopSyncStatus();
+#if DESKTOP_NATIVE_STICKY_CANDIDATE
+        // 网站版没有同步状态栏，托盘图标也多半没开：在设置里也写出来。
+        if(LiveWebsite){systemNotice=text;PostDesktopOptions();}
+#endif
     }
 
     private void PostDesktopSyncStatus()

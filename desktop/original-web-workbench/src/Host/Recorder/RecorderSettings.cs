@@ -10,7 +10,7 @@ namespace Haoduoyu.OriginalUi.Recorder;
 
 internal sealed class RecorderSettings : RecordingDialog
 {
-    internal bool Retry,Changed;
+    internal bool Retry,Changed,ManageKeys;
     internal RecorderSettings(string store,string status,Action ready,RecordingKeys keys,RecordingIdentity identity)
     {
         Title="录音设置";Width=440;SizeToContent=SizeToContent.Height;
@@ -41,7 +41,12 @@ internal sealed class RecorderSettings : RecordingDialog
             RecordingQueue.CredentialsChanged(store,"Drive");Changed=true;Draw();ready();
         });
         Label(panel,"② 由网站转写和整理",19);
-        Command(panel,"录音 API",()=>new RecordingKeysWindow(keys){Owner=this}.ShowDialog());
+        Command(panel,"录音 API",()=>{
+            var window=new RecordingKeysWindow(keys){Owner=this};
+            window.ShowDialog();
+            // 钥匙在主窗口的网站设置里管，先关掉这两个小窗口。
+            if(window.Manage){ManageKeys=true;Close();}
+        });
         Command(panel,"完成",Close,true);
         panel.Children.Add(notice);
         var details=new StackPanel();
@@ -58,7 +63,7 @@ internal sealed class RecorderSettings : RecordingDialog
         Draw();
         void Draw(){
             first.Text="① 录音保存到哪"+(folder==null?"":"  ✓");
-            location.Text=folder??"没找到 Google 云端硬盘。点击「选择文件夹」，选电脑上的「我的云端硬盘」。没安装的话，也可以选其他文件夹。";
+            location.Text=folder??"没找到 Google 云端硬盘。点击「选择文件夹」，选电脑上的「我的云端硬盘」。没安装的话，也可以选其他文件夹。不选也会把新录音转成文字，但只存在这台电脑，网站和手机看不到。选好后，以前等着的录音也会自动转成文字。";
         }
     }
 

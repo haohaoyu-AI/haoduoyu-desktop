@@ -101,6 +101,127 @@ internal static class ModeTests
             !Directory.EnumerateFiles(Path.Combine(store,"B2"),"*",SearchOption.AllDirectories).Any(),"A's retry crossed accounts");
     }
 
+    /// <summary>
+    /// 没选保存文件夹：新录的自动转写，文字只留在本机，不报网站；后来选了文件夹，归档好再报一次，不重新转写。
+    /// 3.11.4 之前录的不自己开始，主人点了哪条才转哪条。
+    /// </summary>
+    private static async Task WithoutFolder(string root,byte[] mp3)
+    {
+        var store=Directory.CreateDirectory(Path.Combine(root,"without-folder")).FullName;
+        var site=new FolderlessSite();
+        using var http=new HttpClient(site);
+        bool online=false;
+        var queue=new RecordingQueue(store,http,_=>throw new Exception("Borrowed the old Drive grant"),()=>online,
+            syncFolder:owner=>RecordingFolder.Selected(store,owner));
+        queue.Reporter.Identity=Session;
+        var announced=new List<string>();
+        var working=new List<bool>();
+        queue.Changed+=(id,status,complete)=>{if(complete)announced.Add(status);if(status=="转写中")working.Add(queue.Active==id);};
+        var start=new DateTimeOffset(2026,12,20,9,0,0,TimeSpan.FromHours(8));
+        var library=new RecordingLibrary(store,Session);
+        string Folder(RecordingJob item)=>library.DirectoryFor(item.Id);
+        RecordingEntry Row(RecordingJob item)=>library.List().Single(r=>r.Id==item.Id);
+        RecordingJob Seed(int minute)
+        {
+            // 旧版存下的 job.json 里没有自动转写的标记。
+            var item=new RecordingJob{RecordingScope=Session.Owner,Scope=Session.Scope,Mode="diary",Phase="queued",Started=start.AddMinutes(minute),
+                BusinessDay="2026-12-20",DayBasis="recording",Seconds=1,Status="已存本机 · 请选择录音保存文件夹"};
+            var text=JsonNode.Parse(JsonSerializer.Serialize(item))!.AsObject();
+            text.Remove("AutoTranscribe");
+            File.WriteAllBytes(Path.Combine(Directory.CreateDirectory(Folder(item)).FullName,RecordingFiles.Audio),mp3);
+            File.WriteAllText(Path.Combine(Folder(item),"job.json"),text.ToJsonString());
+            return item;
+        }
+
+        // 以前录的两条：离线、联网、全部重试都只等着，不花钱。
+        RecordingJob chosen=Seed(0),untouched=Seed(1);
+        Expect(Row(chosen) is {NeedsStart:true,CanRetry:true,Failed:false,SetupHint:null} && Row(chosen).Status==RecordingFolder.Earlier,
+            "Earlier recording is unclear before the first run: "+Row(chosen));
+        await queue.Run(false,default);
+        online=true;
+        await queue.Run(false,default);
+        await queue.Run(true,default);
+        foreach(var item in new[]{chosen,untouched})
+            Expect(library.Read(item.Id) is {Phase:"queued",AutoTranscribe:false,Attempts:0,Paused:false} && Row(item) is {NeedsStart:true,CanRetry:true,Failed:false} &&
+                Row(item).Status==RecordingFolder.Earlier && queue.Notice=="可以录音","Earlier recording did not wait: "+Row(item));
+        Expect(site.Processed==0 && site.Reports.Count==0,"Earlier recordings were transcribed without the owner");
+        // 点一条，只转这一条。第一次断网，联网后接着走，不用再点。
+        online=false;
+        await queue.Run(true,default,chosen.Id);
+        Expect(library.Read(chosen.Id) is {Phase:"queued",AutoTranscribe:true} && site.Processed==0,"Offline start was lost");
+        online=true;
+        await queue.Run(false,default);
+        Expect(library.Read(chosen.Id) is {Phase:"text",ArchivePending:true,Library:""} && Row(untouched).NeedsStart && site.Processed==1,
+            "Starting one earlier recording did not stay with that one");
+
+        // 新录的自动转写。文字看得到，网站没收到任何已归档的说法。
+        var job=new RecordingJob{AutoTranscribe=true,RecordingScope=Session.Owner,Scope=Session.Scope,Mode="diary",Phase="queued",Started=start.AddMinutes(2),
+            BusinessDay="2026-12-20",DayBasis="recording",Seconds=1,Status="已存本机 · 等待同步"};
+        var audio=Path.Combine(Directory.CreateDirectory(Folder(job)).FullName,RecordingFiles.Audio);
+        File.WriteAllBytes(audio,mp3);
+        job.Save(Folder(job));
+        await queue.Run(false,default);
+        var saved=library.Read(job.Id);
+        Expect(saved is {Phase:"text",ArchivePending:true,Library:"",SyncRoot:"",Paused:false} && site.Processed==2 && site.Reports.Count==0 &&
+            File.ReadAllText(Path.Combine(Folder(job),RecordingFiles.Transcript)).Contains("合成转写") && File.ReadAllBytes(audio).SequenceEqual(mp3),
+            "Folderless job was not transcribed, or was reported before it was archived: "+JsonSerializer.Serialize(saved));
+        var row=Row(job);
+        Expect(row is {NeedsFolder:true,NeedsStart:false,Failed:false,CanRetry:false,Archived:false,SetupHint:null,InLibrary:false,PendingUpload:false} && row.Status==RecordingFolder.Unfiled &&
+            row.Transcript.Length>0 && row.Places!.Any(p=>!p.Done && p.Text.Contains("网站和手机看不到")) && !row.Places!.Any(p=>p.Text.StartsWith("已存 Drive") || p.Text=="网站和手机也能看到"),
+            "Folderless job claims to be archived, reported or failed: "+row);
+        var receipt=File.GetLastWriteTimeUtc(Path.Combine(Folder(job),"job.json"));
+        await queue.Run(false,default);
+        await queue.Run(true,default,job.Id);
+        Expect(site.Processed==2 && site.Reports.Count==0 && announced.SequenceEqual(new[]{RecordingFolder.Unfiled,RecordingFolder.Unfiled}) &&
+            File.GetLastWriteTimeUtc(Path.Combine(Folder(job),"job.json"))==receipt,"Waiting for a folder repeated work");
+
+        // 「转写中」只给真的在转的那条。上次中断留下的写明在等，并留着「重试」。
+        Expect(working.Count==2 && working.All(w=>w) && queue.Active==null,"Queue does not say which recording it is working on");
+        var stale=row with {Status="转写中",CanRetry=false,NeedsFolder=false};
+        Expect(RecordingLibrary.Show(stale,false,stale.Id) is {Status:"转写中",CanRetry:false} && RecordingLibrary.Show(stale,true,null).Status=="转写中" &&
+            RecordingLibrary.Show(stale,false,null) is {Status:RecordingLibrary.Queued,CanRetry:true,Failed:false} && RecordingLibrary.Show(row,false,row.Id)==row,
+            "Interrupted recording looks busy or has no retry");
+
+        // 选好文件夹：转过的只归档，再各报一次；以前没转的照旧版的规矩开始整理。
+        site.Archived=()=>Directory.GetFiles(Path.Combine(store,"later"),RecordingFiles.Transcript,SearchOption.AllDirectories).Length;
+        RecordingFolder.Select(store,Session.Owner,Path.Combine(store,"later"));
+        await queue.Run(false,default);
+        await queue.Run(false,default);
+        Expect(site.Processed==3 && site.Reports.Order().SequenceEqual(new[]{chosen,untouched,job}.Select(j=>j.RecordingUuid).Order()) && announced.Count==3,
+            $"Choosing a folder later repeated a transcription or report: {site.Processed} transcriptions, {site.Reports.Count} reports, {announced.Count} notices");
+        foreach(var item in new[]{chosen,untouched,job}){
+            saved=library.Read(item.Id);
+            var target=RecordingFolder.DirectoryFor(RecordingFolder.Selected(store,Session.Owner)!,saved);
+            Expect(saved is {Phase:"done",ArchivePending:false,Library:"done"} && Row(item) is {Archived:true,InLibrary:true,NeedsStart:false,NeedsFolder:false} &&
+                Directory.GetFiles(target).Length==4 && File.ReadAllBytes(Path.Combine(target,RecordingFiles.Audio)).SequenceEqual(mp3) &&
+                Manifest(File.ReadAllText(Path.Combine(target,RecordingFiles.Info)))["content_complete"]!.GetValue<bool>(),
+                "Archive incomplete after choosing a folder: "+JsonSerializer.Serialize(saved));
+        }
+    }
+
+    private sealed class FolderlessSite:HttpMessageHandler
+    {
+        internal int Processed;
+        internal readonly List<string> Reports=new();
+        internal Func<int> Archived=()=>0;
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken cancel)
+        {
+            static HttpResponseMessage Ok(object data)=>new(HttpStatusCode.OK){Content=new StringContent(JsonSerializer.Serialize(new {data}))};
+            if(request.RequestUri!.Host!="haoduoyu.xyz" || request.Headers.GetValues("X-Recording-Owner").Single()!=Session.Owner)
+                throw new Exception("Folderless audio left for "+request.RequestUri);
+            switch(request.RequestUri.AbsolutePath){
+                case "/api/v1/recording/process":Processed++;return Ok(new {transcript="0:00 合成转写",analysis="## 合成标题\n\n要点"});
+                case "/api/v1/recordings/enabled":return Ok(new {enabled=true});
+                case "/api/v1/recordings" when request.Method==HttpMethod.Post:
+                    var body=JsonNode.Parse(await request.Content!.ReadAsStringAsync(cancel))!;
+                    Expect(body["drive_path"]!.GetValue<string>().StartsWith("好多鱼录音/01-语音速记/2026-12/"),"Report must name the archive place");
+                    Expect(Archived()==3,"Reported before the files were in the chosen folder");
+                    Reports.Add(body["id"]!.GetValue<string>());return Ok(new {version=1});
+                default:throw new Exception("Unexpected route "+request.RequestUri);
+            }
+        }
+    }
+
     private static async Task MidnightReply(string root,byte[] mp3)
     {
         var now=new DateTimeOffset(2026,12,17,23,59,59,TimeSpan.FromHours(8));
@@ -252,6 +373,7 @@ internal static class ModeTests
         await MidnightReply(root,mp3);
         await NoteReplay(root,mp3);
         await PendingChoice(root,mp3);
+        await WithoutFolder(root,mp3);
         // 日记和随手记的正文去掉时间点和分段标记，长录音保留。
         var plain=RecordingFiles.Plain("【0:00 起】\n0:00 第一段。\n\n[0:31] 第二段 （1:02） 继续。\n\n【8:00 起】\n8:00：第三段\r\n");
         Expect(plain=="第一段。\n\n第二段 继续。\n\n第三段","Timestamps not removed: "+plain);
