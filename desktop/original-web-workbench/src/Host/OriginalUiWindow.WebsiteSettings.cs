@@ -256,10 +256,10 @@ internal sealed partial class OriginalUiWindow
     /// <summary>把桌面端的选择、快捷键占用和其他要主人知道的情况写进网站设置页。</summary>
     private void PostDesktopOptions(string? error=null)
     {
-        if(surfaceClosed || browser.CoreWebView2 is not {} core || !IsWebsite(core.Source))return;
+        if(surfaceClosed)return;
         var problems=ShortcutProblems();
         var status=string.Join("\n",new[]{error,problems,systemNotice==problems?null:systemNotice}.Where(line=>!string.IsNullOrEmpty(line)));
-        core.PostWebMessageAsJson(JsonSerializer.Serialize(new {kind="desktop-options",recordKey=recordKey.ToString(),captureKey=captureKey.ToString(),zoom=userZoom,status,
+        PostToWebsite(()=>JsonSerializer.Serialize(new {kind="desktop-options",recordKey=recordKey.ToString(),captureKey=captureKey.ToString(),zoom=userZoom,status,
             updateFallback=checkUpdate!=null && tray?.Visible!=true,startup=AutoStarts(),alerts=preferences.Alerts,resident=preferences.Resident,widgetStartup=preferences.WidgetStartup,
             keepWidget=preferences.KeepWidget,info=error??legacyWarning??("安装包 "+WorkbenchCaption.VersionLabel)}));
     }

@@ -655,7 +655,8 @@ internal sealed partial class OriginalUiWindow
                 caption.QueueNotice=" · 账号未能核实，原音仍在本机";
             }
             if(!granted && recordingIdentity!=Haoduoyu.OriginalUi.Recorder.RecordingIdentity.Locked){
-                PauseNativeQueues();
+                // 这一轮只是没问清楚是谁（网站出错或断续联网），不是换了账号：正在录的接着往本机录。
+                PauseNativeQueues(keepRecording:true);
                 ForgetRecordingSession();
                 caption.Widget.IsEnabled=false;
                 if(stickyWindow?.Content is Haoduoyu.NativeSticky.GlassTodoView covered)covered.RequireLogin(true);

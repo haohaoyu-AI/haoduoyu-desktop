@@ -22,7 +22,7 @@ internal static class LimitTests
         static string Held(double seconds)=>RecordingLimits.SpeechHint(TimeSpan.FromSeconds(seconds));
         Expect(Held(0)=="正在听 · 松开保存文字" && Held(39.9)=="正在听 · 松开保存文字" && Held(40)=="正在听 · 还能说 10 秒" &&
             Held(49.5)=="正在听 · 还能说 1 秒" && Held(51)=="正在听 · 还能说 0 秒","Hold-to-talk countdown");
-        Expect(RecordingLimits.Meter(0)==0 && RecordingLimits.Meter(1)==1 && RecordingLimits.Meter(.001)==0 &&
+        Expect(RecordingLimits.Meter(0)==0 && RecordingLimits.Meter(double.NaN)==0 && RecordingLimits.Meter(1)==1 && RecordingLimits.Meter(.001)==0 &&
             RecordingLimits.Meter(.03) is >.3 and <.5,"Level bar scale");
 
         const string page="https://haoduoyu.xyz/?page=notes";

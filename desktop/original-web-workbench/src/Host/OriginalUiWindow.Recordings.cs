@@ -20,11 +20,17 @@ internal sealed partial class OriginalUiWindow
     private string? classifyRecording;
     private void PaintSidebarRecorder()
     {
-        if(surfaceClosed || widgetRecorder is not {} recorder || browser.CoreWebView2 is not {} core || !IsWebsite(core.Source))return;
+        if(surfaceClosed || widgetRecorder is not {} recorder)return;
         var time=recorder.Elapsed;
-        core.PostWebMessageAsJson(JsonSerializer.Serialize(new {kind="desktop-record",locked=recorder.Reporter.Identity==RecordingIdentity.Locked,active=recorder.IsRecording,
+        PostToWebsite(()=>JsonSerializer.Serialize(new {kind="desktop-record",locked=recorder.Reporter.Identity==RecordingIdentity.Locked,active=recorder.IsRecording,
             busy=recorder.Changing,paused=recorder.IsPaused,hint=recorder.Hint,
             note=DateTime.UtcNow<recordingNoteUntil?recordingNote:recorder.Hint,clock=$"{(int)time.TotalMinutes:00}:{time.Seconds:00}"}));
+    }
+    /// <summary>给网站页面发一条状态。网页组件崩溃时发不出去就算了，不能连累正在写的录音。</summary>
+    private void PostToWebsite(Func<string> json)
+    {
+        try{if(browser.CoreWebView2 is {} core && IsWebsite(core.Source))core.PostWebMessageAsJson(json());}
+        catch(Exception ex) when(ex is InvalidOperationException or System.Runtime.InteropServices.COMException){}
     }
     private string? requestedRecording;
     private bool recordingPageReady;

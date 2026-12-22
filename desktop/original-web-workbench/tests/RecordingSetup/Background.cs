@@ -139,7 +139,8 @@ internal static class Background
         await recorder.TogglePause();
         Program.Tone.Last!.Interrupt();
         await Program.Wait(()=>!recorder.IsRecording,10,"设备断开后没有停");
-        await Saved(library,before);
+        job=await Saved(library,before);
+        await Program.Wait(()=>Notified(job.Id) && Notified("麦克风断开"),15,"停下的原因被归类通知盖掉了");
         // 继续时设备打不开：不假装还在录。
         before=Ids(library);
         Program.RecordHotKey(owner);
@@ -212,9 +213,8 @@ internal static class Background
         await Until(Reader(owner)!,"document.querySelector('#back')?.offsetWidth>0 && document.readyState==='complete'","录音库没有返回按钮");
         await Program.Wait(()=>(bool)Field(owner,"recordingPageReady")!,20,"录音库没有画好");
         await PageShot(Reader(owner)!,evidence,"64-录音库返回按钮");
-        Mouse_(UIElement.PreviewMouseUpEvent);
+        Mouse_(UIElement.PreviewMouseUpEvent);Command();
         await Program.Wait(()=>Field(owner,"recordingPage")==null,10,"侧键没有关上录音库");
-        Command();
         await Count(3,"关录音库");
         await core.CallDevToolsProtocolMethodAsync("Emulation.setFocusEmulationEnabled","{\"enabled\":false}");
         Console.WriteLine("鼠标侧键、返回命令、Alt+← 各返回一次，Esc 不换页，录音库先关自己。");

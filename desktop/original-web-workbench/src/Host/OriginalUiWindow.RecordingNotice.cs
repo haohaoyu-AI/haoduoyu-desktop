@@ -22,6 +22,8 @@ internal sealed partial class OriginalUiWindow
     private string? choiceWaiting;
     private string recordingNote = "";
     private DateTime recordingNoteUntil;
+    // 不是主人自己停的原因。通知同时只留一条，问分类的那条要带上它，不然刚弹出就被换掉。
+    private string stopNote = "";
 
     private bool InMainWindow => RecordingInFront?.Invoke() ?? (IsActive && IsVisible && WindowState != WindowState.Minimized);
     /// <summary>展开着、没被登录提示盖住的挂件。收成胶囊时放不下按钮，按没有算。</summary>
@@ -34,9 +36,10 @@ internal sealed partial class OriginalUiWindow
         recorder.LevelChanged += () => {
             if (shown is null && recorder.Level is null) return;
             shown = recorder.Level;
-            if (surfaceClosed || !IsVisible || WindowState == WindowState.Minimized || browser.CoreWebView2 is not {} core || !IsWebsite(core.Source)) return;
-            core.PostWebMessageAsJson(JsonSerializer.Serialize(new { kind = "desktop-record-level", level = shown }));
+            if (surfaceClosed || !IsVisible || WindowState == WindowState.Minimized) return;
+            PostToWebsite(() => JsonSerializer.Serialize(new { kind = "desktop-record-level", level = shown }));
         };
+        recorder.StateChanged += (recording, _) => { if (recording) stopNote = ""; };
         recorder.Noticed += SayRecording;
         recorder.ClassificationRequested += OfferClassification;
         recorder.ManageKeysRequested += () => { ShowWorkspace(); OpenWebsiteKeys(); };
@@ -46,6 +49,7 @@ internal sealed partial class OriginalUiWindow
     {
         if (surfaceClosed) return;
         recordingNote = text;
+        if (widgetRecorder is { IsRecording: false }) stopNote = text;
         recordingNoteUntil = DateTime.UtcNow.AddSeconds(15);
         PaintSidebarRecorder();
         var widget = RecordingWidget;
@@ -80,7 +84,7 @@ internal sealed partial class OriginalUiWindow
 
     private void OfferWaitingClassification()
     {
-        if (choiceWaiting is not {} id) return;
+        if (choiceWaiting is not {} id || recordingLibrary is null) return;
         choiceWaiting = null;
         OfferClassification(id);
     }
@@ -89,8 +93,17 @@ internal sealed partial class OriginalUiWindow
     {
         var fromPage = stopFromPage;
         stopFromPage = false;
+        var why = stopNote;
+        stopNote = "";
         if (surfaceClosed) return;
-        if (loginPage || !websiteReady || recordingLibrary is not {} library) { choiceWaiting = id; return; }
+        if (loginPage || !websiteReady || recordingLibrary is not {} library)
+        {
+            choiceWaiting = id;
+            // 不是主人自己停的，前面已经说过原因。
+            if (why.Length == 0) SayRecording("录音已存到这台电脑，核实账号后再选存到哪里");
+            stopNote = "";
+            return;
+        }
         RecordingJob job;
         // 读不出来多半是换了账号：留着，等开录时的账号登录回来再问。
         try { job = library.Read(id); }
@@ -102,7 +115,7 @@ internal sealed partial class OriginalUiWindow
         if (job.Phase != "unclassified") return;
         if (fromPage || InMainWindow) { AskInMainWindow(id); return; }
         if (RecordingWidget is {} view) { AskInWidget(view, id, job); return; }
-        RecordingToast("录音已存到这台电脑", "点一下选存成日记还是长录音。不选也会留在录音库的「录音管理」里。", id);
+        RecordingToast("录音已存到这台电脑", (why.Length > 0 ? why + "。" : "") + "点一下选存成日记还是长录音。不选也会留在录音库的「录音管理」里。", id);
     }
 
     private void AskInMainWindow(string id)

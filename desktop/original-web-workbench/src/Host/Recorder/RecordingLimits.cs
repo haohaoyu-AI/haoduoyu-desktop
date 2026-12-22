@@ -25,5 +25,5 @@ internal static class RecordingLimits
     }
 
     /// <summary>音量峰值（0 到 1）换成音量条的长度。按分贝显示，平常说话也看得出起伏。</summary>
-    internal static double Meter(double peak)=>peak<=0?0:Math.Clamp((20*Math.Log10(peak)+50)/50,0,1);
+    internal static double Meter(double peak)=>peak>0?Math.Clamp((20*Math.Log10(peak)+50)/50,0,1):0;
 }
