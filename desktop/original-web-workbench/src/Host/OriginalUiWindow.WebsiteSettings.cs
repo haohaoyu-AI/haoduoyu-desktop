@@ -132,6 +132,8 @@ internal sealed partial class OriginalUiWindow
           }
           function attach(){
             if(slotted()){
+              // 旧位置的那一块先收走，免得同一个选项在页面上有两份。
+              place('desktop-widget-tags-settings',null);
               const into=name=>{const parent=slot(name);return parent && {parent,before:null}};
               place('desktop-general-settings',into('general'),section=>{heading(section,'Windows 桌面');choices(section);shortcuts(section);zoom(section);});
               place('desktop-ai-settings',into('recording'),section=>{heading(section,'Windows 录音');recordingButton(section);keys(section);});
