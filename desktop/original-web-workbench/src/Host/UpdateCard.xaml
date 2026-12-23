@@ -19,6 +19,6 @@
     <TextBlock Grid.Row="1" x:Name="Message" MaxWidth="360" TextWrapping="Wrap" Foreground="{DynamicResource CaptionQuietInk}" Margin="0,8,16,0" VerticalAlignment="Center"/>
     <Button Grid.Row="1" Grid.Column="1" x:Name="Install" Content="更新" Margin="0,4,0,0"/>
     <ProgressBar Grid.Row="2" Grid.ColumnSpan="2" x:Name="Progress" Height="4" Margin="0,10,0,2" Maximum="100" BorderThickness="0" Visibility="Collapsed"
-      Foreground="{DynamicResource CaptionPillOnFill}" Background="{DynamicResource CaptionTipEdge}" AutomationProperties.Name="下载进度"/>
+      Foreground="{DynamicResource CaptionAccent}" Background="{DynamicResource CaptionPillHover}" AutomationProperties.Name="下载进度"/>
   </Grid>
 </Border>

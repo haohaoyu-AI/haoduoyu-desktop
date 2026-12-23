@@ -375,6 +375,8 @@ internal sealed partial class OriginalUiWindow
             if(Dispatcher.CheckAccess())ApplyDownload();
             else if(!Dispatcher.HasShutdownStarted)Dispatcher.Invoke(ApplyDownload);
         }
+        // 后台检查撞上还能点的卡片（装好就能用的「更新」、上次没装成的「再试一次」）：不拿进度盖掉它，下载断了它还在。
+        bool Actionable()=>card.Visibility==Visibility.Visible && card.Install.Visibility==Visibility.Visible && (pending!=null || retryCard);
         void EndDownload(){
             if(card.Progress.Visibility!=Visibility.Visible)return;
             presentation++;
@@ -409,7 +411,7 @@ internal sealed partial class OriginalUiWindow
                 try{
                     found=cached??await StableUpdate.Check(Client(),directory,current,deadline.Token,(version,pct)=>{
                         Status("downloading",version.ToString(),pct);
-                        ShowDownload(version,pct);
+                        if(manual || !Actionable())ShowDownload(version,pct);
                     },manual?null:failure?.Version);
                 }finally{EndDownload();}
                 if(found==null && keepPrepared)return;
