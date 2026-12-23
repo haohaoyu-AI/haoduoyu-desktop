@@ -263,7 +263,8 @@ internal sealed partial class OriginalUiWindow
         updateCurrent=current.ToString();
         string? dismissed=null;
         int presentation=0;
-        card.Dismiss.Click+=(_,_)=>{dismissed=pending?.FileName;card.Visibility=Visibility.Collapsed;};
+        bool downloadHidden=false;
+        card.Dismiss.Click+=(_,_)=>{downloadHidden=updatePhase=="downloading";dismissed=pending?.FileName;card.Visibility=Visibility.Collapsed;};
         StableUpdate? installing=null;
         Closed+=(_,_)=>{
             lifetime.Cancel();
@@ -350,11 +351,34 @@ internal sealed partial class OriginalUiWindow
         // 手动检查立刻有反馈：后台检查或下载占着时也先亮出「正在检查更新…」，不等它结束。
         int manualWaiting=0;
         void ShowChecking(){
-            if(updatePhase!="downloading")Status("checking");
+            if(updatePhase=="downloading"){
+                // 后台正在下：把收起过的进度重新亮出来，不盖成「正在检查」。
+                downloadHidden=false;
+                if(Version.TryParse(updateFound,out var downloading))ShowDownload(downloading,Math.Max(0,updatePercent));
+                return;
+            }
+            Status("checking");
             if(card.Visibility==Visibility.Visible && card.Install.Visibility==Visibility.Visible)return;
             presentation++;
             card.Message.Text="正在检查更新…";card.Message.ToolTip=null;
             card.Install.Visibility=Visibility.Collapsed;card.Visibility=Visibility.Visible;
+        }
+        // 下载进度放在窗口右下角，在哪个页面都看得到（2026-12-23 主人）。点 × 只收起这一次的进度，下好以后照常提示更新。
+        void ShowDownload(Version version,int percent){
+            void ApplyDownload(){
+                if(downloadHidden)return;
+                presentation++;
+                card.Message.Text=$"正在下载 {version} · {percent}%";card.Message.ToolTip=null;
+                card.Progress.Value=percent;card.Progress.Visibility=Visibility.Visible;
+                card.Install.Visibility=Visibility.Collapsed;card.Visibility=Visibility.Visible;
+            }
+            if(Dispatcher.CheckAccess())ApplyDownload();
+            else if(!Dispatcher.HasShutdownStarted)Dispatcher.Invoke(ApplyDownload);
+        }
+        void EndDownload(){
+            if(card.Progress.Visibility!=Visibility.Visible)return;
+            presentation++;
+            card.Progress.Visibility=card.Visibility=Visibility.Collapsed;
         }
         async Task Check(bool manual,bool first=false){
             if(manual){ShowChecking();manualWaiting++;}
@@ -380,9 +404,14 @@ internal sealed partial class OriginalUiWindow
                 bool keepPrepared=!manual && failure!=null && pending?.Version==failure.Version;
                 if(!keepPrepared){pending=null;availableUpdate=null;}
                 if(cached==null && (manual || failure==null))Status("checking");
-                var found=cached??await StableUpdate.Check(Client(),directory,current,deadline.Token,(version,pct)=>{
-                    Status("downloading",version.ToString(),pct);
-                },manual?null:failure?.Version);
+                downloadHidden=false;
+                StableUpdate? found;
+                try{
+                    found=cached??await StableUpdate.Check(Client(),directory,current,deadline.Token,(version,pct)=>{
+                        Status("downloading",version.ToString(),pct);
+                        ShowDownload(version,pct);
+                    },manual?null:failure?.Version);
+                }finally{EndDownload();}
                 if(found==null && keepPrepared)return;
                 pending=found;
                 if(lifetime.IsCancellationRequested)return;

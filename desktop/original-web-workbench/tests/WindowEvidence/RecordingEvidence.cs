@@ -283,7 +283,18 @@ internal static class RecordingEvidence
             fixture.StallDownload=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             menu.Items[0].PerformClick();
             await Until("(()=>{const t=document.querySelector('#desktop-update-line')?.textContent||'';const m=t.match(/下载中\\s+(\\d+)%/);return !!(m&&Number(m[1])>=20&&t.includes('3.11.2'));})()");
+            var surface=(Panel)typeof(OriginalUiWindow).GetField("windowSurface",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.GetValue(window)!;
+            var corner=surface.Children.OfType<FrameworkElement>().Single(c=>c.GetType().Name=="UpdateCard");
+            var progress=(ProgressBar)corner.FindName("Progress");
+            string Corner()=>((TextBlock)corner.FindName("Message")).Text;
+            bool Downloading()=>corner.IsVisible && progress.IsVisible && progress.Value>=20 && Corner()==$"正在下载 3.11.2 · {(int)progress.Value}%" &&
+                !((Button)corner.FindName("Install")).IsVisible;
+            if(!Downloading())throw new IOException($"No download progress in the corner: '{Corner()}' {progress.Value}");
             await Shot("update-downloading");
+            ((Button)corner.FindName("Dismiss")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if(corner.IsVisible)throw new IOException("Dismiss did not hide the download progress");
+            menu.Items[0].PerformClick();
+            if(!Downloading())throw new IOException("Checking again did not bring the download progress back");
             fixture.StallDownload.TrySetResult(true);
             await Until("(document.querySelector('#desktop-update-line')?.textContent||'').includes('校验失败') && document.querySelector('#desktop-update-retry')?.style.display!=='none'");
             await Shot("update-failed-retry");
