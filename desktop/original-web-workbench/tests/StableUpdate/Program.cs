@@ -63,11 +63,11 @@ internal static class Program
                     if(!edit.TryGetCurrentPattern(ValuePattern.Pattern,out var value) ||
                         ((ValuePattern)value).Current.Value!="retained-offline-draft-38")continue;
                     Shot(evidence.FullName,"10-direct-3111-before");
-                    Console.WriteLine("Installed 3.11.4 displayed the synthetic draft before upgrade.");
+                    Console.WriteLine("Installed 3.11.5 displayed the synthetic draft before upgrade.");
                     return;
                 }
             }
-            throw new IOException("No offline draft in the installed 3.11.4 window");
+            throw new IOException("No offline draft in the installed 3.11.5 window");
         }finally{
             if(!previous.HasExited){previous.Kill();previous.WaitForExit();}
         }
@@ -99,20 +99,20 @@ internal static class Program
             throw new IOException("Recording or current Windows credential did not survive the upgrade");
         if (phase=="verify-recording") {
             if(Environment.GetEnvironmentVariable("GITHUB_EVENT_NAME")!="pull_request")keys.Delete(list.Current);
-            Console.WriteLine("3.11.5 read back the 3.11.4 recording, identical MP3 and selected Windows credential.");
+            Console.WriteLine("3.11.6 read back the 3.11.5 recording, identical MP3 and selected Windows credential.");
         }
         return 0;
     }
     static void CheckFailedUpdateRelaunch(string installedDirectory,string workspace){
         string directory=Directory.CreateDirectory(Path.Combine(workspace,"Updates")).FullName;
-        string msi=Path.Combine(directory,"Haoduoyu.Desktop-3.11.6-win-x64.msi");
+        string msi=Path.Combine(directory,"Haoduoyu.Desktop-3.11.7-win-x64.msi");
         string evidence=Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"update-evidence");
         string exe=Path.Combine(installedDirectory,"Haoduoyu.OriginalUi.exe");
         foreach(bool locked in new[]{false,true}){
             File.WriteAllText(msi,"synthetic invalid MSI");
             using var held=locked?File.OpenRead(msi):null;
             var digest=locked?new string('0',64):Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(msi)));
-            new StableUpdate(new Version(3,11,6),msi,digest).InstallAfterExit(int.MaxValue);
+            new StableUpdate(new Version(3,11,7),msi,digest).InstallAfterExit(int.MaxValue);
             Process? reopened=null;
             try{
                 var deadline=Stopwatch.StartNew();
@@ -126,23 +126,23 @@ internal static class Program
                     var ui=AutomationElement.FromHandle(reopened.MainWindowHandle);
                     if(ui.FindFirst(TreeScope.Descendants,new PropertyCondition(AutomationElement.NameProperty,"再试一次"))!=null)break;
                 }
-                var error=UpdateInstallFailure.Read(directory,new Version(3,11,5));
-                if(reopened==null || deadline.Elapsed>=TimeSpan.FromSeconds(60) || error?.Version!=new Version(3,11,6) ||
+                var error=UpdateInstallFailure.Read(directory,new Version(3,11,6));
+                if(reopened==null || deadline.Elapsed>=TimeSpan.FromSeconds(60) || error?.Version!=new Version(3,11,7) ||
                     (locked?error.Reason!="Invalid installer digest":!error.Reason.StartsWith("Installer failed (")) ||
                     File.Exists(msi)!=locked || (!locked && !File.Exists(msi+".failed")))
                     throw new IOException("Installed workspace did not reopen with a retry action and matching failure: "+error);
                 Shot(evidence,locked?"10-failed-locked-reopened":"10-failed-msi-reopened");
-                Console.WriteLine("Installed 3.11.5 reopened with 再试一次: "+error);
+                Console.WriteLine("Installed 3.11.6 reopened with 再试一次: "+error);
             }finally{if(reopened is {HasExited:false}){reopened.Kill();reopened.WaitForExit();}reopened?.Dispose();}
         }
         File.Delete(msi);
         File.Delete(msi+".failed");
         File.Delete(UpdateInstallFailure.Log(directory));
     }
-    // Load and execute the actual updater assembly from the published 3.11.4 MSI. Only
+    // Load and execute the actual updater assembly from the published 3.11.5 MSI. Only
     // GitHub transport is substituted because the candidate is not a public release yet.
     static int RunPublishedUpdater(string installedDir,string msi,string evidence){
-        if(WorkbenchCaption.ProductVersion!="3.11.4")throw new IOException("Expected the published updater");
+        if(WorkbenchCaption.ProductVersion!="3.11.5")throw new IOException("Expected the published updater");
         string root=Directory.CreateTempSubdirectory().FullName;
         using var manifest=typeof(App).Assembly.GetManifestResourceStream("HostAssetManifest")!;
         using var bytes=new MemoryStream();
@@ -171,7 +171,7 @@ internal static class Program
                     loginLoaded=await core.ExecuteScriptAsync("!!document.querySelector('#login-form')")=="true";
             };
         };
-        var fixture=new UpdateReleaseFixture(msi,"3.11.4","3.11.5"){Newer=true};
+        var fixture=new UpdateReleaseFixture(msi,"3.11.5","3.11.6"){Newer=true};
         using var http=new HttpClient(fixture);
         window.Loaded+=async (_,_)=>{
             try{
@@ -181,7 +181,7 @@ internal static class Program
                 using var menu=new Forms.ContextMenuStrip();
                 window.AddUpdateMenuItem(menu);
                 if(menu.Items.Count==0 || !menu.Items[0].Enabled)throw new IOException("No tray update entry");
-                await Wait(()=>loginLoaded && card.Install.IsVisible && card.Message.Text=="3.11.4 → 3.11.5");
+                await Wait(()=>loginLoaded && card.Install.IsVisible && card.Message.Text=="3.11.5 → 3.11.6");
                 if(window.Ready.IsCompletedSuccessfully || Panel.GetZIndex(card)<=0)throw new IOException("Expected login under update card");
                 if(fixture.Downloads!=1)throw new IOException("Published updater download count: "+fixture.Downloads);
                 Shot(evidence,"10-published-3111-ready");
