@@ -71,11 +71,15 @@ internal static class LatestWebsiteEvidence
                 var tick = typeof(OriginalUiWindow).GetMethod("FollowTickAsync", Members)!;
                 var probe = typeof(OriginalUiWindow).GetField("nextFollowProbe", Members)!;
                 var blocker = typeof(OriginalUiWindow).GetMethod("WebsiteFollowBlockerAsync", Members)!;
+                var busy = typeof(OriginalUiWindow).GetField("followBusy", Members)!;
+                var canFollow = typeof(OriginalUiWindow).GetMethod("CanFollowWebsite", Members)!;
+                bool HostIdle() => (bool)canFollow.Invoke(window, null)! && !(bool)busy.GetValue(window)!;
+                Task<string> PageBlocker() => (Task<string>)blocker.Invoke(window, null)!;
                 async Task<string> Blocker() {
                     string state;
-                    try { state = await (Task<string>)blocker.Invoke(window, null)!; }
+                    try { state = await PageBlocker(); }
                     catch (Exception e) { state = "(" + e.GetType().Name + ")"; }
-                    return state + "; can follow " + typeof(OriginalUiWindow).GetMethod("CanFollowWebsite", Members)!.Invoke(window, null) +
+                    return state + "; can follow " + canFollow.Invoke(window, null) + ", following " + busy.GetValue(window) +
                         ", out of sight " + typeof(OriginalUiWindow).GetMethod("WebsiteOutOfSight", Members)!.Invoke(window, null) +
                         ", target " + (target.GetValue(window) as string ?? "none");
                 }
@@ -92,11 +96,13 @@ internal static class LatestWebsiteEvidence
                 async Task Follow(string expected, string what) {
                     window.WindowState = WindowState.Minimized;
                     var shown = "";
+                    var unavailable = 0;
                     for (int i = 0; i < 375 && shown != expected; i++) {
                         await Task.Delay(200);
+                        if (!HostIdle()) unavailable++;
                         try { shown = await PageVersion(); } catch (Exception) { /* Reloading. */ }
                     }
-                    if (shown != expected) throw new IOException("Minimizing did not bring in " + what + "; page " + shown + ", blocker '" + await Blocker() + "'");
+                    if (shown != expected) throw new IOException("Minimizing did not bring in " + what + "; busy or unavailable samples " + unavailable + "/375, page " + shown + ", blocker '" + await Blocker() + "'");
                     window.WindowState = WindowState.Normal;
                     window.Activate();
                     await Until("document.querySelector('.shell[data-user] #main')", what);
@@ -278,8 +284,18 @@ internal static class LatestWebsiteEvidence
                 // 在眼前点「结束」，等录音锁放开、面板关掉（最后一段写进本机、交给网站这一步走完），再最小化才换上 C。
                 await Js("document.querySelector('#rl-rec-layer [data-rl-action=stop]').click();true", gesture: true);
                 await Until("!document.querySelector('#rl-rec-layer,#rl-sheet-layer') && " + RecordingLock + ".then(busy=>!busy)", "the recording to be saved", 600);
-                await Task.Delay(1000);
+                // 录音锁释放不代表宿主调用和网页收尾都结束了。前台连续空闲一秒再最小化，仍由宿主自动换页。
+                int idle = 0;
+                for (int i = 0; i < 50 && idle < 5; i++) {
+                    await Task.Delay(200);
+                    idle = HostIdle() ? idle + 1 : 0;
+                    if (idle == 5 && (await PageBlocker() != "" || !HostIdle())) idle = 0;
+                }
+                if (idle < 5) throw new IOException("Still busy after saving the recording: " + await Blocker());
                 await capture.Still("15-recording-saved", foreground: card);
+                if (await PageVersion() != latest || (target.GetValue(window) as string) != next)
+                    throw new IOException("The foreground page or pending version changed after saving the recording");
+                Note("录音保存后已空闲，前台仍是旧页，下一版仍待切换");
                 await Follow(next, "the next website after the recording was saved");
                 Note("录音存好、面板关掉以后，最小化换上网站 " + next[..12]);
                 await Task.Delay(800);

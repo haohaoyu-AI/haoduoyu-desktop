@@ -384,6 +384,9 @@ internal static class BridgeEvidence
         }
         var page=await Open();
         await capture.Still("05-catalog",page);
+        // 这一版合成网站还不报「能导入」和标签：录音页顶栏不摆导入，来源里没有「导入」，和以前一样。
+        if(await page.CoreWebView2.ExecuteScriptAsync("['#import','#transfers','#origin [value=import]','#labelFilter'].every(s=>document.querySelector(s).hidden)")!="true")
+            throw new IOException("Old site must not reveal import or labels on the recordings page");
         await Click("#recovery summary",page);
         if(await page.CoreWebView2.ExecuteScriptAsync("document.querySelectorAll('#recovery [data-recording-id]').length===3")!="true")
             throw new IOException("Expected both local and web pending cards");

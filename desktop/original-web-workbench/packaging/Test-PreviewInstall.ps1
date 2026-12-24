@@ -130,6 +130,8 @@ $freshActivation=(Get-Item -LiteralPath $handler).GetValue('')
 if ($freshActivation -notmatch '^"([^"]+)"') {throw 'Fresh installation lacks executable'}
 $freshApp=Split-Path -Parent $Matches[1]
 Test-InstalledLayout $freshApp layout-fresh
+# 事项 193：装好的窗口配带导入、来源、标签的那版网站，原生录音页和网站一起走一遍（合成数据，不传录音）。
+Test-InstalledLayout $freshApp layout-import
 dotnet run --project (Join-Path $PSScriptRoot '../tests/WindowEvidence/WindowEvidence.csproj') -c Release "-p:AppDir=$freshApp" -- $freshApp website-clean-install "$env:RUNNER_TEMP/window-evidence/live" "$env:RUNNER_TEMP/window-seed.js"
 if ($LASTEXITCODE) {throw 'Fresh offline installation did not preserve the first local draft'}
 & (Join-Path $PSScriptRoot 'Test-LiveWebsite.ps1') -AppDir $freshApp -Evidence "$env:RUNNER_TEMP/window-evidence/fresh-recorder" -FreshRecorder

@@ -296,11 +296,18 @@ internal sealed partial class OriginalUiWindow
             cancel.ThrowIfCancellationRequested();
             var items=result.GetProperty("items");
             siteRecordingIds=items.EnumerateArray().Select(item=>item.GetProperty("id").GetString()!).ToHashSet();
-            PostRecording(new {cloud=items,partial=result.TryGetProperty("partial",out var flag) && flag.ValueKind==JsonValueKind.True});
+            var site=new Dictionary<string,object?>{["cloud"]=items,["partial"]=result.TryGetProperty("partial",out var flag) && flag.ValueKind==JsonValueKind.True};
+            // 新版网站多给的几样：标签读没读出来、常用标签、能不能导入、导入进度。旧版网站没有，录音页就照旧不显示。
+            foreach(var name in new[]{"labels","label_choices","import","transfers"})
+                if(result.TryGetProperty(name,out var extra))site[name]=extra;
+            PostRecording(site);
         }catch(Exception){
             if(!cancel.IsCancellationRequested)PostRecording(new {catalogNotice="暂时只显示本机录音。可重新打开刷新，或从管理查看网站记录。"});
         }
     }
+
+    private async Task<bool> SiteCan(string method) =>
+        await Core.ExecuteScriptAsync("typeof window.haoduoyuDesktop?.["+JsonSerializer.Serialize(method)+"]==='function'")=="true";
 
     private async Task<bool> HasWebsiteHistory() =>
         await Core.ExecuteScriptAsync("!!document.querySelector('.library-link[data-rl-action=open-library]:enabled,#daily-notes [data-notes-view=recordings]:enabled')")=="true";
@@ -324,6 +331,44 @@ internal sealed partial class OriginalUiWindow
             cancel.ThrowIfCancellationRequested();
             if(result.TryGetProperty("opened",out var ok) && ok.ValueKind==JsonValueKind.True)CloseRecordings();
             else PostRecording(new {notice="暂时打不开，重新打开录音库后再试。"});
+            return;
+        }
+        if(action is "import" or "transfers"){
+            // 顶栏的「导入录音」「导入进度」：交给网站的录音库。选文件、上传、每个文件传到哪了都在那边，这里不另传一份。
+            // 旧版网站不认这两个参数，只会打开录音库，导入钮就在那一页上。
+            if(siteRecordingIds==null){PostRecording(new {notice="网站录音库还没连上，稍后再试。"});return;}
+            var result=await WebsiteCallAsync("openRecordingTools",new {transfers=true,pick=action=="import"},action=="import");
+            cancel.ThrowIfCancellationRequested();
+            if(result.TryGetProperty("opened",out var ok) && ok.ValueKind==JsonValueKind.True)CloseRecordings();
+            else PostRecording(new {notice="暂时打不开，重新打开录音库后再试。"});
+            return;
+        }
+        if(action=="transferStatus"){
+            // 录音页开着时隔几秒问一次导入进度。问不到就算了，不打扰。
+            try{
+                if(siteRecordingIds==null || !await SiteCan("recordingTransfers"))return;
+                var brief=await WebsiteCallAsync("recordingTransfers",new {});
+                if(!cancel.IsCancellationRequested)PostRecording(new Dictionary<string,object?>{["transfers"]=brief.ValueKind==JsonValueKind.Object?(object?)brief:null});
+            }catch(Exception) when(!cancel.IsCancellationRequested){}
+            return;
+        }
+        if(action=="reload"){
+            if(siteRecordingIds!=null)await LoadSiteRecordings(cancel);
+            return;
+        }
+        if(action=="label"){
+            // 贴上或撕掉一个标签：走网站自己那条保存（先读最新的再改），网站确认了录音页才改显示。
+            string Field(string name)=>message.ValueKind==JsonValueKind.Object && message.TryGetProperty(name,out var value) && value.ValueKind==JsonValueKind.String ? value.GetString()! : "";
+            string add=Field("add").Trim(),remove=Field("remove");
+            try{
+                if(siteRecordingIds?.Contains(id)!=true || add.Length==0 && remove.Length==0 || add.Length>40 || remove.Length>40 ||
+                    !await SiteCan("recordingLabels"))throw new InvalidOperationException();
+                var saved=await WebsiteCallAsync("recordingLabels",new {id,add,remove});
+                cancel.ThrowIfCancellationRequested();
+                PostRecording(new Dictionary<string,object?>{["labelSaved"]=saved});
+            }
+            catch(OperationCanceledException){throw;}
+            catch(Exception){if(!cancel.IsCancellationRequested)PostRecording(new {labelFailed=id,notice="标签没存上，请再试一次。"});}
             return;
         }
         if(action=="history"){

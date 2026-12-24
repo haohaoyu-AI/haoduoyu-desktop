@@ -174,6 +174,20 @@ jobs:
         run: |
           npm ci
           npm run build
+      - uses: actions/checkout@v4
+        with:
+          repository: haohaoyu-AI/haoduoyu-web
+          # 事项 193 的网站分支头（录音库导入、进度窗口、来源、标签）。这是新加的一份，上面几份旧版兼容基线不动。
+          # 网站正式集成上线后，把这里换成主线上的那个提交再跑一遍。
+          ref: 6619de9b6029e1623a9fffa1979d35a364c6203d
+          path: import-website
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build the website with recording import, sources and labels for the joint walkthrough
+        working-directory: import-website
+        run: |
+          npm ci
+          npm run build
       - name: Trust the isolated runner HTTPS fixture and resolve the website only to loopback
         run: |
           $temp=$env:RUNNER_TEMP
@@ -306,6 +320,9 @@ jobs:
           sudo dpkg -i "$font"
           npm install --prefix desktop/screenshots --no-save playwright@1.56.1 pngjs@7.0.0
           desktop/screenshots/node_modules/.bin/playwright install --with-deps chromium
+      # 原生录音页：贴标签时跨过几次导入进度刷新，正在拼的字、光标、草稿都不丢；没存上不冒充已存。合成数据，假宿主。
+      - name: Recording page keeps the label being typed across import progress refreshes
+        run: node desktop/screenshots/recording-page-labels.mjs . screenshots/recording-page
       - name: Build the original website and desktop local-ui
         run: |
           npm ci --prefix website-fixture
