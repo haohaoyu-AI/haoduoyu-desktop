@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {catalog,libraryRows} from '../../desktop/original-web-workbench/src/Host/Recorder/Page/catalog.mjs';
+import * as catalogModule from '../../desktop/original-web-workbench/src/Host/Recorder/Page/catalog.mjs';
 
 const id='12345678-1234-4567-8234-123456789abc';
 const local={id:id.replaceAll('-',''),title:'同名',date:'2026-12-20 12:00',status:'待归类',unclassified:true};
@@ -53,4 +54,40 @@ test('only diary and long enter search; incomplete local recordings stay recover
   assert.deepEqual(libraryRows(rows,'','样本'),{items:[diary,long],recovery:[]});
   assert.deepEqual(libraryRows(rows,'long','').items,[long]);
   assert.deepEqual(libraryRows(rows,'diary','').items,[diary]);
+});
+
+test('来源听网站的：导入、得到大脑、好多鱼分得开；旧版网站不说来源时不猜哪条是导入的',()=>{
+  const {originOf,labelNames}=catalogModule;
+  const site=[
+    {id:'a',source:'web',mode:'long',title:'导入的课',origin:'import',labels:['上课','会议'],can_label:true,status_label:'已整理'},
+    {id:'b',source:'app',mode:'long',title:'手机录的',origin:'haoduoyu',labels:['会议'],can_label:true},
+    {id:'archive:c',source:'dedao',mode:'long',title:'得到大脑的',origin:'dedao',labels:[],can_label:false},
+    {id:'d',source:'web',mode:'long',title:'旧网站给的'},
+    {id:'e',source:'web',mode:'long',title:'写法不认识',origin:'别的',labels:['a',1,'',null,'a','b','c','d','e','f','g'],can_label:'yes'},
+    {id:'f',source:'app',mode:'diary',title:'日记',origin:'haoduoyu',labels:[],can_label:false}];
+  const rows=catalog([],site),by=Object.fromEntries(rows.map(row=>[row.remote,row]));
+  assert.deepEqual([by.a.origin,by.b.origin,by['archive:c'].origin,by.d.origin,by.e.origin],['import','haoduoyu','dedao','haoduoyu','haoduoyu']);
+  assert.equal(originOf({source:'dedao'}),'dedao');
+  assert.match(by.a.status,/^导入 · /);assert.match(by.d.status,/^网页 · /);
+  assert.deepEqual([by.a.labels,by.d.labels,by.e.labels],[['上课','会议'],[],['a','b','c','d','e','f']],'标签只留字符串，最多 6 个');
+  assert.deepEqual([by.a.canLabel,by.d.canLabel,by.e.canLabel],[true,false,false],'网站明说能贴才能贴');
+  assert.deepEqual(libraryRows(rows,'','','import').items.map(row=>row.remote),['a']);
+  assert.deepEqual(libraryRows(rows,'','','dedao').items.map(row=>row.remote),['archive:c']);
+  assert.deepEqual(libraryRows(rows,'','','haoduoyu').items.map(row=>row.remote).sort(),['b','d','e','f']);
+  assert.deepEqual(libraryRows(rows,'long','','haoduoyu','会议').items.map(row=>row.remote),['b']);
+  assert.deepEqual(libraryRows(rows,'','','','会议').items.map(row=>row.remote).sort(),['a','b']);
+  assert.deepEqual(labelNames(rows).slice(0,2),['会议','上课'],'用得多的在前');
+});
+
+test('这台电脑录的那条：标签跟着网站上的同一条走；只在本机的没有标签，按来源、标签筛选时不混进「录音管理」',()=>{
+  const done={...local,unclassified:false,mode:'long',status:'已整理',archived:true};
+  const rows=catalog([done,{...local,id:'f'.repeat(32)}],[{source:'desktop',id,title:'同名',origin:'haoduoyu',labels:['会议'],can_label:true}]);
+  const mine=rows.find(row=>row.id===done.id),pending=rows.find(row=>row.id==='f'.repeat(32));
+  assert.deepEqual([mine.remote,mine.origin,mine.labels,mine.canLabel],[id,'haoduoyu',['会议'],true]);
+  assert.deepEqual([pending.origin,pending.labels,pending.canLabel],['haoduoyu',[],false]);
+  assert.equal(done.labels,undefined,'不改传进来的本机原件');
+  assert.equal(libraryRows(rows,'','').recovery.length,1);
+  assert.deepEqual(libraryRows(rows,'','','haoduoyu').recovery,[]);
+  assert.deepEqual(libraryRows(rows,'','','','会议'),{items:[mine],recovery:[]});
+  assert.deepEqual(libraryRows(rows,'','','import').items,[]);
 });

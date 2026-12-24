@@ -707,16 +707,19 @@ internal sealed partial class OriginalUiWindow
         public string? Code { get; } = code;
     }
 
-    private async Task<JsonElement> WebsiteCallAsync(string method, object? input)
+    private Task<JsonElement> WebsiteCallAsync(string method, object? input) => WebsiteCallAsync(method, input, false);
+
+    /// <summary>userGesture：这次调用是主人刚点了按钮引起的。网站要打开「选文件」这类只认本人操作的窗口时才用。</summary>
+    private async Task<JsonElement> WebsiteCallAsync(string method, object? input, bool userGesture)
     {
         if (!IsWebsite(Core.Source) || !websiteReady) throw new InvalidOperationException("网站尚未就绪");
         // 有调用在等网站回话时不重新载入页面（见 OriginalUiWindow.WebsiteFollow.cs）。
         websiteCalls++;
-        try { return await CallWebsiteAsync(method, input); }
+        try { return await CallWebsiteAsync(method, input, userGesture); }
         finally { websiteCalls--; }
     }
 
-    private async Task<JsonElement> CallWebsiteAsync(string method, object? input)
+    private async Task<JsonElement> CallWebsiteAsync(string method, object? input, bool userGesture = false)
     {
         var generation = websiteGeneration;
         var call = "location.origin==='https://haoduoyu.xyz' && self===top && window.haoduoyuDesktop[" +
@@ -729,7 +732,7 @@ internal sealed partial class OriginalUiWindow
         // Runtime.evaluate omits custom Error fields on rejected promises. Keep the site's HTTP status and code.
         var expression = "Promise.resolve(" + call + ").then(value=>({value}), error=>({status:error?.status??0,code:error?.code??null}))";
         var result = await Core.CallDevToolsProtocolMethodAsync("Runtime.evaluate",
-            JsonSerializer.Serialize(new { expression, awaitPromise = true, returnByValue = true }));
+            JsonSerializer.Serialize(new { expression, awaitPromise = true, returnByValue = true, userGesture }));
         using var doc = JsonDocument.Parse(result);
         // A definite rejection can arrive just after loginLost has begun navigating.
         if(doc.RootElement.TryGetProperty("result",out var resultNode) && resultNode.TryGetProperty("value",out var envelope)

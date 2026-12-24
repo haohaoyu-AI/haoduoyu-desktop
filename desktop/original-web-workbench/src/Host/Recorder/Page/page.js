@@ -1,4 +1,4 @@
-import {catalog,libraryRows} from './catalog.mjs';
+import {catalog,labelNames,libraryRows} from './catalog.mjs';
 let local = [], cloud = [], bridge = false;
 const removedDesktop = new Set();
 import {renderSafeMarkdown} from './safe-markdown.mjs';
@@ -8,6 +8,10 @@ const send = (action, id = selected) => chrome.webview.postMessage({action, id})
 let managementId = '';
 let rows = [], selected = '', tab = 'analysis', source = '';
 let filter = '', chosen = 'diary', yesterday = false, target = null;
+// 来源、标签筛选；网站说的几样（旧版网站不说，就都不显示）：标签读没读出来、常用标签、能不能导入、导入进度。
+let from = '', label = '';
+const site = {labels: 'none', choices: [], canImport: false, transfers: null};
+let labelEdit = '', labelBusy = false, labelFocus = false, labelTimer = 0, transferTimer = 0;
 const filters = document.querySelectorAll('[data-filter]');
 for (const button of filters) button.onclick = () => {
   filter = filter === button.dataset.filter ? '' : button.dataset.filter;
@@ -38,20 +42,127 @@ function chip(mode, node = document.createElement('span')) {
 
 const requestedAudio = new Set();
 
+function tag(name, node = 'span') {
+  const one = document.createElement(node);
+  one.className = 'tag';
+  one.textContent = name;
+  if (node === 'button') one.type = 'button';
+  return one;
+}
+/** 顶栏：能导入时才有「导入录音」「导入进度」。进度上的小数字：有要处理的标红，否则是百分比。 */
+function paintImport() {
+  el('import').hidden = el('transfers').hidden = !site.canImport;
+  const now = site.transfers, badge = el('transferBadge');
+  const text = !now ? '' : now.attention ? String(now.attention) : now.sending ? (now.percent ? now.percent + '%' : String(now.sending)) : '';
+  badge.textContent = text;
+  badge.hidden = !text;
+  badge.classList.toggle('bad', !!now?.attention);
+  el('transfers').setAttribute('aria-label', !now ? '导入进度' : now.attention ? '导入进度，' + now.attention + ' 个文件需要处理'
+    : now.sending ? '导入进度，正在上传 ' + now.sending + ' 个文件' : '导入进度');
+  // 还有在传的、要处理的，才隔几秒问一次；都传完就不问了。
+  clearTimeout(transferTimer);
+  if (site.canImport && now && (now.sending || now.attention)) transferTimer = setTimeout(() => send('transferStatus', ''), 5000);
+}
+/** 列表上面那排：来源里的「导入」只有新版网站才有；标签一排，点一下只看贴了它的。 */
+function paintFilters() {
+  const known = site.labels !== 'none';
+  el('origin').querySelector('[value=import]').hidden = !known;
+  if (from === 'import' && !known) from = '';
+  el('origin').value = from;
+  const names = site.labels === 'ready' ? labelNames(rows) : [];
+  if (label && !names.includes(label)) label = '';
+  el('labelFilter').hidden = !names.length;
+  el('labelFilter').replaceChildren(...(names.length ? ['', ...names] : []).map(name => {
+    const one = tag(name || '全部标签', 'button');
+    one.setAttribute('aria-pressed', String(label === name));
+    one.onclick = () => { label = label === name ? '' : name; managementId = ''; render(); };
+    return one;
+  }));
+  el('labelNotice').hidden = site.labels !== 'failed';
+}
+/** 详情里的标签：直接看得到「添加标签 / 改标签」。保存交给网站那一条（先读最新的再改），这里只在它确认以后才改显示。 */
+function paintLabels(row) {
+  const box = el('labels'), own = row?.labels || [], can = !!row?.remote && row.canLabel && site.labels === 'ready';
+  if (!can && labelEdit === row?.id) labelEdit = '';
+  const editing = can && labelEdit === row.id;
+  const old = el('labelNew'), typed = editing && old ? old.value : '', writing = !!old && document.activeElement === old;
+  box.hidden = !row || !own.length && !can;
+  if (box.hidden) { box.replaceChildren(); return; }
+  const change = edit => {
+    if (labelBusy) return;
+    if (edit.add && !own.includes(edit.add) && own.length >= 6) { el('notice').textContent = '一条录音最多 6 个标签。'; return; }
+    if (edit.add && own.includes(edit.add)) return;
+    labelBusy = true;
+    labelFocus = editing;
+    el('notice').textContent = '';
+    clearTimeout(labelTimer);
+    labelTimer = setTimeout(() => { if (labelBusy) { labelBusy = false; el('notice').textContent = '标签没存上，请再试一次。'; render(); } }, 20000);
+    chrome.webview.postMessage({action: 'label', id: row.remote, ...edit});
+    render();
+  };
+  const nodes = (editing ? [...new Set([...own, ...site.choices])] : own).map(name => {
+    if (!editing) return tag(name);
+    const one = tag(name, 'button');
+    one.setAttribute('aria-pressed', String(own.includes(name)));
+    one.disabled = labelBusy;
+    one.onclick = () => change(own.includes(name) ? {remove: name} : {add: name});
+    return one;
+  });
+  if (can) {
+    const toggle = document.createElement('button');
+    toggle.id = 'labelEdit';
+    toggle.type = 'button';
+    toggle.className = 'text';
+    toggle.textContent = editing ? '完成' : own.length ? '改标签' : '＋ 添加标签';
+    toggle.setAttribute('aria-expanded', String(editing));
+    toggle.onclick = () => {
+      // 写好了没点「加上」就点「完成」：也算。
+      const left = editing ? el('labelNew')?.value.trim() : '';
+      labelEdit = editing ? '' : row.id;
+      if (left) change({add: left}); else render();
+      if (!editing) el('labelNew')?.focus();
+    };
+    nodes.push(toggle);
+    if (editing) {
+      const input = document.createElement('input'), add = document.createElement('button');
+      input.id = 'labelNew';
+      input.maxLength = 12;
+      input.placeholder = '输入新标签';
+      input.setAttribute('aria-label', '新标签');
+      input.autocomplete = 'off';
+      input.value = typed;
+      input.disabled = labelBusy;
+      const submit = () => { const name = input.value.trim(); if (name) { input.value = ''; change({add: name}); } };
+      input.onkeydown = event => { if (event.key === 'Enter' && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); submit(); } };
+      add.type = 'button';
+      add.id = 'labelAdd';
+      add.textContent = '加上';
+      add.disabled = labelBusy;
+      add.onclick = submit;
+      nodes.push(input, add);
+    }
+  }
+  box.replaceChildren(...nodes);
+  // 存的时候输入框先灰掉；存完光标回到框里，接着贴下一个。
+  if (editing && !labelBusy && (writing || labelFocus)) { el('labelNew').focus(); labelFocus = false; }
+}
+
 function render() {
   const query = el('search').value.trim().toLocaleLowerCase();
   for (const button of filters) button.setAttribute('aria-pressed', String(filter === button.dataset.filter));
-  const {items, recovery} = libraryRows(rows,filter,query);
+  paintImport();
+  paintFilters();
+  const {items, recovery} = libraryRows(rows,filter,query,from,label);
   // An explicit host request may reopen a single older job for repair or readback.
   const requested = rows.find(item => item.id === managementId);
-  if (requested && !query && !filter && !items.includes(requested) && !recovery.includes(requested)) recovery.push(requested);
+  if (requested && !query && !filter && !from && !label && !items.includes(requested) && !recovery.includes(requested)) recovery.push(requested);
   const open = el('recovery')?.open || recovery.some(item => item.id === managementId);
   const row = items.find(r => r.id === selected) || (open && recovery.find(r => r.id === selected)) || items[0] || (open && recovery[0]) || null;
   selected = row?.id || '';
   const card = r => {
     const button = document.createElement('button');
     button.dataset.recordingId = r.id;
-    button.classList.toggle('failed',r.failed);
+    button.classList.toggle('failed',!!r.failed); // 网站上的条目不带这一项：不带就不是失败，别标红
     button.setAttribute('aria-current',String(r.id === selected));
     for (const [tag,text] of [['strong',r.title],['small',r.date+' · '+r.duration],['small',r.listStatus || r.status]]) {
       const label = document.createElement(tag);
@@ -62,6 +173,12 @@ function render() {
         top.append(chip(r.mode), label);
         button.append(top);
       } else button.append(label);
+    }
+    if (r.labels?.length) {
+      const tags = document.createElement('div');
+      tags.className = 'tags';
+      tags.append(...r.labels.map(name => tag(name)));
+      button.append(tags);
     }
     button.onclick = () => { selected=r.id; el('notice').textContent=''; render(); };
     if (!r.canRetry && !r.setupHint && !r.needsFolder) return button;
@@ -108,7 +225,8 @@ function render() {
   }
   el('detail').hidden=!row;
   el('empty').hidden=!!row;
-  el('empty').textContent=query || filter?'没有找到匹配的录音。':recovery.length?'展开录音管理可处理未完成的录音。':'还没有录音。';
+  el('empty').textContent=query || filter || from || label?'没有找到匹配的录音。':recovery.length?'展开录音管理可处理未完成的录音。':'还没有录音。';
+  paintLabels(row);
   if (!row) return;
   el('remote').hidden=!row.remote;
   el('remote').onclick=()=>send('remote',row.remote);
@@ -124,7 +242,7 @@ function render() {
     return tag;
   }));
   el('status').textContent=row.status;
-  el('status').classList.toggle('failed',row.failed);
+  el('status').classList.toggle('failed',!!row.failed);
   el('drive').hidden=!row.hasFolder;
   el('retry').hidden=!row.canRetry;
   el('retry').textContent=row.needsStart?'转成文字':'重试';
@@ -178,6 +296,11 @@ el('search').oninput=render;
 el('summary').onclick=()=>{tab='analysis';render()};
 el('full').onclick=()=>{tab='transcript';render()};
 for(const action of ['drive','retry','download','restore','history','back']) el(action).onclick=()=>send(action);
+// 顶栏：导入录音、导入进度都交给网站的录音库（选文件、上传、每个文件的进度都在那边），这里只是把入口摆到眼前。
+el('import').onclick=()=>send('import','');
+el('transfers').onclick=()=>send('transfers','');
+el('labelReload').onclick=()=>send('reload','');
+el('origin').onchange=()=>{from=el('origin').value;managementId='';render();};
 el('classify').onclick=()=>openModes(rows.find(r=>r.id===selected));
 function dayLabel(offset) {
   const day = new Date(target.date.slice(0,10)+'T00:00:00+08:00');
@@ -245,8 +368,23 @@ chrome.webview.addEventListener('message',({data})=>{
   if(data.cloud){
     cloud=data.cloud;
     bridge=true;
+    // 新版网站多说的几样。旧版不说：不显示导入、不显示标签，和以前一样。
+    site.labels=['ready','failed'].includes(data.labels)?data.labels:'none';
+    site.choices=Array.isArray(data.label_choices)?data.label_choices.filter(name=>typeof name==='string' && name).slice(0,24):[];
+    site.canImport=data.import===true;
+    site.transfers=data.transfers && typeof data.transfers==='object'?data.transfers:null;
     el('catalogNotice').textContent=data.partial?'这里只显示部分录音。查找更早的记录，请点下方「最近删除与管理」。':'';
   }
+  if(data.transfers!==undefined && !data.cloud)site.transfers=data.transfers && typeof data.transfers==='object'?data.transfers:null;
+  if(data.labelSaved && typeof data.labelSaved.id==='string' && Array.isArray(data.labelSaved.labels)){
+    // 网站确认存上了：这一条换成它回的那份，常用标签也跟着换。
+    clearTimeout(labelTimer);labelBusy=false;
+    const names=data.labelSaved.labels.filter(name=>typeof name==='string' && name);
+    cloud=cloud.map(row=>row?.id===data.labelSaved.id?{...row,labels:names}:row);
+    if(Array.isArray(data.labelSaved.choices))site.choices=data.labelSaved.choices.filter(name=>typeof name==='string' && name).slice(0,24);
+    rows=catalog(local,cloud);
+  }
+  if(data.labelFailed){clearTimeout(labelTimer);labelBusy=false;}
   if(data.catalogNotice)el('catalogNotice').textContent=data.catalogNotice;
   if(data.history!==undefined || bridge)el('history').hidden=!bridge && !data.history;
   if(data.rows)local=data.rows;
@@ -278,6 +416,7 @@ addEventListener('keydown', event => {
   if (event.key !== 'Escape' || document.querySelector('dialog[open]')) return;
   const target = event.target;
   if (target === el('search') && target.value) return;
+  if (target?.id === 'labelNew') { labelEdit = ''; render(); return; }
   if (target === el('player')) { target.blur(); return; }
   goBack();
 });

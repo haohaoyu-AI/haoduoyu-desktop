@@ -247,6 +247,41 @@ internal static class Program
                     if(await freshPage.ExecuteScriptAsync("document.querySelectorAll('[data-recording-id]').length===4 && document.querySelector('#list').innerText.includes('本机待传')")!="true")
                         throw new IOException("Missing site, archive or pending row");
                     await PageShot(freshPage,"04-merged-cards");
+                    // 旧版网站的回执不带新字段：顶栏没有导入，来源里没有「导入」，也没有标签。
+                    if(await freshPage.ExecuteScriptAsync("['#import','#transfers','#origin [value=import]','#labelFilter','#labels'].every(s=>document.querySelector(s).hidden)")!="true")
+                        throw new IOException("Old site receipt must not reveal import or labels");
+                    // 新版网站的回执里宿主原样转给录音页的那几样：顶栏直接有「导入录音」和带数字的「导入进度」，来源能筛出导入，标签看得到、能点开改。
+                    freshPage.PostWebMessageAsJson(JsonSerializer.Serialize(new Dictionary<string,object?>{
+                        ["cloud"]=new object[]{
+                            new {id="archive:demo",source="dedao",title="合成访谈记录",business_day="2026-12-14",mode="long",status_label="可回听",origin="dedao",labels=new[]{"采访"},can_label=true},
+                            new {id="mobile-demo",source="app",title="合成手机日记",business_day="2026-12-15",mode="diary",status_label="已整理",origin="haoduoyu",labels=Array.Empty<string>(),can_label=false},
+                            new {id="web-demo",source="web",mode="long",title="合成网页录音",business_day="2026-12-16",localOnly=true,status="failed",status_label="失败，可重试",origin="import",labels=Array.Empty<string>(),can_label=false},
+                            new {id="import-demo",source="web",mode="long",title="合成导入的课",business_day="2026-12-16",status_label="已整理",origin="import",labels=new[]{"上课"},can_label=true}},
+                        ["labels"]="ready",["label_choices"]=new[]{"上课","会议"},["import"]=true,
+                        ["transfers"]=new {sending=1,sent=0,attention=0,percent=40}}));
+                    for(int i=0;i<50 && await freshPage.ExecuteScriptAsync("!document.querySelector('#import').hidden && !!document.querySelector('[data-recording-id=\"site:import-demo\"]')")!="true";i++)await Task.Delay(100);
+                    var importPage193=await freshPage.ExecuteScriptAsync("""
+                        (()=>{const q=s=>document.querySelector(s),names=()=>[...document.querySelectorAll('[data-recording-id] strong')].map(n=>n.textContent).sort().join('|');
+                        const pick=v=>{q('#origin').value=v;q('#origin').dispatchEvent(new Event('change'));return names();};
+                        if(q('#import').hidden||q('#transfers').hidden||q('#transferBadge').textContent!=='40%'||q('#origin [value=import]').hidden)return 'top';
+                        if(pick('dedao')!=='合成访谈记录')return 'dedao:'+names();
+                        if(pick('import')!=='合成导入的课|合成网页录音')return 'import:'+names();
+                        q('[data-recording-id="site:import-demo"]').click();
+                        if(q('#status').textContent!=='导入 · 已整理'||[...q('#labels').children].map(n=>n.textContent).join('|')!=='上课|改标签')return 'labels:'+q('#status').textContent+q('#labels').textContent;
+                        q('#labelEdit').click();
+                        if(!q('#labelNew')||!q('#labelAdd'))return 'edit';
+                        return [...document.querySelectorAll('#labelFilter button')].map(n=>n.textContent).join('|')==='全部标签|上课|采访'?'ok':'filter:'+q('#labelFilter').textContent;})()
+                        """);
+                    if(importPage193!="\"ok\"")throw new IOException("Import, source filter or labels missing on the recordings page: "+importPage193);
+                    await PageShot(freshPage,"04b-import-source-labels");
+                    // 还原成上面那份旧版回执，后面的检查照旧。
+                    freshPage.PostWebMessageAsJson(JsonSerializer.Serialize(new {cloud=new object[]{
+                        new {id="archive:demo",source="dedao",title="合成访谈记录",business_day="2026-12-14",mode="long",status_label="可回听"},
+                        new {id="mobile-demo",source="app",title="合成手机日记",business_day="2026-12-15",mode="diary",status_label="已整理"},
+                        new {id="web-demo",source="web",mode="long",title="合成网页录音",business_day="2026-12-16",localOnly=true,status="failed",status_label="失败，可重试"}
+                    }}));
+                    await freshPage.ExecuteScriptAsync("document.querySelector('#origin').value='';document.querySelector('#origin').dispatchEvent(new Event('change'))");
+                    for(int i=0;i<50 && await freshPage.ExecuteScriptAsync("document.querySelector('#import').hidden && document.querySelectorAll('[data-recording-id]').length===4")!="true";i++)await Task.Delay(100);
                     // 更新前录的、没选文件夹的一条：队列走过也不转写，写明点哪里开始。
                     var earlier=new RecordingJob{RecordingScope=recorder.Reporter.Identity.Owner,Mode="diary",Phase="queued",Seconds=1,Status=RecordingFolder.EarlierUnsorted};
                     var earlierDir=Directory.CreateDirectory(library.DirectoryFor(earlier.Id)).FullName;
