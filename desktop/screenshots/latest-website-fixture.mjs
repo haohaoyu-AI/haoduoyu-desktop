@@ -7,6 +7,7 @@ import {readFile, writeFile} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
 import {resolve, basename} from 'node:path';
 import {randomUUID, createHash} from 'node:crypto';
+import {seedImportWebsite, readImportLabels} from './import-website-seed.mjs';
 
 const [site, oldPublic, temp, phase] = process.argv.slice(2);
 if (process.env.GITHUB_ACTIONS !== 'true') throw Error('Windows CI fixture only');
@@ -66,6 +67,8 @@ if (layout) {
       .bind(randomUUID(),owner,days===35?'合成次页录音':'合成最早录音',at,
         new Date(Date.parse(date)-days*86400000).toISOString().slice(0,10),at,at).run();
   }
+  // 事项 193 联测：导入的长录音、手机长录音、得到大脑归档各一条，带标签和来源。
+  if (phase === 'layout-import') await seedImportWebsite(app.db, owner, date);
   const lastMonday = Date.parse(date) - (7 + (new Date(date).getUTCDay()+6)%7)*86400000;
   for (let i = 0; i < 9; i++) {
     const id = randomUUID(), day = new Date(lastMonday + 86400000 * (i % 7)).toISOString().slice(0, 10);
@@ -121,6 +124,26 @@ const server = createServer({pfx: await readFile(resolve(temp, 'website-test.pfx
     }
     if (phase==='layout-bridge' && url.pathname.startsWith('/api/v1/recordings') && req.method==='POST')
       await writeFile(resolve(temp,'unexpected-upload'),'1');
+    if (phase === 'layout-import') {
+      // 这一路只验入口、进度、来源、标签，不许真的传录音：网页导入的登记和分段一来就记一笔并拒收。
+      if (req.headers['x-recording-origin'] === 'import' || /^\/api\/v1\/recordings\/[^/]+\/segments\//.test(url.pathname)) {
+        await writeFile(resolve(temp,'import-unexpected-upload'), req.method + ' ' + url.pathname);
+        for await (const part of req) void part;
+        res.writeHead(503, {'content-type': 'application/json'}).end(JSON.stringify({error: {code: 'FIXTURE_NO_UPLOAD'}}));
+        return;
+      }
+      // 标签存不上的情形：有这个文件时，保存一律回 503（读照常）。
+      if (req.method === 'PUT' && url.pathname === '/api/v1/recordings/labels' && existsSync(resolve(temp,'import-labels-fail'))) {
+        for await (const part of req) void part;
+        res.writeHead(503, {'content-type': 'application/json'}).end(JSON.stringify({error: {code: 'FIXTURE_UNAVAILABLE', message: '合成：暂时存不上'}}));
+        return;
+      }
+      // 临时库里现在记着的标签和来源，走查用它核对「真的存进网站了」。
+      if (url.pathname === '/__fixture/recording-labels') {
+        res.writeHead(200, {'content-type': 'application/json', 'cache-control': 'no-store'}).end(JSON.stringify(await readImportLabels(app.db)));
+        return;
+      }
+    }
     // No transcriber here: read the audio, then refuse it like an unavailable site.
     if (layout && url.pathname === '/api/v1/recording/process') {
       for await (const part of req) void part;

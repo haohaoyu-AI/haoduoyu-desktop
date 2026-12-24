@@ -174,6 +174,20 @@ jobs:
         run: |
           npm ci
           npm run build
+      - uses: actions/checkout@v4
+        with:
+          repository: haohaoyu-AI/haoduoyu-web
+          # 事项 193 的网站分支头（录音库导入、进度窗口、来源、标签）。这是新加的一份，上面几份旧版兼容基线不动。
+          # 网站正式集成上线后，把这里换成主线上的那个提交再跑一遍。
+          ref: bc4a61c2f1a5eda4860e654e8561769000a0cef2
+          path: import-website
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build the website with recording import, sources and labels for the joint walkthrough
+        working-directory: import-website
+        run: |
+          npm ci
+          npm run build
       - name: Trust the isolated runner HTTPS fixture and resolve the website only to loopback
         run: |
           $temp=$env:RUNNER_TEMP
