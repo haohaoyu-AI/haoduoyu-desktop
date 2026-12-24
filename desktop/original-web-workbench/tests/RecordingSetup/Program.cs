@@ -298,6 +298,91 @@ internal static class Program
                     await recorder.Delete(earlier.Id,false);
                     await freshPage.ExecuteScriptAsync("document.querySelector('#back').click()");
                     await RealMicrophone.CheckSpeech(owner,recorder,evidence);
+                    // 宿主夹在录音页和网站之间的那几步，在真窗口里从头走到尾：读到新版回执、贴标签、存不上、问进度、点导入进度、点导入录音。
+                    // 钉住的这版网站还没有这些新接口：在它把桥冻住之前垫上新版网站会给的那几样（全是合成数据），页面别处原样不动。
+                    await owner.Core.AddScriptToExecuteOnDocumentCreatedAsync("""
+                        if(self===top && location.origin==='https://haoduoyu.xyz'){
+                          const freeze=Object.freeze,calls=window.__siteCalls=[];
+                          Object.freeze=function(o){
+                            if(o && o.version===1 && typeof o.readTodos==='function' && !Object.isFrozen(o) && !window.__siteBridge){
+                              window.__siteBridge=true;
+                              let labels=['上课'];
+                              o.recordingIndex=async()=>({items:[
+                                  {id:'import-demo',source:'web',mode:'long',title:'合成导入的课',business_day:'2026-12-16',status_label:'已整理',origin:'import',labels,can_label:true},
+                                  {id:'plain-demo',source:'app',mode:'long',title:'合成手机长录音',business_day:'2026-12-15',status_label:'已整理',origin:'haoduoyu',labels:[],can_label:true}],
+                                labels:'ready',label_choices:['上课','会议'],import:true,transfers:{sending:1,sent:0,attention:0,percent:40}});
+                              o.openRecording=async()=>({opened:false});
+                              o.openRecordingTools=async(input={})=>{
+                                calls.push(['tools',input.transfers===true,input.pick===true,navigator.userActivation?.isActive===true]);
+                                return {opened:true,transfers:true,picker:false};
+                              };
+                              o.recordingTransfers=()=>{calls.push(['transfers']);return {sending:0,sent:1,attention:1,percent:100};};
+                              o.recordingLabels=async input=>{
+                                calls.push(['labels',input.id,input.add,input.remove]);
+                                if(input.add==='合成存不上')throw new Error('synthetic');
+                                labels=[...labels.filter(name=>name!==input.remove),input.add].filter(Boolean);
+                                return {id:input.id,labels,choices:['上课','会议','合成新标签']};
+                              };
+                            }
+                            return freeze.call(this,o);
+                          };
+                        }
+                        """);
+                    const BindingFlags hidden=BindingFlags.NonPublic|BindingFlags.Instance;
+                    object? Host(string field)=>typeof(OriginalUiWindow).GetField(field,hidden)!.GetValue(owner);
+                    owner.Core.Reload();
+                    for(int i=0;;i++){
+                        // 换页的那一下脚本可能跑不了，接着等就行。
+                        try{if(await owner.Core.ExecuteScriptAsync("window.__siteBridge===true && typeof window.haoduoyuDesktop?.recordingLabels==='function'")=="true")break;}
+                        catch(Exception) when(i<600){}
+                        if(i>=600)throw new IOException("重新载入后的网站没有垫上新版接口");
+                        await Task.Delay(100);
+                    }
+                    // 重新载入后宿主要重新核对一遍是谁，录音库才又能打开。
+                    await Wait(()=>Host("websiteReady") is true && Host("recordingLibrary")!=null && owner.Caption.Widget.IsEnabled,90,"网站重新载入后录音库没有就绪");
+                    CoreWebView2? SitePage()=>Children<WebView2CompositionControl>(owner).FirstOrDefault(b=>b.CoreWebView2?.Source?.Contains("library.recordings.invalid")==true)?.CoreWebView2;
+                    async Task<string> SiteCalls()=>await owner.Core.ExecuteScriptAsync("JSON.stringify(window.__siteCalls||null)");
+                    async Task Reach(CoreWebView2 core,string js,string what,int seconds=30){
+                        for(int i=0;i<seconds*10;i++){if(await core.ExecuteScriptAsync("(()=>{const q=s=>document.querySelector(s);return "+js+"})()")=="true")return;await Task.Delay(100);}
+                        throw new IOException(what+" · "+await core.ExecuteScriptAsync("JSON.stringify(['#notice','#labels','#transferBadge','#catalogNotice'].map(s=>document.querySelector(s)?.textContent))")+" · "+await SiteCalls());
+                    }
+                    async Task<CoreWebView2> OpenLibrary(){
+                        typeof(OriginalUiWindow).GetMethod("ShowRecordings",hidden)!.Invoke(owner,new object?[]{null});
+                        await Wait(()=>SitePage()!=null,30,"录音页没有打开");
+                        var core=SitePage()!;
+                        await Reach(core,"!q('#import').hidden && !q('#transfers').hidden && q('#transferBadge').textContent==='40%' && !q('#origin [value=import]').hidden && !!q('[data-recording-id=\"site:import-demo\"]')","宿主没有把新版网站的回执转给录音页");
+                        return core;
+                    }
+                    var sitePage=await OpenLibrary();
+                    // 贴一个新标签：录音页 → 宿主 → 网站的保存，网站回了才改显示。
+                    await sitePage.ExecuteScriptAsync("document.querySelector('[data-recording-id=\"site:import-demo\"]').click()");
+                    await Reach(sitePage,"q('#status').textContent==='导入 · 已整理' && !!q('#labelEdit')","导入的录音上没有标签入口");
+                    await sitePage.ExecuteScriptAsync("document.querySelector('#labelEdit').click()");
+                    await Reach(sitePage,"!!q('#labelNew') && !q('#labelNew').disabled","标签编辑没有打开");
+                    await sitePage.ExecuteScriptAsync("document.querySelector('#labelNew').value='合成新标签';document.querySelector('#labelAdd').click()");
+                    await Reach(sitePage,"[...q('#labels').querySelectorAll('[aria-pressed=true]')].map(n=>n.textContent).join('|')==='上课|合成新标签' && !q('#labelNew').disabled && [...document.querySelectorAll('#labelFilter button')].some(n=>n.textContent==='合成新标签')","标签没有经宿主存到网站");
+                    // 网站说没存上：提示一句，显示的标签不变，还能接着改。
+                    await sitePage.ExecuteScriptAsync("document.querySelector('#labelNew').value='合成存不上';document.querySelector('#labelAdd').click()");
+                    await Reach(sitePage,"q('#notice').textContent.includes('标签没存上') && !q('#labelNew').disabled && [...q('#labels').querySelectorAll('[aria-pressed=true]')].map(n=>n.textContent).join('|')==='上课|合成新标签'","标签存不上时没有提示，或显示被改了");
+                    await PageShot(sitePage,"193-host-labels");
+                    // 还有在传的：录音页隔几秒让宿主问一次网站，这回网站说传完 1 个、1 个要处理，小数字跟着变红。
+                    await Reach(sitePage,"q('#transferBadge').textContent==='1' && q('#transferBadge').classList.contains('bad')","导入进度没有跟着网站更新");
+                    await PageShot(sitePage,"193-host-transfers");
+                    // 「导入进度」：只打开网站的进度窗口，不选文件。
+                    await sitePage.ExecuteScriptAsync("document.querySelector('#transfers').click()");
+                    await Wait(()=>SitePage()==null,30,"点了导入进度，录音页没有让位给网站");
+                    // 「导入录音」：带着「本人点的」这层许可去叫网站，网站才打得开选文件的窗口。
+                    sitePage=await OpenLibrary();
+                    await sitePage.ExecuteScriptAsync("document.querySelector('#import').click()");
+                    await Wait(()=>SitePage()==null,30,"点了导入录音，录音页没有让位给网站");
+                    var rawCalls=await SiteCalls();
+                    var siteCalls=JsonSerializer.Deserialize<JsonElement[][]>(rawCalls.StartsWith('"')?JsonSerializer.Deserialize<string>(rawCalls)!:"[]")!;
+                    string Shape(JsonElement[] call)=>string.Join(",",call.Select(part=>part.ToString()));
+                    var seen=siteCalls.Select(Shape).ToArray();
+                    Console.WriteLine("Site bridge calls: "+string.Join(" | ",seen));
+                    if(!seen.Contains("labels,import-demo,合成新标签,") || !seen.Contains("labels,import-demo,合成存不上,") || !seen.Contains("transfers") ||
+                        !seen.Any(call=>call.StartsWith("tools,True,False,")) || !seen.Contains("tools,True,True,True") || seen.Count(call=>call.StartsWith("tools,"))!=2)
+                        throw new IOException("Unexpected site bridge calls: "+string.Join(" | ",seen));
                     await recorder.Shutdown();code=0;return;
                 }
                 if(local==null)throw new IOException("Missing migration fixture");
