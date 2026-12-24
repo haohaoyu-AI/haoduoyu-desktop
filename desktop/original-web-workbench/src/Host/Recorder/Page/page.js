@@ -12,6 +12,8 @@ let filter = '', chosen = 'diary', yesterday = false, target = null;
 let from = '', label = '';
 const site = {labels: 'none', choices: [], canImport: false, transfers: null};
 let labelEdit = '', labelBusy = false, labelFocus = false, labelTimer = 0, transferTimer = 0;
+// labelDraft：输入框里正在存的那几个字（存上了才清，没存上原样留着）；labelDone：点「完成」时顺手存的，存上了才收起编辑。
+let labelDraft = '', labelDone = false;
 const filters = document.querySelectorAll('[data-filter]');
 for (const button of filters) button.onclick = () => {
   filter = filter === button.dataset.filter ? '' : button.dataset.filter;
@@ -80,25 +82,33 @@ function paintFilters() {
   }));
   el('labelNotice').hidden = site.labels !== 'failed';
 }
-/** 详情里的标签：直接看得到「添加标签 / 改标签」。保存交给网站那一条（先读最新的再改），这里只在它确认以后才改显示。 */
+/** 详情里的标签：直接看得到「添加标签 / 改标签」。保存交给网站那一条（先读最新的再改），这里只在它确认以后才改显示。
+ *  正在改的时候，输入框和「加上」是同一个不换：别的消息让页面重画，光标、草稿、输入法里还没选定的字都留着。 */
 function paintLabels(row) {
   const box = el('labels'), own = row?.labels || [], can = !!row?.remote && row.canLabel && site.labels === 'ready';
   if (!can && labelEdit === row?.id) labelEdit = '';
   const editing = can && labelEdit === row.id;
-  const old = el('labelNew'), typed = editing && old ? old.value : '', writing = !!old && document.activeElement === old;
   box.hidden = !row || !own.length && !can;
-  if (box.hidden) { box.replaceChildren(); return; }
-  const change = edit => {
-    if (labelBusy) return;
-    if (edit.add && !own.includes(edit.add) && own.length >= 6) { el('notice').textContent = '一条录音最多 6 个标签。'; return; }
-    if (edit.add && own.includes(edit.add)) return;
+  if (box.hidden) { box.replaceChildren(); delete box.dataset.row; return; }
+  const change = (edit, typed = '') => {
+    if (labelBusy) return false;
+    if (edit.add && !own.includes(edit.add) && own.length >= 6) { el('notice').textContent = '一条录音最多 6 个标签。'; return false; }
+    if (edit.add && own.includes(edit.add)) return false;
     labelBusy = true;
     labelFocus = editing;
+    labelDraft = typed;
     el('notice').textContent = '';
     clearTimeout(labelTimer);
-    labelTimer = setTimeout(() => { if (labelBusy) { labelBusy = false; el('notice').textContent = '标签没存上，请再试一次。'; render(); } }, 20000);
+    labelTimer = setTimeout(() => {
+      if (!labelBusy) return;
+      labelBusy = labelDone = false;
+      labelDraft = '';
+      el('notice').textContent = '标签没存上，请再试一次。';
+      render();
+    }, 20000);
     chrome.webview.postMessage({action: 'label', id: row.remote, ...edit});
     render();
+    return true;
   };
   const nodes = (editing ? [...new Set([...own, ...site.choices])] : own).map(name => {
     if (!editing) return tag(name);
@@ -115,36 +125,48 @@ function paintLabels(row) {
     toggle.className = 'text';
     toggle.textContent = editing ? '完成' : own.length ? '改标签' : '＋ 添加标签';
     toggle.setAttribute('aria-expanded', String(editing));
+    toggle.disabled = editing && labelBusy;
     toggle.onclick = () => {
-      // 写好了没点「加上」就点「完成」：也算。
+      // 写好了没点「加上」就点「完成」：也算，存上了才收起；没存上编辑还开着，字还在框里。
       const left = editing ? el('labelNew')?.value.trim() : '';
+      if (left && !own.includes(left)) { if (change({add: left}, left)) labelDone = true; return; }
       labelEdit = editing ? '' : row.id;
-      if (left) change({add: left}); else render();
+      render();
       if (!editing) el('labelNew')?.focus();
     };
     nodes.push(toggle);
-    if (editing) {
-      const input = document.createElement('input'), add = document.createElement('button');
+  }
+  const old = editing && box.dataset.row === row.id ? el('labelNew') : null;
+  const input = old || document.createElement('input'), add = old ? el('labelAdd') : document.createElement('button');
+  const writing = !!old && document.activeElement === old;
+  if (editing) {
+    const submit = () => {
+      const name = input.value.trim();
+      if (!name) return;
+      if (own.includes(name)) input.value = ''; else change({add: name}, name);
+    };
+    input.onkeydown = event => { if (event.key === 'Enter' && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); submit(); } };
+    add.onclick = submit;
+    if (!old) {
       input.id = 'labelNew';
       input.maxLength = 12;
       input.placeholder = '输入新标签';
       input.setAttribute('aria-label', '新标签');
       input.autocomplete = 'off';
-      input.value = typed;
-      input.disabled = labelBusy;
-      const submit = () => { const name = input.value.trim(); if (name) { input.value = ''; change({add: name}); } };
-      input.onkeydown = event => { if (event.key === 'Enter' && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); submit(); } };
       add.type = 'button';
       add.id = 'labelAdd';
       add.textContent = '加上';
-      add.disabled = labelBusy;
-      add.onclick = submit;
-      nodes.push(input, add);
     }
+    if (input.disabled !== labelBusy) input.disabled = add.disabled = labelBusy;
   }
-  box.replaceChildren(...nodes);
+  if (old) {
+    // 只换输入框前面的标签和按钮；输入框本身不动，不碰它的字。
+    for (const node of [...box.children]) if (node !== input && node !== add) node.remove();
+    input.before(...nodes);
+  } else box.replaceChildren(...nodes, ...(editing ? [input, add] : []));
+  if (editing) box.dataset.row = row.id; else delete box.dataset.row;
   // 存的时候输入框先灰掉；存完光标回到框里，接着贴下一个。
-  if (editing && !labelBusy && (writing || labelFocus)) { el('labelNew').focus(); labelFocus = false; }
+  if (editing && !labelBusy && (writing || labelFocus)) { if (document.activeElement !== input) input.focus(); labelFocus = false; }
 }
 
 function render() {
@@ -375,16 +397,25 @@ chrome.webview.addEventListener('message',({data})=>{
     site.transfers=data.transfers && typeof data.transfers==='object'?data.transfers:null;
     el('catalogNotice').textContent=data.partial?'这里只显示部分录音。查找更早的记录，请点下方「最近删除与管理」。':'';
   }
-  if(data.transfers!==undefined && !data.cloud)site.transfers=data.transfers && typeof data.transfers==='object'?data.transfers:null;
+  if(data.transfers!==undefined && !data.cloud){
+    site.transfers=data.transfers && typeof data.transfers==='object'?data.transfers:null;
+    // 录音页自己隔几秒问来的进度：只改顶栏那个数字，不重画列表和详情，正在打的字、键盘停在哪都不受打扰。
+    if(Object.keys(data).every(key=>key==='transfers')){paintImport();return;}
+  }
   if(data.labelSaved && typeof data.labelSaved.id==='string' && Array.isArray(data.labelSaved.labels)){
     // 网站确认存上了：这一条换成它回的那份，常用标签也跟着换。
     clearTimeout(labelTimer);labelBusy=false;
     const names=data.labelSaved.labels.filter(name=>typeof name==='string' && name);
+    // 网站确认了，输入框里那几个字才清掉（这期间又改过的不清）；点「完成」顺手存的，这时才收起编辑。
+    if(labelDraft && el('labelNew')?.value.trim()===labelDraft)el('labelNew').value='';
+    if(labelDraft && labelDone)labelEdit='';
+    labelDraft='';labelDone=false;
     cloud=cloud.map(row=>row?.id===data.labelSaved.id?{...row,labels:names}:row);
     if(Array.isArray(data.labelSaved.choices))site.choices=data.labelSaved.choices.filter(name=>typeof name==='string' && name).slice(0,24);
     rows=catalog(local,cloud);
   }
-  if(data.labelFailed){clearTimeout(labelTimer);labelBusy=false;}
+  // 没存上：不改显示，输入框里的字原样留着，可以直接再试。
+  if(data.labelFailed){clearTimeout(labelTimer);labelBusy=false;labelDraft='';labelDone=false;}
   if(data.catalogNotice)el('catalogNotice').textContent=data.catalogNotice;
   if(data.history!==undefined || bridge)el('history').hidden=!bridge && !data.history;
   if(data.rows)local=data.rows;

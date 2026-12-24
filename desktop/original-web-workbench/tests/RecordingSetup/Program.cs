@@ -316,7 +316,9 @@ internal static class Program
                                 calls.push(['tools',input.transfers===true,input.pick===true,navigator.userActivation?.isActive===true]);
                                 return {opened:true,transfers:true,picker:false};
                               };
-                              o.recordingTransfers=()=>{calls.push(['transfers']);return {sending:0,sent:1,attention:1,percent:100};};
+                              // 第一次问：还在传，55%；之后：传完 1 个，另有 1 个要处理（不点掉就会一直问）。
+                              o.recordingTransfers=()=>{calls.push(['transfers']);
+                                return calls.filter(call=>call[0]==='transfers').length===1?{sending:1,sent:0,attention:0,percent:55}:{sending:0,sent:1,attention:1,percent:100};};
                               o.recordingLabels=async input=>{
                                 calls.push(['labels',input.id,input.add,input.remove]);
                                 if(input.add==='合成存不上')throw new Error('synthetic');
@@ -354,19 +356,42 @@ internal static class Program
                         return core;
                     }
                     var sitePage=await OpenLibrary();
-                    // 贴一个新标签：录音页 → 宿主 → 网站的保存，网站回了才改显示。
                     await sitePage.ExecuteScriptAsync("document.querySelector('[data-recording-id=\"site:import-demo\"]').click()");
                     await Reach(sitePage,"q('#status').textContent==='导入 · 已整理' && !!q('#labelEdit')","导入的录音上没有标签入口");
                     await sitePage.ExecuteScriptAsync("document.querySelector('#labelEdit').click()");
                     await Reach(sitePage,"!!q('#labelNew') && !q('#labelNew').disabled","标签编辑没有打开");
+                    // 输入到一半（光标停在中间），这时录音页隔几秒让宿主问一次网站的导入进度：数字照常变（40% → 55% → 红色的 1），
+                    // 输入框还是原来那个，草稿、光标、焦点都不动。输入法能在这台机器上起来的话，连「还没选定的字」一起验。
+                    await sitePage.ExecuteScriptAsync("(()=>{const box=window.kept=document.querySelector('#labelNew');window.ime=[0,0];box.addEventListener('compositionstart',()=>window.ime[0]++);box.addEventListener('compositionend',()=>window.ime[1]++);box.focus();box.value='合成存不上';box.setSelectionRange(2,2);})()");
+                    string composing="\"skipped\"";
+                    try{
+                        await sitePage.CallDevToolsProtocolMethodAsync("Input.imeSetComposition",JsonSerializer.Serialize(new {text="ni",selectionStart=2,selectionEnd=2}));
+                        composing=await sitePage.ExecuteScriptAsync("window.ime[0]===1 && window.ime[1]===0 && document.querySelector('#labelNew').value==='合成ni存不上'?'composing':'not-started:'+JSON.stringify([window.ime,document.querySelector('#labelNew').value])");
+                    }catch(Exception ex){composing=JsonSerializer.Serialize("unavailable:"+ex.GetType().Name);}
+                    bool ime=composing=="\"composing\"";
+                    Console.WriteLine("Label typing with IME composition on this runner: "+composing);
+                    if(!ime)await sitePage.ExecuteScriptAsync("(()=>{const box=document.querySelector('#labelNew');box.value='合成存不上';box.focus();box.setSelectionRange(2,2);})()");
+                    string typing="window.kept===q('#labelNew') && document.activeElement===q('#labelNew') && !q('#labelNew').disabled && q('#labelNew').value==='"+(ime?"合成ni存不上":"合成存不上")+
+                        "' && q('#labelNew').selectionStart==="+(ime?4:2)+(ime?" && window.ime[0]===1 && window.ime[1]===0":"");
+                    await Reach(sitePage,"q('#transferBadge').textContent==='55%'","导入进度没有跟着网站更新（第一次）");
+                    await Reach(sitePage,typing,"第一次进度刷新打断了正在输入的标签",2);
+                    await Reach(sitePage,"q('#transferBadge').textContent==='1' && q('#transferBadge').classList.contains('bad')","导入进度没有跟着网站更新（需处理）");
+                    await Reach(sitePage,typing,"第二次进度刷新（需处理）打断了正在输入的标签",2);
+                    await PageShot(sitePage,"193-host-typing");
+                    if(ime){
+                        // 选好字：只结束这一次组字。
+                        await sitePage.CallDevToolsProtocolMethodAsync("Input.insertText",JsonSerializer.Serialize(new {text="暂"}));
+                        await Reach(sitePage,"window.kept===q('#labelNew') && q('#labelNew').value==='合成暂存不上' && window.ime[1]===1","选字以后输入框里的字不对",5);
+                        await sitePage.ExecuteScriptAsync("document.querySelector('#labelNew').value='合成存不上'");
+                    }
+                    // 网站说没存上：提示一句，显示的标签不变，草稿原样留在框里，能直接再试。
+                    await sitePage.ExecuteScriptAsync("document.querySelector('#labelAdd').click()");
+                    await Reach(sitePage,"q('#notice').textContent.includes('标签没存上') && window.kept===q('#labelNew') && !q('#labelNew').disabled && q('#labelNew').value==='合成存不上' && [...q('#labels').querySelectorAll('[aria-pressed=true]')].map(n=>n.textContent).join('|')==='上课'","标签存不上时没有提示、草稿丢了，或显示被改了");
+                    // 换一个能存上的：录音页 → 宿主 → 网站的保存，网站回了才改显示，输入框这时才清空。
                     await sitePage.ExecuteScriptAsync("document.querySelector('#labelNew').value='合成新标签';document.querySelector('#labelAdd').click()");
-                    await Reach(sitePage,"[...q('#labels').querySelectorAll('[aria-pressed=true]')].map(n=>n.textContent).join('|')==='上课|合成新标签' && !q('#labelNew').disabled && [...document.querySelectorAll('#labelFilter button')].some(n=>n.textContent==='合成新标签')","标签没有经宿主存到网站");
-                    // 网站说没存上：提示一句，显示的标签不变，还能接着改。
-                    await sitePage.ExecuteScriptAsync("document.querySelector('#labelNew').value='合成存不上';document.querySelector('#labelAdd').click()");
-                    await Reach(sitePage,"q('#notice').textContent.includes('标签没存上') && !q('#labelNew').disabled && [...q('#labels').querySelectorAll('[aria-pressed=true]')].map(n=>n.textContent).join('|')==='上课|合成新标签'","标签存不上时没有提示，或显示被改了");
+                    await Reach(sitePage,"[...q('#labels').querySelectorAll('[aria-pressed=true]')].map(n=>n.textContent).join('|')==='上课|合成新标签' && window.kept===q('#labelNew') && !q('#labelNew').disabled && q('#labelNew').value==='' && q('#notice').textContent==='' && [...document.querySelectorAll('#labelFilter button')].some(n=>n.textContent==='合成新标签')","标签没有经宿主存到网站");
                     await PageShot(sitePage,"193-host-labels");
-                    // 还有在传的：录音页隔几秒让宿主问一次网站，这回网站说传完 1 个、1 个要处理，小数字跟着变红。
-                    await Reach(sitePage,"q('#transferBadge').textContent==='1' && q('#transferBadge').classList.contains('bad')","导入进度没有跟着网站更新");
+                    await Reach(sitePage,"q('#transferBadge').textContent==='1' && q('#transferBadge').classList.contains('bad')","存完标签后导入进度不见了");
                     await PageShot(sitePage,"193-host-transfers");
                     // 「导入进度」：只打开网站的进度窗口，不选文件。
                     await sitePage.ExecuteScriptAsync("document.querySelector('#transfers').click()");

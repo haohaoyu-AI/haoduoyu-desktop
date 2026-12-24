@@ -306,6 +306,9 @@ jobs:
           sudo dpkg -i "$font"
           npm install --prefix desktop/screenshots --no-save playwright@1.56.1 pngjs@7.0.0
           desktop/screenshots/node_modules/.bin/playwright install --with-deps chromium
+      # 原生录音页：贴标签时跨过几次导入进度刷新，正在拼的字、光标、草稿都不丢；没存上不冒充已存。合成数据，假宿主。
+      - name: Recording page keeps the label being typed across import progress refreshes
+        run: node desktop/screenshots/recording-page-labels.mjs . screenshots/recording-page
       - name: Build the original website and desktop local-ui
         run: |
           npm ci --prefix website-fixture
