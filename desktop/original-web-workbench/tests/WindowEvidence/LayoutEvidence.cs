@@ -72,8 +72,8 @@ internal static class LayoutEvidence
                     var view=overlay??browser;
                     var web=view.CoreWebView2;
                     var query="document.querySelector("+JsonSerializer.Serialize(selector)+")";
-                    // 这几个钮点下去，录音页自己就关了（交给网站），没法再回头问它「点到了没有」。
-                    bool leaves=selector is "#history" or "#remote" or "#import" or "#transfers";
+                    // 这几个钮点下去，录音页自己就关了（交给网站），或者弹出系统的选文件窗口，不再回头问它「点到了没有」。
+                    bool leaves=selector is "#history" or "#remote" or "#import" or "#transfers" or "#rl-transfer-layer .rl-tf-pick";
                     for(int i=0;i<50;i++){
                         var json=await web.ExecuteScriptAsync("""
                             (el=>{

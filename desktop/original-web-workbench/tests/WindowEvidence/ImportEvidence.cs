@@ -79,6 +79,23 @@ internal static class ImportEvidence
                 JsonSerializer.Serialize(new {expression="navigator.userActivation.isActive",returnByValue=true})));
             return doc.RootElement.GetProperty("result").GetProperty("value").GetBoolean();
         }
+        // 等到网站页不再算「刚点过」。往网站页里跑一次脚本（测试自己跑、宿主平时跑都算）就又算点过几秒，
+        // 所以每次先静等 7.5 秒再现读一次；碰巧又被碰过就再等一轮。
+        async Task<bool> Quiet(){
+            for(int i=0;i<5;i++){
+                await Task.Delay(7500);
+                if(!await Active())return true;
+            }
+            return false;
+        }
+        async Task<KeyValuePair<IntPtr,string>[]> Opened(Dictionary<IntPtr,string> known){
+            for(int i=0;i<100;i++){
+                await Task.Delay(100);
+                var found=Dialogs().Where(pair=>!known.ContainsKey(pair.Key)).ToArray();
+                if(found.Length>0)return found;
+            }
+            return [];
+        }
         async Task<JsonElement> Saved(){
             await js("window.savedLabels=null;fetch('/__fixture/recording-labels',{cache:'no-store'}).then(r=>r.json()).then(rows=>window.savedLabels=rows)");
             await wait("window.savedLabels");
@@ -167,15 +184,14 @@ internal static class ImportEvidence
         capture.Mark("Import progress opens the website's progress window with its own import button, no file dialog");
         await capture.Still("import-4-progress-window");
 
-        // 4 分清是谁让选文件窗口弹得出来。网站页静置 6 秒后不再算「本人刚点过」；这时不带许可去叫，Chromium 不给弹，
+        // 4 分清是谁让选文件窗口弹得出来。网站页静下来以后不再算「本人刚点过」；这时不带许可去叫，Chromium 不给弹，
         //   进度窗口里的「导入录音」就是备用的那条路。
         await Task.Delay(6000);
         bool idle=await Active();
         await js("1");
         bool afterScript=await Active();
-        capture.Mark($"Website user activation: after 6 s idle={idle}, right after ExecuteScriptAsync={afterScript}");
-        await Task.Delay(6000);
-        bool quiet=!await Active();
+        capture.Mark($"Website page counts as just clicked: after 6 s of nothing={idle}, right after ExecuteScriptAsync={afterScript}");
+        bool quiet=await Quiet();
         var call=typeof(OriginalUiWindow).GetMethod("WebsiteCallAsync",flags,null,new[]{typeof(string),typeof(object),typeof(bool)},null)
             ?? throw new MissingMethodException("WebsiteCallAsync(string,object,bool)");
         before=Dialogs();
@@ -184,7 +200,23 @@ internal static class ImportEvidence
         stray=Dialogs().Where(pair=>!before.ContainsKey(pair.Key)).ToArray();
         await CloseDialogs(stray.Select(pair=>pair.Key));
         capture.Mark($"Without the click permit (page idle={quiet}): website answered {silent.GetRawText()}, file dialogs opened={stray.Length}");
-        if(quiet && stray.Length>0)throw new IOException("A file dialog opened without the owner's click: "+string.Join(", ",stray.Select(pair=>pair.Value)));
+        if(!quiet)throw new IOException("The website page never went idle, so the call without the click permit proves nothing");
+        if(stray.Length>0)throw new IOException("A file dialog opened without the owner's click: "+string.Join(", ",stray.Select(pair=>pair.Value)));
+        await wait(progressWindow);
+
+        //   备用的路：进度窗口里网站自己的「导入录音」，本人在网站页上点一下，选文件窗口照样弹。只关掉，不选文件。
+        before=Dialogs();
+        await target("#rl-transfer-layer .rl-tf-pick",null,true,true);
+        var fallback=await Opened(before);
+        capture.Mark($"Click on the progress window's own 导入录音: file dialogs opened={fallback.Length} "+string.Join(", ",fallback.Select(pair=>pair.Value)));
+        try{
+            if(fallback.Length>0){
+                await Task.Delay(600);
+                LatestWebsiteEvidence.ShotAround(window,Path.Combine(output,"screen-import-4b-fallback-file-dialog.png"));
+            }
+        }finally{await CloseDialogs(fallback.Select(pair=>pair.Key));}
+        if(fallback.Length!=1 || Dialogs().Keys.Any(hwnd=>fallback.Any(pair=>pair.Key==hwnd)))
+            throw new IOException("The progress window's own 导入录音 must open one file dialog that closes again, got "+fallback.Length);
         await wait(progressWindow);
 
         // 5 原生一击：在原生录音页点「导入录音」，宿主带着「本人点的」去叫网站，系统的选文件窗口直接弹出。只关掉，不选文件。
@@ -192,15 +224,10 @@ internal static class ImportEvidence
         await target("#rl-transfer-layer .rl-tf-close",null,true,true);
         await wait("!(document.querySelector('#rl-transfer-layer .rl-transfer')?.offsetWidth>0) && document.querySelector('#site-nav [data-desktop-recordings]')?.offsetWidth>0");
         page=await OpenLibrary();
-        await Task.Delay(6000); // 让上面那些点击和脚本留下的「刚点过」过期，这一下只靠宿主带去的许可
-        bool stale=await Active();
+        bool stale=!await Quiet(); // 等上面那些点击和脚本留下的「刚点过」过期，这一下只靠宿主带去的许可
         before=Dialogs();
         await target("#import",page,true,true);
-        KeyValuePair<IntPtr,string>[] picker=[];
-        for(int i=0;i<100 && picker.Length==0;i++){
-            await Task.Delay(100);
-            picker=Dialogs().Where(pair=>!before.ContainsKey(pair.Key)).ToArray();
-        }
+        var picker=await Opened(before);
         capture.Mark($"Native click on 导入录音 (website activation before the click={stale}): file dialogs opened={picker.Length} "+string.Join(", ",picker.Select(pair=>pair.Value)));
         try{
             if(picker.Length>0){
@@ -214,6 +241,7 @@ internal static class ImportEvidence
         await Task.Delay(500);
         capture.Mark("File dialog cancelled, website cancel events="+await js("window.importCancels"));
         await capture.Still("import-6-after-cancel");
+        if(stale)throw new IOException("The website page never went idle before the native click, so it does not show what the click permit does");
         if(picker.Length!=1)throw new IOException("Native 导入录音 must open exactly one file dialog, got "+picker.Length);
         if(File.Exists(uploaded))throw new IOException("This walkthrough must not upload: "+File.ReadAllText(uploaded));
         capture.Mark("No recording upload was attempted");
