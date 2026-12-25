@@ -233,7 +233,7 @@ internal static class Program
                     if(!library.List().Single().Unclassified || model.Processing || await freshPage.ExecuteScriptAsync("!document.querySelector('#classify').hidden && !document.querySelector('#modes').open")!="true")
                         throw new IOException("Unclassified recording must stay local");
                     await PageShot(freshPage,"03-pending");
-                    if(await freshPage.ExecuteScriptAsync("Array.from(document.querySelectorAll('[data-filter]'),x=>x.dataset.filter).join(',')==='diary,long' && document.querySelectorAll('.mode-card').length===2 && !document.querySelector('[data-mode=note],header #settings,header #history')")!="true")
+                    if(await freshPage.ExecuteScriptAsync("Array.from(document.querySelectorAll('[data-filter]:not([hidden])'),x=>x.dataset.filter).join(',')==='diary,long' && document.querySelectorAll('.mode-card').length===2 && !document.querySelector('[data-mode=note],header #settings,header #history')")!="true")
                         throw new IOException("Unexpected recording choices or duplicate navigation");
                     // Supply exactly the JSON the host would post after the new site's recordingIndex.
                     // The pinned old page stays unmodified. No cloud media request is issued.
@@ -408,7 +408,152 @@ internal static class Program
                     if(!seen.Contains("labels,import-demo,合成新标签,") || !seen.Contains("labels,import-demo,合成存不上,") || !seen.Contains("transfers") ||
                         !seen.Any(call=>call.StartsWith("tools,True,False,")) || !seen.Contains("tools,True,True,True") || seen.Count(call=>call.StartsWith("tools,"))!=2)
                         throw new IOException("Unexpected site bridge calls: "+string.Join(" | ",seen));
-                    await recorder.Shutdown();code=0;return;
+                    // 真正的 Windows 安装版、系统另存为对话框和 WebView2，声音及网站响应均为合成数据。
+                    var archive=new HistoryFixture();
+                    model.History=archive;
+                    async Task<CoreWebView2> HistoryPage(){
+                        await owner.Core.ExecuteScriptAsync("document.querySelector('[data-desktop-recordings]').click()");
+                        await Wait(()=>SitePage()!=null,30,"侧栏未打开录音库");
+                        var page=SitePage()!;
+                        await Reach(page,"!q('#historyTab').hidden && !q('#import').hidden","未显示历史录音和导入");
+                        await page.ExecuteScriptAsync("document.querySelector('#historyTab').click()");
+                        await Reach(page,"q('#list h3')?.textContent==='2018年3月' && !q('#player').hidden && !q('#historySave').hidden && q('.tabs').hidden && q('#delete').hidden && q('#retry').hidden","历史录音详情不完整");
+                        return page;
+                    }
+                    sitePage=await HistoryPage();
+                    await Reach(sitePage,"q('#player').preload==='none' && !Number.isFinite(q('#player').duration) && q('#meta').textContent.includes('0:10')","回听前应只显示目录时长");
+                    if(!archive.Starts.IsEmpty)throw new IOException("打开了列表就读取了原声");
+                    await sitePage.CallDevToolsProtocolMethodAsync("Runtime.evaluate",JsonSerializer.Serialize(new {
+                        expression="document.querySelector('#player').play()",userGesture=true,awaitPromise=true})).WaitAsync(TimeSpan.FromSeconds(20));
+                    await Reach(sitePage,"Math.abs(q('#player').duration-10)<.02 && q('#player').currentTime>3.25","未加载真实时长或播放未越过第一段");
+                    if(!archive.Starts.Any(start=>start>=512*1024))throw new IOException("未取第二段历史原声");
+                    await sitePage.ExecuteScriptAsync("document.querySelector('#player').pause();document.querySelector('#player').currentTime=8.6");
+                    await Reach(sitePage,"!q('#player').seeking && Math.abs(q('#player').currentTime-8.6)<.1","历史原声未跨段快进");
+                    await PageShot(sitePage,"history-playback");
+                    await sitePage.ExecuteScriptAsync("document.querySelector('#player').currentTime=.4");
+                    await Reach(sitePage,"!q('#player').seeking && Math.abs(q('#player').currentTime-.4)<.1","历史原声未跨段回拖");
+                    await sitePage.ExecuteScriptAsync("document.querySelector('[name=pending]').click();document.querySelector('#historyForm button[type=submit]').click()");
+                    await Reach(sitePage,"q('#list h3')?.textContent==='日期待核' && q('#status').textContent.includes('未取得原声') && q('#player').hidden && q('#historySave').hidden && q('#list button:only-of-type')!==null","日期待核或缺件处理不正确");
+                    await PageShot(sitePage,"history-pending");
+                    await sitePage.ExecuteScriptAsync("document.querySelector('#historyForm button[type=reset]').click()");
+                    await Reach(sitePage,"!q('#historySave').hidden && !q('#detail').hidden","清空筛选后没有原件");
+                    // overwrite 有值时，系统必须先弹出写明这个文件的确认窗。截下整屏，再点「是」或「否」。
+                    Task SaveAs(string? savePath,bool? overwrite=null)=>OwnedRestoreDialogs.SaveHistory(owner,
+                        ()=>sitePage.ExecuteScriptAsync("document.querySelector('#historySave').click()"),savePath,overwrite,()=>{
+                            var area=System.Windows.Forms.Screen.PrimaryScreen!.Bounds;
+                            using var screen=new System.Drawing.Bitmap(area.Width,area.Height);
+                            using(var g=System.Drawing.Graphics.FromImage(screen))g.CopyFromScreen(area.Location,System.Drawing.Point.Empty,area.Size);
+                            screen.Save(Path.Combine(evidence,overwrite==true?"history-overwrite-confirm-yes.png":"history-overwrite-confirm-no.png"));
+                        });
+                    object? InvokeHost(string method)=>typeof(OriginalUiWindow).GetMethod(method,hidden)!.Invoke(owner,null);
+                    bool CanFollow()=>(bool)InvokeHost("CanFollowWebsite")!;
+                    async Task LeaveAndCheckIdle(string outcome){
+                        await sitePage.ExecuteScriptAsync("document.querySelector('#back').click()");
+                        await Wait(()=>SitePage()==null && CanFollow(),15,outcome+"后保留的下载提示阻止了自动更新");
+                    }
+                    const string result="q('#historyDownloads').textContent.includes('合成音轨 · 植物观察') && q('#historyDownloads').textContent.includes";
+                    await SaveAs(null);
+                    await Reach(sitePage,result+"('已取消下载')","关闭另存为后未提示取消");
+                    var destination=Path.Combine(root,"history-original.wav");
+                    archive.Starts.Clear();
+                    archive.Hold=new(TaskCreationOptions.RunContinuationsAsynchronously);
+                    await SaveAs(destination);
+                    await Wait(()=>archive.Starts.Count>=2,15,"等待第二段时应能取消");
+                    await Reach(sitePage,"q('#historyDownloads button')?.textContent==='取消下载'","未显示取消下载");
+                    await sitePage.ExecuteScriptAsync("document.querySelector('#historyDownloads button').click()");
+                    await Reach(sitePage,result+"('已取消下载') && !q('#historySave').disabled","下载途中取消没有提示");
+                    if(File.Exists(destination) || Directory.EnumerateFiles(root,"*.part").Any())throw new IOException("取消后留下了残件");
+                    await LeaveAndCheckIdle("取消");
+                    sitePage=await HistoryPage();
+                    archive.Starts.Clear();
+                    archive.Fail=true;
+                    await SaveAs(destination);
+                    await Wait(()=>archive.Starts.Count>=2,15,"未分段下载");
+                    await sitePage.ExecuteScriptAsync("document.querySelector('#list button:last-of-type').click()");
+                    archive.Hold!.SetResult();
+                    await Reach(sitePage,result+"('下载失败') && q('#title').textContent.includes('未找到原声')","切换条目后没有按原题提示下载失败");
+                    await PageShot(sitePage,"history-save-failed");
+                    if(File.Exists(destination) || Directory.EnumerateFiles(root,"*.part").Any())throw new IOException("失败后留下了残件");
+                    await LeaveAndCheckIdle("失败");
+                    sitePage=await HistoryPage();
+                    archive.Starts.Clear();
+                    archive.Fail=false;
+                    const string oldContent="合成旧文件，确认覆盖后要等全部分段写完才替换";
+                    File.WriteAllText(destination,oldContent);
+                    var oldWritten=File.GetLastWriteTimeUtc(destination);
+                    // 同名文件已存在，在确认窗里选「否」：原文件一个字节都不动，也不去取原声。
+                    await SaveAs(destination,overwrite:false);
+                    await Reach(sitePage,result+"('已取消下载') && !q('#historySave').disabled","不覆盖同名文件后没有提示取消");
+                    if(File.ReadAllText(destination)!=oldContent || File.GetLastWriteTimeUtc(destination)!=oldWritten ||
+                        !archive.Starts.IsEmpty || Directory.EnumerateFiles(root,"*.part").Any())
+                        throw new IOException("选了不覆盖，原文件却被动过或仍去下载");
+                    await PageShot(sitePage,"history-overwrite-declined");
+                    Console.WriteLine("History overwrite declined: Windows asked, original file and timestamp unchanged, no audio requested");
+                    archive.Hold=new(TaskCreationOptions.RunContinuationsAsynchronously);
+                    await SaveAs(destination,overwrite:true);
+                    await Wait(()=>archive.Starts.Count>=2,15,"另存为未实际下载");
+                    if(File.ReadAllText(destination)!=oldContent)throw new IOException("尚未下完就覆盖了原文件");
+                    await sitePage.ExecuteScriptAsync("document.querySelector('#back').click()");
+                    await Wait(()=>SitePage()==null,30,"下载时无法返回");
+                    // 切到别的工作台页面并最小化。给自动更新一个合成目标，调用实际换页入口。
+                    await owner.Core.ExecuteScriptAsync("document.querySelector('#site-nav [data-nav=todos]').click()");
+                    await Until("!!document.querySelector('#site-nav .nav-item.active[data-nav=todos]')");
+                    await owner.Core.ExecuteScriptAsync("document.querySelector('#site-nav [data-nav=settings]').click()");
+                    await Until("!!document.querySelector('[data-action=settings-tab][data-tab=todo]')");
+                    if(CanFollow())throw new IOException("切页后仍在下载却允许自动更新");
+                    var targetField=typeof(OriginalUiWindow).GetField("followTarget",hidden)!;
+                    var previousTarget=targetField.GetValue(owner);
+                    string update=new('f',64);
+                    var generation=Host("websiteGeneration");
+                    var state=owner.WindowState;
+                    try{
+                        owner.WindowState=WindowState.Minimized;
+                        targetField.SetValue(owner,update);
+                        await (Task)InvokeHost("TryFollowWebsiteAsync")!;
+                        if(InvokeHost("WebsiteOutOfSight") is not true || CanFollow() ||
+                            !Equals(Host("websiteGeneration"),generation) || !Equals(Host("followTarget"),update))
+                            throw new IOException("最小化时自动更新没有等待下载完成");
+                    }finally{
+                        targetField.SetValue(owner,previousTarget);
+                        owner.WindowState=state;
+                        owner.Activate();
+                    }
+                    archive.Hold!.SetResult();
+                    await Wait(CanFollow,15,"下载成功后没有恢复自动更新");
+                    if(!File.ReadAllBytes(destination).SequenceEqual(archive.Audio) || archive.Starts.Count<4)
+                        throw new IOException("下载原件与合成原件不一致");
+                    Console.WriteLine("History overwrite accepted: old file kept until every part arrived, then replaced byte for byte");
+                    sitePage=await HistoryPage();
+                    await Reach(sitePage,result+"('已下载原件')","重新打开未显示原下载结果");
+                    await PageShot(sitePage,"history-saved");
+                    await sitePage.ExecuteScriptAsync("document.querySelector('#historyDownloads button').click();document.querySelector('[data-filter=long]').click();document.querySelector('[data-recording-id=\"site:import-demo\"]').click()");
+                    await Reach(sitePage,"q('#historyForm').hidden && !!q('#labelEdit') && !q('#transfers').hidden && q('#historyDownloads').hidden","返回长录音后标签和导入失效");
+                    await PageShot(sitePage,"history-return-long");
+                    await sitePage.ExecuteScriptAsync("document.querySelector('[data-filter=diary]').click()");
+                    await PageShot(sitePage,"history-return-diary");
+                    await sitePage.ExecuteScriptAsync("document.querySelector('#back').click()");
+                    await Wait(()=>SitePage()==null,30,"历史录音走查结束后录音库没有关闭");
+                    // 分别进入注销和退出的原生清理路径，两个用例都在写入第一段后停住传输。
+                    async Task HoldDownload(){
+                        sitePage=await HistoryPage();
+                        await Reach(sitePage,"q('#historyDownloads').hidden","重新登录后仍显示先前的下载");
+                        archive.Starts.Clear();
+                        archive.Hold=new(TaskCreationOptions.RunContinuationsAsynchronously);
+                        await SaveAs(destination);
+                        await Wait(()=>archive.Starts.Count>=2 && Directory.EnumerateFiles(root,"*.part").Any(),15,"未开始分段保存");
+                    }
+                    bool Cleaned()=>Host("historyDownloads") is System.Collections.IDictionary {Count:0} &&
+                        !File.Exists(destination) && !Directory.EnumerateFiles(root,"*.part").Any();
+                    File.Delete(destination);
+                    await HoldDownload();
+                    InvokeHost("LockNativeLogin");
+                    await Wait(()=>SitePage()==null && Cleaned(),15,"注销后没有清理下载");
+                    owner.Core.Reload();
+                    await Wait(()=>Host("websiteReady") is true && Host("recordingLibrary")!=null && owner.Caption.Widget.IsEnabled,90,"合成账号重新登录失败");
+                    await HoldDownload();
+                    await (Task)InvokeHost("AuthorizeWindowClose")!;
+                    if(!Cleaned() || Host("closeAuthorized") is not true)throw new IOException("应用退出时未等下载清理完");
+                    code=0;return;
                 }
                 if(local==null)throw new IOException("Missing migration fixture");
                 await owner.Core.ExecuteScriptAsync("document.querySelector('[data-nav=settings]').click()");
@@ -781,6 +926,7 @@ internal static class Program
         internal readonly List<JsonObject> Reports=new();
         internal readonly List<string> Deletes=new();
         internal int EnabledChecks;
+        internal HistoryFixture? History;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken cancel){
             HttpResponseMessage Ok(object data)=>new(HttpStatusCode.OK){Content=new StringContent(JsonSerializer.Serialize(new {data}))};
             if(request.RequestUri!.Host!="haoduoyu.xyz")throw new IOException("Unexpected destination");
@@ -790,6 +936,22 @@ internal static class Program
             if(path.StartsWith("/api/v1/recording") && path!="/api/v1/recording/process" &&
                 (request.Headers.GetValues("X-Public-Business").Single()!="1" || request.Headers.GetValues("Origin").Single()!="https://haoduoyu.xyz"))
                 throw new IOException("Recording library request without website headers");
+            if(History is {} history && request.Headers.Contains("X-Diary-Owner")){
+                const string play="55555555-2222-4222-8222-000000000001";
+                if(request.Method!=HttpMethod.Get || request.Headers.GetValues("X-Diary-Owner").Single()!=new string('3',64))
+                    throw new IOException("Unexpected history owner or method");
+                if(path=="/api/v1/recordings/enabled")
+                    return Ok(new {enabled=true,diaryPage=true,diaryScope=new string('3',64),historyRecordings=true});
+                if(path=="/api/v1/history-recordings"){
+                    var items=new List<object>();
+                    if(!request.RequestUri.Query.Contains("pending=1"))
+                        items.Add(new {title="合成音轨 · 植物观察",date="2018-03-04",duration_ms=10000,status="normal",play,extension=".wav"});
+                    items.Add(new {title="合成音轨 · 未找到原声",status="missing_audio",raw_date_hint="春季"});
+                    return Ok(new {items,next=(int?)null});
+                }
+                if(path=="/api/v1/history-recordings/audio/"+play)return await history.Part(request,cancel);
+                throw new IOException("Unexpected history request");
+            }
             if(path=="/api/v1/recordings/enabled"){Interlocked.Increment(ref EnabledChecks);return Ok(new {enabled=LibraryOn});}
             if(path=="/api/v1/recordings" && request.Method==HttpMethod.Post){
                 if(!LibraryOn)return new(HttpStatusCode.NotFound);

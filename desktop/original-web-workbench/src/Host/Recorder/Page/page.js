@@ -1,3 +1,4 @@
+import {historyView} from './history.mjs';
 import {catalog,labelNames,libraryRows} from './catalog.mjs';
 let local = [], cloud = [], bridge = false;
 const removedDesktop = new Set();
@@ -14,10 +15,25 @@ const site = {labels: 'none', choices: [], canImport: false, transfers: null};
 let labelEdit = '', labelBusy = false, labelFocus = false, labelTimer = 0, transferTimer = 0;
 // labelDraft：输入框里正在存的那几个字（存上了才清，没存上原样留着）；labelDone：点「完成」时顺手存的，存上了才收起编辑。
 let labelDraft = '', labelDone = false;
+const archive = historyView(el, render);
+let beforeHistory = '';
+function leaveHistory() {
+  archive.close();
+  selected = beforeHistory;
+  filter = '';
+}
 const filters = document.querySelectorAll('[data-filter]');
 for (const button of filters) button.onclick = () => {
-  filter = filter === button.dataset.filter ? '' : button.dataset.filter;
+  const next = filter === button.dataset.filter ? '' : button.dataset.filter;
+  if (filter === 'history') leaveHistory();
+  filter = next;
   managementId = '';
+  if (filter === 'history') {
+    beforeHistory = selected;
+    selected = '';
+    archive.open();
+    return;
+  }
   render();
 };
 const MODES = {note: '随手记', diary: '日记', long: '长录音'};
@@ -173,20 +189,27 @@ function render() {
   const query = el('search').value.trim().toLocaleLowerCase();
   for (const button of filters) button.setAttribute('aria-pressed', String(filter === button.dataset.filter));
   paintImport();
-  paintFilters();
-  const {items, recovery} = libraryRows(rows,filter,query,from,label);
+  const historical = filter === 'history';
+  el('historyForm').hidden = !historical;
+  for (const id of ['origin','search','catalogNotice','listNotice']) el(id).hidden = historical;
+  if (historical) el('labelFilter').hidden = el('labelNotice').hidden = true;
+  else paintFilters();
+  const {items, recovery} = historical ? {items: archive.items, recovery: []} : libraryRows(rows,filter,query,from,label);
   // An explicit host request may reopen a single older job for repair or readback.
   const requested = rows.find(item => item.id === managementId);
   if (requested && !query && !filter && !from && !label && !items.includes(requested) && !recovery.includes(requested)) recovery.push(requested);
   const open = el('recovery')?.open || recovery.some(item => item.id === managementId);
   const row = items.find(r => r.id === selected) || (open && recovery.find(r => r.id === selected)) || items[0] || (open && recovery[0]) || null;
   selected = row?.id || '';
+  archive.download(historical ? row : null);
+  const metadata = r => [r.date, r.duration].filter(Boolean).join(' · ');
   const card = r => {
     const button = document.createElement('button');
     button.dataset.recordingId = r.id;
+    button.classList.toggle('warning', !!r.warning);
     button.classList.toggle('failed',!!r.failed); // 网站上的条目不带这一项：不带就不是失败，别标红
     button.setAttribute('aria-current',String(r.id === selected));
-    for (const [tag,text] of [['strong',r.title],['small',r.date+' · '+r.duration],['small',r.listStatus || r.status]]) {
+    for (const [tag,text] of [['strong',r.title],['small',metadata(r)],['small',r.listStatus || r.status]]) {
       const label = document.createElement(tag);
       label.textContent = text;
       if (tag === 'strong' && MODES[r.mode]) {
@@ -223,7 +246,17 @@ function render() {
     item.append(setup);
     return item;
   };
-  el('list').replaceChildren(...items.map(card));
+  const cards = document.createDocumentFragment();
+  let month;
+  for (const item of items) {
+    if (historical && month !== item.month) {
+      const heading = document.createElement('h3');
+      heading.textContent = month = item.month;
+      cards.append(heading);
+    }
+    cards.append(card(item));
+  }
+  el('list').replaceChildren(cards);
   if (recovery.length) {
     const details = document.createElement('details'), summary = document.createElement('summary');
     details.id = 'recovery';
@@ -238,16 +271,28 @@ function render() {
     };
     el('list').append(details);
   }
-  const next = row?.hasAudio ? 'https://audio.recordings.invalid/'+row.id+'/'+encodeURIComponent('音频.mp3') : '';
+  const next = !row?.hasAudio ? '' : historical ? 'https://audio.recordings.invalid/history/' + row.play
+    : 'https://audio.recordings.invalid/' + row.id + '/' + encodeURIComponent('音频.mp3');
   if (source !== next) {
+    el('player').pause();
     source = next;
+    el('player').preload = historical ? 'none' : 'metadata';
+    // The embedded browser's own download is blocked. Use the native save dialog.
+    el('player').controlsList.toggle('nodownload', historical);
+    el('player').onerror = historical && next ? () => {
+      if (source === next) el('notice').textContent = el('player').error?.code === 3
+        ? '解码失败，可下载原件后尝试其他播放器。'
+        : '无法播放，请核对网络和访问权限，或下载原件后尝试其他播放器。';
+    } : null;
     if (next) el('player').src=next;
-    else el('player').removeAttribute('src');
-    el('player').load();
+    else {
+      el('player').removeAttribute('src');
+      el('player').load();
+    }
   }
   el('detail').hidden=!row;
   el('empty').hidden=!!row;
-  el('empty').textContent=query || filter || from || label?'没有找到匹配的录音。':recovery.length?'展开录音管理可处理未完成的录音。':'还没有录音。';
+  el('empty').textContent=historical ? archive.empty : query || filter || from || label?'没有找到匹配的录音。':recovery.length?'展开录音管理可处理未完成的录音。':'还没有录音。';
   paintLabels(row);
   if (!row) return;
   el('remote').hidden=!row.remote;
@@ -255,7 +300,7 @@ function render() {
   el('delete').hidden=!!row.siteOnly;
   el('classify').hidden=row.siteOnly || !row.unclassified;
   el('title').textContent=row.title;
-  el('meta').textContent=row.date+' · '+row.duration;
+  el('meta').textContent=metadata(row);
   if (MODES[row.mode]) chip(row.mode, el('modeChip')); else el('modeChip').hidden = true;
   el('places').replaceChildren(...(row.places || []).map(place => {
     const tag = document.createElement('span');
@@ -264,6 +309,7 @@ function render() {
     return tag;
   }));
   el('status').textContent=row.status;
+  el('status').classList.toggle('warning', !!row.warning);
   el('status').classList.toggle('failed',!!row.failed);
   el('drive').hidden=!row.hasFolder;
   el('retry').hidden=!row.canRetry;
@@ -278,7 +324,8 @@ function render() {
   el('summary').setAttribute('aria-pressed',String(tab==='analysis'));
   el('full').setAttribute('aria-pressed',String(tab==='transcript'));
   document.querySelector('.tabs').hidden=row.siteOnly || row.unclassified || row.failed || row.needsStart || !!row.setupHint;
-  if(row.siteOnly)el('body').textContent=row.analysis || '打开详情查看原声和整理进度。';
+  if(historical)el('body').textContent='历史录音只供回听和下载。原声留在 Drive，不会自动转写、总结或写入日记。';
+  else if(row.siteOnly)el('body').textContent=row.analysis || '打开详情查看原声和整理进度。';
   else if(row.unclassified)el('body').textContent='原音已存本机，可以先回听，再选择分类。';
   else if(row.failed)el('body').textContent='这条没整理成功：'+row.status.replace(/^失败 · /,'')+' 可以'+(row.canRetry?'点「重试」再试一次，或':'在保留原音后')+'删除它。';
   else if(row.needsStart)el('body').textContent='这条是更新前录的，还没转成文字。点「转成文字」只整理这一条，会用网站上的 API 额度。';
@@ -366,6 +413,17 @@ el('saveModes').onclick = () => {
 };
 el('copy').onclick=()=>send(tab==='analysis'?'copyAnalysis':'copyTranscript');
 chrome.webview.addEventListener('message',({data})=>{
+  if (data.historyRecordings !== undefined) {
+    const enabled = data.historyRecordings === true;
+    el('historyTab').hidden = !enabled;
+    document.querySelector('[data-filter=diary]').textContent = enabled ? '语音速记（日记）' : '日记';
+    if (!enabled) {
+      archive.transfers([]);
+      if (filter === 'history') leaveHistory();
+    }
+  }
+  if (data.historyDownloads) archive.transfers(data.historyDownloads);
+  if (data.historyPage || data.historyFailed) archive.receive(data);
   if(data.deletedId){
     local=local.filter(row=>row.id!==data.deletedId);
     if(data.deletedSiteId)removedDesktop.add(data.deletedSiteId.toLowerCase());
@@ -424,7 +482,7 @@ chrome.webview.addEventListener('message',({data})=>{
     cloud=cloud.filter(row=>row?.source!=='desktop' || !removedDesktop.has(String(row.id).toLowerCase()));
     rows=catalog(local,cloud);
   }
-  if(data.select){filter='';el('search').value='';selected=managementId=data.select;}
+  if(data.select){if(filter==='history')leaveHistory();filter='';el('search').value='';selected=managementId=data.select;}
   if(data.notice!==undefined && (!data.forId || data.forId===selected)) el('notice').textContent=data.notice;
   render();
   if(data.classify)openModes(rows.find(r=>r.id===data.classify));
@@ -446,7 +504,7 @@ addEventListener('keydown', event => {
   // Esc 先归小窗、搜索框里的字和播放器，都用不上时才关上录音库。
   if (event.key !== 'Escape' || document.querySelector('dialog[open]')) return;
   const target = event.target;
-  if (target === el('search') && target.value) return;
+  if (target?.type === 'search' && target.value) return;
   if (target?.id === 'labelNew') { labelEdit = ''; render(); return; }
   if (target === el('player')) { target.blur(); return; }
   goBack();

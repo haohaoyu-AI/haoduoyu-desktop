@@ -199,6 +199,9 @@ internal static class RecordingEvidence
             for(int i=0;i<80 && await core.ExecuteScriptAsync("document.querySelector('#listNotice').textContent.includes('已删除')")!="true";i++)await Task.Delay(100);
             if(Directory.Exists(failedDir))throw new IOException("Failed recording still in queue after deletion");
             await Check("document.querySelector('#listNotice').textContent.includes('12-03 15:00')");
+            // The pinned website predates the history capability. A denied probe
+            // must leave this local reader usable and the optional entry hidden.
+            await Check("!document.querySelector('#historyTab:not([hidden])')");
             await Shot("delete-4-removed");
             await core.ExecuteScriptAsync("document.querySelector('#back').click()");
             for(int n=0;typeof(OriginalUiWindow).GetField("recordingPage",flags)!.GetValue(window)!=null;n++){

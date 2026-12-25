@@ -89,7 +89,7 @@ internal sealed partial class OriginalUiWindow
         }
         var identity=new RecordingIdentity(owner,workspace);
         if(recordingIdentity==identity)return true;
-        if(recordingIdentity!=RecordingIdentity.Locked)CloseRecordings();
+        if(recordingIdentity!=RecordingIdentity.Locked){_=StopHistoryDownloads();CloseRecordings();}
         recordingIdentity=identity;
         if(widgetRecorder!=null){
             widgetRecorder.Unlock(identity);

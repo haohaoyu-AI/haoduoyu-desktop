@@ -1,3 +1,7 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
@@ -32,11 +36,26 @@ internal static class OwnedRestoreDialogs
         ChoosePath(owner, "保存并校验本机备份", "将导入前备份保存到独立的本地位置", syntheticFile,
             saveDefaultPrefix: "Haoduoyu-import-backup-", byCaption: true, privateDesktop: privateDesktop);
 
+    // overwrite: null = the target is new and no confirmation may be needed; true / false = the target exists,
+    // Windows must ask, and the test answers Yes / No on that question. No leaves the picker open, then cancels it.
+    internal static Task SaveHistory(Window owner, Func<Task> click, string? syntheticFile, bool? overwrite = null,
+        Action? onConfirmation = null)
+    {
+        if (overwrite.HasValue && (System.IO.Path.GetFileName(syntheticFile) != "history-original.wav" || !System.IO.File.Exists(syntheticFile)))
+            throw new InvalidOperationException("Overwrite requires the existing synthetic history file.");
+        return ChoosePath(owner, "", "下载历史录音原件", syntheticFile, saveDefaultPrefix: "合成音轨",
+            privateDesktop: true, click: click, extension: ".wav", overwrite: overwrite, onConfirmation: onConfirmation);
+    }
+
     private static Task ChoosePath(Window owner, string selector, string title, string? syntheticFile,
-        string? saveDefaultPrefix = null, bool byCaption = false, bool privateDesktop = false)
+        string? saveDefaultPrefix = null, bool byCaption = false, bool privateDesktop = false, Func<Task>? click = null,
+        string extension = ".json", bool? overwrite = null, Action? onConfirmation = null)
     {
         nint selectedEdit = 0;
         nint saveButton = 0;
+        nint verifiedPicker = 0;
+        nint confirmation = 0;
+        var confirmationTicks = 0;
         var saveStage = 0;
         var diagnostic = "no owned dialog inspected";
         return Act(owner, selector, title, handle =>
@@ -69,10 +88,61 @@ internal static class OwnedRestoreDialogs
             var posted = PostMessage(accept, ButtonClickMessage, 0, 0);
             diagnostic = posted ? "accept click posted" : "accept click could not be posted";
             return posted;
-        }, () => diagnostic, byCaption);
+        }, () => diagnostic, byCaption, click);
 
         bool ActOnSave(nint handle)
         {
+            if (saveStage == 3)
+            {
+                // Only the confirmation opened by the exact picker whose path we verified. Its caption is not
+                // fixed: Windows reuses the picker's own title. Identify it by owner, full target path and Yes/No.
+                if (handle != verifiedPicker || IsWindowEnabled(handle)) return false;
+                var thread = GetCurrentThreadId();
+                var windows = new List<nint>();
+                EnumThreadWindows(thread, (candidate, _) => { windows.Add(candidate); return true; }, 0);
+                var dialogs = windows.Where(w => GetWindow(w, OwnerWindow) == handle && IsWindowVisible(w) &&
+                    GetWindowThreadProcessId(w, out var process) == thread && process == Environment.ProcessId &&
+                    ClassName(w) == "#32770").ToArray();
+                if (dialogs.Length != 1) return false;
+                var target = System.IO.Path.GetFullPath(syntheticFile!);
+                var children = ChildWindows(dialogs[0]);
+                if (!children.Any(child => ClassName(child) == "Static" && IsWindowVisible(child) &&
+                    WindowText(child).Contains(target, StringComparison.OrdinalIgnoreCase)))
+                {
+                    diagnostic = "the picker's owned dialog does not name the exact existing target";
+                    return false;
+                }
+                var buttons = children.Where(IsNativeButton).ToArray();
+                var yes = buttons.Where(b => GetDlgCtrlID(b) == 6).ToArray();
+                var no = buttons.Where(b => GetDlgCtrlID(b) == 7).ToArray();
+                if (yes.Length != 1 || no.Length != 1)
+                {
+                    diagnostic = "the overwrite confirmation does not offer exactly one Yes and one No";
+                    return false;
+                }
+                // Let the dialog paint before the caller captures it.
+                if (confirmationTicks++ < 10) return false;
+                confirmation = dialogs[0];
+                onConfirmation?.Invoke();
+                if (!PostMessage(overwrite == true ? yes[0] : no[0], ButtonClickMessage, 0, 0))
+                    throw new InvalidOperationException("The overwrite confirmation refused the click.");
+                if (overwrite == true) return true;
+                saveStage = 4;
+                diagnostic = "No clicked; waiting for the picker to become usable again";
+                return false;
+            }
+            if (saveStage == 4)
+            {
+                // Declining returns to the same picker with the same path. Cancel it like the owner would.
+                if (handle != verifiedPicker || IsWindow(confirmation) || !IsWindowEnabled(handle)) return false;
+                var cancel = GetDlgItem(handle, 2); // documented common dialog IDCANCEL
+                if (!IsNativeButton(cancel))
+                {
+                    diagnostic = "the picker has no enabled Cancel button after No";
+                    return false;
+                }
+                return PostMessage(cancel, ButtonClickMessage, 0, 0);
+            }
             // A dedicated non-input desktop has no global foreground window.
             // Act has already checked the exact owner, process, thread, title and visibility.
             if (!privateDesktop && GetForegroundWindow() != handle)
@@ -82,7 +152,7 @@ internal static class OwnedRestoreDialogs
             }
             if (saveStage == 0)
             {
-                selectedEdit = FindSaveFileNameEdit(handle, saveDefaultPrefix!);
+                selectedEdit = FindSaveFileNameEdit(handle, saveDefaultPrefix!, extension);
                 if (selectedEdit == 0 || !IsChild(handle, selectedEdit))
                 {
                     diagnostic = "no uniquely identified owned filename editor";
@@ -131,6 +201,13 @@ internal static class OwnedRestoreDialogs
                 return false;
             }
             var posted = PostMessage(saveButton, ButtonClickMessage, 0, 0);
+            if (posted && overwrite.HasValue)
+            {
+                saveStage = 3;
+                verifiedPicker = handle;
+                diagnostic = "waiting for the owned overwrite confirmation";
+                return false;
+            }
             diagnostic = posted ? "Save click posted after final verified path" : "Save click could not be posted";
             return posted;
         }
@@ -153,12 +230,16 @@ internal static class OwnedRestoreDialogs
         }, byCaption: byCaption);
 
     private static async Task Act(Window owner, string selector, string title, Func<nint, bool> action,
-        Func<string>? actionDiagnostic = null, bool byCaption = false)
+        Func<string>? actionDiagnostic = null, bool byCaption = false, Func<Task>? click = null)
     {
-        var button = FindButton(owner, selector, byCaption) ??
-            throw new InvalidOperationException("No matching native test control: " + selector);
-        if (new ButtonAutomationPeer(button).GetPattern(PatternInterface.Invoke) is not IInvokeProvider invoke)
-            throw new InvalidOperationException("The test control does not support a native click: " + selector);
+        if (click == null)
+        {
+            var button = FindButton(owner, selector, byCaption) ??
+                throw new InvalidOperationException("No matching native test control: " + selector);
+            if (new ButtonAutomationPeer(button).GetPattern(PatternInterface.Invoke) is not IInvokeProvider invoke)
+                throw new InvalidOperationException("The test control does not support a native click: " + selector);
+            click = () => { invoke.Invoke(); return Task.CompletedTask; };
+        }
         var ownerHandle = new WindowInteropHelper(owner).Handle;
         var thread = GetCurrentThreadId();
         if (ownerHandle == 0 || GetWindowThreadProcessId(ownerHandle, out var process) != thread ||
@@ -198,7 +279,7 @@ internal static class OwnedRestoreDialogs
         timer.Start();
         try
         {
-            invoke.Invoke();
+            await click();
             await completed.Task.WaitAsync(TimeSpan.FromSeconds(25));
         }
         catch (TimeoutException ex)
@@ -258,7 +339,7 @@ internal static class OwnedRestoreDialogs
             ClassName(child) == "Edit" && GetDlgCtrlID(child) == FileNameEdit && IsWindowVisible(child));
     }
 
-    private static nint FindSaveFileNameEdit(nint dialog, string defaultPrefix)
+    private static nint FindSaveFileNameEdit(nint dialog, string defaultPrefix, string extension)
     {
         // The product supplies this exact synthetic-test default filename prefix.
         // Do not select a search field, address bar or an ambiguous edit control.
@@ -267,7 +348,7 @@ internal static class OwnedRestoreDialogs
             if (ClassName(child) != "Edit" || !IsWindowVisible(child) || !IsWindowEnabled(child)) return false;
             var name = WindowText(child);
             return name.StartsWith(defaultPrefix, StringComparison.Ordinal) &&
-                name.EndsWith(".json", StringComparison.OrdinalIgnoreCase);
+                name.EndsWith(extension, StringComparison.OrdinalIgnoreCase);
         }).Take(2).ToArray();
         if (defaults.Length != 0) return defaults.Length == 1 ? defaults[0] : 0;
         // The Windows Save picker exposes its filename edit as 1001 in the modern layout.

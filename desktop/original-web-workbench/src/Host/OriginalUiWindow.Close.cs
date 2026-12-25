@@ -85,6 +85,7 @@ internal sealed partial class OriginalUiWindow
     private async Task AuthorizeWindowClose()
     {
 #if DESKTOP_PRODUCTION && DESKTOP_NATIVE_STICKY_CANDIDATE
+        await StopHistoryDownloads();
         if(widgetRecorder!=null) await widgetRecorder.Shutdown();
 #else
         await Task.CompletedTask;

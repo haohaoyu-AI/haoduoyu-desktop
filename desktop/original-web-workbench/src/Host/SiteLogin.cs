@@ -100,25 +100,37 @@ internal sealed class SiteLoginHandler(HttpMessageHandler inner) : DelegatingHan
         }
         Current();
         if(!await Attach(request,cancel))return Reject();
-        using var check=new HttpRequestMessage(HttpMethod.Get,"https://haoduoyu.xyz/api/v1/auth/me");
-        check.Headers.CacheControl=new(){NoStore=true};
-        check.Headers.TryAddWithoutValidation("Cookie",request.Headers.GetValues("Cookie").Single());
-        using var identity=await base.SendAsync(check,cancel);
-        Current();
-        if(identity.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)return Reject();
-        identity.EnsureSuccessStatusCode();
-        using var doc=JsonDocument.Parse(await identity.Content.ReadAsStringAsync(cancel));
-        if(!doc.RootElement.TryGetProperty("data",out var data) ||
-            !data.TryGetProperty("login",out var login) || login.ValueKind!=JsonValueKind.True ||
-            !data.TryGetProperty("recordingScope",out var scope) || scope.GetString()!=owner)return Reject();
+        string cookie=request.Headers.GetValues("Cookie").Single();
+        if(!await VerifiedOwner(cookie,owner,cancel))return Reject();
         Current();
         var response=await base.SendAsync(request,cancel);
         try{
             Current();
-            if(response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
-                SiteLogin.RecordingRejected?.Invoke(epoch);
+            if(response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden){
+                // An older site may require authorization even for unknown routes.
+                // Only the capability GET gets a second identity check. Never retry
+                // the denied request or use that denial as a grant to the library.
+                bool flag=request.Method==HttpMethod.Get && request.RequestUri!.PathAndQuery=="/api/v1/recordings/enabled";
+                bool expired=!flag || !await VerifiedOwner(cookie,owner,cancel);
+                Current();
+                if(expired)SiteLogin.RecordingRejected?.Invoke(epoch);
+            }
             return response;
         }catch{response.Dispose();throw;}
+    }
+
+    private async Task<bool> VerifiedOwner(string cookie,string owner,CancellationToken cancel)
+    {
+        using var check=new HttpRequestMessage(HttpMethod.Get,"https://haoduoyu.xyz/api/v1/auth/me");
+        check.Headers.CacheControl=new(){NoStore=true};
+        check.Headers.TryAddWithoutValidation("Cookie",cookie);
+        using var identity=await base.SendAsync(check,cancel);
+        if(identity.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)return false;
+        identity.EnsureSuccessStatusCode();
+        using var doc=JsonDocument.Parse(await identity.Content.ReadAsStringAsync(cancel));
+        return doc.RootElement.TryGetProperty("data",out var data) &&
+            data.TryGetProperty("login",out var login) && login.ValueKind==JsonValueKind.True &&
+            data.TryGetProperty("recordingScope",out var scope) && scope.GetString()==owner;
     }
 
     private static async Task<bool> Attach(HttpRequestMessage request, CancellationToken cancellationToken)
