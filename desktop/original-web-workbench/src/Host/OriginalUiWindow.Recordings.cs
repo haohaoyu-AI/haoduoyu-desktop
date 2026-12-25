@@ -323,6 +323,7 @@ internal sealed partial class OriginalUiWindow
         var cancel=libraryLifetime.Token;
         if(recordingLibrary is not {} library || !websiteReady || loginPage)return;
         if(action=="historyList"){await ListHistory(message,cancel);return;}
+        if(action=="historyDismiss"){CancelOrDismissHistoryDownload(id);return;}
         if(action=="historySave"){await SaveHistory(id,cancel);return;}
         if(action=="settings"){widgetRecorder!.Settings(this);return;}
         if(action=="classify"){

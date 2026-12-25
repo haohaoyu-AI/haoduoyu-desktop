@@ -1,3 +1,7 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
@@ -32,8 +36,11 @@ internal static class OwnedRestoreDialogs
         ChoosePath(owner, "保存并校验本机备份", "将导入前备份保存到独立的本地位置", syntheticFile,
             saveDefaultPrefix: "Haoduoyu-import-backup-", byCaption: true, privateDesktop: privateDesktop);
 
+    internal static Task SaveHistory(Window owner, Func<Task> click, string? syntheticFile) =>
+        ChoosePath(owner, "", "下载历史录音原件", syntheticFile, saveDefaultPrefix: "合成音轨", privateDesktop: true, click: click, extension: ".wav");
+
     private static Task ChoosePath(Window owner, string selector, string title, string? syntheticFile,
-        string? saveDefaultPrefix = null, bool byCaption = false, bool privateDesktop = false)
+        string? saveDefaultPrefix = null, bool byCaption = false, bool privateDesktop = false, Func<Task>? click = null, string extension = ".json")
     {
         nint selectedEdit = 0;
         nint saveButton = 0;
@@ -69,7 +76,7 @@ internal static class OwnedRestoreDialogs
             var posted = PostMessage(accept, ButtonClickMessage, 0, 0);
             diagnostic = posted ? "accept click posted" : "accept click could not be posted";
             return posted;
-        }, () => diagnostic, byCaption);
+        }, () => diagnostic, byCaption, click);
 
         bool ActOnSave(nint handle)
         {
@@ -82,7 +89,7 @@ internal static class OwnedRestoreDialogs
             }
             if (saveStage == 0)
             {
-                selectedEdit = FindSaveFileNameEdit(handle, saveDefaultPrefix!);
+                selectedEdit = FindSaveFileNameEdit(handle, saveDefaultPrefix!, extension);
                 if (selectedEdit == 0 || !IsChild(handle, selectedEdit))
                 {
                     diagnostic = "no uniquely identified owned filename editor";
@@ -153,12 +160,16 @@ internal static class OwnedRestoreDialogs
         }, byCaption: byCaption);
 
     private static async Task Act(Window owner, string selector, string title, Func<nint, bool> action,
-        Func<string>? actionDiagnostic = null, bool byCaption = false)
+        Func<string>? actionDiagnostic = null, bool byCaption = false, Func<Task>? click = null)
     {
-        var button = FindButton(owner, selector, byCaption) ??
-            throw new InvalidOperationException("No matching native test control: " + selector);
-        if (new ButtonAutomationPeer(button).GetPattern(PatternInterface.Invoke) is not IInvokeProvider invoke)
-            throw new InvalidOperationException("The test control does not support a native click: " + selector);
+        if (click == null)
+        {
+            var button = FindButton(owner, selector, byCaption) ??
+                throw new InvalidOperationException("No matching native test control: " + selector);
+            if (new ButtonAutomationPeer(button).GetPattern(PatternInterface.Invoke) is not IInvokeProvider invoke)
+                throw new InvalidOperationException("The test control does not support a native click: " + selector);
+            click = () => { invoke.Invoke(); return Task.CompletedTask; };
+        }
         var ownerHandle = new WindowInteropHelper(owner).Handle;
         var thread = GetCurrentThreadId();
         if (ownerHandle == 0 || GetWindowThreadProcessId(ownerHandle, out var process) != thread ||
@@ -198,7 +209,7 @@ internal static class OwnedRestoreDialogs
         timer.Start();
         try
         {
-            invoke.Invoke();
+            await click();
             await completed.Task.WaitAsync(TimeSpan.FromSeconds(25));
         }
         catch (TimeoutException ex)
@@ -258,7 +269,7 @@ internal static class OwnedRestoreDialogs
             ClassName(child) == "Edit" && GetDlgCtrlID(child) == FileNameEdit && IsWindowVisible(child));
     }
 
-    private static nint FindSaveFileNameEdit(nint dialog, string defaultPrefix)
+    private static nint FindSaveFileNameEdit(nint dialog, string defaultPrefix, string extension)
     {
         // The product supplies this exact synthetic-test default filename prefix.
         // Do not select a search field, address bar or an ambiguous edit control.
@@ -267,7 +278,7 @@ internal static class OwnedRestoreDialogs
             if (ClassName(child) != "Edit" || !IsWindowVisible(child) || !IsWindowEnabled(child)) return false;
             var name = WindowText(child);
             return name.StartsWith(defaultPrefix, StringComparison.Ordinal) &&
-                name.EndsWith(".json", StringComparison.OrdinalIgnoreCase);
+                name.EndsWith(extension, StringComparison.OrdinalIgnoreCase);
         }).Take(2).ToArray();
         if (defaults.Length != 0) return defaults.Length == 1 ? defaults[0] : 0;
         // The Windows Save picker exposes its filename edit as 1001 in the modern layout.

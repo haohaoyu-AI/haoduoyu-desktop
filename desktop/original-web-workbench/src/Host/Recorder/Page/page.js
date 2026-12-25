@@ -277,8 +277,12 @@ function render() {
     el('player').pause();
     source = next;
     el('player').preload = historical ? 'none' : 'metadata';
+    // The embedded browser's own download is blocked. Use the native save dialog.
+    el('player').controlsList.toggle('nodownload', historical);
     el('player').onerror = historical && next ? () => {
-      if (source === next) el('notice').textContent = '无法播放，可下载原件后尝试其他播放器。';
+      if (source === next) el('notice').textContent = el('player').error?.code === 3
+        ? '解码失败，可下载原件后尝试其他播放器。'
+        : '无法播放，请核对网络和访问权限，或下载原件后尝试其他播放器。';
     } : null;
     if (next) el('player').src=next;
     else {
@@ -413,10 +417,13 @@ chrome.webview.addEventListener('message',({data})=>{
     const enabled = data.historyRecordings === true;
     el('historyTab').hidden = !enabled;
     document.querySelector('[data-filter=diary]').textContent = enabled ? '语音速记（日记）' : '日记';
-    if (!enabled && filter === 'history') leaveHistory();
+    if (!enabled) {
+      archive.transfers([]);
+      if (filter === 'history') leaveHistory();
+    }
   }
-  if (data.historyPage || data.historyFailed || data.historySaved)
-    archive.receive(data, archive.items.find(item => item.id === selected));
+  if (data.historyDownloads) archive.transfers(data.historyDownloads);
+  if (data.historyPage || data.historyFailed) archive.receive(data);
   if(data.deletedId){
     local=local.filter(row=>row.id!==data.deletedId);
     if(data.deletedSiteId)removedDesktop.add(data.deletedSiteId.toLowerCase());

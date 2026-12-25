@@ -1,7 +1,34 @@
 import assert from 'node:assert/strict';
 
-// 同一录音页和假宿主。回听使用安装版 Windows 走查的合成 MP3，此处只验证入口和指令。
+// Chromium 假宿主，拦截本地媒体域名。93 秒合成静音 WAV，分段上限与网站一致。
+async function mockAudio(page) {
+  const wave = Buffer.alloc(44 + 93 * 16000);
+  wave.write('RIFF');
+  wave.writeUInt32LE(wave.length - 8, 4);
+  wave.write('WAVEfmt ', 8);
+  wave.writeUInt32LE(16, 16);
+  wave.writeUInt16LE(1, 20);
+  wave.writeUInt16LE(1, 22);
+  wave.writeUInt32LE(8000, 24);
+  wave.writeUInt32LE(16000, 28);
+  wave.writeUInt16LE(2, 32);
+  wave.writeUInt16LE(16, 34);
+  wave.write('data', 36);
+  wave.writeUInt32LE(wave.length - 44, 40);
+  const starts = [];
+  await page.route('https://audio.recordings.invalid/history/**', async route => {
+    const range = /^bytes=(\d+)-(\d*)$/.exec((await route.request().allHeaders()).range || 'bytes=0-');
+    const start = Number(range[1]), end = Math.min(Number(range[2] || wave.length - 1), wave.length - 1, start + 524287);
+    starts.push(start);
+    await route.fulfill({status: 206, headers: {'content-type': 'audio/wav', 'accept-ranges': 'bytes',
+      'content-range': 'bytes ' + start + '-' + end + '/' + wave.length, 'cache-control': 'no-store'},
+      body: wave.subarray(start, end + 1)});
+  });
+  return starts;
+}
+
 export async function checkHistory({page, host, sent, shot}) {
+  const starts = await mockAudio(page);
   const tab = page.locator('#historyTab');
   assert.equal(await tab.isVisible(), false);
   await host({historyRecordings: false});
@@ -30,14 +57,36 @@ export async function checkHistory({page, host, sent, shot}) {
   assert.equal(await page.locator('#detail :is(.tabs,#labelEdit,#delete,#classify,#remote,#retry,#download,#restore):visible').count(), 0);
   assert.equal(await page.getAttribute('#player', 'preload'), 'none');
   assert.equal(await page.getAttribute('#player', 'src'), 'https://audio.recordings.invalid/history/' + play);
+  assert.equal(await page.locator('#player').evaluate(p => Number.isNaN(p.duration)), true);
+  assert.equal(starts.length, 0, '点播放前应只看索引，不读原声');
+  await shot('history-before-play');
+  await page.locator('#player').evaluate(p => p.play(), undefined, {timeout: 12000});
+  await page.waitForFunction(() => Math.abs(document.querySelector('#player').duration - 93) < .01);
+  await page.locator('#player').evaluate(p => { p.pause(); p.currentTime = 79; });
+  await page.waitForFunction(() => {
+    const audio = document.querySelector('#player');
+    return !audio.seeking && Math.abs(audio.currentTime - 79) < .1;
+  });
+  assert.ok(starts.some(offset => offset >= 524288), '跨段回听要请求后续原声');
   await shot('history-months');
   await page.click('#historySave');
   assert.deepEqual((await sent('historySave')).at(-1), {action: 'historySave', id: play});
-  await host({historySaved: play, result: '已下载原件'});
-  assert.equal(await page.textContent('#notice'), '已下载原件');
+  const download = result => host({historyDownloads: [{play, title: first.title, result}]});
+  await download('');
+  assert.equal(await page.isDisabled('#historySave'), true);
   await page.getByText('合成音轨 · 晨间观察', {exact: true}).first().click();
   assert.match(await page.textContent('#status'), /解码异常.*疑似重复待核/);
   assert.equal(await page.isVisible('#historySave'), true);
+  assert.equal(await page.isDisabled('#historySave'), false);
+  await page.click('#historyDownloads button');
+  assert.deepEqual((await sent('historyDismiss')).at(-1), {action: 'historyDismiss', id: play});
+  for (const result of ['已取消下载', '已下载原件', '下载失败']) {
+    await download(result);
+    assert.ok((await page.textContent('#historyDownloads')).includes('「' + first.title + '」' + result));
+    assert.equal(await page.textContent('#title'), '合成音轨 · 晨间观察');
+  }
+  await shot('history-save-other-row');
+  await host({historyDownloads: []});
   await page.fill('[name=q]', '观察');
   await page.fill('[name=from]', '2016-01-01');
   await page.fill('[name=to]', '2016-12-31');

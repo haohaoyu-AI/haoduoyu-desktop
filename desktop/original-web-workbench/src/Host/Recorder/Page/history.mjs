@@ -65,11 +65,22 @@ export function historyView(el, render) {
       info.textContent = '';
       el('notice').textContent = '';
     },
-    receive(data, current) {
-      if (data.historySaved) {
-        saving.delete(data.historySaved);
-        if (current?.play === data.historySaved) el('notice').textContent = data.result;
-      } else if (data.serial === serial && busy) {
+    transfers(downloads) {
+      const panel = el('historyDownloads');
+      saving.clear();
+      panel.hidden = !downloads.length;
+      panel.replaceChildren(...downloads.map(({play, title, result}) => {
+        const line = document.createElement('div'), text = document.createElement('span'), action = document.createElement('button');
+        if (!result) saving.add(play);
+        text.textContent = '「' + title + '」' + (result || '正在下载，离开录音库后继续');
+        action.textContent = result ? '关闭' : '取消下载';
+        action.onclick = () => chrome.webview.postMessage({action: 'historyDismiss', id: play});
+        line.append(text, action);
+        return line;
+      }));
+    },
+    receive(data) {
+      if (data.serial === serial && busy) {
         busy = false;
         if (data.historyFailed) {
           info.textContent = '历史录音暂时没读出来。';
@@ -92,10 +103,8 @@ export function historyView(el, render) {
       button.disabled = saving.has(row.play);
       button.textContent = button.disabled ? '正在下载…' : '下载原件';
       button.onclick = () => {
-        saving.add(row.play);
         el('notice').textContent = '';
         chrome.webview.postMessage({action: 'historySave', id: row.play});
-        render();
       };
     }
   };

@@ -24,6 +24,7 @@ internal sealed partial class OriginalUiWindow
             if(!await reader.Enabled(cancel) || cancel.IsCancellationRequested)return;
             historyReader=reader;
             PostRecording(new {historyRecordings=true});
+            ShowHistoryDownloads();
         }catch(Exception){ /* An older or offline site must not block the local library. */ }
     }
 
@@ -54,6 +55,12 @@ internal sealed partial class OriginalUiWindow
     // single bounded range, tied to this page and to the current search results.
     private async void ServeHistoryAudio(CoreWebView2Environment env,CoreWebView2WebResourceRequestedEventArgs args,CancellationToken cancel)
     {
+        try{await RespondHistoryAudio(env,args,cancel);}
+        catch(Exception){ /* WebView2 can disappear before the response or deferral is delivered. */ }
+    }
+
+    private async Task RespondHistoryAudio(CoreWebView2Environment env,CoreWebView2WebResourceRequestedEventArgs args,CancellationToken cancel)
+    {
         var request=args.Request;
         var play=request.Uri[HistoryAudioPrefix.Length..];
         if(request.Method!="GET" || historyReader is not {} reader || !historyFiles.TryGetValue(play,out var row)){
@@ -71,23 +78,63 @@ internal sealed partial class OriginalUiWindow
             args.Response=env.CreateWebResourceResponse(new MemoryStream(chunk.Bytes,false),206,"Partial Content",headers);
         }catch(Exception){
             if(!cancel.IsCancellationRequested)args.Response=DeniedAudio(env);
-        }finally{
-            try{deferral.Complete();}
-            catch(Exception) when(cancel.IsCancellationRequested){}
-        }
+        }finally{deferral.Complete();}
     }
 
-    private async Task SaveHistory(string play,CancellationToken cancel)
+    // Save operations belong to the verified login, independent of the current
+    // library page, selection and search. Do not replay a result to a new owner.
+    private sealed class HistoryDownload(string title)
     {
-        if(historyReader is not {} reader || !historyFiles.TryGetValue(play,out var row))return;
-        string result="";
+        internal readonly string Title=title;
+        internal readonly CancellationTokenSource Stop=new();
+        internal readonly TaskCompletionSource Done=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal string Result="";
+    }
+    private readonly Dictionary<string,HistoryDownload> historyDownloads=new();
+
+    private void ShowHistoryDownloads()
+    {
+        if(historyReader==null)return;
+        try{
+            PostRecording(new {historyDownloads=historyDownloads.Select(pair=>new {
+                play=pair.Key,title=pair.Value.Title,result=pair.Value.Result
+            }).ToArray()});
+        }catch(Exception) when(surfaceClosed || recordingPage==null){}
+        catch(System.Runtime.InteropServices.COMException){}
+        catch(InvalidOperationException){}
+    }
+
+    private Task StopHistoryDownloads()
+    {
+        var current=historyDownloads.Values.ToArray();
+        historyDownloads.Clear();
+        foreach(var item in current)if(!item.Done.Task.IsCompleted)item.Stop.Cancel();
+        return Task.WhenAll(current.Select(item=>item.Done.Task));
+    }
+
+    private void CancelOrDismissHistoryDownload(string play)
+    {
+        if(!historyDownloads.TryGetValue(play,out var item))return;
+        if(item.Done.Task.IsCompleted)historyDownloads.Remove(play);
+        else item.Stop.Cancel();
+        ShowHistoryDownloads();
+    }
+
+    private async Task SaveHistory(string play,CancellationToken page)
+    {
+        if(historyReader is not {} reader || !historyFiles.TryGetValue(play,out var row) ||
+            flushingClose || historyDownloads.TryGetValue(play,out var previous) && !previous.Done.Task.IsCompleted)return;
+        var item=historyDownloads[play]=new HistoryDownload(row.Title);
+        string result="已取消下载";
+        bool confirmed=false;
         try{
             // Leave WebMessageReceived before starting the modal Windows dialog.
             await System.Windows.Threading.Dispatcher.Yield();
-            await savePrompt.WaitAsync(cancel);
+            using var prompt=CancellationTokenSource.CreateLinkedTokenSource(page,item.Stop.Token);
+            await savePrompt.WaitAsync(prompt.Token);
             string path;
             try{
-                cancel.ThrowIfCancellationRequested();
+                prompt.Token.ThrowIfCancellationRequested();
                 var extension=row.Extension!;
                 var dialog=new SaveFileDialog{
                     Title="下载历史录音原件",FileName=DownloadPolicy.FileName(row.Title+extension),
@@ -97,14 +144,29 @@ internal sealed partial class OriginalUiWindow
                 if(dialog.ShowDialog(this)!=true)return;
                 path=dialog.FileName;
                 if(!Path.GetExtension(path).Equals(extension,StringComparison.OrdinalIgnoreCase)){
-                    result="请保留原件的文件扩展名。";
+                    result="没有下载，请保留原件的文件扩展名";
                     return;
                 }
             }finally{savePrompt.Release();}
-            await reader.Save(play,path,cancel);
+            item.Stop.Token.ThrowIfCancellationRequested();
+            confirmed=true;
+            ShowHistoryDownloads();
+            await reader.Save(play,path,item.Stop.Token);
             result="已下载原件";
-        }catch(Exception){result="原声没有下载完，请检查网络和保存位置后重试。";}
-        finally{if(!cancel.IsCancellationRequested)PostRecording(new {historySaved=play,result});}
+        }catch(OperationCanceledException) when(item.Stop.IsCancellationRequested || !confirmed && page.IsCancellationRequested){
+            result="已取消下载";
+        }catch(Exception){result="下载失败，请检查网络和保存位置后重试";}
+        finally{
+            item.Result=result;
+            bool same=historyDownloads.GetValueOrDefault(play)==item;
+            item.Done.TrySetResult();
+            item.Stop.Dispose();
+            if(same)ShowHistoryDownloads();
+            try{
+                if(same)DownloadNotice(result,"「"+item.Title+"」");
+                else DownloadNotice("历史录音下载已取消","工作台正在退出或重新核实登录，请稍后重新下载。");
+            }catch(Exception) when(surfaceClosed || !websiteReady){}
+        }
     }
 }
 #endif

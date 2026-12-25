@@ -614,6 +614,7 @@ internal sealed partial class OriginalUiWindow
     private void PauseNativeQueues(bool keepRecording=false)
     {
         Interlocked.Increment(ref SiteLogin.RecordingEpoch);
+        _=StopHistoryDownloads();
         nativeQueuesReady=false;
         recordingIdentity=Haoduoyu.OriginalUi.Recorder.RecordingIdentity.Locked;
         recordingLibrary=null;
