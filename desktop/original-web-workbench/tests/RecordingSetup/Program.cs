@@ -437,8 +437,14 @@ internal static class Program
                     await PageShot(sitePage,"history-pending");
                     await sitePage.ExecuteScriptAsync("document.querySelector('#historyForm button[type=reset]').click()");
                     await Reach(sitePage,"!q('#historySave').hidden && !q('#detail').hidden","清空筛选后没有原件");
-                    Task SaveAs(string? savePath,bool overwrite=false)=>OwnedRestoreDialogs.SaveHistory(owner,
-                        ()=>sitePage.ExecuteScriptAsync("document.querySelector('#historySave').click()"),savePath,overwrite);
+                    // overwrite 有值时，系统必须先弹出写明这个文件的确认窗。截下整屏，再点「是」或「否」。
+                    Task SaveAs(string? savePath,bool? overwrite=null)=>OwnedRestoreDialogs.SaveHistory(owner,
+                        ()=>sitePage.ExecuteScriptAsync("document.querySelector('#historySave').click()"),savePath,overwrite,()=>{
+                            var area=System.Windows.Forms.Screen.PrimaryScreen!.Bounds;
+                            using var screen=new System.Drawing.Bitmap(area.Width,area.Height);
+                            using(var g=System.Drawing.Graphics.FromImage(screen))g.CopyFromScreen(area.Location,System.Drawing.Point.Empty,area.Size);
+                            screen.Save(Path.Combine(evidence,overwrite==true?"history-overwrite-confirm-yes.png":"history-overwrite-confirm-no.png"));
+                        });
                     object? InvokeHost(string method)=>typeof(OriginalUiWindow).GetMethod(method,hidden)!.Invoke(owner,null);
                     bool CanFollow()=>(bool)InvokeHost("CanFollowWebsite")!;
                     async Task LeaveAndCheckIdle(string outcome){
@@ -472,9 +478,18 @@ internal static class Program
                     sitePage=await HistoryPage();
                     archive.Starts.Clear();
                     archive.Fail=false;
-                    archive.Hold=new(TaskCreationOptions.RunContinuationsAsynchronously);
                     const string oldContent="合成旧文件，确认覆盖后要等全部分段写完才替换";
                     File.WriteAllText(destination,oldContent);
+                    var oldWritten=File.GetLastWriteTimeUtc(destination);
+                    // 同名文件已存在，在确认窗里选「否」：原文件一个字节都不动，也不去取原声。
+                    await SaveAs(destination,overwrite:false);
+                    await Reach(sitePage,result+"('已取消下载') && !q('#historySave').disabled","不覆盖同名文件后没有提示取消");
+                    if(File.ReadAllText(destination)!=oldContent || File.GetLastWriteTimeUtc(destination)!=oldWritten ||
+                        !archive.Starts.IsEmpty || Directory.EnumerateFiles(root,"*.part").Any())
+                        throw new IOException("选了不覆盖，原文件却被动过或仍去下载");
+                    await PageShot(sitePage,"history-overwrite-declined");
+                    Console.WriteLine("History overwrite declined: Windows asked, original file and timestamp unchanged, no audio requested");
+                    archive.Hold=new(TaskCreationOptions.RunContinuationsAsynchronously);
                     await SaveAs(destination,overwrite:true);
                     await Wait(()=>archive.Starts.Count>=2,15,"另存为未实际下载");
                     if(File.ReadAllText(destination)!=oldContent)throw new IOException("尚未下完就覆盖了原文件");
@@ -507,6 +522,7 @@ internal static class Program
                     await Wait(CanFollow,15,"下载成功后没有恢复自动更新");
                     if(!File.ReadAllBytes(destination).SequenceEqual(archive.Audio) || archive.Starts.Count<4)
                         throw new IOException("下载原件与合成原件不一致");
+                    Console.WriteLine("History overwrite accepted: old file kept until every part arrived, then replaced byte for byte");
                     sitePage=await HistoryPage();
                     await Reach(sitePage,result+"('已下载原件')","重新打开未显示原下载结果");
                     await PageShot(sitePage,"history-saved");
