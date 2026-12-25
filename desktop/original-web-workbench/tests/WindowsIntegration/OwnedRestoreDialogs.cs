@@ -36,14 +36,21 @@ internal static class OwnedRestoreDialogs
         ChoosePath(owner, "保存并校验本机备份", "将导入前备份保存到独立的本地位置", syntheticFile,
             saveDefaultPrefix: "Haoduoyu-import-backup-", byCaption: true, privateDesktop: privateDesktop);
 
-    internal static Task SaveHistory(Window owner, Func<Task> click, string? syntheticFile) =>
-        ChoosePath(owner, "", "下载历史录音原件", syntheticFile, saveDefaultPrefix: "合成音轨", privateDesktop: true, click: click, extension: ".wav");
+    internal static Task SaveHistory(Window owner, Func<Task> click, string? syntheticFile, bool overwrite = false)
+    {
+        if (overwrite && (System.IO.Path.GetFileName(syntheticFile) != "history-original.wav" || !System.IO.File.Exists(syntheticFile)))
+            throw new InvalidOperationException("Overwrite requires the existing synthetic history file.");
+        return ChoosePath(owner, "", "下载历史录音原件", syntheticFile, saveDefaultPrefix: "合成音轨",
+            privateDesktop: true, click: click, extension: ".wav", overwrite: overwrite);
+    }
 
     private static Task ChoosePath(Window owner, string selector, string title, string? syntheticFile,
-        string? saveDefaultPrefix = null, bool byCaption = false, bool privateDesktop = false, Func<Task>? click = null, string extension = ".json")
+        string? saveDefaultPrefix = null, bool byCaption = false, bool privateDesktop = false, Func<Task>? click = null,
+        string extension = ".json", bool overwrite = false)
     {
         nint selectedEdit = 0;
         nint saveButton = 0;
+        nint verifiedPicker = 0;
         var saveStage = 0;
         var diagnostic = "no owned dialog inspected";
         return Act(owner, selector, title, handle =>
@@ -80,6 +87,22 @@ internal static class OwnedRestoreDialogs
 
         bool ActOnSave(nint handle)
         {
+            if (saveStage == 3)
+            {
+                // Only the confirmation opened by the exact picker whose path we verified.
+                if (handle != verifiedPicker || IsWindowEnabled(handle)) return false;
+                var thread = GetCurrentThreadId();
+                var windows = new List<nint>();
+                EnumThreadWindows(thread, (candidate, _) => { windows.Add(candidate); return true; }, 0);
+                var dialogs = windows.Where(w => GetWindow(w, OwnerWindow) == handle && IsWindowVisible(w) &&
+                    GetWindowThreadProcessId(w, out var process) == thread && process == Environment.ProcessId &&
+                    ClassName(w) == "#32770" && WindowText(w) is "Confirm Save As" or "确认另存为").ToArray();
+                if (dialogs.Length != 1) return false;
+                var buttons = ChildWindows(dialogs[0]).Where(IsNativeButton).ToArray();
+                var yes = buttons.Where(b => GetDlgCtrlID(b) == 6).ToArray();
+                if (yes.Length != 1 || !buttons.Any(b => GetDlgCtrlID(b) == 7)) return false;
+                return PostMessage(yes[0], ButtonClickMessage, 0, 0);
+            }
             // A dedicated non-input desktop has no global foreground window.
             // Act has already checked the exact owner, process, thread, title and visibility.
             if (!privateDesktop && GetForegroundWindow() != handle)
@@ -138,6 +161,13 @@ internal static class OwnedRestoreDialogs
                 return false;
             }
             var posted = PostMessage(saveButton, ButtonClickMessage, 0, 0);
+            if (posted && overwrite)
+            {
+                saveStage = 3;
+                verifiedPicker = handle;
+                diagnostic = "waiting for the owned overwrite confirmation";
+                return false;
+            }
             diagnostic = posted ? "Save click posted after final verified path" : "Save click could not be posted";
             return posted;
         }

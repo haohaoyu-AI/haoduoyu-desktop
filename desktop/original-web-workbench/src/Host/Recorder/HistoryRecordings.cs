@@ -42,7 +42,11 @@ internal sealed class HistoryRecordings(HttpClient http,string owner)
 
     internal async Task<bool> Enabled(CancellationToken cancel)
     {
-        var flag=await Read("recordings/enabled",cancel);
+        JsonElement flag;
+        try{flag=await Read("recordings/enabled",cancel);}
+        catch(HttpRequestException ex) when(ex.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.NotFound){
+            return false;
+        }
         bool On(string key)=>flag.TryGetProperty(key,out var value) && value.ValueKind==JsonValueKind.True;
         return owner.Length==64 && On("enabled") && On("diaryPage") && On("historyRecordings") &&
             flag.TryGetProperty("diaryScope",out var scope) && scope.GetString()==owner;

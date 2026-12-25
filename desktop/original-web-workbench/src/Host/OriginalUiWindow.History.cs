@@ -161,7 +161,11 @@ internal sealed partial class OriginalUiWindow
             bool same=historyDownloads.GetValueOrDefault(play)==item;
             item.Done.TrySetResult();
             item.Stop.Dispose();
-            if(same)ShowHistoryDownloads();
+            if(same){
+                ShowHistoryDownloads();
+                // Reuse the usual idle, visibility and draft checks for a deferred update.
+                if(followTarget!=null)_=FollowSoonAsync();
+            }
             try{
                 if(same)DownloadNotice(result,"「"+item.Title+"」");
                 else DownloadNotice("历史录音下载已取消","工作台正在退出或重新核实登录，请稍后重新下载。");

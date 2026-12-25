@@ -437,8 +437,14 @@ internal static class Program
                     await PageShot(sitePage,"history-pending");
                     await sitePage.ExecuteScriptAsync("document.querySelector('#historyForm button[type=reset]').click()");
                     await Reach(sitePage,"!q('#historySave').hidden && !q('#detail').hidden","清空筛选后没有原件");
-                    Task SaveAs(string? savePath)=>OwnedRestoreDialogs.SaveHistory(owner,
-                        ()=>sitePage.ExecuteScriptAsync("document.querySelector('#historySave').click()"),savePath);
+                    Task SaveAs(string? savePath,bool overwrite=false)=>OwnedRestoreDialogs.SaveHistory(owner,
+                        ()=>sitePage.ExecuteScriptAsync("document.querySelector('#historySave').click()"),savePath,overwrite);
+                    object? InvokeHost(string method)=>typeof(OriginalUiWindow).GetMethod(method,hidden)!.Invoke(owner,null);
+                    bool CanFollow()=>(bool)InvokeHost("CanFollowWebsite")!;
+                    async Task LeaveAndCheckIdle(string outcome){
+                        await sitePage.ExecuteScriptAsync("document.querySelector('#back').click()");
+                        await Wait(()=>SitePage()==null && CanFollow(),15,outcome+"后保留的下载提示阻止了自动更新");
+                    }
                     const string result="q('#historyDownloads').textContent.includes('合成音轨 · 植物观察') && q('#historyDownloads').textContent.includes";
                     await SaveAs(null);
                     await Reach(sitePage,result+"('已取消下载')","关闭另存为后未提示取消");
@@ -451,6 +457,8 @@ internal static class Program
                     await sitePage.ExecuteScriptAsync("document.querySelector('#historyDownloads button').click()");
                     await Reach(sitePage,result+"('已取消下载') && !q('#historySave').disabled","下载途中取消没有提示");
                     if(File.Exists(destination) || Directory.EnumerateFiles(root,"*.part").Any())throw new IOException("取消后留下了残件");
+                    await LeaveAndCheckIdle("取消");
+                    sitePage=await HistoryPage();
                     archive.Starts.Clear();
                     archive.Fail=true;
                     await SaveAs(destination);
@@ -460,16 +468,43 @@ internal static class Program
                     await Reach(sitePage,result+"('下载失败') && q('#title').textContent.includes('未找到原声')","切换条目后没有按原题提示下载失败");
                     await PageShot(sitePage,"history-save-failed");
                     if(File.Exists(destination) || Directory.EnumerateFiles(root,"*.part").Any())throw new IOException("失败后留下了残件");
-                    await sitePage.ExecuteScriptAsync("document.querySelector('#list button:first-of-type').click()");
+                    await LeaveAndCheckIdle("失败");
+                    sitePage=await HistoryPage();
                     archive.Starts.Clear();
                     archive.Fail=false;
                     archive.Hold=new(TaskCreationOptions.RunContinuationsAsynchronously);
-                    await SaveAs(destination);
+                    const string oldContent="合成旧文件，确认覆盖后要等全部分段写完才替换";
+                    File.WriteAllText(destination,oldContent);
+                    await SaveAs(destination,overwrite:true);
                     await Wait(()=>archive.Starts.Count>=2,15,"另存为未实际下载");
+                    if(File.ReadAllText(destination)!=oldContent)throw new IOException("尚未下完就覆盖了原文件");
                     await sitePage.ExecuteScriptAsync("document.querySelector('#back').click()");
                     await Wait(()=>SitePage()==null,30,"下载时无法返回");
+                    // 切到别的工作台页面并最小化。给自动更新一个合成目标，调用实际换页入口。
+                    await owner.Core.ExecuteScriptAsync("document.querySelector('#site-nav [data-nav=todos]').click()");
+                    await Until("!!document.querySelector('#site-nav .nav-item.active[data-nav=todos]')");
+                    await owner.Core.ExecuteScriptAsync("document.querySelector('#site-nav [data-nav=settings]').click()");
+                    await Until("!!document.querySelector('[data-action=settings-tab][data-tab=todo]')");
+                    if(CanFollow())throw new IOException("切页后仍在下载却允许自动更新");
+                    var targetField=typeof(OriginalUiWindow).GetField("followTarget",hidden)!;
+                    var previousTarget=targetField.GetValue(owner);
+                    string update=new('f',64);
+                    var generation=Host("websiteGeneration");
+                    var state=owner.WindowState;
+                    try{
+                        owner.WindowState=WindowState.Minimized;
+                        targetField.SetValue(owner,update);
+                        await (Task)InvokeHost("TryFollowWebsiteAsync")!;
+                        if(InvokeHost("WebsiteOutOfSight") is not true || CanFollow() ||
+                            !Equals(Host("websiteGeneration"),generation) || !Equals(Host("followTarget"),update))
+                            throw new IOException("最小化时自动更新没有等待下载完成");
+                    }finally{
+                        targetField.SetValue(owner,previousTarget);
+                        owner.WindowState=state;
+                        owner.Activate();
+                    }
                     archive.Hold!.SetResult();
-                    await Wait(()=>File.Exists(destination),15,"返回后下载中断");
+                    await Wait(CanFollow,15,"下载成功后没有恢复自动更新");
                     if(!File.ReadAllBytes(destination).SequenceEqual(archive.Audio) || archive.Starts.Count<4)
                         throw new IOException("下载原件与合成原件不一致");
                     sitePage=await HistoryPage();
@@ -482,7 +517,27 @@ internal static class Program
                     await PageShot(sitePage,"history-return-diary");
                     await sitePage.ExecuteScriptAsync("document.querySelector('#back').click()");
                     await Wait(()=>SitePage()==null,30,"历史录音走查结束后录音库没有关闭");
-                    await recorder.Shutdown();code=0;return;
+                    // 分别进入注销和退出的原生清理路径，两个用例都在写入第一段后停住传输。
+                    async Task HoldDownload(){
+                        sitePage=await HistoryPage();
+                        await Reach(sitePage,"q('#historyDownloads').hidden","重新登录后仍显示先前的下载");
+                        archive.Starts.Clear();
+                        archive.Hold=new(TaskCreationOptions.RunContinuationsAsynchronously);
+                        await SaveAs(destination);
+                        await Wait(()=>archive.Starts.Count>=2 && Directory.EnumerateFiles(root,"*.part").Any(),15,"未开始分段保存");
+                    }
+                    bool Cleaned()=>Host("historyDownloads") is System.Collections.IDictionary {Count:0} &&
+                        !File.Exists(destination) && !Directory.EnumerateFiles(root,"*.part").Any();
+                    File.Delete(destination);
+                    await HoldDownload();
+                    InvokeHost("LockNativeLogin");
+                    await Wait(()=>SitePage()==null && Cleaned(),15,"注销后没有清理下载");
+                    owner.Core.Reload();
+                    await Wait(()=>Host("websiteReady") is true && Host("recordingLibrary")!=null && owner.Caption.Widget.IsEnabled,90,"合成账号重新登录失败");
+                    await HoldDownload();
+                    await (Task)InvokeHost("AuthorizeWindowClose")!;
+                    if(!Cleaned() || Host("closeAuthorized") is not true)throw new IOException("应用退出时未等下载清理完");
+                    code=0;return;
                 }
                 if(local==null)throw new IOException("Missing migration fixture");
                 await owner.Core.ExecuteScriptAsync("document.querySelector('[data-nav=settings]').click()");
