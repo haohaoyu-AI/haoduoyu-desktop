@@ -7,12 +7,19 @@
 <main><aside class="card"><div class="filter-row"><div class="filters" role="group" aria-label="录音分类">
 <button data-filter="diary" aria-pressed="false">日记</button>
 <button data-filter="long" aria-pressed="false">长录音</button>
+<button id="historyTab" data-filter="history" aria-pressed="false" hidden>历史录音</button>
 </div><select id="origin" aria-label="录音来源"><option value="">全部来源</option><option value="haoduoyu">好多鱼</option><option value="dedao">得到大脑</option><option value="import" hidden>导入</option></select></div>
-<input id="search" type="search" placeholder="搜索标题和文字" aria-label="搜索录音标题和文字"><div id="labelFilter" class="label-filter" role="group" aria-label="按标签筛选" hidden></div><p id="labelNotice" role="status" hidden><span>标签和「导入」来源没读出来，现在看到的可能不全。</span><button id="labelReload" class="text" type="button">重试</button></p><p id="listNotice" role="status"></p><p id="catalogNotice" role="status"></p><div id="list"></div><button id="history" hidden>最近删除与管理</button></aside>
+<form id="historyForm" hidden>
+<input type="search" name="q" placeholder="搜历史录音标题" maxlength="200" aria-label="搜历史录音标题">
+<div class="history-dates"><label>从<input type="date" name="from"></label><label>至<input type="date" name="to"></label></div>
+<div class="history-tools"><label><input type="checkbox" name="pending">日期待核</label>
+<button class="primary" type="submit">筛选</button><button class="text" type="reset">清空</button></div>
+</form>
+<input id="search" type="search" placeholder="搜索标题和文字" aria-label="搜索录音标题和文字"><div id="labelFilter" class="label-filter" role="group" aria-label="按标签筛选" hidden></div><p id="labelNotice" role="status" hidden><span>标签和「导入」来源没读出来，现在看到的可能不全。</span><button id="labelReload" class="text" type="button">重试</button></p><p id="listNotice" role="status"></p><p id="catalogNotice" role="status"></p><div id="list"></div><p id="historyInfo" role="status"></p><button type="button" id="historyMore" hidden>加载更多</button><button id="history" hidden>最近删除与管理</button></aside>
 <section class="card"><p id="empty">还没有录音。</p><div id="detail" hidden>
 <div class="topline"><div class="meta-line"><span id="modeChip" class="chip" hidden></span><small id="meta"></small></div><button id="drive" class="text">在云端硬盘打开 ↗</button></div>
 <h2 id="title"></h2><p id="status" class="status-chip" role="status"></p><div id="places" class="places"></div><div id="labels" class="labels" role="group" aria-label="这条录音的标签" hidden></div>
-<div class="row-actions"><button id="remote" hidden>回听、整理稿与重试</button><button id="classify" class="primary" hidden>选择分类</button><button id="retry" class="primary" hidden>重试</button><button id="delete" class="danger">删除</button><button id="download" hidden>从 Drive 取回原音</button></div>
+<div class="row-actions"><button id="historySave" class="primary" hidden>下载原件</button><button id="remote" hidden>回听、整理稿与重试</button><button id="classify" class="primary" hidden>选择分类</button><button id="retry" class="primary" hidden>重试</button><button id="delete" class="danger">删除</button><button id="download" hidden>从 Drive 取回原音</button></div>
 <audio id="player" controls preload="metadata" aria-label="录音播放进度"></audio>
 <div class="tabs"><button id="summary" aria-pressed="true">AI 整理</button><button id="full" aria-pressed="false">转写全文</button><button id="copy" class="text">复制</button></div>
 <article id="body"></article><button id="restore" hidden>从 Drive 取回文字</button></div>

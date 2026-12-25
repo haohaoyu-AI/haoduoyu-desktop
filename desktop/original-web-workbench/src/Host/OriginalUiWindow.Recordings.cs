@@ -120,8 +120,11 @@ internal sealed partial class OriginalUiWindow
             // Never expose the shared store, job receipts, or a previous account's cached media.
             core.AddWebResourceRequestedFilter("https://audio.recordings.invalid/*",CoreWebView2WebResourceContext.All,CoreWebView2WebResourceRequestSourceKinds.All);
             core.WebResourceRequested+=(_,e)=>{
-                e.Response=recordingPage==page && recordingLibrary==library && !cancel.IsCancellationRequested
-                    ? ReadAudio(env,e.Request,library) : DeniedAudio(env);
+                if(recordingPage!=page || recordingLibrary!=library || cancel.IsCancellationRequested)
+                    e.Response=DeniedAudio(env);
+                else if(e.Request.Uri.StartsWith(HistoryAudioPrefix,StringComparison.Ordinal))
+                    ServeHistoryAudio(env,e,cancel);
+                else e.Response=ReadAudio(env,e.Request,library);
             };
             core.NavigationStarting+=(_,e)=>e.Cancel=e.Uri!=RecordingsHome;
             core.FrameNavigationStarting+=(_,e)=>e.Cancel=true;
@@ -184,6 +187,9 @@ internal sealed partial class OriginalUiWindow
     {
         ++indexRevision;
         siteRecordingIds=null;
+        historyReader=null;
+        historyFiles.Clear();
+        ++historyRevision;
         libraryLifetime.Cancel();
         libraryLifetime=new();
         requestedRecording=classifyRecording=null;
@@ -316,6 +322,8 @@ internal sealed partial class OriginalUiWindow
     {
         var cancel=libraryLifetime.Token;
         if(recordingLibrary is not {} library || !websiteReady || loginPage)return;
+        if(action=="historyList"){await ListHistory(message,cancel);return;}
+        if(action=="historySave"){await SaveHistory(id,cancel);return;}
         if(action=="settings"){widgetRecorder!.Settings(this);return;}
         if(action=="classify"){
             string Text(string name)=>message.ValueKind==JsonValueKind.Object && message.TryGetProperty(name,out var value) && value.ValueKind==JsonValueKind.String ? value.GetString()! : "";
@@ -383,6 +391,7 @@ internal sealed partial class OriginalUiWindow
         if(action=="ready"){
             recordingPageReady=true;
             _=RefreshRecordingNotice();
+            _=CheckHistory(cancel);
             bool history=await HasWebsiteHistory();
             cancel.ThrowIfCancellationRequested();
             PostRecording(new {history});

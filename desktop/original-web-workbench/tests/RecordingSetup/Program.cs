@@ -233,7 +233,7 @@ internal static class Program
                     if(!library.List().Single().Unclassified || model.Processing || await freshPage.ExecuteScriptAsync("!document.querySelector('#classify').hidden && !document.querySelector('#modes').open")!="true")
                         throw new IOException("Unclassified recording must stay local");
                     await PageShot(freshPage,"03-pending");
-                    if(await freshPage.ExecuteScriptAsync("Array.from(document.querySelectorAll('[data-filter]'),x=>x.dataset.filter).join(',')==='diary,long' && document.querySelectorAll('.mode-card').length===2 && !document.querySelector('[data-mode=note],header #settings,header #history')")!="true")
+                    if(await freshPage.ExecuteScriptAsync("Array.from(document.querySelectorAll('[data-filter]:not([hidden])'),x=>x.dataset.filter).join(',')==='diary,long' && document.querySelectorAll('.mode-card').length===2 && !document.querySelector('[data-mode=note],header #settings,header #history')")!="true")
                         throw new IOException("Unexpected recording choices or duplicate navigation");
                     // Supply exactly the JSON the host would post after the new site's recordingIndex.
                     // The pinned old page stays unmodified. No cloud media request is issued.
@@ -408,6 +408,27 @@ internal static class Program
                     if(!seen.Contains("labels,import-demo,合成新标签,") || !seen.Contains("labels,import-demo,合成存不上,") || !seen.Contains("transfers") ||
                         !seen.Any(call=>call.StartsWith("tools,True,False,")) || !seen.Contains("tools,True,True,True") || seen.Count(call=>call.StartsWith("tools,"))!=2)
                         throw new IOException("Unexpected site bridge calls: "+string.Join(" | ",seen));
+                    // 与普通录音同一安装版 WebView2，开关和分段音频走合成 HTTP。
+                    model.HistoryTone=File.ReadAllBytes(tone);
+                    await owner.Core.ExecuteScriptAsync("document.querySelector('[data-desktop-recordings]').click()");
+                    await Wait(()=>SitePage()!=null,30,"侧栏未打开录音库");
+                    sitePage=SitePage()!;
+                    await Reach(sitePage,"!q('#historyTab').hidden && !q('#import').hidden","未显示历史录音和导入");
+                    await sitePage.ExecuteScriptAsync("document.querySelector('#historyTab').click()");
+                    await Reach(sitePage,"q('#list h3')?.textContent==='2018年3月' && !q('#player').hidden && !q('#historySave').hidden && q('.tabs').hidden && q('#delete').hidden && q('#retry').hidden","历史录音详情不完整");
+                    await sitePage.CallDevToolsProtocolMethodAsync("Runtime.evaluate",JsonSerializer.Serialize(new {
+                        expression="document.querySelector('#player').play()",userGesture=true,awaitPromise=true}));
+                    await Reach(sitePage,"q('#player').duration>0","合成历史原声无法播放");
+                    await sitePage.ExecuteScriptAsync("document.querySelector('#player').pause();document.querySelector('#player').currentTime=0.4");
+                    await Reach(sitePage,"!q('#player').seeking && Math.abs(q('#player').currentTime-.4)<.1","历史原声进度没有变化");
+                    await PageShot(sitePage,"history-playback");
+                    await sitePage.ExecuteScriptAsync("document.querySelector('[name=pending]').click();document.querySelector('#historyForm button[type=submit]').click()");
+                    await Reach(sitePage,"q('#list h3')?.textContent==='日期待核' && q('#status').textContent.includes('未取得原声') && q('#player').hidden && q('#historySave').hidden && q('#list button:only-of-type')!==null","日期待核或缺件处理不正确");
+                    await PageShot(sitePage,"history-pending");
+                    await sitePage.ExecuteScriptAsync("document.querySelector('[data-filter=long]').click();document.querySelector('[data-recording-id=\"site:import-demo\"]').click()");
+                    await Reach(sitePage,"q('#historyForm').hidden && !!q('#labelEdit') && !q('#transfers').hidden","返回长录音后标签和导入失效");
+                    await sitePage.ExecuteScriptAsync("document.querySelector('#back').click()");
+                    await Wait(()=>SitePage()==null,30,"历史录音走查结束后录音库没有关闭");
                     await recorder.Shutdown();code=0;return;
                 }
                 if(local==null)throw new IOException("Missing migration fixture");
@@ -781,6 +802,7 @@ internal static class Program
         internal readonly List<JsonObject> Reports=new();
         internal readonly List<string> Deletes=new();
         internal int EnabledChecks;
+        internal byte[]? HistoryTone;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken cancel){
             HttpResponseMessage Ok(object data)=>new(HttpStatusCode.OK){Content=new StringContent(JsonSerializer.Serialize(new {data}))};
             if(request.RequestUri!.Host!="haoduoyu.xyz")throw new IOException("Unexpected destination");
@@ -790,6 +812,29 @@ internal static class Program
             if(path.StartsWith("/api/v1/recording") && path!="/api/v1/recording/process" &&
                 (request.Headers.GetValues("X-Public-Business").Single()!="1" || request.Headers.GetValues("Origin").Single()!="https://haoduoyu.xyz"))
                 throw new IOException("Recording library request without website headers");
+            if(HistoryTone is {} audio && request.Headers.Contains("X-Diary-Owner")){
+                const string play="55555555-2222-4222-8222-000000000001";
+                if(request.Method!=HttpMethod.Get || request.Headers.GetValues("X-Diary-Owner").Single()!=new string('3',64))
+                    throw new IOException("Unexpected history owner or method");
+                if(path=="/api/v1/recordings/enabled")
+                    return Ok(new {enabled=true,diaryPage=true,diaryScope=new string('3',64),historyRecordings=true});
+                if(path=="/api/v1/history-recordings"){
+                    var items=new List<object>();
+                    if(!request.RequestUri.Query.Contains("pending=1"))
+                        items.Add(new {title="合成音轨 · 植物观察",date="2018-03-04",duration_ms=1000,status="normal",play,extension=".mp3"});
+                    items.Add(new {title="合成音轨 · 未找到原声",status="missing_audio",raw_date_hint="春季"});
+                    return Ok(new {items,next=(int?)null});
+                }
+                if(path=="/api/v1/history-recordings/audio/"+play){
+                    var range=request.Headers.Range!.Ranges.Single();
+                    long start=range.From??0,end=Math.Min(range.To??long.MaxValue,audio.Length-1);
+                    var content=new ByteArrayContent(audio,(int)start,(int)(end-start+1));
+                    content.Headers.ContentType=new System.Net.Http.Headers.MediaTypeHeaderValue("audio/mpeg");
+                    content.Headers.ContentRange=new System.Net.Http.Headers.ContentRangeHeaderValue(start,end,audio.Length);
+                    return new(HttpStatusCode.PartialContent){Content=content};
+                }
+                throw new IOException("Unexpected history request");
+            }
             if(path=="/api/v1/recordings/enabled"){Interlocked.Increment(ref EnabledChecks);return Ok(new {enabled=LibraryOn});}
             if(path=="/api/v1/recordings" && request.Method==HttpMethod.Post){
                 if(!LibraryOn)return new(HttpStatusCode.NotFound);

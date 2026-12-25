@@ -166,3 +166,25 @@ button.tag[aria-pressed=true]{background:var(--long-muted);color:var(--long);bor
 #labelNotice{flex:none;display:flex;align-items:center;gap:6px;margin:8px 0 0;padding:6px 10px;border-radius:var(--r-sm);font-size:12.5px;background:var(--warning-muted);color:var(--warning)}
 #labelNotice button{min-height:26px;padding:1px 8px;color:inherit}
 @media(max-width:680px){main{grid-template-rows:minmax(250px,42%) minmax(0,1fr)}}
+
+/* 历史录音和日记、长录音同层。日期取原始日，待核不拼月份。 */
+.filter-row:has(#historyTab:not([hidden])){flex-wrap:wrap;margin-bottom:10px}
+.filter-row:has(#historyTab:not([hidden])) .filters{flex-basis:100%;margin-bottom:0;gap:4px}
+.filter-row:has(#historyTab:not([hidden])) .filters button{padding:3px 7px}
+#historyForm{display:grid;gap:8px;flex:none}
+.history-dates,.history-tools,.history-tools label{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.history-dates label{flex:1;min-width:122px;font-size:12px;color:var(--text-secondary)}
+.history-dates input{padding:4px;color:var(--text);min-width:0}
+.history-dates input:disabled{opacity:.45}
+.history-tools label{margin-right:auto;font-size:13px;cursor:pointer}
+.history-tools input{width:16px;min-height:16px;margin:0;accent-color:var(--primary)}
+.history-tools button{padding:4px 9px}
+#list h3{margin:6px 10px 0;font-size:13px;color:var(--text-secondary)}
+#list .warning small:last-of-type{color:var(--warning);white-space:normal}
+#status.warning{color:var(--warning);background:var(--warning-muted)}
+#historyInfo{margin:6px 0;color:var(--text-secondary);font-size:13px}
+#historyInfo:empty{display:none}
+#historyMore{margin:6px 0;color:var(--primary)}
+aside:has(#historyTab:not([hidden])){min-width:0;overflow:auto}
+aside:has(#historyTab:not([hidden])) #list:not(:empty){min-height:108px}
+@media(min-width:681px){main:has(#historyTab:not([hidden])){grid-template-columns:minmax(304px,32%) minmax(0,1fr)}}

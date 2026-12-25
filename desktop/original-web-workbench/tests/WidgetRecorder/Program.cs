@@ -11,6 +11,7 @@ using Windows.Storage;
 var dir=Directory.CreateTempSubdirectory("widget-recorder-ci-").FullName;
 try
 {
+    await HistoryTests.Check(dir);
     // Encode synthetic audio with the same Windows MP3 profile used for the microphone.
     string wav=Path.Combine(dir,"synthetic.wav");
     using(var writer=new BinaryWriter(File.Create(wav)))

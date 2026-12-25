@@ -3,6 +3,7 @@
 // 输入法里「还没选定的字」用浏览器调试接口的 Input.imeSetComposition 造出来，和真输入法走的是同一条路。
 // 用法：node recording-page-labels.mjs <仓库根目录> [截图目录] [录音页目录，默认用仓库里的]
 import {chromium} from 'playwright';
+import {checkHistory} from './recording-page-history.mjs';
 import {createServer} from 'node:http';
 import {readFile, mkdir} from 'node:fs/promises';
 import {resolve} from 'node:path';
@@ -156,6 +157,7 @@ try {
   const settled = (await sent('transferStatus')).length;
   await page.waitForTimeout(5600);
   assert.equal((await sent('transferStatus')).length, settled, '没有在传的、要处理的，就不再隔几秒问一次');
+  await checkHistory({page, host, sent, shot});
   assert.deepEqual(errors, [], '页面不应报错');
   console.log('录音页贴标签回归：通过。问进度 ' + settled + ' 次，其中 3 次发生在输入过程中。');
 } catch (error) {

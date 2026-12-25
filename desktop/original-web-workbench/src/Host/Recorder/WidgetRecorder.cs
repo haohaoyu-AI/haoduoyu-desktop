@@ -43,6 +43,7 @@ internal sealed partial class WidgetRecorder
     internal event Action? ManageKeysRequested;
     internal RecordingKeys Keys {get;}
     internal string Store => store;
+    internal System.Net.Http.HttpClient WebsiteHttp {get;}
     internal RecordingReporter Reporter => queue.Reporter;
     internal bool Changing=>changing || speaking;
     internal event Action<string>? ClassificationRequested;
@@ -144,8 +145,9 @@ internal sealed partial class WidgetRecorder
         makeCapture=captureFactory??(interrupted=>new MicrophoneCapture(interrupted));
         store=Path.Combine(root,"WidgetRecordings");
         Directory.CreateDirectory(store);
-        Keys=new RecordingKeys(store,modelHttp??RecorderOAuth.Http);
-        queue=new(store,modelHttp??RecorderOAuth.Http,async cancel=>RecorderOAuth.Grant() is {} grant ?
+        WebsiteHttp=modelHttp??RecorderOAuth.Http;
+        Keys=new RecordingKeys(store,WebsiteHttp);
+        queue=new(store,WebsiteHttp,async cancel=>RecorderOAuth.Grant() is {} grant ?
             await RecorderOAuth.Access(grant,cancel) : null,
             System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable,RecorderOAuth.UploadHttp,owner=>RecordingFolder.Selected(store,owner));
         Reporter.Identity=RecordingIdentity.Locked;

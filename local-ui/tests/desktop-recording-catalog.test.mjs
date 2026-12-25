@@ -91,3 +91,16 @@ test('这台电脑录的那条：标签跟着网站上的同一条走；只在�
   assert.deepEqual(libraryRows(rows,'','','','会议'),{items:[mine],recovery:[]});
   assert.deepEqual(libraryRows(rows,'','','import').items,[]);
 });
+
+test('旧档只按原始年月归组，不给缺件提供播放器，异常原声仍可回听',async()=>{
+  const {historyRow}=await import('../../desktop/original-web-workbench/src/Host/Recorder/Page/history.mjs');
+  const item={title:'合成样本',date:'2016-01-01',status:'duration_anomaly',review:'legacy_md5',duration_ms:120000,play:'demo'};
+  const row=historyRow(item,0);
+  assert.deepEqual([row.month,row.date,row.duration,row.play,row.siteOnly],['2016年1月','2016-01-01','2:00','demo',true]);
+  assert.match(row.status,/时长异常.*疑似重复待核/);
+  const missing=historyRow({...item,date:null,raw_date_hint:'春天',status:'missing_audio'},1);
+  assert.deepEqual([missing.month,missing.date,missing.hasAudio],['日期待核','春天',false]);
+  const offline=historyRow({...item,play:null,status:'normal'},2);
+  assert.match(offline.status,/暂不能回听/);
+  assert.equal(offline.hasAudio,false);
+});

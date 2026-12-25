@@ -8,6 +8,7 @@
     <ProjectReference Include="../../src/HostPolicy/HostPolicy.csproj"/>
     <Compile Include="../../src/Host/Recorder/RecordingJob.cs"/>
     <Compile Include="../../src/Host/Recorder/RecordingLibrary.cs"/>
+    <Compile Include="../../src/Host/Recorder/HistoryRecordings.cs"/>
     <Compile Include="../../src/Host/Recorder/RecordingDrive.cs"/>
     <Compile Include="../../src/Host/Recorder/RecordingQueue.cs"/>
     <Compile Include="../../src/Host/Recorder/RecordingWebsite.cs"/>
