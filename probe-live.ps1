@@ -71,9 +71,20 @@ $wi=New-Object -ComObject WindowsInstaller.Installer; $r=@($wi.RelatedProducts('
 if($r.Count -ne 1 -or $wi.ProductInfo($r[0],'VersionString') -ne '3.11.8'){throw 'product version'}
 $shortcut=Join-Path ([Environment]::GetFolderPath('Programs')) '好多鱼工作台/好多鱼工作台.lnk'
 if(!(Test-Path $shortcut)){throw 'missing stable start menu entry'}
-$target=(New-Object -ComObject WScript.Shell).CreateShortcut($shortcut).TargetPath
+$canonical=(Get-Item -LiteralPath $shortcut).FullName
+$shell=New-Object -ComObject WScript.Shell
+$original=$shell.CreateShortcut($shortcut).TargetPath
+$target=$shell.CreateShortcut($canonical).TargetPath
 $command=(Get-Item 'HKCU:\Software\Classes\haoduoyudesktop\shell\open\command').GetValue('')
-if($command -notmatch '^"([^"]+Haoduoyu\.OriginalUi\.exe)" "%1"$' -or $Matches[1] -ine $target -or !(Test-Path $target)){throw 'start menu and protocol target mismatch'}
+if($command -notmatch '^"([^"]+Haoduoyu\.OriginalUi\.exe)" "%1"$'){throw 'bad registered application command'}
+$protocol=$Matches[1]
+$running=(Get-Process 'Haoduoyu.OriginalUi' | Where-Object MainWindowHandle -ne 0 | Select-Object -First 1).Path
+"Raw shortcut matches: $($original -ieq $protocol). Canonical shortcut matches: $($target -ieq $protocol). Process matches: $($running -ieq $protocol)."
+"Shortcut=$target | Registered=$protocol | Running=$running"
+if(!$target -or !(Test-Path -LiteralPath $target -PathType Leaf) -or $protocol -ine $running -or $protocol -ine $target){throw 'start menu and protocol target mismatch'}
+Start-Process -FilePath $canonical
+Start-Sleep -Seconds 2
+if(!(Get-Process 'Haoduoyu.OriginalUi' | Where-Object {$_.MainWindowHandle -ne 0 -and $_.Path -ieq $target})){throw 'app unavailable after shortcut activation'}
 'PASS: start menu and desktop protocol match the installed application'
 foreach($f in $files){if((Get-FileHash $f).Hash -ne $hash[$f]){throw "changed: $f"}}
 'LIVE PASS: published 3.11.7 found, downloaded and installed the public 3.11.8; one product; draft, audio and receipts byte identical'
