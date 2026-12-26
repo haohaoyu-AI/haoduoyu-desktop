@@ -1,0 +1,57 @@
+name: Check 3.11.10 shortcut, switching, settings and exit
+on:
+  push:
+    branches: [codex/verify-31110-20261226]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025-vs2026]
+    runs-on: ${{ matrix.os }}
+    env:
+      CLIENT: shortcut
+      VERIFY_PRODUCT: '3.11.10'
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Ensure only temporary observation files added to PR 54
+        run: |
+          if ((git rev-parse HEAD^1) -ne 'ca383e974a9615cc56172eecfa926da6d965c464') {throw 'unexpected product head'}
+          if (git diff HEAD^1 HEAD --name-only -- desktop local-ui) {throw 'unexpected product changes'}
+      - uses: actions/download-artifact@v4
+        with:
+          name: checked-release
+          run-id: 51954911246
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/checked-release
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Check and install the isolated 3.11.10 candidate
+        run: ./probe-live.ps1
+      - uses: actions/checkout@v4
+        with:
+          repository: haohaoyu-AI/haoduoyu-web
+          ref: d4bc56fce2a64919059cde13505d7928578468c1
+          path: live-website
+          persist-credentials: false
+      - name: Build website 307 locally on this Windows runner
+        working-directory: live-website
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build
+      - name: Installed assemblies with loopback website 307 and passive display observation
+        run: ./probe-entry.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: foreground-${{ matrix.os }}
+          path: ${{ runner.temp }}/entry/
+          retention-days: 7
