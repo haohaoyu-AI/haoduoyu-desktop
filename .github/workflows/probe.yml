@@ -1,0 +1,51 @@
+name: Verify 201 Windows rendering controls
+on:
+  push:
+    branches: [codex/verify-201-windows-3119]
+permissions:
+  contents: read
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025-vs2026]
+        product: ['3.11.9']
+    runs-on: ${{ matrix.os }}
+    env:
+      VERIFY_PRODUCT: ${{ matrix.product }}
+    timeout-minutes: 20
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: desktop/original-web-workbench/global.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci
+        working-directory: local-ui
+      - name: Build and install the isolated 3.11.9 candidate
+        run: ./probe-live.ps1
+      - uses: actions/checkout@v4
+        with:
+          repository: haohaoyu-AI/haoduoyu-web
+          ref: d4bc56fce2a64919059cde13505d7928578468c1
+          path: live-website
+          persist-credentials: false
+      - name: Build website 307 locally on this Windows runner
+        working-directory: live-website
+        run: |
+          npm ci
+          npm run build
+      - name: Installed assemblies with loopback website 307 and passive display observation
+        run: ./probe-entry.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: isolated-${{ matrix.os }}-${{ matrix.product }}
+          path: ${{ runner.temp }}/entry/
+          retention-days: 7
