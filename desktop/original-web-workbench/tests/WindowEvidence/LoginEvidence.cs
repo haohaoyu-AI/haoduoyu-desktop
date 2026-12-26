@@ -99,7 +99,8 @@ internal static class LoginEvidence
             }
             await Until($"document.querySelectorAll('[data-recording-id]').length===1 && document.querySelector('[data-recording-id]').dataset.recordingId==='{id}' && document.querySelector('audio').currentSrc.includes('{id}') && document.querySelector('audio').duration>0");
             await page.ExecuteScriptAsync("document.querySelector('#full').click()");
-            await Until($"document.querySelector('article').textContent.includes('原文{own}') && !document.body.textContent.includes('{other}')");
+            // 历史阅读区也有 article。确认本机正文可见，另一个账号的内容连隐藏区都不能有。
+            await Until($"document.querySelector('article#body').offsetHeight>0 && document.querySelector('article#body').textContent.includes('原文{own}') && !document.body.textContent.includes('{other}')");
             using(var file=File.Create(Path.Combine(output,name+".png")))
                 await page.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,file);
             await page.ExecuteScriptAsync($"document.querySelector('#search').value='{other}';document.querySelector('#search').dispatchEvent(new Event('input'))");
