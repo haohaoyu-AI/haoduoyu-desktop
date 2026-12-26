@@ -106,10 +106,10 @@ internal sealed class HistoryTests : HttpMessageHandler
             Expect(await reader.Enabled(default),"verified owner");
             await reader.List("","2018-01-01","2018-12-31",false,0,default);
             var page=await reader.List("a&b","2018-01-01","2018-12-31",true,25,default);
-            Expect(page.Next==50 && page.Items[0] is {Play:Play,Hint:"某年春季",Duration:1234,DetailId:null} &&
+            Expect(page.Next==50 && page.Items[0] is {Play:Play,Hint:"某年春季",Duration:1234,DetailId:null,SaveName:"合成异常原件.MP3"} &&
                 page.Items.Skip(1).All(row=>row.Play==null) && site.parts==0,"metadata only");
             page=await reader.List("","","",false,0,default);
-            Expect(page.Version==1 && page.Items[0] is {DetailId:Detail,Title:"保留的手改名",OriginalTitle:"原题",DownloadTitle:"下载原名"}
+            Expect(page.Version==1 && page.Items[0] is {DetailId:Detail,Title:"保留的手改名",OriginalTitle:"原题",SaveName:"下载原名.mp3"}
                 && page.Items.Skip(1).All(row=>row.DetailId==null) && !JsonSerializer.Serialize(page).Contains("transcript")
                 && !JsonSerializer.Serialize(page).Contains("ai_summary") && site.details==0 && site.parts==0,"no body in index");
             var detail=await reader.ReadDetail(Detail,default);

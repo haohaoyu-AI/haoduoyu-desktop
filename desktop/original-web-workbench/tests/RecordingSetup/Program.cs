@@ -54,7 +54,7 @@ internal static class Program
         throw new IOException(what);
     }
     internal static Task Sidebar(OriginalUiWindow owner)=>Press(owner,"[data-desktop-record]");
-    internal static async Task Press(OriginalUiWindow owner,string selector)
+    internal static async Task Press(OriginalUiWindow owner,string selector,CoreWebView2? library=null)
     {
         string position="""
             (()=>{
@@ -65,7 +65,7 @@ internal static class Program
                 return b.contains(document.elementFromPoint(x,y))?[x,y]:null;
             })()
             """.Replace("SELECTOR",selector);
-        var core=owner.Core;
+        var core=library??owner.Core;
         for(int i=0;i<50;i++){
             if(JsonSerializer.Deserialize<double[]>(await core.ExecuteScriptAsync(position)) is {Length:2} xy){
                 Task Mouse(string type)=>core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent",
@@ -416,11 +416,45 @@ internal static class Program
                         await Wait(()=>SitePage()!=null,30,"侧栏未打开录音库");
                         var page=SitePage()!;
                         await Reach(page,"!q('#historyTab').hidden && !q('#import').hidden","未显示历史录音和导入");
-                        await page.ExecuteScriptAsync("document.querySelector('#historyTab').click()");
+                        await Press(owner,"#historyTab",page);
+                        if(!archive.Legacy){
+                            await Reach(page,"q('#list strong')?.textContent==='春季植物的叶片观察20180304' && q('#detail').hidden && !q('#list [aria-current=true]')","未点击就显示详情或标题未生效");
+                            if(archive.DetailReads!=0 || !archive.Starts.IsEmpty)throw new IOException("打开列表预读了正文或原声");
+                            await PageShot(page,"history-index-only");
+                            await Press(owner,"#list button:first-of-type",page);
+                            await Reach(page,"!q('#historyText').hidden && q('#historyOriginal').textContent.includes('合成音轨 · 植物观察') && q('#historySummary').textContent==='合成观察总结' && q('#historyTranscript').textContent.endsWith('合成转写末行')","单击后未显示原题或完整文字");
+                            if(archive.DetailReads!=1)throw new IOException("单击未精确读取一条");
+                        }
                         await Reach(page,"q('#list h3')?.textContent==='2018年3月' && !q('#player').hidden && !q('#historySave').hidden && q('.tabs').hidden && q('#delete').hidden && q('#retry').hidden","历史录音详情不完整");
                         return page;
                     }
                     sitePage=await HistoryPage();
+                    var historyControl=Children<WebView2CompositionControl>(owner).Single(b=>b.CoreWebView2==sitePage);
+                    double initialZoom=historyControl.ZoomFactor;
+                    foreach(int scale in new[]{100,125,150}){
+                        historyControl.ZoomFactor=scale/100d;
+                        await Task.Delay(300);
+                        await Reach(sitePage,"q('section.card').scrollHeight>q('section.card').clientHeight && q('section.card').scrollWidth<=q('section.card').clientWidth+1 && q('#historyTranscript').textContent.length==="+HistoryFixture.Transcript.Length,"长文截断、横向溢出或不可滚动");
+                        await PageShot(sitePage,"history-reading-zoom-"+scale);
+                    }
+                    historyControl.ZoomFactor=initialZoom;
+                    await Task.Delay(300);
+                    await Press(owner,"#historyJump",sitePage);
+                    await Reach(sitePage,"q('section.card').scrollTop>0 && q('#historyFullHeading').getBoundingClientRect().top<innerHeight","全文按钮没有滚到正文");
+                    await sitePage.ExecuteScriptAsync("document.querySelector('#historyTop').scrollIntoView()");
+                    await PageShot(sitePage,"history-reading-end");
+                    await Press(owner,"#historyTop",sitePage);
+                    await Press(owner,"#list button:last-of-type",sitePage);
+                    await Reach(sitePage,"q('#historyTranscript').textContent==='' && q('#historySummary').textContent==='' && q('#player').hidden && q('#historySave').hidden","换到缺件仍显示上一条的文字或原声");
+                    if(archive.DetailReads!=1)throw new IOException("缺件也请求了详情");
+                    archive.FailDetail=true;
+                    await Press(owner,"#list button:first-of-type",sitePage);
+                    await Reach(sitePage,"!q('#historyRetry').hidden && !q('#player').hidden && !q('#historySave').hidden","文字失败后原声或重试不可用");
+                    await PageShot(sitePage,"history-reading-retry");
+                    archive.FailDetail=false;
+                    await Press(owner,"#historyRetry",sitePage);
+                    await Reach(sitePage,"!q('#historyText').hidden && q('#historyRetry').hidden","单条重试未恢复");
+                    if(archive.DetailReads!=3)throw new IOException("正文读取次数异常");
                     await Reach(sitePage,"q('#player').preload==='none' && !Number.isFinite(q('#player').duration) && q('#meta').textContent.includes('0:10')","回听前应只显示目录时长");
                     if(!archive.Starts.IsEmpty)throw new IOException("打开了列表就读取了原声");
                     await sitePage.CallDevToolsProtocolMethodAsync("Runtime.evaluate",JsonSerializer.Serialize(new {
@@ -432,6 +466,7 @@ internal static class Program
                     await PageShot(sitePage,"history-playback");
                     await sitePage.ExecuteScriptAsync("document.querySelector('#player').currentTime=.4");
                     await Reach(sitePage,"!q('#player').seeking && Math.abs(q('#player').currentTime-.4)<.1","历史原声未跨段回拖");
+                    archive.Legacy=true;
                     await sitePage.ExecuteScriptAsync("document.querySelector('[name=pending]').click();document.querySelector('#historyForm button[type=submit]').click()");
                     await Reach(sitePage,"q('#list h3')?.textContent==='日期待核' && q('#status').textContent.includes('未取得原声') && q('#player').hidden && q('#historySave').hidden && q('#list button:only-of-type')!==null","日期待核或缺件处理不正确");
                     await PageShot(sitePage,"history-pending");
@@ -943,11 +978,24 @@ internal static class Program
                 if(path=="/api/v1/recordings/enabled")
                     return Ok(new {enabled=true,diaryPage=true,diaryScope=new string('3',64),historyRecordings=true});
                 if(path=="/api/v1/history-recordings"){
+                    if(!request.RequestUri.Query.Contains("results=1"))throw new IOException("Missing history protocol version");
+                    if(!history.Legacy)return Ok(new {result_version=1,items=new object[]{
+                        new {title=HistoryFixture.Title,original_title=HistoryFixture.Original,download_title=HistoryFixture.Original,
+                            date="2018-03-04",duration_ms=10000,status="normal",play,extension=".wav",result_status="ready",detail_id=HistoryFixture.Detail},
+                        new {title="合成音轨 · 未找到原声",status="missing_audio",result_status="missing_audio",raw_date_hint="春季"}
+                    },next=(int?)null});
                     var items=new List<object>();
                     if(!request.RequestUri.Query.Contains("pending=1"))
                         items.Add(new {title="合成音轨 · 植物观察",date="2018-03-04",duration_ms=10000,status="normal",play,extension=".wav"});
                     items.Add(new {title="合成音轨 · 未找到原声",status="missing_audio",raw_date_hint="春季"});
                     return Ok(new {items,next=(int?)null});
+                }
+                if(path=="/api/v1/history-recordings/details/"+HistoryFixture.Detail){
+                    Interlocked.Increment(ref history.DetailReads);
+                    if(history.Legacy)throw new IOException("Old server received detail request");
+                    if(history.FailDetail)return new(HttpStatusCode.ServiceUnavailable);
+                    return Ok(new {result_version=1,detail_id=HistoryFixture.Detail,result_status="ready",
+                        transcript=HistoryFixture.Transcript,ai_summary="合成观察总结"});
                 }
                 if(path=="/api/v1/history-recordings/audio/"+play)return await history.Part(request,cancel);
                 throw new IOException("Unexpected history request");

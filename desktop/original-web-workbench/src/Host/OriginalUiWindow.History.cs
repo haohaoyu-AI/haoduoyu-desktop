@@ -3,7 +3,6 @@ using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Text.Json;
-using Haoduoyu.OriginalUi.Policy;
 using Haoduoyu.OriginalUi.Recorder;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Win32;
@@ -189,8 +188,7 @@ internal sealed partial class OriginalUiWindow
                 prompt.Token.ThrowIfCancellationRequested();
                 var extension=row.Extension!;
                 var dialog=new SaveFileDialog{
-                    Title="下载历史录音原件",FileName=DownloadPolicy.FileName(
-                        (string.IsNullOrWhiteSpace(row.DownloadTitle)?row.Title:row.DownloadTitle)+extension),
+                    Title="下载历史录音原件",FileName=row.SaveName,
                     InitialDirectory=DownloadsFolder(),OverwritePrompt=true,AddToRecent=false,
                     DefaultExt=extension,Filter=$"原声文件|*{extension}"
                 };

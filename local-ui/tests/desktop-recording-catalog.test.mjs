@@ -104,3 +104,22 @@ test('旧档只按原始年月归组，不给缺件提供播放器，异常原�
   assert.match(offline.status,/暂不能回听/);
   assert.equal(offline.hasAudio,false);
 });
+
+test('历史标题不参与日期推断，日期线索和冲突分别待核，只有新版已关联的录音能读文字',async()=>{
+  const {historyRow}=await import('../../desktop/original-web-workbench/src/Host/Recorder/Page/history.mjs');
+  const item={title:'保留的手改名20261226',original_title:'合成原题',status:'normal',result_status:'ready',detail_id:'detail',
+    play:'play',raw_date_hint:'日期线索 2018-04-01',group:'clue',clue_dates:['2018-04-01']};
+  const row=historyRow(item,0,1);
+  assert.deepEqual([row.title,row.original,row.month,row.detail,row.play],[item.title,item.original_title,'2018年4月 · 待核','detail','play']);
+  assert.match(row.status,/可读.*日期待核/);
+  assert.equal(historyRow({...item,group:'conflict'},1,1).month,'日期线索冲突 · 待核');
+  assert.equal(historyRow({...item,title:''},1,1).title,item.original_title);
+  assert.equal(historyRow(item,0).detail,null);
+  assert.equal(historyRow({...item,status:'missing_audio'},0,1).detail,null);
+  for(const result_status of ['needs_review','unavailable']){
+    const review=historyRow({...item,result_status},0,1);
+    assert.equal(review.detail,null);
+    assert.equal(review.play,'play');
+    assert.match(review.status,result_status==='needs_review'?/待回听/:/暂无文字/);
+  }
+});

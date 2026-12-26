@@ -19,7 +19,11 @@ internal sealed class HistoryRecordings(HttpClient http,string owner)
         [property:JsonPropertyName("original_title")]string? OriginalTitle,
         [property:JsonPropertyName("download_title")]string? DownloadTitle,
         [property:JsonPropertyName("result_status")]string? ResultStatus,
-        [property:JsonPropertyName("detail_id")]string? DetailId);
+        [property:JsonPropertyName("detail_id")]string? DetailId)
+    {
+        internal string SaveName=>Policy.DownloadPolicy.FileName(
+            (string.IsNullOrWhiteSpace(DownloadTitle)?Title:DownloadTitle)+Extension);
+    }
     internal sealed record Page(Entry[] Items,int? Next,
         [property:JsonPropertyName("result_version")]int? Version);
     internal sealed record Detail(

@@ -110,7 +110,95 @@ export async function checkHistory({page, host, sent, shot}) {
   assert.deepEqual([cleared.q, cleared.pending, cleared.from, cleared.to, cleared.offset], ['', false, '', '', 0]);
   await reply([]);
   assert.match(await page.textContent('#empty'), /没有找到/);
+  assert.equal((await sent('historyDetail')).length, 0, '旧版网站只显示原声和元数据');
+
+  const a = '22222222-3333-4444-8888-000000000001', b = a.slice(0, -1) + '2';
+  const manual = {...first, date: null, group: 'clue', clue_dates: ['2018-03-21'], raw_date_hint: '线索 2018-03-21',
+    title: '我改的温室观察笔记', original_title: first.title, result_status: 'ready', detail_id: a};
+  const suggested = {...manual, title: '从芽到第一片叶的变化20180321', original_title: '合成片段二',
+    detail_id: b, play: play.slice(0, -1) + '3'};
+  const review = Array.from({length: 3}, (_, i) => ({...manual, title: '待回听样本 ' + i, group: 'conflict',
+    result_status: 'needs_review', detail_id: null, play: play.slice(0, -1) + (4 + i)}));
+  const v1 = async () => host({serial: (await last()).serial, historyPage: {result_version: 1,
+    items: [manual, suggested, ...review, missing], next: null}});
+  const rows = page.locator('#list button');
+  const reads = () => sent('historyDetail');
+  const response = (request, transcript, summary = '合成总结') => host({serial: request.serial,
+    historyDetail: {result_version: 1, result_status: 'ready', detail_id: request.id, transcript, ai_summary: summary}});
+  const text = id => page.textContent('#history' + id);
+  await page.setViewportSize({width: 1160, height: 780});
+  await page.click('#historyForm [type=reset]');
+  await v1();
+  assert.equal(await rows.count(), 6);
+  assert.deepEqual(await headings(), ['2018年3月 · 待核', '日期线索冲突 · 待核', '日期待核']);
+  assert.equal(await page.locator('#list [aria-current=true]').count(), 0);
+  assert.equal(await page.isVisible('#detail'), false);
+  assert.equal((await reads()).length, 0);
+  await shot('history-index-only');
+  await rows.nth(0).click();
+  const r1 = (await reads()).at(-1);
+  assert.equal(r1.id, a);
+  assert.equal(await page.textContent('#title'), manual.title);
+  assert.ok((await text('Original')).includes(first.title));
+  await rows.nth(1).click();
+  const r2 = (await reads()).at(-1);
+  assert.equal(r2.id, b);
+  assert.equal(await page.textContent('#title'), suggested.title);
+  await rows.nth(0).click();
+  const r3 = (await reads()).at(-1);
+  assert.equal((await reads()).length, 3);
+  assert.equal((await sent('historyCancel')).length, 2);
+  await response(r1, '不允许出现的旧内容');
+  await response(r2, '上一条的文字');
+  await response({...r3, id: b}, '编号不符');
+  assert.equal(await text('Transcript'), '');
+  const long = '合成观察记录。\n'.repeat(10000) + '末尾 <img src=x onerror="alert(1)">';
+  await response(r3, long, '第一段\n第二段 <b>纯文字</b>');
+  assert.equal(await text('Transcript'), long);
+  assert.equal(await text('Summary'), '第一段\n第二段 <b>纯文字</b>');
+  assert.equal(await page.locator('#historyText img,#historyText b').count(), 0);
+  await shot('history-reading');
+  await page.click('#historyJump');
+  await page.locator('#historyTop').scrollIntoViewIfNeeded();
+  assert.ok(await page.locator('section.card').evaluate(n => n.scrollTop > 20000));
+  await host({historyDownloads: []});
+  assert.ok(await page.locator('section.card').evaluate(n => n.scrollTop > 20000));
+  await shot('history-full-end');
+  await page.click('#historyTop');
+  await page.setViewportSize({width: 640, height: 560});
+  for (let i = 2; i < 5; i++) {
+    await rows.nth(i).click();
+    assert.equal(await text('Transcript'), '');
+    assert.equal(await text('Summary'), '');
+    assert.match(await text('Message'), /待回听/);
+    assert.equal(await page.isVisible('#historySave'), true);
+  }
+  await shot('history-review-compact');
+  await rows.nth(5).click();
+  assert.equal(await page.isVisible('#historySave'), false);
+  assert.equal((await reads()).length, 3);
+  await page.setViewportSize({width: 1000, height: 700});
+  await rows.nth(1).click();
+  const failed = (await reads()).at(-1);
+  await host({serial: failed.serial, id: b, historyDetailError: 'retry'});
+  assert.equal(await text('Retry'), '重试');
+  await page.click('#historyRetry');
+  const retried = (await reads()).at(-1);
+  assert.equal(retried.id, b);
+  await response(retried, '', '');
+  assert.match(await text('Transcript'), /暂无/);
+  await rows.nth(0).click();
+  await host({serial: (await reads()).at(-1).serial, id: a, historyDetailError: 'refresh'});
+  assert.equal(await text('Retry'), '刷新列表');
+  await page.click('#historyRetry');
+  await v1();
+  assert.equal(await text('Transcript'), '');
+  await rows.nth(0).click();
+  const closed = (await reads()).at(-1);
   await host({historyRecordings: false});
+  await response(closed, '撤权后的迟到回包');
+  assert.equal(await text('Transcript'), '');
+  assert.equal(await text('Summary'), '');
   assert.equal(await tab.isVisible(), false);
   assert.equal(await page.inputValue('#origin'), 'import');
   assert.equal(await page.isVisible('#labelEdit'), true);

@@ -17,6 +17,13 @@ internal sealed class HistoryFixture
     internal readonly ConcurrentQueue<long> Starts=new();
     internal TaskCompletionSource? Hold;
     internal bool Fail;
+    internal const string Detail="55555555-3333-4333-8333-000000000002";
+    internal const string Title="春季植物的叶片观察20180304";
+    internal const string Original="合成音轨 · 植物观察";
+    internal static readonly string Transcript=string.Concat(Enumerable.Repeat("观察记录，叶片逐渐舒展。\n",5000))+"合成转写末行";
+    internal int DetailReads;
+    internal bool Legacy;
+    internal bool FailDetail;
 
     internal HistoryFixture()
     {
