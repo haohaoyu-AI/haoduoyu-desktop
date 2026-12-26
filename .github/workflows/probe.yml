@@ -19,12 +19,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 4
+          fetch-depth: 5
           persist-credentials: false
       - name: Ensure only temporary observation files added to PR 54
         run: |
-          if ((git rev-parse HEAD~3) -ne 'ca383e974a9615cc56172eecfa926da6d965c464') {throw 'unexpected product head'}
-          if (git diff HEAD~3 HEAD --name-only -- desktop local-ui) {throw 'unexpected product changes'}
+          if ((git rev-parse HEAD~4) -ne 'ca383e974a9615cc56172eecfa926da6d965c464') {throw 'unexpected product head'}
+          if (git diff HEAD~4 HEAD --name-only -- desktop local-ui) {throw 'unexpected product changes'}
       - uses: actions/setup-dotnet@v4
         with:
           global-json-file: desktop/original-web-workbench/global.json

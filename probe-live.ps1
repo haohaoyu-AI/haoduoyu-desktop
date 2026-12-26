@@ -1,4 +1,4 @@
-﻿$ErrorActionPreference='Stop'
+$ErrorActionPreference='Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows') {throw 'Isolated Windows CI only'}
 [Console]::OutputEncoding=[Text.Encoding]::UTF8
 Add-Content "$env:SystemRoot/System32/drivers/etc/hosts" -Encoding ascii -Value "`r`n127.0.0.1 haoduoyu.xyz generativelanguage.googleapis.com`r`n::1 haoduoyu.xyz generativelanguage.googleapis.com"
@@ -11,6 +11,9 @@ foreach($name in 'OriginalUiWindow.cs','OriginalUiWindow.Recordings.cs'){
   $path="desktop/original-web-workbench/src/Host/$name"
   $src=Get-Content -Raw -LiteralPath $path
   if(!$src.Contains('WebView2CompositionControl')){throw 'missing control'}
+  if($name -eq 'OriginalUiWindow.Recordings.cs'){
+    $src=$src.Replace('core.Navigate(RecordingsHome);','SetWindowPos(page.Handle,0,0,0,0,0,0x13); core.Navigate(RecordingsHome);')
+  }
   [IO.File]::WriteAllText((Resolve-Path $path),$src.Replace('WebView2CompositionControl','WebView2'))
 }
 git diff --stat
