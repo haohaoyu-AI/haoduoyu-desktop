@@ -21,3 +21,25 @@ jobs:
           name: live-update
           path: ${{ runner.temp }}/live/*.png
           retention-days: 7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/checkout@v4
+        with:
+          repository: haohaoyu-AI/haoduoyu-web
+          ref: d4bc56fce2a64919059cde13505d7928578468c1
+          path: live-website
+          persist-credentials: false
+      - name: Build website 307 locally on this Windows runner
+        working-directory: live-website
+        run: |
+          npm ci
+          npm run build
+      - name: Start menu cold launch with loopback 307 and synthetic history
+        run: ./probe-entry.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-entry
+          path: ${{ runner.temp }}/entry/*.png
+          retention-days: 7

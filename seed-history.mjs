@@ -1,0 +1,46 @@
+// Temporary Windows acceptance only. Reuse #553's synthetic fixture in a local D1.
+// The released application and the web Worker are unmodified.
+import {readFile, writeFile} from 'node:fs/promises';
+if (process.env.GITHUB_ACTIONS!=='true' || process.env.RUNNER_OS!=='Windows') throw Error('Windows Actions only');
+const path='desktop/screenshots/latest-website-fixture.mjs';
+const source=await readFile(path,'utf8');
+const harness=(await readFile('live-website/tests/history-recordings.test.mjs','utf8')).replaceAll('\r','').split('\n');
+const pick=(a,b)=>harness.slice(a-1,b).join('\n');
+if(!pick(262,262).startsWith("function resultDrive(")||!pick(323,323).includes('manifest.aliases.push'))throw Error('expected #553 fixture');
+const seed=[
+ "import assert from 'node:assert/strict';",
+ "import {randomBytes} from 'node:crypto';",
+ "const {digest}=await fromSite('src/security.mjs');",
+ "const {normalizeManifestItems}=await fromSite('shared/history-recordings.mjs');",
+ pick(12,15),pick(28,32),pick(262,306),
+ "const sandbox={...env,HISTORY_RECORDINGS:'1',HISTORY_RECORDINGS_IMPORT_TOKEN:token,HISTORY_RECORDINGS_APPLY:'1',DRIVE_ARCHIVE_AUDIO:config};",
+ "const post=(action,items,ticket)=>worker.fetch(new Request(app.origin+'/api/v1/history-recordings/import/'+action,{method:'POST',",
+ "headers:{'Content-Type':'application/json',Authorization:'Bearer '+token,'X-History-Import-Version':'1'},body:JSON.stringify({items,ticket})}),sandbox);",
+ pick(310,323),
+ "env.HISTORY_RECORDINGS='1';env.DRIVE_ARCHIVE_AUDIO=config;",
+ "globalThis.fetch=send;",
+ "let detailCount=0, indexCount=0, audioCount=0;"
+].join('\n');
+const trace=[
+ "      if (url.pathname.startsWith('/api/v1/history-recordings')) {",
+ "        assert.equal(req.method,'GET');",
+ "        if (url.pathname.endsWith('/history-recordings')) {",
+ "          indexCount++;assert.equal(url.searchParams.get('results'),'1');",
+ "          const body=await result.clone().json();",
+ "          assert.equal(body.data.result_version,1);",
+ "          assert.equal(body.data.items.length,3);",
+ "          assert.doesNotMatch(JSON.stringify(body),/transcript|ai_summary|最后一句|source_id/);",
+ "        } else if (url.pathname.includes('/details/')) {",
+ "          detailCount++;",
+ "          const body=await result.clone().json();",
+ "          assert.equal(body.data.transcript,resultText);",
+ "          assert.equal(body.data.ai_summary,summaryText);",
+ "        } else if (url.pathname.includes('/audio/')) audioCount++;",
+ "        await writeFile(resolve(temp,'history-count.json'),JSON.stringify({status:result.status,indexCount,detailCount,audioCount,bodyReads:calls.filter(c=>c==='read-result0').length,ownerCheck:!!req.headers['x-diary-owner']}));",
+ "      }"
+].join('\n');
+const target=source.replace('const types = {js:',seed+'\nconst resultText=result.transcription.transcript,summaryText=result.ai_summary;\nconst types = {js:')
+  .replace('      res.writeHead(result.status,',trace+'\n      res.writeHead(result.status,')
+  .replace('} catch {res.writeHead(503).end();}',"} catch(e) {console.error('fixture status',e.name,e.code);res.writeHead(503).end();}");
+if(!target.includes('const resultText=')||!target.includes('history-count.json'))throw Error('fixture insertion failed');
+await writeFile('desktop/screenshots/history-live-fixture.mjs',target);
