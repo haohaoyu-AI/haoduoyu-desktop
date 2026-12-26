@@ -234,6 +234,7 @@ function render() {
       selected=r.id;
       el('notice').textContent='';
       render();
+      if (historical) el('list').querySelector('[aria-current=true]')?.scrollIntoView({block: 'nearest'});
     };
     if (!r.canRetry && !r.setupHint && !r.needsFolder) return button;
     const item = document.createElement('div');

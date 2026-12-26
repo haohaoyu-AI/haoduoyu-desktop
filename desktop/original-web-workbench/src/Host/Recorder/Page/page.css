@@ -167,7 +167,7 @@ button.tag[aria-pressed=true]{background:var(--long-muted);color:var(--long);bor
 #labelNotice button{min-height:26px;padding:1px 8px;color:inherit}
 @media(max-width:680px){main{grid-template-rows:minmax(250px,42%) minmax(0,1fr)}}
 
-/* 历史录音和日记、长录音同层。日期取原始日，待核不拼月份。 */
+/* 历史录音和日记、长录音同层。线索月份保留待核标记。 */
 .filter-row:has(#historyTab:not([hidden])){flex-wrap:wrap;margin-bottom:10px}
 .filter-row:has(#historyTab:not([hidden])) .filters{flex-basis:100%;margin-bottom:0;gap:4px}
 .filter-row:has(#historyTab:not([hidden])) .filters button{padding:3px 7px}
@@ -194,7 +194,7 @@ aside:has(#historyTab:not([hidden])) #list:not(:empty){min-height:108px}
 #historyDownloads button{flex:none}
 #historyOriginal{color:var(--text-secondary);font-size:13px;margin:4px 0 8px;overflow-wrap:anywhere}
 #historyForm:not([hidden]) ~ #list button strong{white-space:normal;overflow-wrap:anywhere}
-#historyForm:not([hidden]) ~ #list button small:last-child{white-space:normal}
+#historyForm:not([hidden]) ~ #list button small{white-space:normal;overflow-wrap:anywhere}
 #historyMessage{color:var(--text-secondary)}
 #historyMessage:empty{display:none}
 #historyText{padding-top:4px;border-top:1px solid var(--divider)}

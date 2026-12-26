@@ -168,6 +168,11 @@ export async function checkHistory({page, host, sent, shot}) {
   await page.setViewportSize({width: 640, height: 560});
   for (let i = 2; i < 5; i++) {
     await rows.nth(i).click();
+    assert.ok(await rows.nth(i).evaluate(button => {
+      const title = button.querySelector('strong').getBoundingClientRect();
+      return button.getAttribute('aria-current') === 'true' &&
+        button.contains(document.elementFromPoint(title.left + 8, title.top + title.height / 2));
+    }), '窄窗里选中项的标题应在可见区域');
     assert.equal(await text('Transcript'), '');
     assert.equal(await text('Summary'), '');
     assert.match(await text('Message'), /待回听/);
