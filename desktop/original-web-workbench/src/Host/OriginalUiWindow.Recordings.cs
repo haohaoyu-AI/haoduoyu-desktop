@@ -188,8 +188,7 @@ internal sealed partial class OriginalUiWindow
         ++indexRevision;
         siteRecordingIds=null;
         historyReader=null;
-        historyFiles.Clear();
-        ++historyRevision;
+        ClearHistoryPage();
         libraryLifetime.Cancel();
         libraryLifetime=new();
         requestedRecording=classifyRecording=null;
@@ -323,6 +322,9 @@ internal sealed partial class OriginalUiWindow
         var cancel=libraryLifetime.Token;
         if(recordingLibrary is not {} library || !websiteReady || loginPage)return;
         if(action=="historyList"){await ListHistory(message,cancel);return;}
+        if(action=="historyDetail"){await ReadHistoryDetail(id,message.GetProperty("serial").GetInt32(),cancel);return;}
+        if(action=="historyCancel"){CancelHistoryDetail();return;}
+        if(action=="historyClose"){ClearHistoryPage();return;}
         if(action=="historyDismiss"){CancelOrDismissHistoryDownload(id);return;}
         if(action=="historySave"){await SaveHistory(id,cancel);return;}
         if(action=="settings"){widgetRecorder!.Settings(this);return;}

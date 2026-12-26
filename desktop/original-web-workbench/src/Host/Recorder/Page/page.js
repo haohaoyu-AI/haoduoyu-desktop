@@ -199,9 +199,13 @@ function render() {
   const requested = rows.find(item => item.id === managementId);
   if (requested && !query && !filter && !from && !label && !items.includes(requested) && !recovery.includes(requested)) recovery.push(requested);
   const open = el('recovery')?.open || recovery.some(item => item.id === managementId);
-  const row = items.find(r => r.id === selected) || (open && recovery.find(r => r.id === selected)) || items[0] || (open && recovery[0]) || null;
+  const first = historical && items[0]?.modern ? null : items[0];
+  const row = items.find(r => r.id === selected) || (open && recovery.find(r => r.id === selected)) || first || (open && recovery[0]) || null;
   selected = row?.id || '';
   archive.download(historical ? row : null);
+  el('historyReading').hidden = !historical || !row?.modern;
+  el('historyOriginal').textContent = historical && row?.original && row.original !== row.title ? '原标题 · ' + row.original : '';
+  el('historyOriginal').hidden = !el('historyOriginal').textContent;
   const metadata = r => [r.date, r.duration].filter(Boolean).join(' · ');
   const card = r => {
     const button = document.createElement('button');
@@ -225,7 +229,12 @@ function render() {
       tags.append(...r.labels.map(name => tag(name)));
       button.append(tags);
     }
-    button.onclick = () => { selected=r.id; el('notice').textContent=''; render(); };
+    button.onclick = () => {
+      if (historical && selected !== r.id) archive.select(r);
+      selected=r.id;
+      el('notice').textContent='';
+      render();
+    };
     if (!r.canRetry && !r.setupHint && !r.needsFolder) return button;
     const item = document.createElement('div');
     item.className='needs-setup';
@@ -324,7 +333,7 @@ function render() {
   el('summary').setAttribute('aria-pressed',String(tab==='analysis'));
   el('full').setAttribute('aria-pressed',String(tab==='transcript'));
   document.querySelector('.tabs').hidden=row.siteOnly || row.unclassified || row.failed || row.needsStart || !!row.setupHint;
-  if(historical)el('body').textContent='历史录音只供回听和下载。原声留在 Drive，不会自动转写、总结或写入日记。';
+  if(historical)el('body').textContent=row.modern ? '' : '当前网站尚未提供历史录音的文字。有原声的录音仍可回听和下载。';
   else if(row.siteOnly)el('body').textContent=row.analysis || '打开详情查看原声和整理进度。';
   else if(row.unclassified)el('body').textContent='原音已存本机，可以先回听，再选择分类。';
   else if(row.failed)el('body').textContent='这条没整理成功：'+row.status.replace(/^失败 · /,'')+' 可以'+(row.canRetry?'点「重试」再试一次，或':'在保留原音后')+'删除它。';
@@ -413,6 +422,10 @@ el('saveModes').onclick = () => {
 };
 el('copy').onclick=()=>send(tab==='analysis'?'copyAnalysis':'copyTranscript');
 chrome.webview.addEventListener('message',({data})=>{
+  if (data.historyDetail || data.historyDetailError) {
+    if (filter === 'history') archive.receiveDetail(data);
+    return;
+  }
   if (data.historyRecordings !== undefined) {
     const enabled = data.historyRecordings === true;
     el('historyTab').hidden = !enabled;

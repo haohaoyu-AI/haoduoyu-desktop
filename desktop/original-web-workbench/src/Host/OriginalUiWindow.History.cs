@@ -15,7 +15,31 @@ internal sealed partial class OriginalUiWindow
     private const string HistoryAudioPrefix="https://audio.recordings.invalid/history/";
     private HistoryRecordings? historyReader;
     private readonly Dictionary<string,HistoryRecordings.Entry> historyFiles=new();
+    private readonly HashSet<string> historyDetailIds=new(StringComparer.Ordinal);
+    private CancellationTokenSource? historyRequest;
     private int historyRevision;
+
+    private void CancelHistoryDetail()
+    {
+        var pending=historyRequest;
+        historyRequest=null;
+        pending?.Cancel();
+    }
+
+    private void ClearHistoryPage()
+    {
+        ++historyRevision;
+        CancelHistoryDetail();
+        historyDetailIds.Clear();
+        historyFiles.Clear();
+    }
+
+    private void HideHistory()
+    {
+        ClearHistoryPage();
+        historyReader=null;
+        PostRecording(new {historyRecordings=false,notice="历史录音暂未开放，请重新打开录音库。"});
+    }
 
     private async Task CheckHistory(CancellationToken cancel)
     {
@@ -31,23 +55,51 @@ internal sealed partial class OriginalUiWindow
     private async Task ListHistory(JsonElement message,CancellationToken cancel)
     {
         if(historyReader is not {} reader)return;
-        int revision=++historyRevision;
         int serial=message.GetProperty("serial").GetInt32();
         int offset=message.GetProperty("offset").GetInt32();
-        if(offset==0)historyFiles.Clear();
+        if(offset==0)ClearHistoryPage();
+        int revision=++historyRevision;
         try{
             string Field(string key)=>message.GetProperty(key).GetString()??"";
             var page=await reader.List(Field("q"),Field("from"),Field("to"),message.GetProperty("pending").GetBoolean(),offset,cancel);
             if(cancel.IsCancellationRequested || revision!=historyRevision)return;
-            foreach(var row in page.Items)if(row.Play is {} id)historyFiles[id]=row;
+            foreach(var row in page.Items){
+                if(row.Play is {} id)historyFiles[id]=row;
+                if(row.DetailId is {} detail)historyDetailIds.Add(detail);
+            }
             PostRecording(new {historyPage=page,serial});
         }catch(Exception ex){
             if(cancel.IsCancellationRequested || revision!=historyRevision)return;
             if(ex is HttpRequestException { StatusCode: HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized or HttpStatusCode.NotFound }){
-                historyFiles.Clear();
-                historyReader=null;
-                PostRecording(new {historyRecordings=false,notice="历史录音暂未开放，请重新打开录音库。"});
+                HideHistory();
             }else PostRecording(new {historyFailed=true,serial});
+        }
+    }
+
+    // The view can request only a ready entry in its current search. No text is held
+    // by the catalog. The request identity also distinguishes A -> B -> A.
+    private async Task ReadHistoryDetail(string id,int serial,CancellationToken page)
+    {
+        CancelHistoryDetail();
+        if(historyReader is not {} reader || !historyDetailIds.Contains(id))return;
+        using var request=CancellationTokenSource.CreateLinkedTokenSource(page);
+        historyRequest=request;
+        long epoch=Interlocked.Read(ref SiteLogin.RecordingEpoch);
+        bool Current()=>historyRequest==request && !request.IsCancellationRequested && historyReader==reader &&
+            epoch==Interlocked.Read(ref SiteLogin.RecordingEpoch);
+        try{
+            var detail=await reader.ReadDetail(id,request.Token);
+            if(Current())PostRecording(new {historyDetail=detail,serial});
+        }catch(Exception ex){
+            if(!Current())return;
+            if(ex is HttpRequestException {StatusCode:HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden}){
+                HideHistory();
+                return;
+            }
+            bool refresh=ex is HttpRequestException {StatusCode:HttpStatusCode.NotFound} or InvalidDataException;
+            PostRecording(new {historyDetailError=refresh?"refresh":"retry",id,serial});
+        }finally{
+            if(historyRequest==request)historyRequest=null;
         }
     }
 
@@ -137,7 +189,8 @@ internal sealed partial class OriginalUiWindow
                 prompt.Token.ThrowIfCancellationRequested();
                 var extension=row.Extension!;
                 var dialog=new SaveFileDialog{
-                    Title="下载历史录音原件",FileName=DownloadPolicy.FileName(row.Title+extension),
+                    Title="下载历史录音原件",FileName=DownloadPolicy.FileName(
+                        (string.IsNullOrWhiteSpace(row.DownloadTitle)?row.Title:row.DownloadTitle)+extension),
                     InitialDirectory=DownloadsFolder(),OverwritePrompt=true,AddToRecent=false,
                     DefaultExt=extension,Filter=$"原声文件|*{extension}"
                 };

@@ -192,3 +192,14 @@ aside:has(#historyTab:not([hidden])) #list:not(:empty){min-height:108px}
 #historyDownloads{margin:0 0 10px;max-height:20vh;overflow:auto;flex:none;background:var(--surface);border-radius:var(--r-sm)}
 #historyDownloads div{display:flex;align-items:center;gap:12px;justify-content:space-between;padding:6px 12px;font-size:13px;overflow-wrap:anywhere}
 #historyDownloads button{flex:none}
+#historyOriginal{color:var(--text-secondary);font-size:13px;margin:4px 0 8px;overflow-wrap:anywhere}
+#historyForm:not([hidden]) ~ #list button strong{white-space:normal;overflow-wrap:anywhere}
+#historyForm:not([hidden]) ~ #list button small:last-child{white-space:normal}
+#historyMessage{color:var(--text-secondary)}
+#historyMessage:empty{display:none}
+#historyText{padding-top:4px;border-top:1px solid var(--divider)}
+#historyText h3{font-size:16px;margin:12px 0 6px}
+.history-heading{display:flex;align-items:baseline;flex-wrap:wrap;justify-content:space-between}
+#historySummary,#historyTranscript{white-space:pre-wrap;overflow-wrap:anywhere}
+#historySummary{padding:12px 16px;background:var(--surface-muted);border-radius:var(--r-sm)}
+#historyTop{display:block;margin:12px auto}
