@@ -1,0 +1,135 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Net.Http;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Interop;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.Wpf;
+using Haoduoyu.OriginalUi;
+using Forms=System.Windows.Forms;
+using Drawing=System.Drawing;
+
+internal static partial class Program {
+    [DllImport("user32.dll")] static extern bool SetCursorPos(int x,int y);
+    [DllImport("user32.dll")] static extern void mouse_event(uint flags,uint x,uint y,uint data,UIntPtr extra);
+    [DllImport("user32.dll")] static extern void keybd_event(byte key,byte scan,uint flags,UIntPtr extra);
+    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Drawing.Point p);
+    static async Task Interaction(OriginalUiWindow owner,WebView2 view,string root){
+        var handle=new WindowInteropHelper(owner).Handle;
+        var site=owner.Core;
+        var problems=new List<string>();
+        void Check(string name,bool passed){
+            Trace(new{stage="interaction",name,passed});
+            if(!passed)problems.Add(name);
+        }
+        void Front(){
+            if(GetForegroundWindow()!=handle)throw new IOException("Foreground changed");
+        }
+        async Task Press(Point p){
+            Front();
+            if(!Forms.Screen.PrimaryScreen!.Bounds.Contains((int)p.X,(int)p.Y)||!SetCursorPos((int)p.X,(int)p.Y))throw new IOException("Out of viewport");
+            await Task.Delay(160);
+            mouse_event(2,0,0,0,UIntPtr.Zero);await Task.Delay(75);mouse_event(4,0,0,0,UIntPtr.Zero);
+            await Task.Delay(430);
+        }
+        async Task Button(CoreWebView2 core,FrameworkElement v,string sel){
+            var result=await core.ExecuteScriptAsync("(()=>{const el=document.querySelector("+JsonSerializer.Serialize(sel)+");if(!el?.offsetWidth)return null;const r=el.getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]})()");
+            var pt=JsonSerializer.Deserialize<double[]>(result)??throw new IOException("Missing "+sel);
+            await Press(v.PointToScreen(new Point(pt[0],pt[1])));
+        }
+        async Task Return(string key){
+            Front();
+            if(key=="side"){
+                mouse_event(0x80,0,0,1,UIntPtr.Zero);await Task.Delay(65);mouse_event(0x100,0,0,1,UIntPtr.Zero);
+            }else{
+                var code=(byte)(key=="esc"?27:key=="alt-left"?37:0x41);
+                if(key=="alt-left"){keybd_event(18,0,0,UIntPtr.Zero);await Task.Delay(50);}
+                keybd_event(code,0,key=="alt-left"?1u:0,UIntPtr.Zero);await Task.Delay(55);
+                keybd_event(code,0,key=="alt-left"?3u:2,UIntPtr.Zero);
+                if(key=="alt-left")keybd_event(18,0,2,UIntPtr.Zero);
+            }
+            await Task.Delay(840);
+        }
+        var main=Children<WebView2CompositionControl>(owner).Single(b=>b.CoreWebView2==site);
+        WebView2? Active()=>Children<WebView2>(owner).SingleOrDefault(c=>c.CoreWebView2?.Source?.Contains("library.recordings.invalid")==true);
+        async Task<WebView2> Open(){
+            await Button(site,main,"#site-nav [data-desktop-recordings]");
+            await Task.Delay(3700);
+            return Active()??throw new IOException("No reopened recording library");
+        }
+        async Task Close(){
+            if(Active() is {} current){
+                await Button(current.CoreWebView2,current,"#back");
+                await Task.Delay(650);
+            }
+            if(Active()!=null)throw new IOException("Reader did not close");
+        }
+        await site.ExecuteScriptAsync("window.__backs=0;const beforeBack=window.__haoduoyuBack;window.__haoduoyuBack=(...a)=>{window.__backs++;return beforeBack?.(...a)}");
+        var clientHeight=view.ActualHeight;
+        var msi=Directory.GetFiles(Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"desktop-package","msi"),"*.msi").Single();
+        var source=new UpdateReleaseFixture(msi,"3.11.8","3.11.9"){Newer=true};
+        using var http=new HttpClient(source);
+        owner.WatchUpdates(Path.Combine(root,"card"),http,new Version(3,11,8),_=>throw new IOException("Unexpected installer activation"));
+        var card=((Grid)owner.Content).Children.OfType<UpdateCard>().Single();
+        var install=(Button)card.FindName("Install");var dismiss=(Button)card.FindName("Dismiss");
+        for(int i=0;i<75 && !install.IsVisible;i++)await Task.Delay(240);
+        await Task.Delay(1100);
+        Point Middle(FrameworkElement c)=>c.PointToScreen(new Point(c.ActualWidth/2,c.ActualHeight/2));
+        bool WpfButton(Button b){
+            var m=Middle(b);
+            return b.IsVisible && b.IsEnabled && WindowFromPoint(new Drawing.Point((int)m.X,(int)m.Y))==handle;
+        }
+        bool Room(WebView2 v)=>v.IsVisible && v.ActualHeight>0 && v.ActualHeight<clientHeight &&
+            v.PointToScreen(new Point(0,v.ActualHeight)).Y<=card.PointToScreen(new Point()).Y && WpfButton(install) && WpfButton(dismiss);
+        Check("card after reader",Room(view));
+        Screen(owner,"09-card-after-library",Now);
+        await Close();
+        Screen(owner,"10-card-before-opening",Now);
+        view=await Open();
+        Check("card before reader",Room(view));
+        Screen(owner,"11-card-on-reopen",Now);
+        await Press(Middle(dismiss));await Task.Delay(650);
+        Check("native pointer dismiss and restore",!card.IsVisible && view.ActualHeight==clientHeight && Active()==view);
+        Trace(new {stage="card-geometry",clientHeight,restored=view.ActualHeight});
+        Screen(owner,"12-card-dismissed",Now);
+        var core=view.CoreWebView2;
+        await Button(core,view,"#search");
+        await Return("A");
+        Check("focused search typing",await core.ExecuteScriptAsync("document.hasFocus()&&document.activeElement.id==='search'&&document.activeElement.value.toLowerCase()==='a'")=="true");
+        await Return("esc");
+        Check("escape clears search only",Active()==view && await core.ExecuteScriptAsync("document.querySelector('#search').value===''")=="true");
+        await Close();
+        foreach(var key in new[]{"side","alt-left","esc"}){
+            view=await Open();core=view.CoreWebView2;
+            await Button(core,view,"h1");
+            await core.ExecuteScriptAsync("document.querySelector('#confirmDelete').showModal();");
+            await Task.Delay(450);
+            Check(key+" focused modal",await core.ExecuteScriptAsync("document.hasFocus()&&!!document.querySelector('dialog[open]')")=="true");
+            Screen(owner,"13-"+key+"-modal",Now);
+            await Return(key);
+            Screen(owner,"14-"+key+"-dismiss",Now);
+            bool once=Active()==view && await core.ExecuteScriptAsync("!document.querySelector('dialog[open]')")=="true";
+            Check(key+" modal closed only",once);
+            if(!once && Active()==view)await core.ExecuteScriptAsync("document.querySelector('dialog[open]')?.close()");
+            if(Active()==view)await Return(key);
+            Check(key+" reader closed only",Active()==null && await site.ExecuteScriptAsync("window.__backs===0 && !!document.querySelector('#todo-text')")=="true");
+            Screen(owner,"15-"+key+"-site",Now);
+            await Close();
+            await Button(site,main,"#todo-text");await Return("A");
+            Check(key+" main text immediately usable",await site.ExecuteScriptAsync("document.hasFocus()&&document.activeElement.id==='todo-text'&&document.activeElement.value.toLowerCase()==='a'")=="true");
+            await site.ExecuteScriptAsync("(()=>{const n=document.querySelector('#todo-text');n.value='';n.dispatchEvent(new Event('input',{bubbles:true}))})()");
+        }
+        var end=await Open();
+        Check("native title control",owner.Caption.Widget.IsVisible && owner.Caption.Widget.IsEnabled &&
+              WindowFromPoint(new Drawing.Point((int)Middle(owner.Caption.Widget).X,(int)Middle(owner.Caption.Widget).Y))==handle);
+        await Close();
+        Trace(new{stage="input-conclusion",problems});
+        if(problems.Count!=0)throw new IOException("Interaction failed: "+string.Join(", ",problems));
+    }
+}
