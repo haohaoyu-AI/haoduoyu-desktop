@@ -160,7 +160,7 @@ internal static class Program
             try{
                 async Task SaveDefault(){
                     for(int i=0;i<200;i++){
-                        var page=Children<WebView2CompositionControl>(owner).FirstOrDefault(b=>b.CoreWebView2?.Source?.Contains("library.recordings.invalid")==true)?.CoreWebView2;
+                        var page=Children<WebView2>(owner).FirstOrDefault(b=>b.CoreWebView2?.Source?.Contains("library.recordings.invalid")==true)?.CoreWebView2;
                         if(page!=null && await page.ExecuteScriptAsync("document.querySelector('#modes')?.open")=="true"){
                             await page.ExecuteScriptAsync("document.querySelector('[data-mode=diary]').click();document.querySelector('#saveModes').click()");
                             return;
@@ -224,8 +224,8 @@ internal static class Program
                     RecordHotKey(owner);
                     await Wait(()=>library.List().Any(r=>r.HasAudio && r.Unclassified));
                     var original=library.List().Single();
-                    await Wait(()=>Children<WebView2CompositionControl>(owner).Any(b=>b.CoreWebView2?.Source?.Contains("library.recordings.invalid")==true));
-                    var freshPage=Children<WebView2CompositionControl>(owner).Single(b=>b.CoreWebView2?.Source?.Contains("library.recordings.invalid")==true).CoreWebView2;
+                    await Wait(()=>Children<WebView2>(owner).Any(b=>b.CoreWebView2?.Source?.Contains("library.recordings.invalid")==true));
+                    var freshPage=Children<WebView2>(owner).Single(b=>b.CoreWebView2?.Source?.Contains("library.recordings.invalid")==true).CoreWebView2;
                     for(int i=0;i<200 && await freshPage.ExecuteScriptAsync("document.querySelector('#modes')?.open")!="true";i++)await Task.Delay(100);
                     await PageShot(freshPage,"02-after-stop");
                     await freshPage.ExecuteScriptAsync("document.querySelector('#cancelModes').click();document.querySelector('#recovery:not([open]) summary')?.click();document.querySelector('#recovery [data-recording-id]').click()");
@@ -342,7 +342,7 @@ internal static class Program
                     }
                     // 重新载入后宿主要重新核对一遍是谁，录音库才又能打开。
                     await Wait(()=>Host("websiteReady") is true && Host("recordingLibrary")!=null && owner.Caption.Widget.IsEnabled,90,"网站重新载入后录音库没有就绪");
-                    CoreWebView2? SitePage()=>Children<WebView2CompositionControl>(owner).FirstOrDefault(b=>b.CoreWebView2?.Source?.Contains("library.recordings.invalid")==true)?.CoreWebView2;
+                    CoreWebView2? SitePage()=>Children<WebView2>(owner).FirstOrDefault(b=>b.CoreWebView2?.Source?.Contains("library.recordings.invalid")==true)?.CoreWebView2;
                     async Task<string> SiteCalls()=>await owner.Core.ExecuteScriptAsync("JSON.stringify(window.__siteCalls||null)");
                     async Task Reach(CoreWebView2 core,string js,string what,int seconds=30){
                         for(int i=0;i<seconds*10;i++){if(await core.ExecuteScriptAsync("(()=>{const q=s=>document.querySelector(s);return "+js+"})()")=="true")return;await Task.Delay(100);}
@@ -429,7 +429,7 @@ internal static class Program
                         return page;
                     }
                     sitePage=await HistoryPage();
-                    var historyControl=Children<WebView2CompositionControl>(owner).Single(b=>b.CoreWebView2==sitePage);
+                    var historyControl=Children<WebView2>(owner).Single(b=>b.CoreWebView2==sitePage);
                     double initialZoom=historyControl.ZoomFactor;
                     foreach(int scale in new[]{100,125,150}){
                         historyControl.ZoomFactor=scale/100d;
@@ -616,8 +616,8 @@ internal static class Program
                 await SaveDefault();
                 await Wait(()=>model.Processing);
                 typeof(OriginalUiWindow).GetMethod("ShowRecordings",BindingFlags.NonPublic|BindingFlags.Instance)!.Invoke(owner,[null]);
-                await Wait(()=>Children<WebView2CompositionControl>(owner).Any(b=>b.CoreWebView2?.Source?.Contains("library.recordings.invalid")==true));
-                var reader=Children<WebView2CompositionControl>(owner).Single(b=>b.CoreWebView2?.Source?.Contains("library.recordings.invalid")==true).CoreWebView2;
+                await Wait(()=>Children<WebView2>(owner).Any(b=>b.CoreWebView2?.Source?.Contains("library.recordings.invalid")==true));
+                var reader=Children<WebView2>(owner).Single(b=>b.CoreWebView2?.Source?.Contains("library.recordings.invalid")==true).CoreWebView2;
                 async Task StatusShots(string status,string label){
                     for(int n=0;;n++){
                         if(await reader.ExecuteScriptAsync("document.getElementById('status')?.textContent==="+JsonSerializer.Serialize(status))=="true")break;
@@ -683,8 +683,8 @@ internal static class Program
                 await Wait(()=>library.List().Any(r=>r.HasAudio && r.Status.Contains("等待网络恢复")));
                 var pending=library.List().First(r=>r.Status.Contains("等待网络恢复"));
                 typeof(OriginalUiWindow).GetMethod("ShowRecordings",BindingFlags.NonPublic|BindingFlags.Instance)!.Invoke(owner,[pending.Id]);
-                await Wait(()=>Children<WebView2CompositionControl>(owner).Any(b=>b.CoreWebView2?.Source?.Contains("library.recordings.invalid")==true));
-                reader=Children<WebView2CompositionControl>(owner).Single(b=>b.CoreWebView2?.Source?.Contains("library.recordings.invalid")==true).CoreWebView2;
+                await Wait(()=>Children<WebView2>(owner).Any(b=>b.CoreWebView2?.Source?.Contains("library.recordings.invalid")==true));
+                reader=Children<WebView2>(owner).Single(b=>b.CoreWebView2?.Source?.Contains("library.recordings.invalid")==true).CoreWebView2;
                 await StatusShots(pending.Status,"07-断网待处理");
                 model.Offline=false;
                 var previousDiary=await ModeWalkthrough(owner,recorder,library,model,evidence,Explorer);
@@ -709,7 +709,7 @@ internal static class Program
         const BindingFlags flags=BindingFlags.NonPublic|BindingFlags.Instance;
         var today=DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8));
         string Day(DateTimeOffset d)=>$"{d.Month}月{d.Day}日";
-        CoreWebView2? Reader()=>Children<WebView2CompositionControl>(owner)
+        CoreWebView2? Reader()=>Children<WebView2>(owner)
             .FirstOrDefault(b=>b.CoreWebView2?.Source?.Contains("library.recordings.invalid")==true)?.CoreWebView2;
         async Task Until(CoreWebView2 core,string js,int seconds=20){
             for(int i=0;i<seconds*10;i++){if(await core.ExecuteScriptAsync(js)=="true")return;await Task.Delay(100);}

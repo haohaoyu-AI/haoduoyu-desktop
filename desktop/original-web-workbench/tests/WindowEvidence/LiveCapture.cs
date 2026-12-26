@@ -112,9 +112,9 @@ internal sealed class LiveCapture(OriginalUiWindow window,string directory)
             throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
         pointer=target;
     }
-    // Use the installed composition control's actual screen origin, including overlay and DPI.
-    internal void HoverAt(WebView2CompositionControl view,double cssX,double cssY){
-        var screen=view.PointToScreen(new WpfPoint(cssX*view.ZoomFactor,cssY*view.ZoomFactor));
+    // Use the installed control's actual screen origin, including overlay and DPI.
+    internal void HoverAt(IWebView2 view,double cssX,double cssY){
+        var screen=((FrameworkElement)view).PointToScreen(new WpfPoint(cssX*view.ZoomFactor,cssY*view.ZoomFactor));
         if(!SystemInformation.VirtualScreen.Contains((int)screen.X,(int)screen.Y))
             throw new IOException("Click outside the screen");
         MoveSystemPointer(screen);
@@ -126,7 +126,7 @@ internal sealed class LiveCapture(OriginalUiWindow window,string directory)
     }
     // PrintWindow supplies the real nonclient surface. WebView2 supplies its composited pixels.
     // GDI desktop grabbing alone is unreliable on a hosted runner without a visible desktop.
-    private async Task<Bitmap> Capture(WebView2CompositionControl? overlay=null,FrameworkElement? foreground=null){
+    private async Task<Bitmap> Capture(IWebView2? overlay=null,FrameworkElement? foreground=null){
         GetWindowRect(Handle,out var r);int w=Math.Max(1,r.Right-r.Left),h=Math.Max(1,r.Bottom-r.Top);
         var result=new Bitmap(w,h,PixelFormat.Format32bppRgb);
         using var g=Graphics.FromImage(result);
@@ -143,7 +143,7 @@ internal sealed class LiveCapture(OriginalUiWindow window,string directory)
             using var stream=new MemoryStream();
             await (overlay?.CoreWebView2??window.Core).CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,stream);stream.Position=0;
             using var web=new Bitmap(stream);
-            var browser=overlay??Browser;var start=browser.PointToScreen(new WpfPoint());var end=browser.PointToScreen(new WpfPoint(browser.ActualWidth,browser.ActualHeight));
+            var browser=(FrameworkElement)(overlay??Browser);var start=browser.PointToScreen(new WpfPoint());var end=browser.PointToScreen(new WpfPoint(browser.ActualWidth,browser.ActualHeight));
             // Preserve the live WPF card already painted above the browser surface.
             var clip=g.Save();
             if(foreground!=null){
@@ -157,7 +157,7 @@ internal sealed class LiveCapture(OriginalUiWindow window,string directory)
         if(pointer is {} p)Cursors.Default.Draw(g,new Drawing.Rectangle((int)p.X-r.Left,(int)p.Y-r.Top,24,24));
         return result;
     }
-    internal async Task Still(string name,WebView2CompositionControl? overlay=null,FrameworkElement? foreground=null){using var image=await Capture(overlay,foreground);image.Save(Path.Combine(directory,name+".png"),ImageFormat.Png);}
+    internal async Task Still(string name,IWebView2? overlay=null,FrameworkElement? foreground=null){using var image=await Capture(overlay,foreground);image.Save(Path.Combine(directory,name+".png"),ImageFormat.Png);}
     internal async Task Record(){
         var frameDir=Path.Combine(directory,"frames");Directory.CreateDirectory(frameDir);
         while(!stop){

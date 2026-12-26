@@ -28,7 +28,7 @@ internal static class Background
 
     private static object? Field(OriginalUiWindow owner,string name)=>typeof(OriginalUiWindow).GetField(name,Members)!.GetValue(owner);
     private static void Call(OriginalUiWindow owner,string name,params object?[] args)=>typeof(OriginalUiWindow).GetMethod(name,Members)!.Invoke(owner,args);
-    private static CoreWebView2? Reader(OriginalUiWindow owner)=>(Field(owner,"recordingPage") as WebView2CompositionControl)?.CoreWebView2;
+    private static CoreWebView2? Reader(OriginalUiWindow owner)=>(Field(owner,"recordingPage") as WebView2)?.CoreWebView2;
     private static async Task Until(CoreWebView2 core,string js,string what,int seconds=20)
     {
         for(int i=0;i<seconds*10;i++){
