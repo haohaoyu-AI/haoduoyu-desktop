@@ -81,10 +81,39 @@ $protocol=$Matches[1]
 $running=(Get-Process 'Haoduoyu.OriginalUi' | Where-Object MainWindowHandle -ne 0 | Select-Object -First 1).Path
 "Raw shortcut matches: $($original -ieq $protocol). Canonical shortcut matches: $($target -ieq $protocol). Process matches: $($running -ieq $protocol)."
 "Shortcut=$target | Registered=$protocol | Running=$running"
-if(!$target -or !(Test-Path -LiteralPath $target -PathType Leaf) -or $protocol -ine $running -or $protocol -ine $target){throw 'start menu and protocol target mismatch'}
-Start-Process -FilePath $canonical
-Start-Sleep -Seconds 2
-if(!(Get-Process 'Haoduoyu.OriginalUi' | Where-Object {$_.MainWindowHandle -ne 0 -and $_.Path -ieq $target})){throw 'app unavailable after shortcut activation'}
-'PASS: start menu and desktop protocol match the installed application'
-foreach($f in $files){if((Get-FileHash $f).Hash -ne $hash[$f]){throw "changed: $f"}}
+$lnk=Get-Item -LiteralPath $canonical
+if($lnk.Extension -ine '.lnk' -or $lnk.Name -cne '好多鱼工作台.lnk' -or $lnk.PSIsContainer -or $lnk.Length -le 76){throw 'not the start menu .lnk'}
+$bytes=[IO.File]::ReadAllBytes($lnk.FullName)
+if([BitConverter]::ToUInt32($bytes,0) -ne 76 -or [guid]::new([byte[]]$bytes[4..19]) -ne [guid]'00021401-0000-0000-C000-000000000046'){throw 'not a Shell Link'}
+$folder=(New-Object -ComObject Shell.Application).Namespace($lnk.DirectoryName)
+$item=$folder.ParseName($lnk.Name)
+if(!$item.IsLink){throw 'Windows does not recognize the start menu link'}
+$nativeTarget=$item.GetLink.Path
+"Start Menu $($lnk.Directory.Name)\$($lnk.Name), Windows type $($item.Type), bytes $($lnk.Length), native shell target $nativeTarget"
+$copy=Join-Path $env:RUNNER_TEMP 'launcher.lnk'
+Copy-Item -LiteralPath $lnk.FullName -Destination $copy
+if((Get-FileHash $copy).Hash -ne (Get-FileHash $lnk.FullName).Hash){throw 'shortcut diagnostic copy mismatch'}
+$asciiTarget=$shell.CreateShortcut($copy).TargetPath
+"Identical bytes on ASCII-only path, WScript target: $asciiTarget"
+$db=$wi.OpenDatabase($wi.ProductInfo($r[0],'LocalPackage'),0)
+$view=$db.OpenView("SELECT ``Target`` FROM ``Shortcut`` WHERE ``Shortcut`` = 'LaunchCandidate'")
+$view.Execute()
+$row=$view.Fetch()
+$shortcutSpec=$row.StringData(1)
+$view.Close()
+"MSI LaunchCandidate raw Target: $shortcutSpec"
+if(!$shortcutSpec -or !$protocol -or $protocol -ine $running -or !(Test-Path -LiteralPath $protocol -PathType Leaf)){throw 'registration or process mismatch'}
+foreach($value in @($nativeTarget,$asciiTarget,$target)){if($value -and $value -ine $protocol){throw 'resolved link points to another executable'}}
+foreach($f in $files){if((Get-FileHash $f).Hash -ne $hash[$f]){throw 'synthetic record or draft changed'}}
 'LIVE PASS: published 3.11.7 found, downloaded and installed the public 3.11.8; one product; draft, audio and receipts byte identical'
+$app=Get-Process 'Haoduoyu.OriginalUi' | Where-Object {$_.Path -ieq $protocol -and $_.MainWindowHandle -ne 0} | Select-Object -First 1
+$oldId=$app.Id
+Stop-Process -Id $oldId -Force
+$app.WaitForExit()
+Start-Sleep -Seconds 2
+if(Get-Process 'Haoduoyu.OriginalUi' -ErrorAction SilentlyContinue){throw 'not a cold start'}
+Start-Process -FilePath $lnk.FullName
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP/ui.ps1" shortcut "$out/live-3-shortcut.png"; if($LASTEXITCODE){throw 'no stable caption after shortcut'}
+$p=Get-Process 'Haoduoyu.OriginalUi' | Where-Object {$_.MainWindowHandle -ne 0} | Select-Object -First 1
+if(!$p -or $p.Id -eq $oldId -or $p.Path -ine $protocol -or $p.MainWindowTitle -cne '好多鱼工作台'){throw 'shortcut did not start expected installed EXE'}
+"START MENU PASS: cold launch PID $oldId -> $($p.Id) title $($p.MainWindowTitle) path $($p.Path)"
