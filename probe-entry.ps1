@@ -28,7 +28,6 @@ try {
     Start-Sleep -Milliseconds 350
   }
   if(Get-Process 'Haoduoyu.OriginalUi' -ErrorAction SilentlyContinue){throw 'not cold'}
-  $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--force-renderer-accessibility --no-proxy-server --host-resolver-rules="MAP haoduoyu.xyz 127.0.0.1, MAP * ~NOTFOUND"'
   Start-Process -FilePath $lnk.FullName
   $deadline=[DateTime]::UtcNow.AddSeconds(50)
   do {

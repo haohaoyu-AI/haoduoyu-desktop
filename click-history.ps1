@@ -27,7 +27,7 @@ function Screenshot([string]$name) {
   try {$g.CopyFromScreen($r.Location,[Drawing.Point]::Empty,$r.Size); $image.Save("$out/$name.png",[Drawing.Imaging.ImageFormat]::Png)}
   finally {$g.Dispose();$image.Dispose()}
 }
-function Find-Visible([string]$pattern,[int]$seconds=35) {
+function Find-Visible([string]$pattern,[int]$seconds=23) {
   $end=[DateTime]::UtcNow.AddSeconds($seconds)
   do {
     Start-Sleep -Milliseconds 400
