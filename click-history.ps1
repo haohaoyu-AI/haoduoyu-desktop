@@ -120,6 +120,7 @@ Start-Sleep -Seconds 9
 Screenshot '09-rapid-B-rest'
 Take-Step 175 467 '10-rapid-A'
 Take-Step 108 292 '11-months'
+Take-Step 652 502 '11-cancel'
 Take-Step 944 110 '12-return'
 Take-Step 79 640 '13-settings-return'
 if(!(Test-Path "$out/response.ndjson")){throw 'no history request'}
@@ -128,4 +129,3 @@ if($events[0].kind -ne 'index' -or $events[0].detailCount -ne 0 -or $events[0].a
 $kinds=$events.kind -join ','
 if($kinds -notmatch 'index,ordinary,long,.*long,ordinary$'){throw "Verify history interaction: $kinds"}
 'Review foreground pixels before release.'
-

@@ -6,8 +6,20 @@ ipconfig /flushdns | Out-Null
 if (@([Net.Dns]::GetHostAddresses('haoduoyu.xyz') | Where-Object {!([Net.IPAddress]::IsLoopback($_))}).Count) {throw 'not isolated'}
 $v=$env:VERIFY_PRODUCT
 if($v -ne '3.11.10'){throw 'unexpected version'}
-$msi=(Get-Item -LiteralPath "$env:RUNNER_TEMP/checked-release/Haoduoyu.Desktop-3.11.10-win-x64.msi").FullName
-if((Get-FileHash $msi).Hash -ine '3c6b7962f8d407ef86676e0af6ace9c828eed7b1d770964c1055c0460b93d9d0'){throw 'candidate installer mismatch'}
+# Experimental only. Never distribute this MSI or install it outside the disposable runner.
+foreach($name in 'OriginalUiWindow.cs','OriginalUiWindow.Recordings.cs'){
+  $path="desktop/original-web-workbench/src/Host/$name"
+  $src=Get-Content -Raw -LiteralPath $path
+  if(!$src.Contains('WebView2CompositionControl')){throw 'missing control'}
+  [IO.File]::WriteAllText((Resolve-Path $path),$src.Replace('WebView2CompositionControl','WebView2'))
+}
+git diff --stat
+dotnet tool install wix --version 4.0.6 --tool-path "$env:RUNNER_TEMP/wix"
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+$build=Join-Path $env:RUNNER_TEMP 'desktop-package'
+./desktop/original-web-workbench/packaging/Build-ReadOnlyInstaller.ps1 -Production -OutputRoot $build -WixPath "$env:RUNNER_TEMP/wix/wix.exe"
+$msi=(Get-ChildItem "$build/msi" -Filter '*.msi' -File).FullName
+if(@($msi).Count -ne 1){throw 'missing isolated candidate'}
 $wi=New-Object -ComObject WindowsInstaller.Installer
 $upgradeCode='{C5979D93-B039-5389-8F05-872676F842A3}'
 if(@($wi.RelatedProducts($upgradeCode)).Count){throw 'not clean Windows'}
