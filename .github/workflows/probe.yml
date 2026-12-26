@@ -1,20 +1,17 @@
-name: Verify 201 Windows rendering controls
+name: Independent partial text rendering
 on:
   push:
     branches: [codex/verify-201-windows-3118]
 permissions:
   contents: read
 jobs:
-  compare:
+  localText:
     strategy:
       fail-fast: false
       matrix:
         os: [windows-2022, windows-2025-vs2026]
-        product: ['3.11.7', '3.11.8']
     runs-on: ${{ matrix.os }}
-    env:
-      VERIFY_PRODUCT: ${{ matrix.product }}
-    timeout-minutes: 14
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
@@ -22,27 +19,11 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           global-json-file: desktop/original-web-workbench/global.json
-      - name: Clean official installation and independent timed controls
+      - name: Local timed text changes in independent WPF windows
         run: ./probe-live.ps1
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      - uses: actions/checkout@v4
-        with:
-          repository: haohaoyu-AI/haoduoyu-web
-          ref: d4bc56fce2a64919059cde13505d7928578468c1
-          path: live-website
-          persist-credentials: false
-      - name: Build website 307 locally on this Windows runner
-        working-directory: live-website
-        run: |
-          npm ci
-          npm run build
-      - name: Installed assemblies with loopback website 307 and passive display observation
-        run: ./probe-entry.ps1
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: isolated-${{ matrix.os }}-${{ matrix.product }}
+          name: partial-${{ matrix.os }}
           path: ${{ runner.temp }}/entry/
           retention-days: 7

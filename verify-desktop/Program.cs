@@ -1,12 +1,8 @@
 using System;
-using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using System.Reflection;
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using System.Runtime.Loader;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
@@ -16,9 +12,6 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
-using Haoduoyu.OriginalUi;
-using Haoduoyu.OriginalUi.Policy;
-using Haoduoyu.OriginalUi.Recorder;
 using Forms=System.Windows.Forms;
 using Drawing=System.Drawing;
 
@@ -30,7 +23,7 @@ internal static class Program {
     [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
     [DllImport("kernel32.dll")] static extern uint WTSGetActiveConsoleSessionId();
     [DllImport("dwmapi.dll")] static extern int DwmIsCompositionEnabled(out bool enabled);
-    static string Dir="",Mode="",Version="",Evidence="";
+    static string Mode="partial",Version="standalone",Evidence="";
     static long Now => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
     static void Trace(object obj){
         string line=JsonSerializer.Serialize(obj);
@@ -39,27 +32,19 @@ internal static class Program {
     }
     [STAThread] static int Main(string[] args) {
         if(Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true" || !OperatingSystem.IsWindows())return 2;
-        Dir=args[0];Evidence=args[1];Mode=args[2];Version=args[3];
-        AssemblyLoadContext.Default.Resolving+=(_,name)=>{
-            var path=Path.Combine(Dir,name.Name+".dll");
-            return File.Exists(path)?AssemblyLoadContext.Default.LoadFromAssemblyPath(path):null;
-        };
-        NativeLibrary.Load(Path.Combine(Dir,"WebView2Loader.dll"));
-        if(Mode=="client")AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY",Dir+Path.DirectorySeparatorChar);
-        return Run();
-    }
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    static int Run(){
+        Evidence=args[0];
         var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
         int code=1;
         app.Startup+=async (_,_)=>{
             try{
-                if(Mode=="standalone")await Independent();else await Installed();
+                foreach(var host in new[]{"hwnd","composition","layered-composition","layered-hwnd"})
+                    foreach(var full in new[]{false,true})await Independent(host,full);
                 code=0;
             }catch(Exception e){Console.Error.WriteLine(e.GetType().Name+" "+e.Message+" "+e.StackTrace);}
-            finally{app.Shutdown(code);}
+            finally{Trace(new{stage="before-app-shutdown",code});app.Shutdown(code);}
         };
         app.Run();
+        Trace(new{stage="after-app-shutdown",code});
         return code;
     }
     static void EnvironmentReport(Window w,CoreWebView2 core){
@@ -94,139 +79,90 @@ internal static class Program {
         using var file=File.Create(Path.Combine(Evidence,name+"-browser.png"));
         await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,file).WaitAsync(TimeSpan.FromSeconds(12));
     }
-    static async Task Independent(){
-        // No desktop app window, host logic, site, credentials, pointer moves or resize.
-        var root=new Grid();
-        for(int i=0;i<3;i++)root.ColumnDefinitions.Add(new ColumnDefinition());
-        var native=new TextBlock{Background=Brushes.MistyRose,Foreground=Brushes.Black,Padding=new Thickness(14),FontSize=20,Text="WPF native\n\nWAIT\n\nWAIT\n\nWAIT\n\nWAIT\n\nWAIT"};
-        var hwnd=new WebView2();
-        var composed=new WebView2CompositionControl();
-        root.Children.Add(native);
-        Grid.SetColumn(hwnd,1);root.Children.Add(hwnd);
-        Grid.SetColumn(composed,2);root.Children.Add(composed);
-        var window=new Window{Title="Independent timed controls",Content=root,Width=935,Height=618,Left=22,Top=33,WindowStartupLocation=WindowStartupLocation.Manual};
-        window.Show();window.Activate();
-        var env=await CoreWebView2Environment.CreateAsync(null,Directory.CreateTempSubdirectory().FullName);
-        await hwnd.EnsureCoreWebView2Async(env);
-        await composed.EnsureCoreWebView2Async(env);
-        var a=hwnd.CoreWebView2;var b=composed.CoreWebView2;
-        EnvironmentReport(window,b);
-        async Task Prepare(CoreWebView2 core,string kind){
-            var loaded=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            core.NavigationCompleted+=(_,e)=>loaded.TrySetResult(e.IsSuccess);
-            core.NavigateToString("""
-                <!doctype html><style>body{font:20px/1.5 Segoe UI;background:mistyrose;margin:14px}p{margin:42px 0}</style>
-                KIND<p>WAIT</p><p>WAIT</p><p>WAIT</p><p>WAIT</p><p>WAIT</p><p>WAIT</p>
-                <script>
-                window.runOnce=()=>setTimeout(()=>{
-                    document.body.style.background='#b6f3cd';
-                    for (const row of document.querySelectorAll('p'))row.textContent='READY';
-                    window.readyAt=Date.now();
-                },2000);
-                </script>
-                """.Replace("KIND",kind));
-            if(!await loaded.Task.WaitAsync(TimeSpan.FromSeconds(20)))throw new IOException("Independent page load");
-        }
-        await Task.WhenAll(Prepare(a,"WebView2 HWND"),Prepare(b,"WebView2 composition"));
-        await Task.Delay(2500);
-        Screen(window,"00-control-initial",Now);
-        long start=Now;
-        await Task.WhenAll(a.ExecuteScriptAsync("runOnce()"),b.ExecuteScriptAsync("runOnce()"));
-        await Task.Delay(1000);
-        native.Text=native.Text.Replace("WAIT","READY");native.Background=Brushes.LightGreen;
-        Trace(new {stage="native",start,at=Now});
-        await Observe(window,"00-control",start);
-        foreach(var (core,label) in new[]{(a,"hwnd"),(b,"composition")}){
-            var state=await core.ExecuteScriptAsync("({readyAt:window.readyAt,lines:[...document.querySelectorAll('p')].filter(p=>p.textContent==='READY').length})");
-            Trace(new {stage="control-dom",label,start,at=Now,state=JsonSerializer.Deserialize<JsonElement>(state)});
-            await Browser(core,"00-control-"+label);
-        }
-        await Task.Delay(1500);
-        Screen(window,"00-control-after-preview",start);
-        hwnd.Dispose();composed.Dispose();
-    }
-    static IEnumerable<T> Children<T>(DependencyObject root) where T:FrameworkElement {
-        for(int i=0;i<VisualTreeHelper.GetChildrenCount(root);i++){
-            var child=VisualTreeHelper.GetChild(root,i);
-            if(child is T element && element.IsVisible)yield return element;
-            foreach(var inner in Children<T>(child))yield return inner;
-        }
-    }
-    static async Task Installed(){
-        var root=Directory.CreateTempSubdirectory().FullName;
-        using var manifest=typeof(App).Assembly.GetManifestResourceStream("HostAssetManifest")!;
-        using var stream=new MemoryStream();
-        manifest.CopyTo(stream);
-        var assets=AssetCatalog.Load(Path.Combine(Dir,"site"),stream.ToArray());
-        var owner=new OriginalUiWindow(assets,FileSystemTrust.PrepareProfile(root),Path.Combine(root,"Recovery"),false){
-            Title="好多鱼工作台",LiveWebsite=true,IsolatedWebsiteFixture=true};
-        var recorder=new WidgetRecorder(Path.Combine(root,"recordings"),_=>throw new IOException("No microphone in fixture"));
-        owner.AttachRecorder(recorder);
-        owner.Show();owner.Activate();
-        await owner.Ready.WaitAsync(TimeSpan.FromSeconds(70));
-        await Task.Delay(5500);
-        var site=owner.Core;
-        EnvironmentReport(owner,site);
-        if(recorder.Reporter.Scope?.Length!=64)throw new IOException("Isolated synthetic fixture not ready");
-        Screen(owner,"01-home",Now);
-        async Task Step(CoreWebView2 page,string name,string element,string ready){
-            // One semantic activation of an existing control. No pointer input, refresh, animation or polling.
-            // Only timestamps live in memory. No additional body, HTML or credentials in the trace.
-            string script="""
-                (()=>{
-                    const q=s=>document.querySelector(s);
-                    const b=(ELEMENT);
-                    if (!b || b.disabled) return false;
-                    const trace={start:Date.now(),readyAt:0};
-                    window.__stationaryTiming=trace;
-                    const inspect=()=>{ if(READY){trace.readyAt=Date.now();observer.disconnect();} };
-                    const observer=new MutationObserver(inspect);
-                    observer.observe(document.body,{attributes:true,subtree:true,childList:true,characterData:true});
-                    b.click();inspect();
-                    return true;
-                })()
-                """.Replace("ELEMENT",element).Replace("READY",ready);
-            long start=Now;
-            if(await page.ExecuteScriptAsync(script)!="true"){
-                Screen(owner,name+"-unavailable",start);
-                throw new IOException("No enabled fixture control: "+name);
+    // No app assembly or site. A single small mutation in the lower half of a stationary document.
+    // Compare native HWND and composition, each with and without a separate web surface behind it.
+    static async Task Independent(string host,bool full){
+        var kind=host+(full?"-full":"-partial");
+        var root=new Grid { Width=976, Height=640 };
+        var w=new Window { Title="Independent local text - "+kind, Content=root, Left=10, Top=10,
+            SizeToContent=SizeToContent.WidthAndHeight, WindowStartupLocation=WindowStartupLocation.Manual };
+        w.Show();w.Activate();
+        async Task<CoreWebView2> Add(bool composed,string html){
+            var env=await CoreWebView2Environment.CreateAsync(null,Directory.CreateTempSubdirectory().FullName);
+            CoreWebView2 core;
+            if(composed){
+                var control=new WebView2CompositionControl {AllowExternalDrop=false,AllowDrop=false};
+                root.Children.Add(control);
+                await control.EnsureCoreWebView2Async(env);
+                core=control.CoreWebView2;
+            }else{
+                var control=new WebView2 {AllowExternalDrop=false,AllowDrop=false};
+                root.Children.Add(control);
+                await control.EnsureCoreWebView2Async(env);
+                core=control.CoreWebView2;
             }
-            await Observe(owner,name,start);
-            var state=await page.ExecuteScriptAsync("""
-                (()=>{
-                    const q=s=>document.querySelector(s);
-                    return {...window.__stationaryTiming,now:Date.now(),visibility:document.visibilityState,focus:document.hasFocus(),
-                        complete:!!(READY),characters:q('#historyTranscript')?.textContent?.length??0,
-                        loading:!!q('#historyMessage')?.textContent?.includes('读取'),library:location.host==='library.recordings.invalid'};
-                })()
-                """.Replace("READY",ready));
-            var info=JsonSerializer.Deserialize<JsonElement>(state);
-            Trace(new {stage="client-dom",name,start,info});
-            await Browser(page,name);
-            await Task.Delay(1200);
-            Screen(owner,name+"-after-preview",start);
-            if(!info.GetProperty("complete").GetBoolean())throw new IOException("Missing expected DOM state: "+name);
+            core.Settings.AreHostObjectsAllowed=false;
+            core.Settings.AreDevToolsEnabled=false;
+            core.PermissionRequested+=(_,e)=>e.State=CoreWebView2PermissionState.Deny;
+            var ready=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            core.NavigationCompleted+=(_,e)=>ready.TrySetResult(e.IsSuccess);
+            core.NavigateToString(html);
+            if(!await ready.Task.WaitAsync(TimeSpan.FromSeconds(20)))throw new IOException("Local navigation failed");
+            return core;
         }
-        await Step(site,"02-todos","q('#site-nav [data-nav=todos]')","q('#site-nav .nav-item.active[data-nav=todos]') && document.body.textContent.includes('核对本周复盘指标')");
-        if(await site.ExecuteScriptAsync("(()=>{const b=document.querySelector('[data-desktop-recordings]');if(!b)return false;b.click();return true})()")!="true")throw new IOException("No library sidebar");
-        await Task.Delay(8000);
-        var lib=Children<WebView2CompositionControl>(owner).Single(c=>c.CoreWebView2?.Source?.Contains("library.recordings.invalid")==true).CoreWebView2;
-        EnvironmentReport(owner,lib);
-        Screen(owner,"03-library",Now);
-        await Browser(lib,"03-library");
-        const string row="[...document.querySelectorAll('#list button[data-recording-id]')].find(b=>b.textContent.includes('TITLE'))";
-        await Step(lib,"04-existing-row",row.Replace("TITLE","合成归档第1页"),
-            "q('#title')?.textContent==='合成归档第1页' && q('article#body')?.textContent.includes('合成摘要')");
-        await Step(lib,"05-original-row",row.Replace("TITLE","合成读书会纪要"),
-            "q('#title')?.textContent==='合成读书会纪要' && q('article#body')?.textContent.includes('讨论了本周读书计划')");
-        if(Version=="3.11.8"){
-            await Step(lib,"06-history-list","q('#historyTab')",
-                "q('#list')?.textContent.includes('合成叶片观察20190224') && q('#detail')?.hidden");
-            await Step(lib,"07-ordinary",row.Replace("TITLE","合成叶片观察20190224"),
-                "q('#historyTranscript')?.textContent?.endsWith('普通长度文末') && q('#historySummary')?.textContent==='本次合成短文的摘要。' && !q('#historyText').hidden");
-            await Step(lib,"08-long",row.Replace("TITLE","听懂讲座20200202"),
-                "q('#historyTranscript')?.textContent?.length===180004 && q('#historyTranscript').textContent.endsWith('最后一句') && !q('#historyText').hidden");
-        }
-        await recorder.Shutdown();
+        if(host.StartsWith("layered"))await Add(true,"<!doctype html><body style='background:gray'>Static underlay</body>");
+        var core=await Add(host.EndsWith("composition"),"""
+            <!doctype html><meta charset="utf-8"><style>
+            body {font:21px/1.45 Segoe UI;margin:20px;background:#f7f6f3}
+            main{display:grid;grid-template-columns:310px 590px;gap:16px}
+            section{background:#efece6;border-radius:12px;height:505px;overflow:auto;padding:12px}
+            hr{margin:12px 0} p{padding:8px} #target{margin-top:210px;color:#92111e}
+            #target.done{color:#116c42} #change{margin-top:330px;color:#92111e} #change.done{color:#116c42}
+            </style>
+            <h3>Local timer only. Expect two green READY messages after 2 seconds.</h3>
+            <main><section>Unchanged header A<hr><p id="change">A - WAIT</p></section>
+              <section>Unchanged header B<hr><p>Fixed text. This area stays unchanged.</p>
+              <div id="target">B - WAIT</div></section>
+            </main>
+            <script>
+            window.once=(whole)=>{window.started=Date.now();setTimeout(()=>{
+                const a=document.getElementById('change'),b=document.getElementById('target');
+                a.textContent='A - READY';a.className='done';
+                b.textContent='B - READY. Text in the bottom portion of this window should be visible without movement.';
+                b.className='done';
+                if(whole){
+                    document.body.style.background='#cff7ed';
+                    for(const section of document.querySelectorAll('section'))section.style.background='#e2f7eb';
+                }
+                window.readyAt=Date.now();
+            },2000);};
+            </script>
+            """);
+        await Task.Delay(2250);
+        EnvironmentReport(w,core);
+        var surface=(FrameworkElement)root.Children[root.Children.Count-1];
+        var xy=surface.PointToScreen(new Point(0,0));
+        Trace(new{stage="geometry",kind,surface.ActualWidth,surface.ActualHeight,surface.IsVisible,xy.X,xy.Y,
+            surface.IsKeyboardFocusWithin,foreground=GetForegroundWindow()==new WindowInteropHelper(w).Handle});
+        Screen(w,kind+"-initial",Now);
+        long start=Now;
+        await core.ExecuteScriptAsync(full?"once(true)":"once(false)");
+        await Observe(w,kind,start);
+        var state=await core.ExecuteScriptAsync("""
+            ({readyAt:window.readyAt,start:window.started,visible:document.visibilityState,focus:document.hasFocus(),
+              width:innerWidth,height:innerHeight,dpr:devicePixelRatio,scroll:scrollY,
+              targets:[...document.querySelectorAll('.done')].map(el=>{
+                const {left,top,right,bottom}=el.getBoundingClientRect();
+                return {left,top,right,bottom,hit:document.elementFromPoint(left+10,top+10)===el};
+              })})
+            """);
+        var info=JsonSerializer.Deserialize<JsonElement>(state);
+        Trace(new {stage="control-dom",kind,start,at=Now,state=info});
+        if(info.GetProperty("targets").GetArrayLength()!=2)throw new IOException("Expected both local text updates");
+        await Browser(core,kind);
+        await Task.Delay(1200);
+        Screen(w,kind+"-after-preview",start);
+        foreach(var view in root.Children.OfType<IDisposable>().Reverse().ToArray())view.Dispose();
+        w.Close();
     }
 }
