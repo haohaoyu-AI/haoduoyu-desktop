@@ -171,7 +171,20 @@ button.tag[aria-pressed=true]{background:var(--long-muted);color:var(--long);bor
 .filter-row:has(#historyTab:not([hidden])){flex-wrap:wrap;margin-bottom:10px}
 .filter-row:has(#historyTab:not([hidden])) .filters{flex-basis:100%;margin-bottom:0;gap:4px}
 .filter-row:has(#historyTab:not([hidden])) .filters button{padding:3px 7px}
-#historyForm{display:grid;gap:8px;flex:none}
+#historyForm,#historyRange{display:grid;gap:8px;flex:none}
+.history-search{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px}
+.history-search input{min-width:0}
+#historyMonth{color:var(--primary);background:var(--primary-muted);margin-right:auto}
+#historyMonth::after{content:"▾"}
+#historyMoreFilters[aria-expanded=true],#historyCondition{color:var(--primary)}
+#historyPicker{width:min(360px,92vw);max-height:94vh;padding:18px}
+#historyPicker .sheet-head button{font-size:17px}
+#historyYear{border-color:transparent;color:var(--primary);font-weight:600}
+#historyGrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:16px}
+#historyGrid.years{grid-template-columns:repeat(2,minmax(0,1fr))}
+#historyGrid button{min-height:40px;font-size:14px}
+#historyGrid [aria-pressed=true]{background:var(--primary-muted);border-color:var(--primary);color:var(--primary)}
+#historyPicker footer{justify-content:space-between;margin-top:14px}
 .history-dates,.history-tools,.history-tools label{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .history-dates label{flex:1;min-width:122px;font-size:12px;color:var(--text-secondary)}
 .history-dates input{padding:4px;color:var(--text);min-width:0}
@@ -193,7 +206,8 @@ aside:has(#historyTab:not([hidden])) #list:not(:empty){min-height:108px}
 #historyDownloads div{display:flex;align-items:center;gap:12px;justify-content:space-between;padding:6px 12px;font-size:13px;overflow-wrap:anywhere}
 #historyDownloads button{flex:none}
 #historyOriginal{color:var(--text-secondary);font-size:13px;margin:4px 0 8px;overflow-wrap:anywhere}
-#historyForm:not([hidden]) ~ #list button strong{white-space:normal;overflow-wrap:anywhere}
+#historyForm:not([hidden]) ~ #list button{padding:9px 10px}
+#historyForm:not([hidden]) ~ #list button strong{white-space:normal;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;margin-bottom:3px}
 #historyForm:not([hidden]) ~ #list button small{white-space:normal;overflow-wrap:anywhere}
 #historyMessage{color:var(--text-secondary)}
 #historyMessage:empty{display:none}

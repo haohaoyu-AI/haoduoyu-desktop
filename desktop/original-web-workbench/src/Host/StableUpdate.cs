@@ -258,7 +258,12 @@ internal sealed partial class OriginalUiWindow
         bool retryCard=false;
         var card=new UpdateCard{Visibility=Visibility.Collapsed};
         card.Resources.MergedDictionaries.Add(caption.Resources);
-        Panel.SetZIndex(card,1000);windowSurface.Children.Add(card);
+        // Both HWNDs share the first row. A collapsed card takes no space, and a visible
+        // one stays clickable even when the recording reader covers the website.
+        windowSurface.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        windowSurface.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        Grid.SetRow(card,1);
+        windowSurface.Children.Add(card);
         Version current=installed??Version.Parse(WorkbenchCaption.ProductVersion);
         updateCurrent=current.ToString();
         string? dismissed=null;
