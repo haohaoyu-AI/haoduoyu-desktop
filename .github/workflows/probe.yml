@@ -13,8 +13,8 @@ jobs:
         os: [windows-2022, windows-2025-vs2026]
     runs-on: ${{ matrix.os }}
     env:
-      PRODUCT_HEAD: '3ba1639bbefbf38403d604650de97a9bbee58287'
-      PACKAGE_RUN: '51972615276'
+      PRODUCT_HEAD: '5f0a90ef23c74913ddb3ffd446a4157fce16c24b'
+      PACKAGE_RUN: '51974240541'
     timeout-minutes: 14
     steps:
       - uses: actions/checkout@v4
