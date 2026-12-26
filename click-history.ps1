@@ -8,7 +8,9 @@ using System;
 using System.Runtime.InteropServices;
 public static class CursorInput {
  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
- [DllImport("dwmapi.dll")] public static extern int DwmFlush();
+ [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr parent,int id);
+ [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr child,out Rect box);
+ public struct Rect { public int left, top, right, bottom; }
  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hwnd,IntPtr after,int x,int y,int w,int h,uint flags);
  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y);
  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr handle);
@@ -76,13 +78,20 @@ while([DateTime]::UtcNow -lt $deadline){
   $dialog=$uia::FromHandle($active)
   if($dialog.Current.ProcessId -ne $appId -or $dialog.Current.Name -notmatch '将断网草稿交给网站'){continue}
   Screenshot '00-keep-draft'
-  $popup=$dialog.Current.BoundingRectangle
-  # Both runner images show the same English Yes/No message box, with No on the right.
-  if(!$popup.Contains(586,443) -or $popup.Width -gt 270 -or $popup.Width -lt 220 -or 586 -lt ($popup.Left+$popup.Width*0.68)){throw 'unexpected confirmation geometry'}
-  Press-At 586 443 'No - keep the offline draft'
-  Start-Sleep -Milliseconds 1600
-  if([CursorInput]::GetForegroundWindow() -eq $active){Screenshot '00-popup-still-open';throw 'No button did not close prompt'}
-  break
+  $no=[CursorInput]::GetDlgItem($active,7)
+  $box=New-Object 'CursorInput+Rect'
+  if($no -ne [IntPtr]::Zero -and [CursorInput]::GetWindowRect($no,[ref]$box) -and $box.right -gt $box.left){
+    Press-At (($box.left+$box.right)/2) (($box.top+$box.bottom)/2) 'No - keep the offline draft'
+  }else{
+    [Windows.Forms.SendKeys]::SendWait('n')
+  }
+  Start-Sleep -Milliseconds 1500
+  if([CursorInput]::GetForegroundWindow() -eq $active){
+    Screenshot '00-popup-still-open'
+    Press-At 586 443 'No in foreground prompt on the observed 1024 x 768 desktop'
+    Start-Sleep -Milliseconds 1200
+  }
+  if([CursorInput]::GetForegroundWindow() -ne $active){break}
 }
 Start-Sleep -Seconds 3
 $proc.Refresh()
@@ -93,7 +102,7 @@ Write-Host "Shortcut caption $($caption.Current.Name)"
 $bounds=$root.Current.BoundingRectangle
 if([Math]::Abs($bounds.Width-976) -gt 18 -or [Math]::Abs($bounds.Height-672) -gt 18){throw 'unexpected temporary Windows geometry'}
 Start-Sleep -Seconds 6
-if([CursorInput]::GetForegroundWindow() -ne $handle){throw 'not foreground'}
+if([CursorInput]::GetForegroundWindow() -ne $handle){Screenshot '00-not-foreground';throw 'not foreground'}
 Screenshot '00-home'
 function Take-Step([int]$x,[int]$y,[string]$name,[int]$delay=5200) {
   if([CursorInput]::GetForegroundWindow() -ne $handle){throw 'lost foreground'}
