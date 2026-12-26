@@ -3,7 +3,6 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows') {throw 'Tem
 $temp=$env:RUNNER_TEMP
 $out=New-Item -ItemType Directory -Path "$temp/entry" -Force
 $root=$env:GITHUB_WORKSPACE
-$site=Join-Path $root 'live-website'
 $lnk=Get-Item -LiteralPath (Join-Path ([Environment]::GetFolderPath('Programs')) '好多鱼工作台/好多鱼工作台.lnk')
 $folder=(New-Object -ComObject Shell.Application).Namespace($lnk.DirectoryName)
 $target=$folder.ParseName($lnk.Name).GetLink.Path
@@ -15,9 +14,6 @@ $password=ConvertTo-SecureString 'runner-fixture' -AsPlainText -Force
 Export-PfxCertificate -Cert $cert -FilePath "$temp/website-test.pfx" -Password $password | Out-Null
 Export-Certificate -Cert $cert -FilePath "$temp/website-test.cer" | Out-Null
 Import-Certificate -FilePath "$temp/website-test.cer" -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
-Set-Content "$temp/website-version.txt" 'B'
-node ./seed-history.mjs
-if($LASTEXITCODE){throw 'synthetic history seed unavailable'}
 function Invoke-Installed([string]$phase){
   if(Get-Process 'Haoduoyu.OriginalUi' -ErrorAction SilentlyContinue){throw 'not cold'}
   Start-Process -FilePath $lnk.FullName
@@ -28,7 +24,7 @@ function Invoke-Installed([string]$phase){
   }until($p -or [DateTime]::UtcNow -ge $deadline)
   if(!$p -or $p.Path -ine $target){throw 'shortcut did not launch the registered app'}
   $handle=$p.Handle
-  powershell.exe -NoProfile -File ./click-history.ps1 -appId $p.Id -out $out.FullName -phase $phase
+  powershell.exe -STA -NoProfile -File ./click-reading.ps1 -appId $p.Id -out $out.FullName
   $walk=$LASTEXITCODE
   $runtime=Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Select-Object -First 1
   "$phase registered 3.11.10 shortcut EXE $($p.Id). WebView runtime $($runtime.FileVersion)" | Tee-Object -FilePath "$temp/entry/shortcut.txt" -Append
@@ -36,27 +32,31 @@ function Invoke-Installed([string]$phase){
   if(!$p.WaitForExit(40000)){throw 'normal close timed out'}
   "$phase actual shortcut EXE exit $($p.ExitCode). Interaction exit $walk" | Tee-Object -FilePath "$temp/entry/client-exit.txt" -Append
   if($p.ExitCode -ne 0 -or $walk -ne 0){throw 'installed EXE or interaction failed'}
-  $workspace=Join-Path $env:LOCALAPPDATA 'HaoduoyuDesktop/v1/Haoduoyu/OriginalWebWorkbench/v1'
-  if([IO.File]::ReadAllText("$workspace/widget-note-draft.txt") -cne 'upgrade-draft-38' -or ([IO.File]::ReadAllText("$workspace/断网草稿.json") | ConvertFrom-Json).Text -cne 'retained-offline-draft-38'){throw "draft not retained after $phase"}
-  "$phase exit 0, synthetic offline and widget drafts still present." | Tee-Object -FilePath "$temp/entry/upgrade.txt" -Append
-  Add-Type -AssemblyName System.Windows.Forms,System.Drawing
-  $r=[Windows.Forms.Screen]::PrimaryScreen.Bounds
-  $img=New-Object Drawing.Bitmap $r.Width,$r.Height
-  $g=[Drawing.Graphics]::FromImage($img)
-  try {Start-Sleep -Milliseconds 700; $g.CopyFromScreen($r.Location,[Drawing.Point]::Empty,$r.Size); $img.Save("$temp/entry/99-closed-$phase.png",[Drawing.Imaging.ImageFormat]::Png)}
-  finally {$g.Dispose();$img.Dispose()}
 }
 $started=Get-Date
 $server=$null
 try {
-  Invoke-Installed 'offline'
-  $server=Start-Process node -WindowStyle Hidden -PassThru -ArgumentList @("$root/desktop/screenshots/history-live-fixture.mjs",$site,"$site/public",$temp,"layout-bridge") -RedirectStandardError "$temp/fixture-errors.txt" -RedirectStandardOutput "$temp/fixture-log.txt"
+  $server=Start-Process node -WindowStyle Hidden -PassThru -ArgumentList @("$root/reading-fixture.mjs") -RedirectStandardError "$temp/fixture-errors.txt" -RedirectStandardOutput "$temp/fixture-log.txt"
   $deadline=[DateTime]::UtcNow.AddSeconds(100)
   while (!(Test-Path "$temp/website-ready.txt")) {
-    if($server.HasExited -or [DateTime]::UtcNow -gt $deadline) {Get-Content "$temp/fixture-errors.txt" | Where-Object {$_ -notmatch 'cookie|session|token|[a-f0-9]{48}'} | Select-Object -First 12; throw 'isolated site did not start'}
+    if($server.HasExited -or [DateTime]::UtcNow -gt $deadline) {Get-Content "$temp/fixture-errors.txt" | Where-Object {$_ -match '^(TypeError|Error|RangeError|SyntaxError|ReferenceError):' -and $_ -notmatch 'cookie|session|token|[a-f0-9]{32}'} | Select-Object -First 1; throw 'isolated site did not start'}
     Start-Sleep -Milliseconds 350
   }
-  Invoke-Installed 'online'
+  # Keep the desktop updater and cloud services off the network during the isolated test.
+  $file="$env:SystemRoot/System32/drivers/etc/hosts"
+  $before=[IO.File]::ReadAllBytes($file)
+  try {
+    $blocked='api.github.com drive.google.com oauth2.googleapis.com www.googleapis.com accounts.google.com mirror.cs.odu.edu mirror.csclub.uwaterloo.ca'
+    Add-Content -Path $file -Encoding ascii -Value "`r`n127.0.0.1 $blocked`r`n::1 $blocked"
+    ipconfig /flushdns | Out-Null
+    foreach($hostName in ('haoduoyu.xyz '+$blocked).Split(' ')){
+      if (@([Net.Dns]::GetHostAddresses($hostName) | Where-Object {!([Net.IPAddress]::IsLoopback($_))}).Count) {throw 'non-loopback destination'}
+    }
+    Invoke-Installed 'isolated-reading'
+  }finally{
+    [IO.File]::WriteAllBytes($file,$before)
+    ipconfig /flushdns | Out-Null
+  }
 }finally{
   if($started){
     Start-Sleep -Milliseconds 1200
@@ -65,6 +65,5 @@ try {
     } | Tee-Object -FilePath "$temp/entry/application-events.txt"
   }
   if($server -and !$server.HasExited){Stop-Process -Id $server.Id -Force}
-  if(Test-Path "$temp/history-count.json"){Get-Content "$temp/history-count.json" | Tee-Object -FilePath "$temp/entry/counts.json"}
   if(Test-Path "$temp/fixture-errors.txt"){Get-Content "$temp/fixture-errors.txt" | Where-Object {$_ -match '^fixture status'} | Select-Object -First 6}
 }
