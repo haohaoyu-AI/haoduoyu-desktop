@@ -76,10 +76,12 @@ while([DateTime]::UtcNow -lt $deadline){
   $dialog=$uia::FromHandle($active)
   if($dialog.Current.ProcessId -ne $appId -or $dialog.Current.Name -notmatch '将断网草稿交给网站'){continue}
   Screenshot '00-keep-draft'
-  $no=$dialog.FindAll($scope,$all) | Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and ($_.Current.AutomationId -eq '7' -or $_.Current.Name -match '^(&?No|否)')} | Select-Object -First 1
-  if(!$no){throw 'No button not identified'}
-  $box=$no.Current.BoundingRectangle
-  Press-At ($box.Left+$box.Width/2) ($box.Top+$box.Height/2) 'leave draft on disk'
+  $popup=$dialog.Current.BoundingRectangle
+  # Both runner images show the same English Yes/No message box, with No on the right.
+  if(!$popup.Contains(586,443) -or $popup.Width -gt 270 -or $popup.Width -lt 220 -or 586 -lt ($popup.Left+$popup.Width*0.68)){throw 'unexpected confirmation geometry'}
+  Press-At 586 443 'No - keep the offline draft'
+  Start-Sleep -Milliseconds 1600
+  if([CursorInput]::GetForegroundWindow() -eq $active){Screenshot '00-popup-still-open';throw 'No button did not close prompt'}
   break
 }
 Start-Sleep -Seconds 3
