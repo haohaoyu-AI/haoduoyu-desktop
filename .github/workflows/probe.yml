@@ -1,0 +1,46 @@
+name: Windows 2022 close stack after the isolated 307 fixture is ready
+on:
+  push:
+    branches: [codex/verify-201-windows-3119]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  close:
+    runs-on: windows-2022
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/download-artifact@v4
+        with:
+          name: checked-release
+          run-id: 51926380501
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/checked-release
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/checkout@v4
+        with:
+          repository: haohaoyu-AI/haoduoyu-web
+          ref: d4bc56fce2a64919059cde13505d7928578468c1
+          path: live-website
+          persist-credentials: false
+      - name: Build isolated synthetic site 307
+        working-directory: live-website
+        run: |
+          npm ci
+          npm run build
+      - name: Observe normal close of the isolated application using Windows DbgHelp
+        run: ./observe.ps1
+      - name: Retain only the exception code, modules, symbols and relative offsets
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: close-2022-symbols
+          path: ${{ runner.temp }}/evidence/close-symbols.txt
+          if-no-files-found: warn
+          retention-days: 7
