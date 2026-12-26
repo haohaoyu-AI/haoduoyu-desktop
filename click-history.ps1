@@ -99,30 +99,33 @@ Screenshot '00-home'
 function Take-Step([int]$x,[int]$y,[string]$name) {
   if([CursorInput]::GetForegroundWindow() -ne $handle){throw 'lost foreground'}
   Press-At $x $y $name
-  Start-Sleep -Milliseconds 3800
+  Start-Sleep -Milliseconds 5900
   if([CursorInput]::GetForegroundWindow() -ne $handle){throw 'lost foreground'}
   Screenshot $name
 }
-Take-Step 127 647 '01-settings-home'
-Take-Step 127 222 '02-todos'
-Take-Step 127 647 '03-settings-todos'
+Take-Step 79 640 '01-settings-home'
+Take-Step 79 276 '02-todos'
+Take-Step 79 640 '03-settings-todos'
 Take-Step 79 450 '04-library'
+Start-Sleep -Seconds 6
+Screenshot '04-library-ready'
 Take-Step 302 199 '05-history'
-Take-Step 175 554 '06-first'
-Take-Step 175 440 '07-second'
-Press-At 175 554 'A'
-Press-At 175 440 'B'
+Take-Step 175 467 '06-first'
+Take-Step 175 369 '07-second'
+Press-At 175 467 'A'
+Press-At 175 369 'B'
 Start-Sleep -Seconds 3
 Screenshot '08-rapid-B'
 Start-Sleep -Seconds 9
 Screenshot '09-rapid-B-rest'
-Take-Step 175 554 '10-rapid-A'
+Take-Step 175 467 '10-rapid-A'
 Take-Step 108 292 '11-months'
 Take-Step 944 110 '12-return'
-Take-Step 127 647 '13-settings-return'
+Take-Step 79 640 '13-settings-return'
 if(!(Test-Path "$out/response.ndjson")){throw 'no history request'}
 $events=@(Get-Content "$out/response.ndjson" | ForEach-Object {$_ | ConvertFrom-Json})
 if($events[0].kind -ne 'index' -or $events[0].detailCount -ne 0 -or $events[0].audioCount -ne 0){throw 'list preloaded details'}
 $kinds=$events.kind -join ','
 if($kinds -notmatch 'index,ordinary,long,.*long,ordinary$'){throw "Verify history interaction: $kinds"}
 'Review foreground pixels before release.'
+
