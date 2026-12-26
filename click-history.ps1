@@ -96,12 +96,25 @@ Start-Sleep -Seconds 4
 Screenshot '02-library'
 Press-At 302 199 'history'
 Wait-Trace 0
-Start-Sleep -Seconds 1
+Start-Sleep -Seconds 5
 Screenshot '03-index'
 Check-Trace 0
 Press-At 175 440 'readable title'
 Wait-Trace 1
-Start-Sleep -Seconds 2
+Start-Sleep -Seconds 6
 Screenshot '04-read'
+Start-Sleep -Seconds 10
+Screenshot '05-settled'
 Check-Trace 1
-'ENTRY PASS: stable Start Menu, website 307 sidebar, native library, history index, one body. Inspect on-screen title, original title and AI summary in the PNGs.'
+Press-At 877 482 'jump to full transcript'
+Start-Sleep -Seconds 3
+Screenshot '06-full'
+[void][CursorInput]::SetCursorPos(962,193)
+Start-Sleep -Milliseconds 300
+[CursorInput]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+for($y=193;$y -le 665;$y+=8){[void][CursorInput]::SetCursorPos(962,$y); Start-Sleep -Milliseconds 35}
+[CursorInput]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+Start-Sleep -Seconds 3
+Screenshot '07-end'
+Check-Trace 1
+'ENTRY PASS: stable Start Menu, website 307 sidebar, native library, history index, one body. Inspect title, original title, AI summary and last line in the PNGs.'
