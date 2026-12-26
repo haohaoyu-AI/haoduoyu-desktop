@@ -115,7 +115,7 @@ internal static class RecordingEvidence
                 using var image=File.Create(Path.Combine(target,name+"-"+mode+".png"));
                 await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,image);
             }
-            await Check("document.querySelector('#title').textContent==='植物观察册的第一页' && document.querySelector('article li')!==null && document.documentElement.style.colorScheme==='"+mode+"'");
+            await Check("document.querySelector('#title').textContent==='植物观察册的第一页' && document.querySelector('article#body li')!==null && document.documentElement.style.colorScheme==='"+mode+"'");
             if(mode=="dark"){
                 Call("RecordingChanged",newest,"整理好了",true);
                 await Task.Delay(250);
@@ -129,7 +129,7 @@ internal static class RecordingEvidence
             await core.ExecuteScriptAsync("document.querySelector('[data-filter=long]').click()");
             await Shot("analysis");
             await core.ExecuteScriptAsync("document.querySelector('#full').click()");
-            await Check("document.querySelector('article').textContent.includes('放大镜')");
+            await Check("document.querySelector('article#body').offsetHeight>0 && document.querySelector('article#body').textContent.includes('放大镜')");
             await Shot("transcript");
             await core.ExecuteScriptAsync("document.querySelector('#search').value='展品';document.querySelector('#search').dispatchEvent(new Event('input'))");
             await Check("document.querySelectorAll('#list button').length===1 && document.querySelector('#title').textContent==='周末展台安排'");

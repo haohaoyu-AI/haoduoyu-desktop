@@ -14,8 +14,23 @@ internal sealed class HistoryRecordings(HttpClient http,string owner)
     internal sealed record Entry(string Title,string? Date,string Status,string? Review,
         [property:JsonPropertyName("raw_date_hint")]string? Hint,
         [property:JsonPropertyName("duration_ms")]long? Duration,
-        string? Play,string? Extension);
-    internal sealed record Page(Entry[] Items,int? Next);
+        string? Play,string? Extension,string? Group,
+        [property:JsonPropertyName("clue_dates")]string[]? ClueDates,
+        [property:JsonPropertyName("original_title")]string? OriginalTitle,
+        [property:JsonPropertyName("download_title")]string? DownloadTitle,
+        [property:JsonPropertyName("result_status")]string? ResultStatus,
+        [property:JsonPropertyName("detail_id")]string? DetailId)
+    {
+        internal string SaveName=>Policy.DownloadPolicy.FileName(
+            (string.IsNullOrWhiteSpace(DownloadTitle)?Title:DownloadTitle)+Extension);
+    }
+    internal sealed record Page(Entry[] Items,int? Next,
+        [property:JsonPropertyName("result_version")]int? Version);
+    internal sealed record Detail(
+        [property:JsonPropertyName("result_version")]int Version,
+        [property:JsonPropertyName("detail_id")]string Id,
+        [property:JsonPropertyName("result_status")]string Status,
+        string Transcript,[property:JsonPropertyName("ai_summary")]string Summary);
     internal sealed record Chunk(byte[] Bytes,string Type,long Start,long Total)
     {
         internal long End=>Start+Bytes.Length-1;
@@ -55,7 +70,7 @@ internal sealed class HistoryRecordings(HttpClient http,string owner)
     internal async Task<Page> List(string q,string from,string to,bool pending,int offset,CancellationToken cancel)
     {
         if(q.Length>200 || offset<0)throw new InvalidDataException();
-        string path="history-recordings?offset="+offset;
+        string path="history-recordings?results=1&group=clue&offset="+offset;
         if(q.Length>0)path+="&q="+Uri.EscapeDataString(q);
         if(pending)path+="&pending=1";
         else{
@@ -66,11 +81,30 @@ internal sealed class HistoryRecordings(HttpClient http,string owner)
         if(page.Items.Length>25 || page.Next is int next && next<=offset)throw new InvalidDataException();
         for(int i=0;i<page.Items.Length;i++){
             var row=page.Items[i];
+            if(page.Version!=1)
+                row=row with {OriginalTitle=null,DownloadTitle=null,ResultStatus=null,DetailId=null};
+            if(row.Status=="missing_audio" || row.ResultStatus!="ready" || !Guid.TryParseExact(row.DetailId,"D",out _))
+                row=row with {DetailId=null};
             if(row.Status=="missing_audio" || !Guid.TryParseExact(row.Play,"D",out _) ||
                 !Extensions.Contains(row.Extension,StringComparer.OrdinalIgnoreCase))
-                page.Items[i]=row with { Play=null,Extension=null };
+                row=row with {Play=null,Extension=null};
+            page.Items[i]=row;
         }
         return page;
+    }
+
+    // Never substitute the playback handle, including when it happens to equal the detail id.
+    internal async Task<Detail> ReadDetail(string id,CancellationToken cancel)
+    {
+        if(!Guid.TryParseExact(id,"D",out _))throw new InvalidDataException();
+        using var timeout=CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        timeout.CancelAfter(TimeSpan.FromSeconds(30));
+        var data=await Read("history-recordings/details/"+id,timeout.Token);
+        var detail=data.Deserialize<Detail>(Json);
+        timeout.Token.ThrowIfCancellationRequested();
+        if(detail is not {Version:1,Status:"ready",Transcript:not null,Summary:not null} || detail.Id!=id)
+            throw new InvalidDataException();
+        return detail;
     }
 
     internal async Task<Chunk> Audio(string play,string range,CancellationToken cancel)
