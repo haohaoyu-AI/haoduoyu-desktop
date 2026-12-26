@@ -123,3 +123,17 @@ test('历史标题不参与日期推断，日期线索和冲突分别待核，�
     assert.match(review.status,result_status==='needs_review'?/待回听/:/暂无文字/);
   }
 });
+
+test('历史月筛选使用完整日历月，列表精简后仍标明日期线索、冲突和原声异常',async()=>{
+  const {historyMonthRange,historyRow}=await import('../../desktop/original-web-workbench/src/Host/Recorder/Page/history.mjs');
+  assert.deepEqual(historyMonthRange(2024,2),['2024-02-01','2024-02-29']);
+  assert.deepEqual(historyMonthRange(2025,2),['2025-02-01','2025-02-28']);
+  assert.deepEqual(historyMonthRange(2016,12),['2016-12-01','2016-12-31']);
+  const item={title:'录音20261226',group:'clue',clue_dates:['2016-12-13'],raw_date_hint:'12月13日',status:'normal',play:'demo',result_status:'ready',detail_id:'detail'};
+  const row=historyRow(item,0,1);
+  assert.deepEqual([row.listDate,row.listStatus,row.date],['2016-12-13 待核','可读','12月13日']);
+  const conflict=historyRow({...item,group:'conflict',status:'decode_anomaly'},0,1);
+  assert.equal(conflict.listDate,'日期冲突待核');
+  assert.match(conflict.listStatus,/解码异常/);
+  assert.match(historyRow({...item,status:'missing_audio'},0,1).listStatus,/未取得原声/);
+});

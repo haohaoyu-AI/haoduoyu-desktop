@@ -15,8 +15,9 @@ internal sealed partial class OriginalUiWindow : Window
 {
     private readonly AssetCatalog assets;
     private readonly string profileDirectory;
-    // Composition keeps the native startup surface above WebView2 until the first page is ready.
-    private readonly WebView2CompositionControl browser = new() { AllowExternalDrop = false, AllowDrop = false };
+    // HWND-backed views paint and close independently of WPF's composition capture.
+    // A hidden (not collapsed) browser keeps its layout while WPF shows the splash.
+    private readonly WebView2 browser = new() { AllowExternalDrop = false, AllowDrop = false, Visibility = Visibility.Hidden };
     private readonly TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     internal Task Ready => ready.Task;
     internal CoreWebView2 Core => browser.CoreWebView2;
@@ -346,7 +347,10 @@ internal sealed partial class OriginalUiWindow : Window
                 document.addEventListener("DOMContentLoaded",observeCaption,{once:true});
                 const ready = () => {
                     if (!document.querySelector("#main .page-head,#main #page-header,#app [role=alert]")) return false;
-                    requestAnimationFrame(()=>requestAnimationFrame(()=>chrome.webview.postMessage("app-ready")));return true;
+                    // A hidden WebView can pause animation frames until it is shown.
+                    if(document.hidden)chrome.webview.postMessage("app-ready");
+                    else requestAnimationFrame(()=>requestAnimationFrame(()=>chrome.webview.postMessage("app-ready")));
+                    return true;
                 };
                 if(!ready()){const observer=new MutationObserver(()=>{if(ready())observer.disconnect();});
                     observer.observe(document,{subtree:true,childList:true});}

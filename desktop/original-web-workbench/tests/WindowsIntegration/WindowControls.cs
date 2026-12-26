@@ -28,7 +28,7 @@ internal static class WindowControls
             if (chrome.CaptionHeight != 0 || window.Content is not Grid rootGrid || rootGrid.RowDefinitions.Count != 0)
                 throw new InvalidOperationException("The headerless candidate must not add a caption layout row.");
             var content = rootGrid.Children.OfType<DockPanel>().Single();
-            var web = content.Children.OfType<WebView2CompositionControl>().Single();
+            var web = content.Children.OfType<WebView2>().Single();
             if (Math.Abs(web.TranslatePoint(new Point(), rootGrid).Y) > 1)
                 throw new InvalidOperationException("The webpage does not start at the top of the client area.");
             zeroExtraTopArea = true;

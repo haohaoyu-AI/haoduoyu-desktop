@@ -314,7 +314,7 @@ internal static class RealMicrophone
                 await Snap("50-"+skin+"-一点即录");
             }
             await owner.Core.ExecuteScriptAsync("document.querySelector('[data-desktop-recordings]').click()");
-            CoreWebView2? Reader()=>Children<WebView2CompositionControl>(owner)
+            CoreWebView2? Reader()=>Children<WebView2>(owner)
                 .FirstOrDefault(b=>b.CoreWebView2?.Source?.Contains("library.recordings.invalid")==true)?.CoreWebView2;
             await Wait(()=>Reader()!=null,30,"录音页没打开");
             var page=Reader()!;

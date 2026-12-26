@@ -172,7 +172,7 @@ internal static class SharedPageScenario
         window.UpdateLayout();
         var root = (Grid)window.Content;
         var layout = root.Children.OfType<DockPanel>().Single();
-        var browser = layout.Children.OfType<WebView2CompositionControl>().Single();
+        var browser = layout.Children.OfType<WebView2>().Single();
         if (layout.Children.Count != 1 || !browser.IsVisible || browser.ActualHeight < 1 ||
             Math.Abs(browser.TranslatePoint(new Point(0, browser.ActualHeight), root).Y - root.ActualHeight) > 1)
             throw new InvalidOperationException("Default content contains a native data entry or leaves space below the page.");

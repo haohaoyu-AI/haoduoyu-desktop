@@ -6,7 +6,6 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
-using System.Windows.Media.Animation;
 using Haoduoyu.OriginalUi.Policy;
 using Microsoft.Web.WebView2.Core;
 
@@ -168,25 +167,18 @@ internal sealed partial class OriginalUiWindow
         if (!surfaceClosed && !Dispatcher.HasShutdownStarted) RevealContent();
     }
     private void RevealContent(){
-        if(revealed || failed)return;
+        if(surfaceClosed || failed)return;
+        // Native WebView2 windows always paint over WPF siblings, regardless of Panel.ZIndex.
+        // Keep the editor and retry buttons visible throughout offline recovery, including reloads.
+#if DESKTOP_PRODUCTION
+        browser.Visibility=websiteError is null ? Visibility.Visible : Visibility.Hidden;
+#else
+        browser.Visibility=Visibility.Visible;
+#endif
+        if(revealed)return;
         revealed=true;
         _=ShowWidgetTipSoonAsync();
-        // WebView2 can report a ready DOM before the first frame is composited.
-        // Let input through immediately, but keep the static sketch for the same
-        // handoff interval when Windows disables motion.
-        splash.IsHitTestVisible=false;
-        var handoff=TimeSpan.FromMilliseconds(160);
-        if(!SystemParameters.ClientAreaAnimation || SystemParameters.HighContrast){
-            _=RemoveStaticSplashAsync(handoff);
-            return;
-        }
-        var fade=new DoubleAnimation(1,0,handoff);
-        fade.Completed+=(_,_)=>windowSurface.Children.Remove(splash);
-        splash.BeginAnimation(OpacityProperty,fade);
-    }
-    private async Task RemoveStaticSplashAsync(TimeSpan handoff){
-        await Task.Delay(handoff);
-        if(!surfaceClosed)windowSurface.Children.Remove(splash);
+        windowSurface.Children.Remove(splash);
     }
     private async Task ShowWidgetTipSoonAsync(){
         // Let the page settle on screen first; a widget-only launch shows it on the first ShowWorkspace.

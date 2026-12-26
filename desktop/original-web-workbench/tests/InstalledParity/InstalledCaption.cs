@@ -39,7 +39,7 @@ internal static class InstalledCaption
     private static async Task CheckDrawerFrame(OriginalUiWindow window, string file, double split, double[]? clippedLabel = null)
     {
         var root = (Grid)window.Content;
-        var browser = root.Children.OfType<DockPanel>().Single().Children.OfType<WebView2CompositionControl>().Single();
+        var browser = root.Children.OfType<DockPanel>().Single().Children.OfType<WebView2>().Single();
         double BrowserTop() => browser.TranslatePoint(new Point(), root).Y;
         await NativeTodoRestoreFlow.WaitUntil(() => BrowserTop() >= 24);
         var handle = new WindowInteropHelper(window).Handle;
@@ -114,7 +114,7 @@ internal static class InstalledCaption
     {
         var samples = new Dictionary<string, Layout>();
         var root = (FrameworkElement)window.Content;
-        var browser = ((Grid)root).Children.OfType<DockPanel>().Single().Children.OfType<WebView2CompositionControl>().Single();
+        var browser = ((Grid)root).Children.OfType<DockPanel>().Single().Children.OfType<WebView2>().Single();
         async Task<Button[]> Measure(string scenario)
         {
             var expected = new[] { "最小化", window.WindowState == WindowState.Maximized ? "还原" : "最大化", "关闭" };

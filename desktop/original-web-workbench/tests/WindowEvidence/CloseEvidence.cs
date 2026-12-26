@@ -39,7 +39,7 @@ internal static class CloseEvidence
             var window = new OriginalUiWindow(assets,profile,null,false);
             window.EnableWebsiteSync(new ReadOnlySyncTransport(new NoNetwork()));
             var layers=(Grid)window.Content;
-            var browser=layers.Children.OfType<DockPanel>().Single().Children.OfType<WebView2CompositionControl>().Single();
+            var browser=layers.Children.OfType<DockPanel>().Single().Children.OfType<WebView2>().Single();
             var splash=layers.Children.OfType<Border>().Single();
             browser.CoreWebView2InitializationCompleted+=(_,args)=>{
                 if(!args.IsSuccess)return;
@@ -56,11 +56,11 @@ internal static class CloseEvidence
             window.Closed+=(_,_)=>closed.TrySetResult();
             window.Show();
             await window.Ready.WaitAsync(TimeSpan.FromSeconds(30));
-            if(await window.Core.ExecuteScriptAsync("!!document.querySelector('#fixture-loaded')")!="true" || !layers.Children.Contains(splash))
+            if(await window.Core.ExecuteScriptAsync("!!document.querySelector('#fixture-loaded')")!="true" || !layers.Children.Contains(splash) || browser.IsVisible)
                 throw new Exception("Could not reproduce missing app-ready signal");
             var elapsed=Stopwatch.StartNew();
             while(layers.Children.Contains(splash) && elapsed.ElapsedMilliseconds<5000)await Task.Delay(80);
-            if(layers.Children.Contains(splash))throw new Exception("Loaded workbench stayed behind startup screen");
+            if(layers.Children.Contains(splash) || !browser.IsVisible)throw new Exception("Loaded workbench stayed behind startup screen");
             File.WriteAllText(Path.Combine(directory,"startup-fallback.txt"),$"Local page visible after {elapsed.ElapsedMilliseconds} ms without app-ready.");
             window.Close();
             await closed.Task.WaitAsync(TimeSpan.FromSeconds(8));

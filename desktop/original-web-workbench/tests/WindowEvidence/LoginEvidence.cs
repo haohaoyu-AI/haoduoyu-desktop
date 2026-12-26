@@ -87,7 +87,7 @@ internal static class LoginEvidence
             if(new RecordingLibrary(recorder.Store).List().Count<3 || Reader().List().Single().Id!=id)
                 throw new IOException("Unexpected account filter");
             typeof(OriginalUiWindow).GetMethod("ShowRecordings",flags)!.Invoke(window,[id]);
-            CoreWebView2? Page()=>(Field("recordingPage") as WebView2CompositionControl)?.CoreWebView2;
+            CoreWebView2? Page()=>(Field("recordingPage") as IWebView2)?.CoreWebView2;
             await Wait(()=>Page()?.Source?.Contains("library.recordings.invalid")==true,"account reader",15);
             var page=Page()!;
             async Task Until(string js){

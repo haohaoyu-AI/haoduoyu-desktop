@@ -11,7 +11,7 @@ internal static class InstalledStartup
     {
         if (window.Ready.IsFaulted) await window.Ready;
         var root = (Grid)window.Content;
-        var browser = root.Children.OfType<DockPanel>().Single().Children.OfType<WebView2CompositionControl>().Single();
+        var browser = root.Children.OfType<DockPanel>().Single().Children.OfType<WebView2>().Single();
         var clock = Stopwatch.StartNew();
         string stage = "waiting for WebView2 initialization";
         CoreWebView2? attached = null;

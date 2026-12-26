@@ -34,11 +34,12 @@ internal sealed class LiveCapture(OriginalUiWindow window,string directory)
     [DllImport("user32.dll")] private static extern bool IsZoomed(IntPtr hwnd);
     private IntPtr Handle=>new WindowInteropHelper(window).Handle;
     // The control instance never changes; a DPI change can briefly re-template the window, so keep the first one found.
-    private WebView2CompositionControl? browser;
-    private WebView2CompositionControl Browser=>browser??=Find<WebView2CompositionControl>(window)??throw new Exception("Missing installed WebView2");
-    private static T? Find<T>(DependencyObject parent) where T:DependencyObject{
-        if(parent is T match)return match;
-        for(int i=0;i<VisualTreeHelper.GetChildrenCount(parent);i++){var child=Find<T>(VisualTreeHelper.GetChild(parent,i));if(child!=null)return child;}
+    // The same harness also runs against previously released composition-based installers.
+    private FrameworkElement? browser;
+    private FrameworkElement Browser=>browser??=FindBrowser(window)??throw new Exception("Missing installed WebView2");
+    private static FrameworkElement? FindBrowser(DependencyObject parent){
+        if(parent is FrameworkElement element && element is IWebView2)return element;
+        for(int i=0;i<VisualTreeHelper.GetChildrenCount(parent);i++){var child=FindBrowser(VisualTreeHelper.GetChild(parent,i));if(child!=null)return child;}
         return null;
     }
     private readonly Stopwatch time=Stopwatch.StartNew();
@@ -48,7 +49,7 @@ internal sealed class LiveCapture(OriginalUiWindow window,string directory)
         Console.WriteLine(message);
         File.AppendAllText(Path.Combine(directory,"timeline.txt"),time.ElapsedMilliseconds+" ms  "+message+Environment.NewLine);
     }
-    internal double Zoom => Browser.ZoomFactor;
+    internal double Zoom => ((IWebView2)Browser).ZoomFactor;
     internal double NativeScale => GetDpiForWindow(Handle)/96d;
     [StructLayout(LayoutKind.Sequential)] private struct Pt { public int X,Y; }
     [StructLayout(LayoutKind.Sequential)] private struct Placement { public int Length, Flags, Show; public Pt Min, Max; public Rect Normal; }
@@ -112,9 +113,9 @@ internal sealed class LiveCapture(OriginalUiWindow window,string directory)
             throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
         pointer=target;
     }
-    // Use the installed composition control's actual screen origin, including overlay and DPI.
-    internal void HoverAt(WebView2CompositionControl view,double cssX,double cssY){
-        var screen=view.PointToScreen(new WpfPoint(cssX*view.ZoomFactor,cssY*view.ZoomFactor));
+    // Use the installed control's actual screen origin, including overlay and DPI.
+    internal void HoverAt(IWebView2 view,double cssX,double cssY){
+        var screen=((FrameworkElement)view).PointToScreen(new WpfPoint(cssX*view.ZoomFactor,cssY*view.ZoomFactor));
         if(!SystemInformation.VirtualScreen.Contains((int)screen.X,(int)screen.Y))
             throw new IOException("Click outside the screen");
         MoveSystemPointer(screen);
@@ -126,7 +127,7 @@ internal sealed class LiveCapture(OriginalUiWindow window,string directory)
     }
     // PrintWindow supplies the real nonclient surface. WebView2 supplies its composited pixels.
     // GDI desktop grabbing alone is unreliable on a hosted runner without a visible desktop.
-    private async Task<Bitmap> Capture(WebView2CompositionControl? overlay=null,FrameworkElement? foreground=null){
+    private async Task<Bitmap> Capture(IWebView2? overlay=null,FrameworkElement? foreground=null){
         GetWindowRect(Handle,out var r);int w=Math.Max(1,r.Right-r.Left),h=Math.Max(1,r.Bottom-r.Top);
         var result=new Bitmap(w,h,PixelFormat.Format32bppRgb);
         using var g=Graphics.FromImage(result);
@@ -139,11 +140,11 @@ internal sealed class LiveCapture(OriginalUiWindow window,string directory)
             var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(paint));using var stream=new MemoryStream();encoder.Save(stream);stream.Position=0;
             using var native=new Bitmap(stream);g.DrawImageUnscaled(native,(int)location.X-r.Left,(int)location.Y-r.Top);
         }
-        if(window.Ready.IsCompletedSuccessfully && (foreground!=null || !(window.Content is System.Windows.Controls.Grid layers && layers.Children.Count>1 && layers.Children[^1] is System.Windows.Controls.Border))){
+        if(window.Ready.IsCompletedSuccessfully && Browser.IsVisible && (foreground!=null || !(window.Content is System.Windows.Controls.Grid layers && layers.Children.Count>1 && layers.Children[^1] is System.Windows.Controls.Border { IsVisible:true }))){
             using var stream=new MemoryStream();
             await (overlay?.CoreWebView2??window.Core).CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,stream);stream.Position=0;
             using var web=new Bitmap(stream);
-            var browser=overlay??Browser;var start=browser.PointToScreen(new WpfPoint());var end=browser.PointToScreen(new WpfPoint(browser.ActualWidth,browser.ActualHeight));
+            var browser=(FrameworkElement?)overlay??Browser;var start=browser.PointToScreen(new WpfPoint());var end=browser.PointToScreen(new WpfPoint(browser.ActualWidth,browser.ActualHeight));
             // Preserve the live WPF card already painted above the browser surface.
             var clip=g.Save();
             if(foreground!=null){
@@ -157,7 +158,7 @@ internal sealed class LiveCapture(OriginalUiWindow window,string directory)
         if(pointer is {} p)Cursors.Default.Draw(g,new Drawing.Rectangle((int)p.X-r.Left,(int)p.Y-r.Top,24,24));
         return result;
     }
-    internal async Task Still(string name,WebView2CompositionControl? overlay=null,FrameworkElement? foreground=null){using var image=await Capture(overlay,foreground);image.Save(Path.Combine(directory,name+".png"),ImageFormat.Png);}
+    internal async Task Still(string name,IWebView2? overlay=null,FrameworkElement? foreground=null){using var image=await Capture(overlay,foreground);image.Save(Path.Combine(directory,name+".png"),ImageFormat.Png);}
     internal async Task Record(){
         var frameDir=Path.Combine(directory,"frames");Directory.CreateDirectory(frameDir);
         while(!stop){
@@ -197,7 +198,7 @@ internal sealed class LiveCapture(OriginalUiWindow window,string directory)
         using var settings=Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
         var previousTheme=settings.GetValue("AppsUseLightTheme");
         var originalDpi=GetDpiForWindow(Handle);
-        Browser.ZoomFactor=1;
+        ((IWebView2)Browser).ZoomFactor=1;
         async Task VerifyPageCaption(){
             if(!OperatingSystem.IsWindowsVersionAtLeast(10,0,22000) || SystemParameters.HighContrast)return;
             var channels=JsonSerializer.Deserialize<int[]>(await core.ExecuteScriptAsync(
@@ -223,7 +224,7 @@ internal sealed class LiveCapture(OriginalUiWindow window,string directory)
                 var wpfDpi=VisualTreeHelper.GetDpi(Browser).PixelsPerInchX;
                 var dpr=JsonSerializer.Deserialize<double>(await core.ExecuteScriptAsync("devicePixelRatio"));
                 if(GetDpiForWindow(Handle)==expected && Math.Abs(wpfDpi-expected)<1 && Math.Abs(dpr-scale/100d)<.02){
-                    Mark($"System scale {scale}%: Win32={expected}, WPF={wpfDpi}, WebView2 DPR={dpr}, app zoom={Browser.ZoomFactor}");
+                    Mark($"System scale {scale}%: Win32={expected}, WPF={wpfDpi}, WebView2 DPR={dpr}, app zoom={Zoom}");
                     return true;
                 }
                 await Task.Delay(100);

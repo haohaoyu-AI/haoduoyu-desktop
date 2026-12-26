@@ -50,9 +50,9 @@ internal static class ImportEvidence
         for(int i=0;i<30 && opened.Any(hwnd=>Dialogs().ContainsKey(hwnd));i++)await Task.Delay(100);
     }
     static string Row(string id)=>"[data-recording-id=\"site:"+id+"\"]";
-    static async Task<string> Eval(WebView2CompositionControl page,string body)=>
+    static async Task<string> Eval(IWebView2 page,string body)=>
         await page.CoreWebView2.ExecuteScriptAsync("(()=>{const q=s=>document.querySelector(s),all=s=>[...document.querySelectorAll(s)];"+body+"})()");
-    static async Task Reach(WebView2CompositionControl page,string condition,string what,int seconds=30)
+    static async Task Reach(IWebView2 page,string condition,string what,int seconds=30)
     {
         for(int i=0;i<seconds*10;i++){
             if(await Eval(page,"return "+condition)=="true")return;
@@ -63,7 +63,7 @@ internal static class ImportEvidence
     }
 
     internal static async Task Check(OriginalUiWindow window,string output,LiveCapture capture,
-        Func<string,Task<string>> js,Func<string,Task> wait,Func<string,WebView2CompositionControl?,bool,bool,Task> target)
+        Func<string,Task<string>> js,Func<string,Task> wait,Func<string,IWebView2?,bool,bool,Task> target)
     {
         const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic|BindingFlags.Public;
         var temp=Environment.GetEnvironmentVariable("RUNNER_TEMP")!;
@@ -103,10 +103,10 @@ internal static class ImportEvidence
         }
         string Labels(JsonElement rows,string id)=>!rows.TryGetProperty(id,out var row)?"(没有)":
             string.Join("|",row.GetProperty("labels").EnumerateArray().Select(name=>name.GetString()))+" 来源="+(row.GetProperty("origin").GetString() ?? "没记");
-        async Task<WebView2CompositionControl> OpenLibrary(){
+        async Task<IWebView2> OpenLibrary(){
             await target("#site-nav [data-desktop-recordings]",null,true,true);
-            await Until(()=>Field("recordingPage") is WebView2CompositionControl {CoreWebView2:not null},"录音页没有打开");
-            var opened=(WebView2CompositionControl)Field("recordingPage")!;
+            await Until(()=>Field("recordingPage") is IWebView2 {CoreWebView2:not null},"录音页没有打开");
+            var opened=(IWebView2)Field("recordingPage")!;
             await Reach(opened,"!q('#import').hidden && !q('#transfers').hidden && !q('#origin [value=import]').hidden && !!q('"+Row(Imported)+"') && !!q('"+Row(Archive)+"')",
                 "原生录音页没有拿到这版网站的导入、来源和标签");
             return opened;

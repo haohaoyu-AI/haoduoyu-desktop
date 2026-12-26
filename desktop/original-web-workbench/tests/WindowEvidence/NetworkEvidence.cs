@@ -431,7 +431,8 @@ internal static class NetworkEvidence
         // Paint the page from WebView2 itself, so the image is never a stale surface.
         if (window.Ready.IsCompletedSuccessfully)
         {
-            var browser = Descendants<FrameworkElement>(window).First(e => e.GetType().Name == "WebView2CompositionControl");
+            var browser = Descendants<FrameworkElement>(window).First(e => e is Microsoft.Web.WebView2.Wpf.IWebView2);
+            if (!browser.IsVisible) throw new IOException("A ready page is still hidden behind the startup screen");
             using var stream = new MemoryStream();
             await window.Core.CapturePreviewAsync(Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png, stream);
             stream.Position = 0;

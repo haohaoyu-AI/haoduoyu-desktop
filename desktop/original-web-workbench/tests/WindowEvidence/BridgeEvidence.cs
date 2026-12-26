@@ -80,7 +80,7 @@ internal static class BridgeEvidence
     }
 
     internal static async Task Restart(OriginalUiWindow window,string offline,LiveCapture capture,
-        Func<string,Task<string>> js,Func<string,Task> wait,Func<string,WebView2CompositionControl?,bool,bool,Task> target)
+        Func<string,Task<string>> js,Func<string,Task> wait,Func<string,IWebView2?,bool,bool,Task> target)
     {
         var expected=File.ReadAllText(offline+".version");
         const string shell="document.querySelector('meta[name=haoduoyu-shell-version]')?.content";
@@ -105,7 +105,7 @@ internal static class BridgeEvidence
         await target("#site-nav [data-desktop-recordings]",null,true,true);
         for(int i=0;i<150;i++){
             if(typeof(OriginalUiWindow).GetField("recordingPage",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(window)
-                is WebView2CompositionControl {CoreWebView2:not null} page &&
+                is IWebView2 {CoreWebView2:not null} page &&
                 await page.CoreWebView2.ExecuteScriptAsync("document.querySelector('#recovery:not([open]) summary')?.click();!!document.querySelector('[data-recording-id=\""+id+"\"]')")=="true"){
                 await capture.Still("11-pending-after-restart",page);
                 break;
@@ -117,10 +117,10 @@ internal static class BridgeEvidence
     }
 
     internal static async Task Check(OriginalUiWindow window,string output,string scope,LiveCapture capture,
-        Func<string,Task<string>> js,Func<string,Task> wait,Func<string,WebView2CompositionControl?,bool,bool,Task> target)
+        Func<string,Task<string>> js,Func<string,Task> wait,Func<string,IWebView2?,bool,bool,Task> target)
     {
         var core=window.Core;
-        Task Click(string selector,WebView2CompositionControl? page=null)=>target(selector,page,true,true);
+        Task Click(string selector,IWebView2? page=null)=>target(selector,page,true,true);
         const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic|BindingFlags.Public;
         object? Field(string name)=>typeof(OriginalUiWindow).GetField(name,flags)!.GetValue(window);
         async Task Until(Func<bool> ready,string name,int attempts=150){
@@ -371,10 +371,10 @@ internal static class BridgeEvidence
             },200)
             """);
         await wait("window.guarded");
-        async Task<WebView2CompositionControl> Open(){
+        async Task<IWebView2> Open(){
             await Click("#site-nav [data-desktop-recordings]");
-            await Until(()=>Field("recordingPage") is WebView2CompositionControl {CoreWebView2:not null},"library");
-            var page=(WebView2CompositionControl)Field("recordingPage")!;
+            await Until(()=>Field("recordingPage") is IWebView2 {CoreWebView2:not null},"library");
+            var page=(IWebView2)Field("recordingPage")!;
             for(int n=0;n<150;n++){
                 if(await page.CoreWebView2.ExecuteScriptAsync("document.querySelectorAll('[data-recording-id]').length===10 && ['合成归档第2页','合成旧待归类','合成旧待传','合成次页录音','合成网页待归类'].every(t=>document.querySelector('#list').textContent.includes(t)) && !/合成最早录音|合成归档第3页/.test(document.querySelector('#list').textContent) && document.querySelector('#catalogNotice').textContent.includes('最近删除与管理')")== "true")return page;
                 await Task.Delay(100);
@@ -471,8 +471,8 @@ internal static class BridgeEvidence
         await wait("window.deniedWrites>=2");
         await wait("document.querySelector('#rl-held-notice')?.textContent.includes('旧版自动上传')");
         await Click("#site-nav [data-desktop-recordings]");
-        await Until(()=>Field("recordingPage") is WebView2CompositionControl {CoreWebView2:not null},"risk overlay");
-        page=(WebView2CompositionControl)Field("recordingPage")!;
+        await Until(()=>Field("recordingPage") is IWebView2 {CoreWebView2:not null},"risk overlay");
+        page=(IWebView2)Field("recordingPage")!;
         for(int n=0;n<100;n++){
             if(await page.CoreWebView2.ExecuteScriptAsync("document.querySelector('#storageNotice')?.offsetHeight>0 && document.querySelector('#storageNotice').innerText.includes('旧版自动上传')")=="true")break;
             if(n==99)throw new IOException("Missing legacy storage warning over recording window");

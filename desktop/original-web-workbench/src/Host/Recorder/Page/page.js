@@ -213,7 +213,9 @@ function render() {
     button.classList.toggle('warning', !!r.warning);
     button.classList.toggle('failed',!!r.failed); // 网站上的条目不带这一项：不带就不是失败，别标红
     button.setAttribute('aria-current',String(r.id === selected));
-    for (const [tag,text] of [['strong',r.title],['small',metadata(r)],['small',r.listStatus || r.status]]) {
+    const lines = historical ? [['strong',r.title],['small',[r.listDate,r.duration,r.listStatus].filter(Boolean).join(' · ')]]
+      : [['strong',r.title],['small',metadata(r)],['small',r.listStatus || r.status]];
+    for (const [tag,text] of lines) {
       const label = document.createElement(tag);
       label.textContent = text;
       if (tag === 'strong' && MODES[r.mode]) {

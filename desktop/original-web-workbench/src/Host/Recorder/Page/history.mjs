@@ -23,9 +23,84 @@ export function historyRow(item, index, version) {
   if (!item.date && item.raw_date_hint) status.push(item.group === 'conflict' ? '日期冲突待核' : '日期待核');
   // The website resolves manual edits first. A suggested title is never a source of dates.
   const original = modern ? item.original_title : '';
-  return {id: 'history:' + index, title: item.title || original, original, detail, result, modern,
+  // 列表只列一次日期和时长。详情仍保留原始日期提示、完整状态和原题。
+  const listDate = item.date || (item.group === 'clue' && item.clue_dates?.[0] ? item.clue_dates[0] + ' 待核'
+    : item.group === 'conflict' ? '日期冲突待核' : '日期待核');
+  const listStatus = status.filter(value => !['原声已归档','日期待核','日期冲突待核'].includes(value)).join(' · ');
+  return {listDate, listStatus, id: 'history:' + index, title: item.title || original, original, detail, result, modern,
     month, date, duration, status: status.join(' · '), siteOnly: true, play, hasAudio: !!play,
     missing: item.status === 'missing_audio', warning: item.status !== 'normal' || !!item.review || !item.date || result === 'needs_review'};
+}
+
+export function historyMonthRange(year, month) {
+  const start = String(year).padStart(4,'0') + '-' + String(month).padStart(2,'0') + '-01';
+  const end = new Date(start);
+  end.setUTCMonth(month,0);
+  return [start,end.toISOString().slice(0,10)];
+}
+
+function historyPicker(el, fields, apply) {
+  const picker = el('historyPicker'), choice = el('historyMonth'), grid = el('historyGrid');
+  const earlier = el('historyEarlier'), later = el('historyLater'), heading = el('historyYear'), decade = el('historyDecade');
+  const {from,to,pending} = fields;
+  let year, years;
+  function draw() {
+    const first = year - year%10;
+    heading.hidden = years;
+    heading.textContent = year + '年 ▾';
+    heading.setAttribute('aria-label',year + '年，选择年份');
+    decade.hidden = !years;
+    decade.textContent = first + ' – ' + (first+9) + ' 年';
+    earlier.setAttribute('aria-label',years ? '上十年' : '上一年');
+    later.setAttribute('aria-label',years ? '下十年' : '下一年');
+    earlier.disabled = years ? first === 0 : year === 1;
+    later.disabled = years ? first === 9990 : year === 9999;
+    grid.classList.toggle('years',years);
+    grid.replaceChildren(...Array.from({length:years ? 10 : 12},(_,i) => {
+      const value = years ? first + i : i+1;
+      const button = document.createElement('button');
+      button.textContent = value + (years ? '年' : '月');
+      button.disabled = !value;
+      button.setAttribute('aria-pressed',String(years ? year === value :
+        !pending.checked && historyMonthRange(year,value).join() === [from.value,to.value].join()));
+      button.onclick = () => {
+        if (!years) return choose(historyMonthRange(year,value));
+        year = value;
+        years = false;
+        draw();
+        heading.focus();
+      };
+      return button;
+    }));
+  }
+  function choose(range) {
+    [from.value,to.value] = range;
+    pending.checked = false;
+    from.disabled = to.disabled = false;
+    picker.close();
+    apply();
+  }
+  choice.onclick = () => {
+    year = Number((from.value || to.value).slice(0,4)) ||
+      Number(new Intl.DateTimeFormat('en',{timeZone:'Asia/Shanghai',year:'numeric'}).format(new Date()));
+    years = false;
+    draw();
+    picker.showModal();
+    heading.focus();
+  };
+  heading.onclick = () => {
+    years = true;
+    draw();
+    grid.querySelector('[aria-pressed=true]').focus();
+  };
+  for (const [button,step] of [[earlier,-1],[later,1]]) button.onclick = () => {
+    year = Math.max(1,year + step * (years ? 10 : 1));
+    draw();
+    if (button.disabled) grid.querySelector('button:enabled').focus();
+  };
+  el('historyAllMonths').onclick = () => choose(['','']);
+  el('historyCancelPicker').onclick = () => picker.close();
+  return () => picker.close();
 }
 
 export function historyView(el, render) {
@@ -57,12 +132,27 @@ export function historyView(el, render) {
   }
   el('historyJump').onclick = () => el('historyFullHeading').scrollIntoView();
   el('historyTop').onclick = () => { scroll.scrollTop = 0; };
+  const choice = el('historyMonth'), extra = el('historyMoreFilters'), condition = el('historyCondition');
+  function toggleRange(show) {
+    el('historyRange').hidden = !show;
+    extra.setAttribute('aria-expanded',String(show));
+  }
+  extra.onclick = () => toggleRange(el('historyRange').hidden);
+  form.addEventListener('invalid',() => toggleRange(true),true);
+  const closePicker = historyPicker(el,fields,() => load(true));
+  el('historyApply').onclick = () => form.requestSubmit();
   function load(reset) {
     if (reset) {
       const pending = fields.pending.checked;
       const from = pending ? '' : fields.from.value, to = pending ? '' : fields.to.value;
       fields.to.setCustomValidity(from && to && from > to ? '结束日期不能早于开始日期' : '');
       if (!form.reportValidity()) return;
+      const [year,month] = from.split('-').map(Number);
+      const fullMonth = year && month && historyMonthRange(year,month).join() === [from,to].join();
+      choice.textContent = fullMonth ? year + '年' + month + '月' : from || to ? '自选日期' : '全部月份';
+      condition.textContent = pending ? '日期待核' : !fullMonth && (from || to) ? (from || '不限') + ' 至 ' + (to || '不限') : '';
+      condition.hidden = !condition.textContent;
+      toggleRange(false);
       clearText();
       query = {q: fields.q.value.trim(), from, to, pending};
       items = [];
@@ -118,6 +208,7 @@ export function historyView(el, render) {
       load(true);
     },
     close() {
+      closePicker();
       clearText();
       chrome.webview.postMessage({action: 'historyClose', id: ''});
       ++serial;
