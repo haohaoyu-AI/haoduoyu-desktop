@@ -1,26 +1,19 @@
-name: Verify 201 public Windows update and recording library
+name: Verify 201 stationary reading on installed Windows
 on:
   push:
     branches: [codex/verify-201-windows-3118]
 permissions:
   contents: read
 jobs:
-  update:
-    if: contains(github.event.head_commit.message, 'updater')
+  stationary:
     runs-on: windows-latest
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Official 3.11.7 discovers, downloads and installs public 3.11.8
+      - name: Fresh official 3.11.8 installation
         run: ./probe-live.ps1
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: live-update
-          path: ${{ runner.temp }}/live/*.png
-          retention-days: 7
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -41,5 +34,5 @@ jobs:
         if: always()
         with:
           name: live-entry
-          path: ${{ runner.temp }}/entry/*.png
+          path: ${{ runner.temp }}/entry/
           retention-days: 7

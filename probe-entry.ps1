@@ -15,8 +15,6 @@ $password=ConvertTo-SecureString 'runner-fixture' -AsPlainText -Force
 Export-PfxCertificate -Cert $cert -FilePath "$temp/website-test.pfx" -Password $password | Out-Null
 Export-Certificate -Cert $cert -FilePath "$temp/website-test.cer" | Out-Null
 Import-Certificate -FilePath "$temp/website-test.cer" -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
-$prev=Get-Process 'Haoduoyu.OriginalUi' -ErrorAction SilentlyContinue | Where-Object Path -eq $target
-foreach($app in $prev){Stop-Process -Id $app.Id -Force; $app.WaitForExit()}
 Set-Content "$temp/website-version.txt" 'B'
 node ./seed-history.mjs
 if($LASTEXITCODE){throw 'synthetic history seed unavailable'}

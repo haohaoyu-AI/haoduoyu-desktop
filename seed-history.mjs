@@ -12,18 +12,30 @@ const seed=[
  "import {randomBytes} from 'node:crypto';",
  "const {digest}=await fromSite('src/security.mjs');",
  "const {normalizeManifestItems}=await fromSite('shared/history-recordings.mjs');",
- pick(12,15),pick(28,32),pick(262,306),
+ pick(12,15),pick(28,32),pick(262,282),
+ "const other=items[1];",
+ "const shortBody={schema_version:1,source_note_id:other.id,sha256:other.sha,",
+ "suggested_display_title:other.suggested,review_required:true,ai_summary:'本次合成短文的摘要。',",
+ "source_record:{source:'youdao',title:other.original,source_note_id:other.id,sha256:other.sha},",
+ "transcription:{source_note_id:other.id,sha256:other.sha,transcript:shortText}};",
+ "const second=put(other.file,other.id+'.json','results',shortBody);",
+ "Object.assign(other,{checksum:second.sha256Checksum,size:Number(second.size)});",
+ pick(283,306),
+ "const shortText='合成观察记录。早晨观察植物的叶片，午后再记录温度和湿度。'.repeat(10)+'普通长度文末';",
+ "import {appendFileSync} from 'node:fs';",
  "const sandbox={...env,HISTORY_RECORDINGS:'1',HISTORY_RECORDINGS_IMPORT_TOKEN:token,HISTORY_RECORDINGS_APPLY:'1',DRIVE_ARCHIVE_AUDIO:config};",
  "const post=(action,items,ticket)=>worker.fetch(new Request(app.origin+'/api/v1/history-recordings/import/'+action,{method:'POST',",
  "headers:{'Content-Type':'application/json',Authorization:'Bearer '+token,'X-History-Import-Version':'1'},body:JSON.stringify({items,ticket})}),sandbox);",
- pick(310,323).replace('2025-02-24','2019-02-24').replace('{...item(13),status:',"{...item(13),recorded_date:'2018-07-10',status:"),
+ pick(310,311),
+ "    {...item(12),recorded_date:'2019-02-24',drive_rel_path:'2019-02/demo12.mp3'},",
+ pick(313,323).replace('{...item(13),status:',"{...item(13),recorded_date:'2018-07-10',status:").replace("'needs_review'","'ready'").replace("suggested:i?null:","suggested:i?'合成叶片观察20190224':"),
  "env.HISTORY_RECORDINGS='1';env.DRIVE_ARCHIVE_AUDIO=config;",
  "globalThis.fetch=send;",
  "let detailCount=0, indexCount=0, audioCount=0;"
 ].join('\n');
 const trace=[
  "      if (url.pathname.startsWith('/api/v1/history-recordings')) {",
- "        assert.equal(req.method,'GET');",
+ "        assert.equal(req.method,'GET');let kind='index',characters=0;",
  "        if (url.pathname.endsWith('/history-recordings')) {",
  "          indexCount++;assert.equal(url.searchParams.get('results'),'1');",
  "          const body=await result.clone().json();",
@@ -33,13 +45,16 @@ const trace=[
  "        } else if (url.pathname.includes('/details/')) {",
  "          detailCount++;",
  "          const body=await result.clone().json();",
- "          assert.equal(body.data.transcript,resultText);",
- "          assert.equal(body.data.ai_summary,summaryText);",
+ "          characters=body.data.transcript.length;kind=characters>5000?'long':'ordinary';",
+ "          assert.equal(body.data.transcript,kind==='long'?resultText:shortText);",
+ "          assert.equal(body.data.ai_summary,kind==='long'?summaryText:'本次合成短文的摘要。');",
  "        } else if (url.pathname.includes('/audio/')) audioCount++;",
- "        await writeFile(resolve(temp,'history-count.json'),JSON.stringify({status:result.status,indexCount,detailCount,audioCount,bodyReads:calls.filter(c=>c==='read-result0').length,ownerCheck:!!req.headers['x-diary-owner']}));",
+ "        res.once('finish',()=>appendFileSync(resolve(temp,'entry','response.ndjson'),JSON.stringify({kind,characters,status:result.status,requestAt,finishedAt:Date.now(),indexCount,detailCount,audioCount})+String.fromCharCode(10)));",
+ "        await writeFile(resolve(temp,'history-count.json'),JSON.stringify({status:result.status,indexCount,detailCount,audioCount,bodyReads:calls.filter(c=>c==='read-result0'||c==='read-result1').length,ownerCheck:!!req.headers['x-diary-owner']}));",
  "      }"
 ].join('\n');
 const target=source.replace('const types = {js:',seed+'\nconst resultText=result.transcription.transcript,summaryText=result.ai_summary;\nconst types = {js:')
+  .replace("    const url = new URL(req.url,","    const requestAt=Date.now();const url = new URL(req.url,")
   .replace('      res.writeHead(result.status,',trace+'\n      res.writeHead(result.status,')
   .replace('} catch {res.writeHead(503).end();}',"} catch(e) {console.error('fixture status',e.name,e.code);res.writeHead(503).end();}");
 if(!target.includes('const resultText=')||!target.includes('history-count.json'))throw Error('fixture insertion failed');

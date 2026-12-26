@@ -23,7 +23,6 @@ $all=[Windows.Automation.Condition]::TrueCondition
 $scope=[Windows.Automation.TreeScope]::Descendants
 $root=$uia::FromHandle($handle)
 function Screenshot([string]$name) {
-  Start-Sleep -Milliseconds 350
   $r=[Windows.Forms.Screen]::PrimaryScreen.Bounds
   $image=New-Object Drawing.Bitmap $r.Width,$r.Height
   $g=[Drawing.Graphics]::FromImage($image)
@@ -46,18 +45,6 @@ function Find-Visible([string]$pattern,[int]$seconds=23) {
   $elements | Where-Object {$_.Current.Name -match '录音库|历史录音|日记|待办|检查更新|登录|讲座|要点|摘要|转写全文|重新连接|好多鱼工作台|设置'} | Select-Object -First 20 | ForEach-Object {Write-Host ($_.Current.ControlType.ProgrammaticName+' '+$_.Current.Name.Substring(0,[Math]::Min(45,$_.Current.Name.Length)))}
   throw "missing control $pattern"
 }
-function Click-Visible([string]$pattern) {
-  $ctrl=Find-Visible $pattern
-  $rect=$ctrl.Current.BoundingRectangle
-  $x=[int]($rect.Left + $rect.Width/2); $y=[int]($rect.Top + $rect.Height/2)
-  if(![Windows.Forms.Screen]::PrimaryScreen.Bounds.Contains($x,$y)){throw 'control inaccessible'}
-  if(![CursorInput]::SetCursorPos($x,$y)){throw 'no pointer'}
-  Start-Sleep -Milliseconds 200
-  [CursorInput]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
-  Start-Sleep -Milliseconds 70
-  [CursorInput]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
-  Write-Host "Ordinary click $pattern at $x $y"
-}
 function Check-Trace([int]$expected) {
   $trace=Get-Content "$env:RUNNER_TEMP/history-count.json" -Raw | ConvertFrom-Json
   if($trace.indexCount -ne 1 -or $trace.status -ne 200 -or $trace.audioCount -ne 0 -or $trace.detailCount -ne $expected -or $trace.bodyReads -ne $expected -or !$trace.ownerCheck){throw 'unexpected history request counts'}
@@ -66,11 +53,6 @@ function Check-Trace([int]$expected) {
 Start-Sleep -Seconds 4
 $caption=Find-Visible '3\.11\.8 · 2026-12-26 15:38$'
 Write-Host "Shortcut caption $($caption.Current.Name)"
-$null=Find-Visible '^将断网草稿交给网站'
-Screenshot '00-retained-confirmation'
-Click-Visible '^(&?No|否.*)$'
-Start-Sleep -Seconds 3
-if(!(Test-Path "$env:LOCALAPPDATA/HaoduoyuDesktop/v1/Haoduoyu/OriginalWebWorkbench/v1/断网草稿.json")){throw 'synthetic draft not retained'}
 $bounds=$root.Current.BoundingRectangle
 if([Math]::Abs($bounds.Width-976) -gt 18 -or [Math]::Abs($bounds.Height-672) -gt 18){throw 'unexpected temporary Windows geometry'}
 function Press-At([int]$x,[int]$y,[string]$expected) {
@@ -79,19 +61,9 @@ function Press-At([int]$x,[int]$y,[string]$expected) {
   Start-Sleep -Milliseconds 200
   [CursorInput]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
   Start-Sleep -Milliseconds 80
+  $script:releaseTime=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
   [CursorInput]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
-  "Ordinary click $expected at $x $y"
-}
-function Wait-Trace([int]$expected) {
-  $deadline=[DateTime]::UtcNow.AddSeconds(20)
-  do {
-    Start-Sleep -Milliseconds 350
-    if(Test-Path "$env:RUNNER_TEMP/history-count.json"){
-      try {$t=Get-Content "$env:RUNNER_TEMP/history-count.json" -Raw | ConvertFrom-Json; if($t.detailCount -ge $expected){return}}catch{}
-    }
-  }while([DateTime]::UtcNow -lt $deadline)
-  Screenshot 'timeout'
-  throw "No expected list or single-item response $expected"
+  Write-Host "Ordinary click $expected at $x $y UTCms $script:releaseTime"
 }
 function Capture-Window([string]$name) {
   $rect=$root.Current.BoundingRectangle
@@ -104,12 +76,6 @@ function Capture-Window([string]$name) {
     else {Write-Host 'PrintWindow unavailable'}
   }finally{$g.Dispose();$image.Dispose()}
 }
-function Capture-Pair([string]$name) {
-  [void][CursorInput]::DwmFlush()
-  Screenshot "$name-screen"
-  Capture-Window $name
-  Write-Host "Desktop and HWND sampled $name"
-}
 function Move-OverWindow {
   # Ordinary pointer motion, no click or wheel. Do not edit the page or its scroll position.
   for($y=625;$y -ge 184;$y-=9){[void][CursorInput]::SetCursorPos(785,$y);Start-Sleep -Milliseconds 30}
@@ -117,46 +83,50 @@ function Move-OverWindow {
   [void][CursorInput]::SetCursorPos(684,106)
   Start-Sleep -Seconds 1
 }
-function Stable-View([string]$name) {
-  Start-Sleep -Seconds 3
-  Capture-Pair "$name-a-still"
+function Observe-Stationary([string]$name,[int]$x,[int]$y,[string]$expected='') {
+  Press-At $x $y $name
+  $click=$script:releaseTime
+  $maxDelta=0
+  $samples=0
+  foreach($sec in @(3,12,20)){
+    while(([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()-$click) -lt 1000*$sec){
+      $cursor=[Windows.Forms.Cursor]::Position
+      $maxDelta=[Math]::Max($maxDelta,[Math]::Max([Math]::Abs($cursor.X-$x),[Math]::Abs($cursor.Y-$y)))
+      $samples++
+      Start-Sleep -Milliseconds 40
+    }
+    $time=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    Screenshot "$name-static-$sec"
+    $row=@{name=$name;clickAt=$click;sampledAt=$time;elapsed=$time-$click;maxPointerDelta=$maxDelta;pointerChecks=$samples}
+    $log=$row|ConvertTo-Json -Compress
+    Add-Content -LiteralPath "$out/clicks.ndjson" -Value $log -Encoding ascii
+    Write-Host "Stationary sample $log"
+  }
+  Capture-Window "$name-static-20"
+  if($maxDelta -gt 0){throw 'pointer moved during stationary check'}
+  if($expected){
+    $trace=Get-Content "$out/response.ndjson" | ForEach-Object { $_ | ConvertFrom-Json } | Select-Object -Last 1
+    if(!$trace -or $trace.status -ne 200 -or $trace.kind -ne $expected -or $trace.finishedAt -lt $click){throw "no expected response for $name"}
+    "Response $name characters $($trace.characters) finished after $($trace.finishedAt-$click) ms, service $($trace.finishedAt-$trace.requestAt) ms"
+  }
   Move-OverWindow
-  Capture-Pair "$name-b-pointer"
-  Start-Sleep -Seconds 2
-  Capture-Pair "$name-c-still"
-  # Separate normal-resize control to distinguish a hosted desktop repaint from content in the page.
-  $original=$root.Current.BoundingRectangle
-  [void][CursorInput]::SetWindowPos($handle,[IntPtr]::Zero,0,0,([int]$original.Width+4),([int]$original.Height+4),22)
-  Start-Sleep -Milliseconds 900
-  [void][CursorInput]::SetWindowPos($handle,[IntPtr]::Zero,0,0,([int]$original.Width),([int]$original.Height),22)
-  Start-Sleep -Seconds 2
-  Capture-Pair "$name-d-restored"
-  if($proc.HasExited){throw 'installed app exited'}
+  Screenshot "$name-after-pointer"
+  Capture-Window "$name-after-pointer"
 }
-Screenshot '01-website-307'
-Press-At 79 450 'recording library'
-Start-Sleep -Seconds 4
-Screenshot '02-library'
-Press-At 302 199 'history'
-Wait-Trace 0
-Stable-View '03-index'
+Start-Sleep -Seconds 5
+Move-OverWindow
+Screenshot '00-home'
+Observe-Stationary '01-existing-todos' 79 276
+Observe-Stationary '02-existing-library' 79 450
+Observe-Stationary '03-existing-long-item' 175 531
+Observe-Stationary '04-history-list' 302 199 'index'
 Check-Trace 0
-Press-At 175 440 'readable title'
-Wait-Trace 1
-Start-Sleep -Seconds 4
-Stable-View '04-top'
+Observe-Stationary '05-ordinary' 175 554 'ordinary'
 Check-Trace 1
-Press-At 877 482 'jump to full transcript'
-Stable-View '05-transcript'
-Check-Trace 1
-[void][CursorInput]::SetCursorPos(962,193)
-Start-Sleep -Milliseconds 300
-[CursorInput]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
-for($y=193;$y -le 665;$y+=8){[void][CursorInput]::SetCursorPos(962,$y); Start-Sleep -Milliseconds 35}
-[CursorInput]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
-Stable-View '06-bottom'
-Check-Trace 1
-Press-At 662 617 'back to top'
-Stable-View '07-return'
-Check-Trace 1
-'ENTRY PASS: compare paired unmodified screen and native window captures before and after pointer motion, settling and restoring geometry.'
+Observe-Stationary '06-long' 175 440 'long'
+Check-Trace 2
+Observe-Stationary '07-ordinary-again' 175 554 'ordinary'
+Check-Trace 3
+Observe-Stationary '08-existing-long-tab' 229 198
+Check-Trace 3
+'STATIONARY: no new pointer input or window capture during 20 seconds after each click, only screen copies at 3, 12 and 20 seconds. Inspect the recorded frames.'
