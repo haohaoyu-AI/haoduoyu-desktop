@@ -103,6 +103,7 @@ function Take-Step([int]$x,[int]$y,[string]$name,[int]$delay=5200) {
 Take-Step 79 640 '01-settings-home'
 Take-Step 79 276 '02-todos'
 Take-Step 79 640 '03-settings-todos'
+Take-Step 79 276 '03-before-library' 3200
 Take-Step 79 450 '04-library'
 Start-Sleep -Seconds 6
 Screenshot '04-library-ready'
