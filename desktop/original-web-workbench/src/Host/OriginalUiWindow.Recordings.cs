@@ -15,6 +15,8 @@ namespace Haoduoyu.OriginalUi;
 internal sealed partial class OriginalUiWindow
 {
     private const string RecordingsHome="https://library.recordings.invalid/index.html";
+    // Keep the underlying website covered when the native reader makes room for an update.
+    private readonly Border recordingSurface=new();
     private WebView2? recordingPage;
     private RecordingLibrary? recordingLibrary;
     private string? classifyRecording;
@@ -100,13 +102,16 @@ internal sealed partial class OriginalUiWindow
         var cancel=libraryLifetime.Token;
         requestedRecording=id;
         if(recordingPage!=null){await RefreshRecordingIndex();return;}
-        var page=new WebView2{Margin=new Thickness(await SidebarWidth(),WorkbenchCaption.RowHeight,0,0),AllowExternalDrop=false};
-        if(cancel.IsCancellationRequested || recordingLibrary!=library){page.Dispose();return;}
-        if(recordingPage!=null){page.Dispose();await RefreshRecordingIndex();return;}
-        recordingPage=page;
+        var left=await SidebarWidth();
+        if(cancel.IsCancellationRequested || recordingLibrary!=library)return;
+        if(recordingPage!=null){await RefreshRecordingIndex();return;}
+        var page=recordingPage=new WebView2{AllowExternalDrop=false,AllowDrop=false};
         _=MarkRecordingsNav(true);
-        Panel.SetZIndex(page,100);
-        windowSurface.Children.Add(page);
+        recordingSurface.Margin=new Thickness(left,WorkbenchCaption.RowHeight,0,0);
+        recordingSurface.Background=Background;
+        recordingSurface.Child=page;
+        Panel.SetZIndex(recordingSurface,100);
+        windowSurface.Children.Add(recordingSurface);
         try
         {
             var env=await CoreWebView2Environment.CreateAsync(null,Path.Combine(Path.GetDirectoryName(profileDirectory)!,"RecordingReader"));
@@ -196,7 +201,9 @@ internal sealed partial class OriginalUiWindow
         if(recordingPage==null)return;
         var page=recordingPage;
         recordingPage=null;recordingPageReady=false;classifyRecording=null;
-        windowSurface.Children.Remove(page);page.Dispose();
+        windowSurface.Children.Remove(recordingSurface);
+        recordingSurface.Child=null;
+        page.Dispose();
         _=MarkRecordingsNav(false);
         if(!surfaceClosed)ApplyCaptionMaterial();
     }
@@ -232,9 +239,9 @@ internal sealed partial class OriginalUiWindow
     {
         if(recordingPage is not {} page)return;
         double left=await SidebarWidth();
-        if(recordingPage==page && Math.Abs(page.Margin.Left-left)>0.5)
+        if(recordingPage==page && Math.Abs(recordingSurface.Margin.Left-left)>0.5)
         {
-            page.Margin=new Thickness(left,WorkbenchCaption.RowHeight,0,0);
+            recordingSurface.Margin=new Thickness(left,WorkbenchCaption.RowHeight,0,0);
         }
     }
 

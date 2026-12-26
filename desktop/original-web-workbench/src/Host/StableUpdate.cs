@@ -259,6 +259,14 @@ internal sealed partial class OriginalUiWindow
         var card=new UpdateCard{Visibility=Visibility.Collapsed};
         card.Resources.MergedDictionaries.Add(caption.Resources);
         Panel.SetZIndex(card,1000);windowSurface.Children.Add(card);
+#if DESKTOP_NATIVE_STICKY_CANDIDATE
+        // A WebView2 child HWND sits above WPF regardless of ZIndex. Keep its bounds clear
+        // of the live update card, including wrapping text and the download progress bar.
+        void ReserveUpdateCard() => recordingSurface.Padding=new Thickness(0,0,0,
+            card.IsVisible ? card.ActualHeight+card.Margin.Top+card.Margin.Bottom : 0);
+        card.IsVisibleChanged+=(_,_)=>ReserveUpdateCard();
+        card.SizeChanged+=(_,_)=>ReserveUpdateCard();
+#endif
         Version current=installed??Version.Parse(WorkbenchCaption.ProductVersion);
         updateCurrent=current.ToString();
         string? dismissed=null;

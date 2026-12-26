@@ -116,6 +116,22 @@ internal static class RecordingEvidence
                 await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,image);
             }
             await Check("document.querySelector('#title').textContent==='植物观察册的第一页' && document.querySelector('article#body li')!==null && document.documentElement.style.colorScheme==='"+mode+"'");
+            if(card!=null && mode=="light"){
+                // A composed screenshot could paint a WPF card on top of an HWND that actually
+                // blocks it. Require non-overlap in screen coordinates before capturing anything.
+                var reader=(FrameworkElement)typeof(OriginalUiWindow).GetField("recordingPage",flags)!.GetValue(window)!;
+                var height=reader.ActualHeight;
+                menu.Items[0].PerformClick();
+                var install=(Button)card.FindName("Install");
+                var dismiss=(Button)card.FindName("Dismiss");
+                for(int i=0;i<200 && (!install.IsVisible || reader.ActualHeight>=height);i++)await Task.Delay(100);
+                if(!reader.IsVisible || reader.ActualHeight<=0 || !install.IsVisible || !dismiss.IsVisible ||
+                    reader.PointToScreen(new Point(0,reader.ActualHeight)).Y>card.PointToScreen(new Point()).Y)
+                    throw new IOException("Recording window obscures update controls");
+                dismiss.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                for(int i=0;i<50 && reader.ActualHeight!=height;i++)await Task.Delay(100);
+                if(card.IsVisible || reader.ActualHeight!=height)throw new IOException("Reader did not reclaim update space");
+            }
             if(mode=="dark"){
                 Call("RecordingChanged",newest,"整理好了",true);
                 await Task.Delay(250);
