@@ -397,6 +397,7 @@ internal sealed partial class OriginalUiWindow
             Core.PostWebMessageAsJson("""{"kind":"open-site-history"}""");
             return;
         }
+        if(action=="mouseBack"){GoBack("recordingMouse");return;}
         if(action=="back"){RepeatedBack("key");CloseRecordings();return;}
         if(action=="ready"){
             recordingPageReady=true;

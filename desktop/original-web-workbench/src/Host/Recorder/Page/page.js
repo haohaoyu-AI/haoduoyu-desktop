@@ -508,6 +508,14 @@ function goBack() {
   if (!open) send('back');
   else if (open !== el('confirmDelete') || !busyDelete) open.close();
 }
+// 录音库是独立子窗口，鼠标在里面时 WPF 收不到侧键。交给宿主与系统返回命令去重。
+for (const type of ['mousedown', 'mouseup']) {
+  addEventListener(type, event => {
+    if (!event.isTrusted || event.button !== 3) return;
+    event.preventDefault();
+    if (type === 'mouseup') send('mouseBack', '');
+  }, true);
+}
 addEventListener('keydown', event => {
   if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.repeat) return;
   if (event.key === 'BrowserBack' || (event.key === 'ArrowLeft' && event.altKey && !event.ctrlKey && !event.shiftKey)) {

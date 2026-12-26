@@ -8,7 +8,7 @@ namespace Haoduoyu.OriginalUi;
 /// <summary>
 /// 鼠标侧键、Alt+←、键盘上的返回键和 Esc 都走网站自己的返回（window.__haoduoyuBack）。
 /// 键盘在网页里接，因为焦点在网页里时只有网页看得到完整的按键和输入法状态。
-/// 鼠标在 WPF 里接，网页区域的鼠标消息本来就是从这里转进去的，在这里拦下，浏览器就不会自己再退一次。
+/// 主工作台在 WPF 拦截鼠标侧键，录音库的独立子窗口从页面转交，均与系统返回命令去重。
 /// </summary>
 internal sealed partial class OriginalUiWindow
 {
