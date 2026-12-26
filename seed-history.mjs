@@ -16,7 +16,7 @@ const seed=[
  "const sandbox={...env,HISTORY_RECORDINGS:'1',HISTORY_RECORDINGS_IMPORT_TOKEN:token,HISTORY_RECORDINGS_APPLY:'1',DRIVE_ARCHIVE_AUDIO:config};",
  "const post=(action,items,ticket)=>worker.fetch(new Request(app.origin+'/api/v1/history-recordings/import/'+action,{method:'POST',",
  "headers:{'Content-Type':'application/json',Authorization:'Bearer '+token,'X-History-Import-Version':'1'},body:JSON.stringify({items,ticket})}),sandbox);",
- pick(310,323),
+ pick(310,323).replace('2025-02-24','2019-02-24').replace('{...item(13),status:',"{...item(13),recorded_date:'2018-07-10',status:"),
  "env.HISTORY_RECORDINGS='1';env.DRIVE_ARCHIVE_AUDIO=config;",
  "globalThis.fetch=send;",
  "let detailCount=0, indexCount=0, audioCount=0;"

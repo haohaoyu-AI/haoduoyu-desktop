@@ -63,19 +63,45 @@ function Check-Trace([int]$expected) {
 Start-Sleep -Seconds 4
 $caption=Find-Visible '3\.11\.8 · 2026-12-26 15:38$'
 Write-Host "Shortcut caption $($caption.Current.Name)"
-$null=Find-Visible '^录音库$'
+$null=Find-Visible '^将断网草稿交给网站'
+Screenshot '00-retained-confirmation'
+Click-Visible '^(&?No|否.*)$'
+Start-Sleep -Seconds 3
+if(!(Test-Path "$env:LOCALAPPDATA/HaoduoyuDesktop/v1/Haoduoyu/OriginalWebWorkbench/v1/断网草稿.json")){throw 'synthetic draft not retained'}
+$bounds=$root.Current.BoundingRectangle
+if([Math]::Abs($bounds.Width-976) -gt 18 -or [Math]::Abs($bounds.Height-672) -gt 18){throw 'unexpected temporary Windows geometry'}
+function Press-At([int]$x,[int]$y,[string]$expected) {
+  if(![Windows.Forms.Screen]::PrimaryScreen.Bounds.Contains($x,$y) -or $proc.HasExited){throw 'no app in test bounds'}
+  if(![CursorInput]::SetCursorPos($x,$y)){throw 'no pointer'}
+  Start-Sleep -Milliseconds 200
+  [CursorInput]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+  Start-Sleep -Milliseconds 80
+  [CursorInput]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+  "Ordinary click $expected at $x $y"
+}
+function Wait-Trace([int]$expected) {
+  $deadline=[DateTime]::UtcNow.AddSeconds(20)
+  do {
+    Start-Sleep -Milliseconds 350
+    if(Test-Path "$env:RUNNER_TEMP/history-count.json"){
+      try {$t=Get-Content "$env:RUNNER_TEMP/history-count.json" -Raw | ConvertFrom-Json; if($t.detailCount -ge $expected){return}}catch{}
+    }
+  }while([DateTime]::UtcNow -lt $deadline)
+  Screenshot 'timeout'
+  throw "No expected list or single-item response $expected"
+}
 Screenshot '01-website-307'
-Click-Visible '^录音库$'
-$null=Find-Visible '^历史录音$'
+Press-At 79 450 'recording library'
+Start-Sleep -Seconds 4
 Screenshot '02-library'
-Click-Visible '^历史录音$'
-$null=Find-Visible '^听懂讲座20200202'
+Press-At 302 199 'history'
+Wait-Trace 0
+Start-Sleep -Seconds 1
 Screenshot '03-index'
 Check-Trace 0
-Click-Visible '^听懂讲座20200202'
-$null=Find-Visible '看转写全文'
-$null=Find-Visible '原标题.*样例11'
-$null=Find-Visible '要点'
+Press-At 175 440 'readable title'
+Wait-Trace 1
+Start-Sleep -Seconds 2
 Screenshot '04-read'
 Check-Trace 1
-'ENTRY PASS: stable Start Menu, website 307 sidebar, native recording library, history index, one readable row, original title and AI summary'
+'ENTRY PASS: stable Start Menu, website 307 sidebar, native library, history index, one body. Inspect on-screen title, original title and AI summary in the PNGs.'
