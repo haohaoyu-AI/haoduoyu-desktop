@@ -11,7 +11,7 @@ if ((Get-FileHash $previous).Hash -ine '7e645f602427524cc2cfd29a4b640ce8ebe2c24b
 $name='Haoduoyu.Desktop-3.11.10-win-x64.msi'
 $msi="$temp/checked-release/$name"
 $hash=(Get-FileHash $msi).Hash.ToLowerInvariant()
-if ((Get-Content "$temp/checked-release/SHA256SUMS.txt" -Raw).Trim() -cne "$hash  $name"){throw 'candidate installer mismatch'}
+if ($hash -cne $env:MSI_SHA256 -or (Get-Content "$temp/checked-release/SHA256SUMS.txt" -Raw).Trim() -cne "$hash  $name"){throw 'published installer mismatch'}
 $installer=New-Object -ComObject WindowsInstaller.Installer
 $upgradeCode='{C5979D93-B039-5389-8F05-872676F842A3}'
 if(@($installer.RelatedProducts($upgradeCode)).Count){throw 'not clean Windows'}

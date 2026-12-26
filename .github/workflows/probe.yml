@@ -13,30 +13,37 @@ jobs:
         os: [windows-2022, windows-2025-vs2026]
     runs-on: ${{ matrix.os }}
     env:
-      PRODUCT_HEAD: '5f0a90ef23c74913ddb3ffd446a4157fce16c24b'
-      PACKAGE_RUN: '51974240541'
+      PRODUCT_HEAD: 'b17a07c7fefbcc6ed23e68864d44e7327605a009'
+      REVIEWED_HEAD: '5f0a90ef23c74913ddb3ffd446a4157fce16c24b'
+      PACKAGE_RUN: '51984990571'
+      MSI_SHA256: '601c3aae9edd3f7eb32be9eecfcd20f0aafb1986b5c6ba4e1a5671d6f31c9abb'
     timeout-minutes: 14
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Match the unchanged product tree and the source of the MSI
+      - name: Verify the reviewed source, published tag and official release job
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          git merge-base --is-ancestor $env:PRODUCT_HEAD HEAD
-          if($LASTEXITCODE){throw 'product head not present'}
+          $ErrorActionPreference='Stop'
+          git merge-base --is-ancestor $env:REVIEWED_HEAD HEAD
+          if($LASTEXITCODE){throw 'reviewed head not present'}
+          if((git rev-parse 'refs/tags/v3.11.10^{commit}') -cne $env:PRODUCT_HEAD){throw 'unexpected stable tag'}
+          git diff --quiet $env:REVIEWED_HEAD $env:PRODUCT_HEAD
+          if($LASTEXITCODE){throw 'published code differs from reviewed source'}
           git diff --quiet $env:PRODUCT_HEAD HEAD -- desktop local-ui .github/workflows/release.yml
           if($LASTEXITCODE){throw 'unexpected product changes'}
           $run=gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:PACKAGE_RUN" | ConvertFrom-Json
-          if($run.path -ne '.github/workflows/release.yml' -or $run.event -ne 'pull_request' -or $run.head_sha -ne $env:PRODUCT_HEAD -or $run.head_branch -ne 'codex/recordings-navigation-20261226' -or $run.conclusion -ne 'success'){throw 'unexpected installer provenance'}
-      - uses: actions/download-artifact@v4
-        with:
-          name: checked-release
-          run-id: ${{ env.PACKAGE_RUN }}
-          github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/checked-release
+          if($run.path -ne '.github/workflows/release.yml' -or $run.event -ne 'workflow_dispatch' -or $run.head_sha -ne $env:PRODUCT_HEAD -or $run.head_branch -ne 'v3.11.10' -or $run.conclusion -ne 'success'){throw 'unexpected release provenance'}
+          $release=gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/v3.11.10" | ConvertFrom-Json
+          $asset=@($release.assets | Where-Object -Property name -CEQ 'Haoduoyu.Desktop-3.11.10-win-x64.msi')
+          if($release.draft -or $release.prerelease -or $release.tag_name -cne 'v3.11.10' -or $asset.Count -ne 1 -or $asset[0].digest -cne "sha256:$env:MSI_SHA256"){throw 'unexpected published installer'}
+      - name: Download the public 3.11.10 installer and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download v3.11.10 --repo $env:GITHUB_REPOSITORY --pattern Haoduoyu.Desktop-3.11.10-win-x64.msi --pattern SHA256SUMS.txt --dir "$env:RUNNER_TEMP/checked-release"
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -49,15 +56,18 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: haohaoyu-AI/haoduoyu-web
-          ref: 89c9d74b40120ec9c83e75d3517beb66c418dbdf
+          ref: 08505a8ca8e4622c21da82c6427dd1596a36606f
           path: live-website
           persist-credentials: false
-      - name: Build website 327 locally on the disposable Windows runner
+      - name: Build website 328 locally on the disposable Windows runner
         working-directory: live-website
         run: |
+          $webHead=git rev-parse HEAD
+          if ($webHead -cne '08505a8ca8e4622c21da82c6427dd1596a36606f'){throw 'unexpected website head'}
+          "Website 328: $webHead" | Set-Content -Encoding utf8 "$env:RUNNER_TEMP/entry/website.txt"
           npm ci --ignore-scripts --no-audit --no-fund
           npm run build
-      - name: Open the real Start menu shortcut offline then online against isolated website 327
+      - name: Open the real Start menu shortcut offline then online against isolated website 328
         run: ./probe-entry.ps1
       - uses: actions/upload-artifact@v4
         if: always()
