@@ -1,4 +1,4 @@
-﻿param([int]$appId,[string]$out)
+﻿param([int]$appId,[string]$out,[string]$phase)
 $ErrorActionPreference='Stop'
 [Console]::OutputEncoding=[Text.Encoding]::UTF8
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows') {throw 'Temporary Windows runner only'}
@@ -45,16 +45,6 @@ function Find-Visible([string]$pattern,[int]$seconds=23) {
   $elements | Where-Object {$_.Current.Name -match '录音库|历史录音|日记|待办|检查更新|登录|讲座|要点|摘要|转写全文|重新连接|好多鱼工作台|设置'} | Select-Object -First 20 | ForEach-Object {Write-Host ($_.Current.ControlType.ProgrammaticName+' '+$_.Current.Name.Substring(0,[Math]::Min(45,$_.Current.Name.Length)))}
   throw "missing control $pattern"
 }
-function Check-Trace([int]$expected) {
-  $trace=Get-Content "$env:RUNNER_TEMP/history-count.json" -Raw | ConvertFrom-Json
-  if($trace.indexCount -ne 1 -or $trace.status -ne 200 -or $trace.audioCount -ne 0 -or $trace.detailCount -ne $expected -or $trace.bodyReads -ne $expected -or !$trace.ownerCheck){throw 'unexpected history request counts'}
-  Write-Host "List=1, detail=$expected, result body=$expected, audio=0. HTTP 200. Owner header present."
-}
-Start-Sleep -Seconds 4
-$caption=Find-Visible '3\.11\.10 · [0-9-]+ [0-9:]+$'
-Write-Host "Shortcut caption $($caption.Current.Name)"
-$bounds=$root.Current.BoundingRectangle
-if([Math]::Abs($bounds.Width-976) -gt 18 -or [Math]::Abs($bounds.Height-672) -gt 18){throw 'unexpected temporary Windows geometry'}
 function Press-At([int]$x,[int]$y,[string]$expected) {
   if(![Windows.Forms.Screen]::PrimaryScreen.Bounds.Contains($x,$y) -or $proc.HasExited){throw 'no app in test bounds'}
   if(![CursorInput]::SetCursorPos($x,$y)){throw 'no pointer'}
@@ -65,41 +55,48 @@ function Press-At([int]$x,[int]$y,[string]$expected) {
   [CursorInput]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
   Write-Host "Ordinary click $expected at $x $y UTCms $script:releaseTime"
 }
-function Observe-Stationary([string]$name,[int]$x,[int]$y,[string]$expected='') {
-  Press-At $x $y $name
-  $click=$script:releaseTime
-  $maxDelta=0
-  $samples=0
-  foreach($sec in @(3,12,20)){
-    while(([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()-$click) -lt 1000*$sec){
-      $cursor=[Windows.Forms.Cursor]::Position
-      $maxDelta=[Math]::Max($maxDelta,[Math]::Max([Math]::Abs($cursor.X-$x),[Math]::Abs($cursor.Y-$y)))
-      $samples++
-      Start-Sleep -Milliseconds 40
-    }
-    $time=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-    if([CursorInput]::GetForegroundWindow() -ne $handle){throw 'not foreground'}
-    Screenshot "$name-static-$sec"
-    $row=@{name=$name;clickAt=$click;sampledAt=$time;elapsed=$time-$click;maxPointerDelta=$maxDelta;pointerChecks=$samples}
-    $log=$row|ConvertTo-Json -Compress
-    Add-Content -LiteralPath "$out/clicks.ndjson" -Value $log -Encoding ascii
-    Write-Host "Stationary sample $log"
+if($phase -eq 'offline'){
+  $none=Find-Visible '网站暂时打不开' 75
+  Start-Sleep -Milliseconds 1300
+  Screenshot '00-offline-draft'
+  $editors=$root.FindAll($scope,$all) | Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::Edit}
+  $restored=$editors | Where-Object {
+    $pattern=$null
+    $_.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern,[ref]$pattern) -and $pattern.Current.Value -ceq 'retained-offline-draft-38'
   }
-
-  if($maxDelta -gt 0){throw 'pointer moved during stationary check'}
-  if($expected){
-    $trace=Get-Content "$out/response.ndjson" | ForEach-Object { $_ | ConvertFrom-Json } | Select-Object -Last 1
-    if(!$trace -or $trace.status -ne 200 -or $trace.kind -ne $expected -or $trace.finishedAt -lt $click){throw "no expected response for $name"}
-    "Response $name characters $($trace.characters) finished after $($trace.finishedAt-$click) ms, service $($trace.finishedAt-$trace.requestAt) ms"
-  }
+  if(!$restored -or [CursorInput]::GetForegroundWindow() -ne $handle){throw 'offline draft was not restored on screen'}
+  return
 }
+# Decline sending this synthetic draft if prompted by the first online launch.
+$deadline=[DateTime]::UtcNow.AddSeconds(21)
+while([DateTime]::UtcNow -lt $deadline){
+  Start-Sleep -Milliseconds 500
+  $active=[CursorInput]::GetForegroundWindow()
+  if($active -eq [IntPtr]::Zero){continue}
+  $dialog=$uia::FromHandle($active)
+  if($dialog.Current.ProcessId -ne $appId -or $dialog.Current.Name -notmatch '将断网草稿交给网站'){continue}
+  Screenshot '00-keep-draft'
+  $no=$dialog.FindAll($scope,$all) | Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and ($_.Current.AutomationId -eq '7' -or $_.Current.Name -match '^(&?No|否)')} | Select-Object -First 1
+  if(!$no){throw 'No button not identified'}
+  $box=$no.Current.BoundingRectangle
+  Press-At ($box.Left+$box.Width/2) ($box.Top+$box.Height/2) 'leave draft on disk'
+  break
+}
+Start-Sleep -Seconds 3
+$proc.Refresh()
+$handle=$proc.MainWindowHandle
+$root=$uia::FromHandle($handle)
+$caption=Find-Visible '3\.11\.10 · [0-9-]+ [0-9:]+$'
+Write-Host "Shortcut caption $($caption.Current.Name)"
+$bounds=$root.Current.BoundingRectangle
+if([Math]::Abs($bounds.Width-976) -gt 18 -or [Math]::Abs($bounds.Height-672) -gt 18){throw 'unexpected temporary Windows geometry'}
 Start-Sleep -Seconds 6
 if([CursorInput]::GetForegroundWindow() -ne $handle){throw 'not foreground'}
 Screenshot '00-home'
-function Take-Step([int]$x,[int]$y,[string]$name) {
+function Take-Step([int]$x,[int]$y,[string]$name,[int]$delay=5200) {
   if([CursorInput]::GetForegroundWindow() -ne $handle){throw 'lost foreground'}
   Press-At $x $y $name
-  Start-Sleep -Milliseconds 5900
+  Start-Sleep -Milliseconds $delay
   if([CursorInput]::GetForegroundWindow() -ne $handle){throw 'lost foreground'}
   Screenshot $name
 }
@@ -118,14 +115,35 @@ Start-Sleep -Seconds 3
 Screenshot '08-rapid-B'
 Start-Sleep -Seconds 9
 Screenshot '09-rapid-B-rest'
+Press-At 175 467 'A'
+Press-At 175 369 'B'
 Take-Step 175 467 '10-rapid-A'
-Take-Step 108 292 '11-months'
-Take-Step 652 502 '11-cancel'
-Take-Step 944 110 '12-return'
-Take-Step 79 640 '13-settings-return'
+Take-Step 108 292 '11-months' 1400
+Take-Step 510 254 '12-years' 1400
+Take-Step 367 232 '13-previous-decade' 1400
+Take-Step 657 232 '14-next-decade' 1400
+Take-Step 367 232 '15-back-to-2010' 1400
+Take-Step 595 478 '16-select-2019' 1400
+Take-Step 512 308 '17-filter-february'
+Take-Step 175 369 '18-february-row'
+Take-Step 108 292 '19-retained-month' 1400
+Take-Step 652 502 '20-cancel' 1400
+Take-Step 944 110 '21-return'
+Take-Step 79 640 '22-settings-return'
+Take-Step 79 450 '23-library-again'
+Start-Sleep -Seconds 3
+if(![CursorInput]::SetCursorPos(658,390)){throw 'no pointer'}
+Start-Sleep -Milliseconds 300
+[CursorInput]::mouse_event(128,0,0,1,[UIntPtr]::Zero)
+Start-Sleep -Milliseconds 80
+[CursorInput]::mouse_event(256,0,0,1,[UIntPtr]::Zero)
+Start-Sleep -Seconds 4
+Screenshot '24-mouse-back'
 if(!(Test-Path "$out/response.ndjson")){throw 'no history request'}
 $events=@(Get-Content "$out/response.ndjson" | ForEach-Object {$_ | ConvertFrom-Json})
 if($events[0].kind -ne 'index' -or $events[0].detailCount -ne 0 -or $events[0].audioCount -ne 0){throw 'list preloaded details'}
 $kinds=$events.kind -join ','
-if($kinds -notmatch 'index,ordinary,long,.*long,ordinary$'){throw "Verify history interaction: $kinds"}
+if($kinds -notmatch '^index,ordinary,long,.*long,.*ordinary,feb2019,ordinary$'){throw "Verify history interaction: $kinds"}
+$trace=Get-Content "$env:RUNNER_TEMP/history-count.json" -Raw | ConvertFrom-Json
+if($trace.indexCount -ne 2 -or $trace.status -ne 200 -or $trace.audioCount -ne 0 -or !$trace.ownerCheck){throw 'unexpected list or audio access'}
 'Review foreground pixels before release.'

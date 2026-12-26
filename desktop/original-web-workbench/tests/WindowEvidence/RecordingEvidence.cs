@@ -67,6 +67,11 @@ internal static class RecordingEvidence
             for(int i=0;i<200 && !card.IsVisible;i++)await Task.Delay(100);
             var action=(Button)card.FindName("Install");
             if(!card.IsVisible || (string)action.Content!="再试一次")throw new IOException("No recovery action for failed update");
+            window.UpdateLayout();
+            var host=(FrameworkElement)typeof(OriginalUiWindow).GetField("browser",flags)!.GetValue(window)!;
+            var pageBottom=host.PointToScreen(new Point(0,host.ActualHeight)).Y;
+            if(!host.IsVisible || card.PointToScreen(new Point()).Y < pageBottom-1)
+                throw new IOException("Update action overlaps the native browser window");
             await window.Core.ExecuteScriptAsync("document.querySelector('[data-nav=settings]')?.click()");
             const string showsFailure="document.querySelector('#desktop-update-line')?.textContent.includes('1625') && document.querySelector('#desktop-update-line')?.textContent.includes('install.log.error') && document.querySelector('#desktop-update-retry')?.style.display!== 'none'";
             for(int i=0;i<200 && await window.Core.ExecuteScriptAsync(showsFailure)!="true";i++)await Task.Delay(100);
@@ -100,7 +105,7 @@ internal static class RecordingEvidence
             CoreWebView2? core=null;
             for(int n=0;n<120;n++)
             {
-                var page=(WebView2CompositionControl?)typeof(OriginalUiWindow).GetField("recordingPage",flags)!.GetValue(window);
+                var page=(IWebView2?)typeof(OriginalUiWindow).GetField("recordingPage",flags)!.GetValue(window);
                 core=page?.CoreWebView2;
                 if(core!=null && await core.ExecuteScriptAsync("document.querySelectorAll('#list button').length===2 && document.documentElement.style.colorScheme==='"+mode+"'")== "true")break;
                 await Task.Delay(100);
@@ -119,7 +124,7 @@ internal static class RecordingEvidence
             if(mode=="dark"){
                 Call("RecordingChanged",newest,"整理好了",true);
                 await Task.Delay(250);
-                var page=(WebView2CompositionControl)typeof(OriginalUiWindow).GetField("recordingPage",flags)!.GetValue(window)!;
+                var page=(IWebView2)typeof(OriginalUiWindow).GetField("recordingPage",flags)!.GetValue(window)!;
                 await new LiveCapture(window,target).Still("completion-"+mode,page);
             }
             await Check("!document.querySelector('#record') && document.querySelector('h1').textContent==='录音库'");
@@ -149,7 +154,7 @@ internal static class RecordingEvidence
             bool reopening=false;
             for(int i=0;;i++){
                 if(i==120)throw new IOException("The active recording reader never selected the failed job");
-                var current=(WebView2CompositionControl?)typeof(OriginalUiWindow).GetField("recordingPage",flags)!.GetValue(window);
+                var current=(IWebView2?)typeof(OriginalUiWindow).GetField("recordingPage",flags)!.GetValue(window);
                 if(current!=null)reopening=false;
                 if(current?.CoreWebView2 is {} live){
                     try{
@@ -211,7 +216,7 @@ internal static class RecordingEvidence
             Call("ShowRecordings",newest);
             CoreWebView2? reopened=null;
             for(int i=0;i<100;i++){
-                reopened=((WebView2CompositionControl?)typeof(OriginalUiWindow).GetField("recordingPage",flags)!.GetValue(window))?.CoreWebView2;
+                reopened=((IWebView2?)typeof(OriginalUiWindow).GetField("recordingPage",flags)!.GetValue(window))?.CoreWebView2;
                 if(reopened!=null && await reopened.ExecuteScriptAsync("document.querySelectorAll('#list button').length===2")=="true")break;
                 await Task.Delay(100);
             }

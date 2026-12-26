@@ -124,6 +124,7 @@ internal sealed partial class OriginalUiWindow
         core.WebMessageReceived += (_, e) => {
             if (!IsWebsite(e.Source) || core.Source != e.Source) return;
             var raw = e.WebMessageAsJson;
+            if(raw=="\"desktop-mouse-back\""){ GoBack("web-mouse"); return; }
             if(raw=="\"desktop-page\""){ _=CheckWebsitePage(); return; }
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
             if(raw=="\"desktop-rejected\""){
@@ -782,7 +783,6 @@ internal sealed partial class OriginalUiWindow
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
         PauseNativeQueues(keepRecording:true);
 #endif
-        RevealContent();
         var panel = new StackPanel { Margin = new Thickness(32), MaxWidth = 600 };
         panel.Children.Add(new TextBlock { Text = "网站暂时打不开", FontSize = 24 });
         panel.Children.Add(new TextBlock { Text = "可以先记一条待办，联网后确认提交。", Margin = new Thickness(0,12,0,8) });
@@ -835,7 +835,8 @@ internal sealed partial class OriginalUiWindow
         panel.Children.Add(reconnectStatus);
         panel.Children.Add(retry);
         panel.Children.Add(cache);
-        websiteError = new Border { Margin = new Thickness(0,WorkbenchCaption.RowHeight,0,0), Background = SystemParameters.HighContrast?SystemColors.WindowBrush:new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(247,246,242)), Child = panel };
+        websiteError = new Border { Margin = new Thickness(0,WorkbenchCaption.RowHeight,0,0), Background = SystemParameters.HighContrast?SystemColors.WindowBrush:new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(247,246,242)), Child = new ScrollViewer { Content=panel, VerticalScrollBarVisibility=ScrollBarVisibility.Auto } };
+        RevealContent();
         windowSurface.Children.Add(websiteError);
         WebsiteAttemptFailed();
     }

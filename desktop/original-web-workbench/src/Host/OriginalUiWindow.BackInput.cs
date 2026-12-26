@@ -8,7 +8,7 @@ namespace Haoduoyu.OriginalUi;
 /// <summary>
 /// 鼠标侧键、Alt+←、键盘上的返回键和 Esc 都走网站自己的返回（window.__haoduoyuBack）。
 /// 键盘在网页里接，因为焦点在网页里时只有网页看得到完整的按键和输入法状态。
-/// 鼠标在 WPF 里接，网页区域的鼠标消息本来就是从这里转进去的，在这里拦下，浏览器就不会自己再退一次。
+/// 网页区域由原生 WebView2 接收鼠标消息，标题栏等区域仍由 WPF 接收。
 /// </summary>
 internal sealed partial class OriginalUiWindow
 {
@@ -16,6 +16,21 @@ internal sealed partial class OriginalUiWindow
     private const int RepeatedBackMilliseconds = 400;
     private string backSource = "";
     private long backAt;
+
+    // A WebView2 child HWND does not route its mouse events through WPF.
+    // Send trusted side-button input to the same host path as WM_APPCOMMAND.
+    private const string MouseBackScript = """
+        if(self===top && (location.origin==='https://haoduoyu.xyz' ||
+                         location.href==='https://library.recordings.invalid/index.html')){
+          for (const type of ['mousedown','mouseup','auxclick']) {
+            addEventListener(type,e=>{
+              if(!e.isTrusted || e.button!==3)return;
+              e.preventDefault();
+              if(type==='mouseup')chrome.webview.postMessage('desktop-mouse-back');
+            },true);
+          }
+        }
+        """;
 
     private const string BackScript = """
         if(self===top && location.origin==='https://haoduoyu.xyz'){
@@ -54,6 +69,7 @@ internal sealed partial class OriginalUiWindow
 
     private async Task InstallBackInputAsync(CoreWebView2 core)
     {
+        await core.AddScriptToExecuteOnDocumentCreatedAsync(MouseBackScript);
         await core.AddScriptToExecuteOnDocumentCreatedAsync(BackScript);
         PreviewMouseDown += (_, e) => { if (e.ChangedButton == MouseButton.XButton1) e.Handled = true; };
         PreviewMouseUp += (_, e) => {

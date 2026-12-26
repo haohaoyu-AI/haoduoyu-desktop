@@ -1,4 +1,4 @@
-name: Isolated control experiment for 3.11.10 rendering and close
+name: Check installed 3.11.10 upgrade, desktop navigation, foreground and exit
 on:
   push:
     branches: [codex/verify-31110-20261226]
@@ -13,40 +13,51 @@ jobs:
         os: [windows-2022, windows-2025-vs2026]
     runs-on: ${{ matrix.os }}
     env:
-      CLIENT: shortcut
-      VERIFY_PRODUCT: '3.11.10'
-    timeout-minutes: 12
+      PRODUCT_HEAD: '3ba1639bbefbf38403d604650de97a9bbee58287'
+      PACKAGE_RUN: '51972615276'
+    timeout-minutes: 14
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 5
+          fetch-depth: 0
           persist-credentials: false
-      - name: Ensure only temporary observation files added to PR 54
+      - name: Match the unchanged product tree and the source of the MSI
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if ((git rev-parse HEAD~4) -ne 'ca383e974a9615cc56172eecfa926da6d965c464') {throw 'unexpected product head'}
-          if (git diff HEAD~4 HEAD --name-only -- desktop local-ui) {throw 'unexpected product changes'}
-      - uses: actions/setup-dotnet@v4
+          git merge-base --is-ancestor $env:PRODUCT_HEAD HEAD
+          if($LASTEXITCODE){throw 'product head not present'}
+          git diff --quiet $env:PRODUCT_HEAD HEAD -- desktop local-ui .github/workflows/release.yml
+          if($LASTEXITCODE){throw 'unexpected product changes'}
+          $run=gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:PACKAGE_RUN" | ConvertFrom-Json
+          if($run.path -ne '.github/workflows/release.yml' -or $run.event -ne 'pull_request' -or $run.head_sha -ne $env:PRODUCT_HEAD -or $run.head_branch -ne 'codex/recordings-navigation-20261226' -or $run.conclusion -ne 'success'){throw 'unexpected installer provenance'}
+      - uses: actions/download-artifact@v4
         with:
-          global-json-file: desktop/original-web-workbench/global.json
+          name: checked-release
+          run-id: ${{ env.PACKAGE_RUN }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/checked-release
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - run: npm ci
-        working-directory: local-ui
-      - name: Build a temporary control comparison from PR 54 and install only on this runner
+      - name: Download the published baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download v3.11.8 --repo $env:GITHUB_REPOSITORY --pattern Haoduoyu.Desktop-3.11.8-win-x64.msi --dir $env:RUNNER_TEMP
+      - name: Upgrade 3.11.8 with the verified MSI and keep the synthetic drafts
         run: ./probe-live.ps1
       - uses: actions/checkout@v4
         with:
           repository: haohaoyu-AI/haoduoyu-web
-          ref: d4bc56fce2a64919059cde13505d7928578468c1
+          ref: 48058cba59488d4905a6c348cc7e1d5752a0a73e
           path: live-website
           persist-credentials: false
-      - name: Build website 307 locally on this Windows runner
+      - name: Build website 321 locally on the disposable Windows runner
         working-directory: live-website
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           npm run build
-      - name: Installed assemblies with loopback website 307 and passive display observation
+      - name: Open the real Start menu shortcut offline then online against isolated website 321
         run: ./probe-entry.ps1
       - uses: actions/upload-artifact@v4
         if: always()
