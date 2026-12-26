@@ -140,6 +140,47 @@ Take-Step 512 308 '17-filter-february'
 Take-Step 175 369 '18-february-row'
 Take-Step 108 292 '19-retained-month' 1400
 Take-Step 652 502 '20-cancel' 1400
+if(!(Test-Path "$out/response.ndjson")){throw 'no history request'}
+$events=@(Get-Content "$out/response.ndjson" | ForEach-Object {$_ | ConvertFrom-Json})
+if($events[0].kind -ne 'index' -or $events[0].detailCount -ne 0 -or $events[0].audioCount -ne 0){throw 'list preloaded details'}
+$kinds=$events.kind -join ','
+if($kinds -notmatch '^index,ordinary,long,.*long,.*ordinary,feb2019,ordinary$'){throw "Verify history interaction: $kinds"}
+$trace=Get-Content "$env:RUNNER_TEMP/history-count.json" -Raw | ConvertFrom-Json
+if($trace.indexCount -ne 2 -or $trace.status -ne 200 -or $trace.audioCount -ne 0 -or !$trace.ownerCheck){throw 'unexpected list or audio access'}
+# Only the filtered synthetic 42-second WAV is playable. Start and pause with real mouse clicks.
+Take-Step 425 402 '20a-play' 3500
+Start-Sleep -Seconds 5
+Screenshot '20b-playing'
+Take-Step 425 402 '20c-paused' 1800
+$played=@(Get-Content "$out/response.ndjson" | ForEach-Object {$_ | ConvertFrom-Json} | Where-Object {$_.kind -eq 'audio' -and $_.status -eq 206})
+if(!$played.Count){throw 'no verified audio range after play'}
+$downloads=Join-Path $env:USERPROFILE 'Downloads'
+if(Get-ChildItem -LiteralPath $downloads -Filter '*.wav' -ErrorAction SilentlyContinue){throw 'not an empty synthetic audio folder'}
+Press-At 433 340 'Download original'
+$deadline=[DateTime]::UtcNow.AddSeconds(20)
+do {
+  Start-Sleep -Milliseconds 450
+  $active=[CursorInput]::GetForegroundWindow()
+  $save=$null
+  if($active -ne [IntPtr]::Zero -and $active -ne $handle){$save=$uia::FromHandle($active)}
+} until(($save -and $save.Current.ProcessId -eq $appId -and $save.Current.Name -match '下载历史录音原件') -or [DateTime]::UtcNow -gt $deadline)
+Start-Sleep -Seconds 2
+Screenshot '20d-save-as'
+if(!$save -or $save.Current.ProcessId -ne $appId -or $save.Current.Name -notmatch '下载历史录音原件' -or [CursorInput]::GetForegroundWindow() -ne $active){throw 'save dialog not foreground'}
+[Windows.Forms.SendKeys]::SendWait('{ENTER}')
+$deadline=[DateTime]::UtcNow.AddSeconds(25)
+do {
+  Start-Sleep -Milliseconds 450
+  $files=@(Get-ChildItem -LiteralPath $downloads -Filter '*.wav' -File -ErrorAction SilentlyContinue)
+}until($files.Count -gt 0 -or [DateTime]::UtcNow -gt $deadline)
+Start-Sleep -Seconds 2
+Screenshot '20e-downloaded'
+if($files.Count -ne 1){throw 'missing saved synthetic audio'}
+$hash=(Get-FileHash -LiteralPath $files[0].FullName).Hash
+if($hash -ine (Get-Content "$env:RUNNER_TEMP/sample.sha256" -Raw).Trim()){throw 'wrong downloaded bytes'}
+$served=@(Get-Content "$out/response.ndjson" | ForEach-Object {$_ | ConvertFrom-Json} | Where-Object {$_.kind -eq 'audio' -and $_.status -eq 206})
+if($served.Count -le $played.Count){throw 'missing download trace'}
+"Playback: $($played.Count) successful WAV ranges. Save: $($served.Count-$played.Count) successful ranges. SHA256 matched, $($files[0].Length) bytes." | Tee-Object -FilePath "$out/audio.txt"
 Take-Step 944 110 '21-return'
 Take-Step 79 640 '22-settings-return'
 Take-Step 79 450 '23-library-again'
@@ -151,11 +192,4 @@ Start-Sleep -Milliseconds 80
 [CursorInput]::mouse_event(256,0,0,1,[UIntPtr]::Zero)
 Start-Sleep -Seconds 4
 Screenshot '24-mouse-back'
-if(!(Test-Path "$out/response.ndjson")){throw 'no history request'}
-$events=@(Get-Content "$out/response.ndjson" | ForEach-Object {$_ | ConvertFrom-Json})
-if($events[0].kind -ne 'index' -or $events[0].detailCount -ne 0 -or $events[0].audioCount -ne 0){throw 'list preloaded details'}
-$kinds=$events.kind -join ','
-if($kinds -notmatch '^index,ordinary,long,.*long,.*ordinary,feb2019,ordinary$'){throw "Verify history interaction: $kinds"}
-$trace=Get-Content "$env:RUNNER_TEMP/history-count.json" -Raw | ConvertFrom-Json
-if($trace.indexCount -ne 2 -or $trace.status -ne 200 -or $trace.audioCount -ne 0 -or !$trace.ownerCheck){throw 'unexpected list or audio access'}
 'Review foreground pixels before release.'

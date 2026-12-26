@@ -7,7 +7,11 @@ const source=await readFile(path,'utf8');
 const harness=(await readFile('live-website/tests/history-recordings.test.mjs','utf8')).replaceAll('\r','').split('\n');
 const pick=(a,b)=>harness.slice(a-1,b).join('\n');
 if(!pick(262,262).startsWith("function resultDrive(")||!pick(323,323).includes('manifest.aliases.push'))throw Error('expected #553 fixture');
-const seed=[
+const sample=source.slice(source.indexOf('const tone = Buffer.alloc('),source.indexOf('const server = createServer('))
+  .replaceAll('tone','sampleWav').replaceAll('90','42');
+if (!sample.includes('const sampleWav = Buffer.alloc(')) throw Error('missing synthetic tone');
+const seed=[sample,
+ "await writeFile(resolve(temp,'sample.sha256'),createHash('sha256').update(sampleWav).digest('hex'));",
  "import assert from 'node:assert/strict';",
  "import {randomBytes} from 'node:crypto';",
  "const {digest}=await fromSite('src/security.mjs');",
@@ -27,10 +31,23 @@ const seed=[
  "const post=(action,items,ticket)=>worker.fetch(new Request(app.origin+'/api/v1/history-recordings/import/'+action,{method:'POST',",
  "headers:{'Content-Type':'application/json',Authorization:'Bearer '+token,'X-History-Import-Version':'1'},body:JSON.stringify({items,ticket})}),sandbox);",
  pick(310,311),
- "    {...item(12),recorded_date:'2019-02-24',drive_rel_path:'2019-02/demo12.mp3'},",
+ "    {...item(12),recorded_date:'2019-02-24',drive_rel_path:'2019-02/demo12.wav',sha256:digest(sampleWav)},",
  pick(313,323).replace('{...item(13),status:',"{...item(13),recorded_date:'2018-07-10',status:").replace("'needs_review'","'ready'").replace("suggested:i?null:","suggested:i?'合成叶片观察20190224':"),
  "env.HISTORY_RECORDINGS='1';env.DRIVE_ARCHIVE_AUDIO=config;",
- "globalThis.fetch=send;",
+ "const fakeAudio={month:{name:'2019-02',parents:['category'],trashed:false,mimeType:'application/vnd.google-apps.folder'},",
+ " file12:{name:'demo12.wav',parents:['month'],trashed:false,mimeType:'audio/wav',size:String(sampleWav.length),version:'1',",
+ " sha256Checksum:digest(sampleWav),capabilities:{canDownload:true}}};",
+ "globalThis.fetch=async(url,init)=>{",
+ " const u=new URL(url),id=u.pathname.split('/').at(-1);",
+ " if(!Object.hasOwn(fakeAudio,id)) return send(url,init);",
+ " assert.ok(!init.method||init.method==='GET');",
+ " if(!u.searchParams.has('alt'))return Response.json(fakeAudio[id]);",
+ " assert.equal(id,'file12');",
+ " const range=new Headers(init.headers).get('Range');",
+ " const [start,end]=range.slice(6).split('-').map(Number);",
+ " assert.ok(start>=0&&end>=start&&end<sampleWav.length);",
+ " return new Response(sampleWav.subarray(start,end+1),{status:206,headers:{'Content-Range':'bytes '+start+'-'+end+'/'+sampleWav.length}});",
+ "};",
  "let detailCount=0, indexCount=0, audioCount=0;"
 ].join('\n');
 const trace=[
@@ -54,8 +71,16 @@ const trace=[
  "          characters=body.data.transcript.length;kind=characters>5000?'long':'ordinary';",
  "          assert.equal(body.data.transcript,kind==='long'?resultText:shortText);",
  "          assert.equal(body.data.ai_summary,kind==='long'?summaryText:'本次合成短文的摘要。');",
- "        } else if (url.pathname.includes('/audio/')) audioCount++;",
- "        assert.equal(result.status,200);",
+ "        } else if (url.pathname.includes('/audio/')) {",
+ "          kind='audio';audioCount++;assert.equal(result.status,206);",
+ "          const header=result.headers.get('Content-Range');",
+ "          const [a,b]=header.slice(6).split('/')[0].split('-').map(Number);",
+ "          const bytes=Buffer.from(await result.clone().arrayBuffer());",
+ "          assert.ok(bytes.equals(sampleWav.subarray(a,b+1)));",
+ "          characters=bytes.length;",
+ "          res.setHeader('Content-Range',header);res.setHeader('Content-Length',String(bytes.length));res.setHeader('Accept-Ranges','bytes');",
+ "        }",
+ "        assert.equal(result.status,kind==='audio'?206:200);",
  "        res.once('finish',()=>appendFileSync(resolve(temp,'entry','response.ndjson'),JSON.stringify({kind,characters,status:result.status,requestAt,finishedAt:Date.now(),indexCount,detailCount,audioCount})+String.fromCharCode(10)));",
  "        await writeFile(resolve(temp,'history-count.json'),JSON.stringify({status:result.status,indexCount,detailCount,audioCount,bodyReads:calls.filter(c=>c==='read-result0'||c==='read-result1').length,ownerCheck:!!req.headers['x-diary-owner']}));",
  "      }"
