@@ -15,7 +15,7 @@ namespace Haoduoyu.OriginalUi;
 internal sealed partial class OriginalUiWindow
 {
     private const string RecordingsHome="https://library.recordings.invalid/index.html";
-    private WebView2CompositionControl? recordingPage;
+    private WebView2? recordingPage;
     private RecordingLibrary? recordingLibrary;
     private string? classifyRecording;
     private void PaintSidebarRecorder()
@@ -100,12 +100,11 @@ internal sealed partial class OriginalUiWindow
         var cancel=libraryLifetime.Token;
         requestedRecording=id;
         if(recordingPage!=null){await RefreshRecordingIndex();return;}
-        var page=new WebView2CompositionControl{Margin=new Thickness(await SidebarWidth(),WorkbenchCaption.RowHeight,0,0),AllowExternalDrop=false};
+        var page=new WebView2{Margin=new Thickness(await SidebarWidth(),WorkbenchCaption.RowHeight,0,0),AllowExternalDrop=false,AllowDrop=false};
         if(cancel.IsCancellationRequested || recordingLibrary!=library){page.Dispose();return;}
         if(recordingPage!=null){page.Dispose();await RefreshRecordingIndex();return;}
         recordingPage=page;
         _=MarkRecordingsNav(true);
-        Panel.SetZIndex(page,100);
         windowSurface.Children.Add(page);
         try
         {
@@ -131,8 +130,11 @@ internal sealed partial class OriginalUiWindow
             core.NewWindowRequested+=(_,e)=>e.Handled=true;
             core.PermissionRequested+=(_,e)=>e.State=CoreWebView2PermissionState.Deny;
             core.DownloadStarting+=(_,e)=>e.Cancel=true;
+            await core.AddScriptToExecuteOnDocumentCreatedAsync(MouseBackScript);
+            if(recordingPage!=page)return;
             core.WebMessageReceived+=async (_,e)=>{
                 if(recordingPage!=page || core.Source!=RecordingsHome || e.Source!=RecordingsHome)return;
+                if(e.WebMessageAsJson=="\"desktop-mouse-back\""){ GoBack("web-mouse"); return; }
                 try{
                     using var doc=JsonDocument.Parse(e.WebMessageAsJson);
                     await RecordingAction(doc.RootElement.GetProperty("action").GetString(),doc.RootElement.GetProperty("id").GetString()??"",doc.RootElement);
@@ -141,6 +143,11 @@ internal sealed partial class OriginalUiWindow
                 catch(OperationCanceledException){}
                 catch(Exception){if(!cancel.IsCancellationRequested)PostRecording(new {notice="未能完成操作，请检查网络、录音设置和本机存储后重试。"});}
             };
+            // HWND_TOP only reorders the sibling child windows. Do not move, resize
+            // or activate this window, or cover the website's navigation on the left.
+            const uint noSize=0x0001, noMove=0x0002, noActivate=0x0010;
+            if(page.Handle==0 || !SetWindowPos(page.Handle,0,0,0,0,0,noSize|noMove|noActivate))
+                throw new InvalidOperationException("无法显示录音页。");
             core.Navigate(RecordingsHome);
         }
         catch(Exception) when(recordingPage!=page){}

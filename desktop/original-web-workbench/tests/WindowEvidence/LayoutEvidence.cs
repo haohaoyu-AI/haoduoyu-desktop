@@ -57,7 +57,7 @@ internal static class LayoutEvidence
             try{
                 LatestWebsiteEvidence.IconSheet(Path.Combine(installed,"Haoduoyu.OriginalUi.exe"),Path.Combine(output,"icons.png"));
                 await window.Ready.WaitAsync(TimeSpan.FromSeconds(90));
-                var browser=(WebView2CompositionControl)host.GetField("browser",Members)!.GetValue(window)!;
+                var browser=(IWebView2)host.GetField("browser",Members)!.GetValue(window)!;
                 var core=window.Core;
                 async Task<string> Js(string script)=>await core.ExecuteScriptAsync(script);
                 async Task Wait(string expression){
@@ -68,7 +68,7 @@ internal static class LayoutEvidence
                     throw new IOException("Timed out: "+expression);
                 }
                 bool systemInput=true;
-                async Task Target(string selector,WebView2CompositionControl? overlay=null,bool click=true,bool scroll=true){
+                async Task Target(string selector,IWebView2? overlay=null,bool click=true,bool scroll=true){
                     var view=overlay??browser;
                     var web=view.CoreWebView2;
                     var query="document.querySelector("+JsonSerializer.Serialize(selector)+")";
@@ -206,9 +206,9 @@ internal static class LayoutEvidence
                         })()
                         """);
                     await Target(narrow?"[data-desktop-compact-library]":"[data-desktop-recordings]");
-                    WebView2CompositionControl? page=null;
+                    IWebView2? page=null;
                     for(int i=0;i<120;i++){
-                        page=(WebView2CompositionControl?)host.GetField("recordingPage",Members)!.GetValue(window);
+                        page=(IWebView2?)host.GetField("recordingPage",Members)!.GetValue(window);
                         if(page?.CoreWebView2 is {} library && await library.ExecuteScriptAsync("!!document.querySelector('#history:not([hidden])') && document.querySelectorAll('[data-recording-id]').length===3")=="true")break;
                         await Task.Delay(150);
                     }
