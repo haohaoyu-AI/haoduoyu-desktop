@@ -26,16 +26,9 @@ try {
     Start-Sleep -Milliseconds 350
   }
   if(Get-Process 'Haoduoyu.OriginalUi' -ErrorAction SilentlyContinue){throw 'not cold'}
-  Start-Process -FilePath $lnk.FullName
-  $deadline=[DateTime]::UtcNow.AddSeconds(50)
-  do {
-    Start-Sleep -Milliseconds 400
-    $p=Get-Process 'Haoduoyu.OriginalUi' -ErrorAction SilentlyContinue | Where-Object {$_.MainWindowHandle -ne 0} | Select-Object -First 1
-  }until($p -or [DateTime]::UtcNow -ge $deadline)
-  if(!$p -or $p.Path -ine $target){throw 'shortcut did not launch the registered app'}
-  "Actual Start Menu path $($lnk.Directory.Name)\$($lnk.Name) -> $($p.Path)"
-  powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./click-history.ps1 -appId $p.Id -out $out.FullName
-  if($LASTEXITCODE){throw 'history click path failed'}
+  $dir=Split-Path -Parent $target
+  dotnet ./verify-desktop/bin/Release/net10.0-windows10.0.17763.0/win-x64/Haoduoyu.OriginalUi.IntegrationTests.dll "$dir" "$temp/entry" client "$env:VERIFY_PRODUCT"
+  if($LASTEXITCODE){throw 'installed window diagnostic failed'}
 }finally{
   if(!$server.HasExited){Stop-Process -Id $server.Id -Force}
   if(Test-Path "$temp/history-count.json"){Get-Content "$temp/history-count.json"}

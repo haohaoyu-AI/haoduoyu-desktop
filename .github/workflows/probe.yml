@@ -1,18 +1,28 @@
-name: Verify 201 stationary reading on installed Windows
+name: Verify 201 Windows rendering controls
 on:
   push:
     branches: [codex/verify-201-windows-3118]
 permissions:
   contents: read
 jobs:
-  stationary:
-    runs-on: windows-latest
-    timeout-minutes: 12
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025-vs2026]
+        product: ['3.11.7', '3.11.8']
+    runs-on: ${{ matrix.os }}
+    env:
+      VERIFY_PRODUCT: ${{ matrix.product }}
+    timeout-minutes: 14
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Fresh official 3.11.8 installation
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: desktop/original-web-workbench/global.json
+      - name: Clean official installation and independent timed controls
         run: ./probe-live.ps1
       - uses: actions/setup-node@v4
         with:
@@ -28,11 +38,11 @@ jobs:
         run: |
           npm ci
           npm run build
-      - name: Start menu cold launch with loopback 307 and synthetic history
+      - name: Installed assemblies with loopback website 307 and passive display observation
         run: ./probe-entry.ps1
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: live-entry
+          name: isolated-${{ matrix.os }}-${{ matrix.product }}
           path: ${{ runner.temp }}/entry/
           retention-days: 7
