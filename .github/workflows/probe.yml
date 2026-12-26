@@ -1,0 +1,60 @@
+name: Isolated application shutdown and one composition repaint
+on:
+  push:
+    branches: [codex/verify-201-windows-3119]
+permissions:
+  contents: read
+jobs:
+  observe:
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [windows-2022, windows-2025-vs2026]
+    runs-on: ${{ matrix.image }}
+    permissions:
+      contents: read
+      actions: read
+    env:
+      VERIFY_OS: ${{ matrix.image }}
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Check immutable PR base for the temporary observation files
+        run: |
+          if ((git rev-parse HEAD^1) -ne '77d3e6f7dc609377ab557948e795e9cf7202b3aa') {throw 'unexpected product head'}
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: desktop/original-web-workbench/global.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v4
+        with:
+          name: checked-release
+          run-id: 51926380501
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/checked-release
+      - name: Confirm candidate MSI digest and prepare the temporary synthetic website
+        run: ./probe-live.ps1
+      - uses: actions/checkout@v4
+        with:
+          repository: haohaoyu-AI/haoduoyu-web
+          ref: d4bc56fce2a64919059cde13505d7928578468c1
+          path: live-website
+          persist-credentials: false
+      - name: Build isolated synthetic site 307
+        working-directory: live-website
+        run: |
+          npm ci
+          npm run build
+      - name: Record real lifetime boundaries or one normal WPF redraw
+        run: ./probe-entry.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: one-observation-${{ matrix.image }}
+          path: ${{ runner.temp }}/entry/
+          retention-days: 7
