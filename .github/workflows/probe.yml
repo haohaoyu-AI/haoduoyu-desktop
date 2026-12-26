@@ -1,0 +1,29 @@
+name: Independent 2022 process exit under the product SDK
+on:
+  push:
+    branches: [codex/verify-201-windows-3119]
+permissions:
+  contents: read
+jobs:
+  independent:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            standalone
+            desktop/original-web-workbench/global.json
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: desktop/original-web-workbench/global.json
+      - name: Built-in WPF and WebView2 only, separate processes, real exit codes
+        run: ./standalone/run.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: independent-windows-2022
+          path: ${{ runner.temp }}/entry/
+          retention-days: 7
