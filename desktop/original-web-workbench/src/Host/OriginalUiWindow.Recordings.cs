@@ -15,7 +15,7 @@ namespace Haoduoyu.OriginalUi;
 internal sealed partial class OriginalUiWindow
 {
     private const string RecordingsHome="https://library.recordings.invalid/index.html";
-    private WebView2CompositionControl? recordingPage;
+    private WebView2? recordingPage;
     private RecordingLibrary? recordingLibrary;
     private string? classifyRecording;
     private void PaintSidebarRecorder()
@@ -100,7 +100,7 @@ internal sealed partial class OriginalUiWindow
         var cancel=libraryLifetime.Token;
         requestedRecording=id;
         if(recordingPage!=null){await RefreshRecordingIndex();return;}
-        var page=new WebView2CompositionControl{Margin=new Thickness(await SidebarWidth(),WorkbenchCaption.RowHeight,0,0),AllowExternalDrop=false};
+        var page=new WebView2{Margin=new Thickness(await SidebarWidth(),WorkbenchCaption.RowHeight,0,0),AllowExternalDrop=false};
         if(cancel.IsCancellationRequested || recordingLibrary!=library){page.Dispose();return;}
         if(recordingPage!=null){page.Dispose();await RefreshRecordingIndex();return;}
         recordingPage=page;
