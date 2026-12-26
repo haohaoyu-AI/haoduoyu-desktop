@@ -28,6 +28,7 @@ function Invoke-Installed([string]$phase){
   $walk=$LASTEXITCODE
   $runtime=Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Select-Object -First 1
   "$phase registered 3.11.10 shortcut EXE $($p.Id). WebView runtime $($runtime.FileVersion)" | Tee-Object -FilePath "$temp/entry/shortcut.txt" -Append
+  if($walk -ne 0){ throw "Interaction failed with exit $walk, inspect the foreground screenshots" }
   if(!$p.HasExited -and !$p.CloseMainWindow()){throw 'normal close not accepted'}
   if(!$p.WaitForExit(40000)){throw 'normal close timed out'}
   "$phase actual shortcut EXE exit $($p.ExitCode). Interaction exit $walk" | Tee-Object -FilePath "$temp/entry/client-exit.txt" -Append

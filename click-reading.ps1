@@ -36,7 +36,8 @@ function Shot([string]$name) {
   }finally{$g.Dispose();$image.Dispose()}
 }
 function Trace([string]$line){
-  $line | Tee-Object -FilePath "$out/interaction.txt" -Append
+  Add-Content -Path "$out/interaction.txt" -Encoding UTF8 -Value $line
+  Write-Host $line
 }
 function ByName([string]$name){
   $test=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,$name)
@@ -117,13 +118,14 @@ Require-Request '/reading/' 1
 Require-Request '/reading/app.js' 1
 Require-Request '/reading/style.css' 1
 Require-Request '/api/reading/session' 1
-Require-Request '/api/reading/drive' 1
+Require-Request 'drive-and-sync-disabled' 1
 Start-Sleep -Milliseconds 700
 Shot '02-room'
 Press '搜索书名或作者' 258 294 300
 Type-Synthetic '石頭記'
 Press '搜书' 484 294
 Shot '03-search'
+if(ByName '阅读《红楼梦》'){Trace 'Search result identified by UIA after 石頭記'}
 if(Select-String -Quiet -Path "$out/reading.ndjson" -SimpleMatch 'synthetic-lib-24264'){throw 'book content loaded before selection'}
 Press '阅读《红楼梦》' 145 560 2000
 Require-Request 'synthetic-lib-24264' 1
@@ -145,6 +147,16 @@ Shot '09-resumed'
 Press '返回书房' 99 88
 Press '返回工作台' 108 92
 Shot '10-return-again'
+# Remove only the unsent test text from this disposable VM after capturing both returns.
+# Otherwise the app correctly prompts about the pending edit instead of exiting.
+Press '今天想完成什么？' 540 274 350
+[Windows.Forms.SendKeys]::SendWait('^a')
+Start-Sleep -Milliseconds 200
+[Windows.Forms.SendKeys]::SendWait('{BACKSPACE}')
+Start-Sleep -Milliseconds 1300
+Shot '11-cleared-synthetic-only'
+if(Select-String -Quiet -Path "$out/reading.ndjson" -SimpleMatch '/api/reading/drive'){throw 'unexpected cloud request with drive disabled'}
+Trace 'Session drive=false, sync=false, no cloud book requests.'
 if((Chapter '04-reading') -eq (Chapter '05-next')){throw 'next chapter did not change'}
 if((Chapter '05-next') -ne (Chapter '09-resumed')){throw 'resume pixels differ from chapter two'}
 Trace 'Chapter 2 differs from chapter 1. Reopened chapter matches the chapter 2 viewport. Review foreground screenshots for the title, text and return.'

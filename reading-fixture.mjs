@@ -52,6 +52,11 @@ const server=createServer({pfx:await readFile(resolve(temp,'website-test.pfx')),
       return res.writeHead(200,{'Content-Type':'text/plain; charset=utf-8','Cache-Control':'private, no-store'}).end(fakeBook);
     }
     const data=Buffer.from(await result.arrayBuffer());
+    if(path==='/api/reading/session'&&result.ok){
+      const flags=JSON.parse(data);
+      if(flags.drive!==false||flags.sync!==false)throw Error('Unexpected external bindings');
+      record('drive-and-sync-disabled',result.status,0);
+    }
     if(asset&&result.status===200&&req.method==='GET'&&createHash('sha256').update(data).digest('hex')!==files[asset][1])
       throw Error('Candidate asset mismatch');
     if(path==='/'&&!data.toString().includes('name="haoduoyu-web-build" content="330"'))throw Error('Wrong web version');
