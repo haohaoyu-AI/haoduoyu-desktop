@@ -87,6 +87,8 @@ internal sealed partial class OriginalUiWindow
 #if DESKTOP_PRODUCTION && DESKTOP_NATIVE_STICKY_CANDIDATE
         await StopHistoryDownloads();
         if(widgetRecorder!=null) await widgetRecorder.Shutdown();
+        // Dispose the reader while its parent HWND and the main WebView are still alive.
+        if(recordingPage!=null)CloseRecordings();
 #else
         await Task.CompletedTask;
 #endif
