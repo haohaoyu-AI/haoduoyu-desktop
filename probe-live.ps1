@@ -16,8 +16,10 @@ $installer=New-Object -ComObject WindowsInstaller.Installer
 $upgradeCode='{C5979D93-B039-5389-8F05-872676F842A3}'
 if(@($installer.RelatedProducts($upgradeCode)).Count){throw 'not clean Windows'}
 function Install-Candidate($asset,$version) {
+  $asset=(Get-Item -LiteralPath $asset).FullName
+  Write-Host "Installing $version from $([IO.Path]::GetFileName($asset))"
   $p=Start-Process msiexec.exe -ArgumentList "/i `"$asset`" /qn /norestart" -WindowStyle Hidden -Wait -PassThru
-  if($p.ExitCode){throw $p.ExitCode}
+  if($p.ExitCode){throw "Installer $version returned $($p.ExitCode)"}
   $installed=@($installer.RelatedProducts($upgradeCode))
   if($installed.Count -ne 1 -or $installer.ProductInfo($installed[0],'VersionString') -ne $version){throw "Install $version failed"}
 }
