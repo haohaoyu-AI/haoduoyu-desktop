@@ -100,7 +100,7 @@ internal static class RecordingEvidence
             CoreWebView2? core=null;
             for(int n=0;n<120;n++)
             {
-                var page=(WebView2CompositionControl?)typeof(OriginalUiWindow).GetField("recordingPage",flags)!.GetValue(window);
+                var page=(IWebView2?)typeof(OriginalUiWindow).GetField("recordingPage",flags)!.GetValue(window);
                 core=page?.CoreWebView2;
                 if(core!=null && await core.ExecuteScriptAsync("document.querySelectorAll('#list button').length===2 && document.documentElement.style.colorScheme==='"+mode+"'")== "true")break;
                 await Task.Delay(100);
@@ -116,10 +116,26 @@ internal static class RecordingEvidence
                 await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,image);
             }
             await Check("document.querySelector('#title').textContent==='植物观察册的第一页' && document.querySelector('article#body li')!==null && document.documentElement.style.colorScheme==='"+mode+"'");
+            if(card!=null && mode=="light"){
+                // A composed screenshot could paint a WPF card on top of an HWND that actually
+                // blocks it. Require non-overlap in screen coordinates before capturing anything.
+                var reader=(FrameworkElement)typeof(OriginalUiWindow).GetField("recordingPage",flags)!.GetValue(window)!;
+                var height=reader.ActualHeight;
+                menu.Items[0].PerformClick();
+                var install=(Button)card.FindName("Install");
+                var dismiss=(Button)card.FindName("Dismiss");
+                for(int i=0;i<200 && (!install.IsVisible || reader.ActualHeight>=height);i++)await Task.Delay(100);
+                if(!reader.IsVisible || reader.ActualHeight<=0 || !install.IsVisible || !dismiss.IsVisible ||
+                    reader.PointToScreen(new Point(0,reader.ActualHeight)).Y>card.PointToScreen(new Point()).Y)
+                    throw new IOException("Recording window obscures update controls");
+                dismiss.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                for(int i=0;i<50 && reader.ActualHeight!=height;i++)await Task.Delay(100);
+                if(card.IsVisible || reader.ActualHeight!=height)throw new IOException("Reader did not reclaim update space");
+            }
             if(mode=="dark"){
                 Call("RecordingChanged",newest,"整理好了",true);
                 await Task.Delay(250);
-                var page=(WebView2CompositionControl)typeof(OriginalUiWindow).GetField("recordingPage",flags)!.GetValue(window)!;
+                var page=(IWebView2)typeof(OriginalUiWindow).GetField("recordingPage",flags)!.GetValue(window)!;
                 await new LiveCapture(window,target).Still("completion-"+mode,page);
             }
             await Check("!document.querySelector('#record') && document.querySelector('h1').textContent==='录音库'");
@@ -149,7 +165,7 @@ internal static class RecordingEvidence
             bool reopening=false;
             for(int i=0;;i++){
                 if(i==120)throw new IOException("The active recording reader never selected the failed job");
-                var current=(WebView2CompositionControl?)typeof(OriginalUiWindow).GetField("recordingPage",flags)!.GetValue(window);
+                var current=(IWebView2?)typeof(OriginalUiWindow).GetField("recordingPage",flags)!.GetValue(window);
                 if(current!=null)reopening=false;
                 if(current?.CoreWebView2 is {} live){
                     try{
@@ -211,7 +227,7 @@ internal static class RecordingEvidence
             Call("ShowRecordings",newest);
             CoreWebView2? reopened=null;
             for(int i=0;i<100;i++){
-                reopened=((WebView2CompositionControl?)typeof(OriginalUiWindow).GetField("recordingPage",flags)!.GetValue(window))?.CoreWebView2;
+                reopened=((IWebView2?)typeof(OriginalUiWindow).GetField("recordingPage",flags)!.GetValue(window))?.CoreWebView2;
                 if(reopened!=null && await reopened.ExecuteScriptAsync("document.querySelectorAll('#list button').length===2")=="true")break;
                 await Task.Delay(100);
             }

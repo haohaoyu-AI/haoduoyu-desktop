@@ -28,7 +28,7 @@ internal static class Background
 
     private static object? Field(OriginalUiWindow owner,string name)=>typeof(OriginalUiWindow).GetField(name,Members)!.GetValue(owner);
     private static void Call(OriginalUiWindow owner,string name,params object?[] args)=>typeof(OriginalUiWindow).GetMethod(name,Members)!.Invoke(owner,args);
-    private static CoreWebView2? Reader(OriginalUiWindow owner)=>(Field(owner,"recordingPage") as WebView2CompositionControl)?.CoreWebView2;
+    private static CoreWebView2? Reader(OriginalUiWindow owner)=>(Field(owner,"recordingPage") as WebView2)?.CoreWebView2;
     private static async Task Until(CoreWebView2 core,string js,string what,int seconds=20)
     {
         for(int i=0;i<seconds*10;i++){
@@ -213,6 +213,16 @@ internal static class Background
         await Until(Reader(owner)!,"document.querySelector('#back')?.offsetWidth>0 && document.readyState==='complete'","录音库没有返回按钮");
         await Program.Wait(()=>(bool)Field(owner,"recordingPageReady")!,20,"录音库没有画好");
         await PageShot(Reader(owner)!,evidence,"64-录音库返回按钮");
+        // 独立子窗口不经过 WPF PreviewMouseUp。把侧键送进浏览器，再补一条系统命令。
+        var reader=Reader(owner)!;
+        await reader.ExecuteScriptAsync("document.querySelector('#confirmDelete').showModal()");
+        foreach(var type in new[]{"mousePressed","mouseReleased"})
+            await reader.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent",
+                JsonSerializer.Serialize(new{type,x=20,y=20,button="back",buttons=type=="mousePressed"?8:0,clickCount=1}));
+        await Until(reader,"!document.querySelector('dialog[open]')","录音库侧键没有关掉弹窗");
+        Command();
+        await Count(3,"录音库侧键只关弹窗");
+        if(Reader(owner)!=reader)throw new IOException("一次侧键连录音库也关了");
         Mouse_(UIElement.PreviewMouseUpEvent);Command();
         await Program.Wait(()=>Field(owner,"recordingPage")==null,10,"侧键没有关上录音库");
         await Count(3,"关录音库");
