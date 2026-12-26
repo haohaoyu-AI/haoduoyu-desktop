@@ -1,0 +1,23 @@
+name: Verify 201 public Windows update and recording library
+on:
+  push:
+    branches: [codex/verify-201-windows-3118]
+permissions:
+  contents: read
+jobs:
+  update:
+    if: contains(github.event.head_commit.message, 'updater')
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Official 3.11.7 discovers, downloads and installs public 3.11.8
+        run: ./probe-live.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-update
+          path: ${{ runner.temp }}/live/*.png
+          retention-days: 7
