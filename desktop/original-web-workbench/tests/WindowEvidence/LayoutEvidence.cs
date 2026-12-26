@@ -212,7 +212,8 @@ internal static class LayoutEvidence
                         if(page?.CoreWebView2 is {} library && await library.ExecuteScriptAsync("!!document.querySelector('#history:not([hidden])') && document.querySelectorAll('[data-recording-id]').length===3")=="true")break;
                         await Task.Delay(150);
                     }
-                    if(page?.CoreWebView2 is not {} reader || !page.IsVisible)throw new IOException("Recording page missing");
+                    if(page is not System.Windows.FrameworkElement { IsVisible:true })throw new IOException("Recording page hidden");
+                    if(page.CoreWebView2 is not {} reader)throw new IOException("Recording page missing");
                     if(narrow)await Target("#back",page,false);
                     if(narrow && browser.ZoomFactor>1){
                         // Simulate a delayed site control while the local library stays open.
