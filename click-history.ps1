@@ -7,6 +7,9 @@ Add-Type @"
 using System;
 using System.Runtime.InteropServices;
 public static class CursorInput {
+ [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hwnd,IntPtr hdc,uint flags);
+ [DllImport("dwmapi.dll")] public static extern int DwmFlush();
+ [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hwnd,IntPtr after,int x,int y,int w,int h,uint flags);
  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y);
  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr handle);
  [DllImport("user32.dll")] public static extern void mouse_event(uint flags,uint x,uint y,uint data,UIntPtr extra);
@@ -90,31 +93,70 @@ function Wait-Trace([int]$expected) {
   Screenshot 'timeout'
   throw "No expected list or single-item response $expected"
 }
+function Capture-Window([string]$name) {
+  $rect=$root.Current.BoundingRectangle
+  $image=[Drawing.Bitmap]::new([int]$rect.Width,[int]$rect.Height,[Drawing.Imaging.PixelFormat]::Format24bppRgb)
+  $g=[Drawing.Graphics]::FromImage($image)
+  try {
+    $dc=$g.GetHdc()
+    try {$ok=[CursorInput]::PrintWindow($handle,$dc,2)}finally{$g.ReleaseHdc($dc)}
+    if($ok){$image.Save("$out/$name-window.png",[Drawing.Imaging.ImageFormat]::Png)}
+    else {Write-Host 'PrintWindow unavailable'}
+  }finally{$g.Dispose();$image.Dispose()}
+}
+function Capture-Pair([string]$name) {
+  [void][CursorInput]::DwmFlush()
+  Screenshot "$name-screen"
+  Capture-Window $name
+  Write-Host "Desktop and HWND sampled $name"
+}
+function Move-OverWindow {
+  # Ordinary pointer motion, no click or wheel. Do not edit the page or its scroll position.
+  for($y=625;$y -ge 184;$y-=9){[void][CursorInput]::SetCursorPos(785,$y);Start-Sleep -Milliseconds 30}
+  for($y=185;$y -le 629;$y+=9){[void][CursorInput]::SetCursorPos(287,$y);Start-Sleep -Milliseconds 30}
+  [void][CursorInput]::SetCursorPos(684,106)
+  Start-Sleep -Seconds 1
+}
+function Stable-View([string]$name) {
+  Start-Sleep -Seconds 3
+  Capture-Pair "$name-a-still"
+  Move-OverWindow
+  Capture-Pair "$name-b-pointer"
+  Start-Sleep -Seconds 2
+  Capture-Pair "$name-c-still"
+  # Separate normal-resize control to distinguish a hosted desktop repaint from content in the page.
+  $original=$root.Current.BoundingRectangle
+  [void][CursorInput]::SetWindowPos($handle,[IntPtr]::Zero,0,0,([int]$original.Width+4),([int]$original.Height+4),22)
+  Start-Sleep -Milliseconds 900
+  [void][CursorInput]::SetWindowPos($handle,[IntPtr]::Zero,0,0,([int]$original.Width),([int]$original.Height),22)
+  Start-Sleep -Seconds 2
+  Capture-Pair "$name-d-restored"
+  if($proc.HasExited){throw 'installed app exited'}
+}
 Screenshot '01-website-307'
 Press-At 79 450 'recording library'
 Start-Sleep -Seconds 4
 Screenshot '02-library'
 Press-At 302 199 'history'
 Wait-Trace 0
-Start-Sleep -Seconds 5
-Screenshot '03-index'
+Stable-View '03-index'
 Check-Trace 0
 Press-At 175 440 'readable title'
 Wait-Trace 1
-Start-Sleep -Seconds 6
-Screenshot '04-read'
-Start-Sleep -Seconds 10
-Screenshot '05-settled'
+Start-Sleep -Seconds 4
+Stable-View '04-top'
 Check-Trace 1
 Press-At 877 482 'jump to full transcript'
-Start-Sleep -Seconds 3
-Screenshot '06-full'
+Stable-View '05-transcript'
+Check-Trace 1
 [void][CursorInput]::SetCursorPos(962,193)
 Start-Sleep -Milliseconds 300
 [CursorInput]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
 for($y=193;$y -le 665;$y+=8){[void][CursorInput]::SetCursorPos(962,$y); Start-Sleep -Milliseconds 35}
 [CursorInput]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
-Start-Sleep -Seconds 3
-Screenshot '07-end'
+Stable-View '06-bottom'
 Check-Trace 1
-'ENTRY PASS: stable Start Menu, website 307 sidebar, native library, history index, one body. Inspect title, original title, AI summary and last line in the PNGs.'
+Press-At 662 617 'back to top'
+Stable-View '07-return'
+Check-Trace 1
+'ENTRY PASS: compare paired unmodified screen and native window captures before and after pointer motion, settling and restoring geometry.'
