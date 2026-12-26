@@ -1,8 +1,8 @@
-# Windows 3.11.8 安装与回退
+# Windows 3.11.9 安装与回退
 
-使用 3.11.7 正式版时，启动后会检查更新，保持运行时每隔四小时再检查。也可在设置的「桌面端更新」或托盘菜单点「检查更新」。下载校验完成后点「更新」，工作台会退出、安装并重新打开。请先结束录音并保存正在编辑的内容。
+使用 3.11.8 正式版时，启动后会检查更新，保持运行时每隔四小时再检查。也可在设置的「桌面端更新」或托盘菜单点「检查更新」。下载校验完成后点「更新」，工作台会退出、安装并重新打开。请先结束录音并保存正在编辑的内容。
 
-也可从 [3.11.8 正式 Release](https://github.com/haohaoyu-AI/haoduoyu-desktop/releases/tag/v3.11.8) 下载未签名的 `Haoduoyu.Desktop-3.11.8-win-x64.msi` 和 `SHA256SUMS.txt`。用 PowerShell 运行 `Get-FileHash .\Haoduoyu.Desktop-3.11.8-win-x64.msi -Algorithm SHA256`，与校验文件核对。
+也可从 [3.11.9 正式 Release](https://github.com/haohaoyu-AI/haoduoyu-desktop/releases/tag/v3.11.9) 下载未签名的 `Haoduoyu.Desktop-3.11.9-win-x64.msi` 和 `SHA256SUMS.txt`。用 PowerShell 运行 `Get-FileHash .\Haoduoyu.Desktop-3.11.9-win-x64.msi -Algorithm SHA256`，与校验文件核对。
 
 手动安装时，在托盘菜单选择「退出」，然后双击 MSI 直接覆盖，无需先卸载。安装后从开始菜单打开「好多鱼工作台」。客户端继续使用原有资料目录，新安装默认使用 `%LOCALAPPDATA%\HaoduoyuDesktop\v1`。左上角显示正式版本号，宽窗还会显示发布标签的北京时间。软件按当前用户安装，使用 Microsoft Edge WebView2 Runtime。
 
@@ -40,4 +40,4 @@
 
 ## 回退
 
-退出程序，备份当前工作区及录音保存目录。若需回到 3.11.7，可在 Windows 设置中卸载 3.11.8，再安装原来的 [3.11.7 正式版](https://github.com/haohaoyu-AI/haoduoyu-desktop/releases/tag/v3.11.7) MSI。卸载会保留用户资料。恢复旧版联网写入前，请核对待办和录音的待处理记录。
+退出程序，备份当前工作区及录音保存目录。若需回到 3.11.8，可在 Windows 设置中卸载 3.11.9，再安装原来的 [3.11.8 正式版](https://github.com/haohaoyu-AI/haoduoyu-desktop/releases/tag/v3.11.8) MSI。卸载会保留用户资料。恢复旧版联网写入前，请核对待办和录音的待处理记录。
