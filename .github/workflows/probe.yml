@@ -1,0 +1,46 @@
+name: Same 2022 desktop before and after the signed Microsoft Evergreen update
+on:
+  push:
+    branches: [codex/verify-201-windows-3119]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  runtime:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/download-artifact@v4
+        with:
+          name: checked-release
+          run-id: 51926380501
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/checked-release
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/checkout@v4
+        with:
+          repository: haohaoyu-AI/haoduoyu-web
+          ref: d4bc56fce2a64919059cde13505d7928578468c1
+          path: live-website
+          persist-credentials: false
+      - name: Build isolated synthetic site 307
+        working-directory: live-website
+        run: |
+          npm ci
+          npm run build
+      - name: Check the signed Evergreen update and observe the checked installer on the same worker
+        run: ./observe.ps1
+      - name: Keep only verified identities, version numbers, readiness and process results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: runtime-2022
+          path: ${{ runner.temp }}/evidence/runtime.txt
+          if-no-files-found: warn
+          retention-days: 7
