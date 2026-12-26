@@ -120,7 +120,7 @@ try {
                 $pattern=$null
                 $_.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern,[ref]$pattern) -and $pattern.Current.Value -ceq 'retained-offline-draft-38'
             }
-            $caption=$names | Where-Object {$_ -match '3\.11\.7 · \d{4}-\d{2}-\d{2} \d{2}:\d{2}$'}
+            $caption=$names | Where-Object {$_ -match '3\.11\.8 · \d{4}-\d{2}-\d{2} \d{2}:\d{2}$'}
             if ($oldDraftShown -and $caption -and (!$env:HAODUOYU_RELEASE_MINUTE -or $caption -like "*$env:HAODUOYU_RELEASE_MINUTE") -and $window.Current.Name -ceq '好多鱼工作台') {Write-Output $caption; exit 0}
         } while ([DateTime]::UtcNow -lt $deadline)
         throw "Expected formal release caption and retained offline draft, visible controls: $names"
