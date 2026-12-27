@@ -277,6 +277,23 @@ function Check-Diary {
   Open-Control '打开日历'
   [void](Visible "$month 月小结")
   Shot '16-calendar'
+  if($dates.past -cne '2026-12-20'){throw 'Unexpected archive fixture date'}
+  Require-Request 'archive-day-no-separate-score' 1
+  $archiveDay='2026-12-20 有日记 9分'
+  Click-Box (Visible $archiveDay 'Button') $archiveDay 0.5 0.26
+  [void](Visible '回到日历')
+  [void](Visible '回家后把白鹭画进了速写本。' 'Text')
+  [void](Visible '改分数，现在 9 分' 'Button')
+  Shot '16a-archive-detail'
+  Open-Control '回到日历'
+  [void](Visible $archiveDay 'Button')
+  Shot '16b-archive-return'
+  Open-Control '关闭日历'
+  Open-Control '打开日历'
+  [void](Visible "$month 月小结")
+  [void](Visible $archiveDay 'Button')
+  Shot '16c-archive-reopen'
+  Trace '2026-12-20 had no separate daily score. Archive score 9 confirmed before selection, in the diary, on return and after reopening the calendar.'
   Open-Control "$month 月小结"
   Check-Summary "月小结 · $month" '本月的散步路线绕过了湖心岛。' '17-month'
   Click-Box (Visible '月，选择月份$' 'Button' -pattern) '选择月份'

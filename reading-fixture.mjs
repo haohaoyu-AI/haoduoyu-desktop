@@ -119,6 +119,10 @@ const server=createServer({pfx:await readFile(resolve(temp,'website-test.pfx')),
       return res.writeHead(200,{'Content-Type':'text/plain; charset=utf-8','Cache-Control':'private, no-store'}).end(fakeBook);
     }
     const data=Buffer.from(await result.arrayBuffer());
+    if(path==='/api/v1/daily-scores'&&url.searchParams.get('date')===past&&result.ok){
+      const day=JSON.parse(data.toString()).data;
+      if(day?.date===past&&day.score===null&&day.version===0)record('archive-day-no-separate-score',result.status,0);
+    }
     if(path==='/api/reading/session'&&result.ok){
       const flags=JSON.parse(data);
       if(flags.drive!==false||flags.sync!==false)throw Error('Unexpected external bindings');
