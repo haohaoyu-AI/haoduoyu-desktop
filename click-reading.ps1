@@ -161,7 +161,7 @@ Trace '3.11.10 caption checked in the foreground'
 Shot '00-home'
 Press '每日待办' 79 276 3200
 Press '今天想完成什么？' 540 274 300
-Type-Synthetic '合成草稿 331'
+Type-Synthetic '合成草稿 332'
 Shot '01-before'
 Press '书房' 785 122 2200
 Require-Request '/reading/' 1
@@ -368,15 +368,15 @@ function Check-Buddy {
   Shot '27-model-options'
   Escape-Panel
   Open-Control '跟阿雅说的话'
-  Type-Synthetic '未发出草稿甲 331'
+  Type-Synthetic '未发出草稿甲 332'
   Shot '28-aya-draft'
   Click-Box (Visible '^二哈' 'TabItem' -pattern) '二哈'
   Require-Request '/api/v1/buddy/chat/agent-erha' 1
   Check-Draft '跟二哈说的话' ''
-  Type-Synthetic '未发出草稿乙 331'
+  Type-Synthetic '未发出草稿乙 332'
   Shot '29-erha-draft'
   Click-Box (Visible '^阿雅' 'TabItem' -pattern) '阿雅'
-  Check-Draft '跟阿雅说的话' '未发出草稿甲 331'
+  Check-Draft '跟阿雅说的话' '未发出草稿甲 332'
   Shot '30-aya-return'
   Open-Control '更多'
   [void](Visible '书房')
@@ -386,12 +386,12 @@ function Check-Buddy {
   [void](Visible '返回工作台')
   Shot '32-buddy-reading'
   Open-Control '返回工作台'
-  Check-Draft '跟阿雅说的话' '未发出草稿甲 331'
+  Check-Draft '跟阿雅说的话' '未发出草稿甲 332'
   Shot '33-buddy-return'
   [Windows.Forms.SendKeys]::SendWait('{BACKSPACE}')
   Start-Sleep -Milliseconds 500
   Click-Box (Visible '^二哈' 'TabItem' -pattern) '二哈'
-  Check-Draft '跟二哈说的话' '未发出草稿乙 331'
+  Check-Draft '跟二哈说的话' '未发出草稿乙 332'
   Shot '34-erha-return'
   [Windows.Forms.SendKeys]::SendWait('{BACKSPACE}')
   Start-Sleep -Milliseconds 600
@@ -399,6 +399,45 @@ function Check-Buddy {
   [void](Visible '鱼搭子')
   Shot '35-back'
 }
+function Check-NotesAndReports {
+  [void](Visible '取消重点：花市挑一束花')
+  [void](Visible '开始专注：花市挑一束花')
+  Shot '36-star'
+  Open-Control '来自碎碎念'
+  [void](Visible '整理碎碎念')
+  [void](Visible '^碎碎念原文' '' -pattern)
+  Shot '37-original'
+  Escape-Panel
+  Open-Control '碎碎念'
+  Open-Control '待办 0/2'
+  [void](Visible '给朋友寄书' '' -pattern)
+  Shot '38-note'
+  Open-Control '待办 0/2'
+  Open-Control '整理'
+  [void](Visible '自己划一句')
+  Shot '39-pieces'
+  Escape-Panel
+  Open-Control 'AI 日报'
+  [void](Visible '全部月份')
+  Open-Control '全部展开'
+  [void](Visible '沿河访书，整理了三条阅读心得' '' -pattern)
+  Shot '40-expanded'
+  Open-Control '全部月份'
+  [void](Visible '上月书店走访' '' -pattern)
+  Shot '41-months'
+  Open-Control '周报'
+  [void](Visible '二哈每周日' '' -pattern)
+  Shot '42-weekly'
+  Trace 'Second batch: focus, starred task, original, two linked tasks, unsaved excerpt picker, daily and weekly panels passed.'
+}
+try {
+  Check-NotesAndReports
+} catch {
+  Shot 'failed-notes'
+  Trace "Second batch failed on $($_.Exception.Message)"
+  throw
+}
+
 $diaryFailure=$null
 try {Check-Diary} catch {
   $diaryFailure=$_

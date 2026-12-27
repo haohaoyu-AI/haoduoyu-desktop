@@ -26,6 +26,7 @@ env.LOGIN_REQUIRED='1';
 env.DRIVE_ARCHIVE_PRIVATE_READ='1';
 env.DRIVE_ARCHIVE_SYNC_TOKEN=randomBytes(32).toString('hex');
 const today=row.date, month=today.slice(0,7), last=shift(month+'-01',-1).slice(0,7);
+await (await import('./live-website/tests/workbench-navigation-seed.mjs')).seedNavigationExamples(worker,app,env,session,today);
 const sunday=shift(last+'-08',(7-new Date(last+'-08').getUTCDay())%7);
 const monday=shift(sunday,-6);
 const yesterday=shift(today,-1), past=shift(today,-7);
@@ -130,7 +131,7 @@ const server=createServer({pfx:await readFile(resolve(temp,'website-test.pfx')),
     }
     if(asset&&result.status===200&&req.method==='GET'&&createHash('sha256').update(data).digest('hex')!==files[asset][1])
       throw Error('Candidate asset mismatch');
-    if(path==='/'&&!data.toString().includes('name="haoduoyu-web-build" content="331"'))throw Error('Wrong web version');
+    if(path==='/'&&!data.toString().includes('name="haoduoyu-web-build" content="332"'))throw Error('Wrong web version');
     if(path==='/'||asset||api||/^\/api\/v1\/assistant\/(monthly|weekly|day-line)$/.test(path))record(path,result.status,data.length);
     if(path.startsWith('/api/v1/drive-archive/diaries'))record('local-diary',result.status,data.length);
     const headers=Object.fromEntries(result.headers);
