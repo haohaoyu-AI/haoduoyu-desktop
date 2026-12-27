@@ -53,7 +53,7 @@ try {
     foreach($hostName in ('haoduoyu.xyz '+$blocked).Split(' ')){
       if (@([Net.Dns]::GetHostAddresses($hostName) | Where-Object {!([Net.IPAddress]::IsLoopback($_))}).Count) {throw 'non-loopback destination'}
     }
-    Invoke-Installed 'isolated-reading-diary-buddy'
+    Invoke-Installed 'isolated-reading-diary-buddy-companion'
     if(Select-String -Quiet -Path "$temp/entry/reading.ndjson" -Pattern 'blocked-|/api/reading/drive'){
       throw 'unexpected request during interaction or shutdown'
     }

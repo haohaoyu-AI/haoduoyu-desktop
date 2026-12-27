@@ -177,7 +177,7 @@ Press '搜书' 484 294
 Shot '03-search'
 if(ByName '阅读《红楼梦》'){Trace 'Search result identified by UIA after 石頭記'}
 if(Select-String -Quiet -Path "$out/reading.ndjson" -SimpleMatch 'synthetic-lib-24264'){throw 'book content loaded before selection'}
-Press '阅读《红楼梦》' 145 560 2000
+Press '阅读《红楼梦》' 145 580 2000
 Require-Request 'synthetic-lib-24264' 1
 Shot '04-reading'
 Foreground
@@ -569,6 +569,334 @@ function Check-NotesAndReports {
   Shot '42-weekly'
   Trace 'Second batch: focus, starred task, original, two linked tasks, unsaved excerpt picker, daily and weekly panels passed.'
 }
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public static class CompanionInput {
+ [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr handle,int command);
+ [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr handle);
+ [DllImport("user32.dll")] public static extern void keybd_event(byte key,byte scan,uint flags,UIntPtr extra);
+}
+"@
+# One pass over the visible controls. Text and buttons are matched by their exposed name.
+function Look([string]$name,[string]$role='',[switch]$pattern){
+  $condition=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,$name)
+  if($pattern){$condition=[Windows.Automation.Condition]::TrueCondition}
+  foreach($node in $root.FindAll($scope,$condition)){
+    try {
+      $info=$node.Current
+      if($role -and $info.ControlType.ProgrammaticName -ne "ControlType.$role"){continue}
+      if($pattern -and $info.Name -notmatch $name){continue}
+      $b=$info.BoundingRectangle
+      if(!$info.IsOffscreen -and $b.Width -gt 0 -and $b.Height -gt 0){
+        return [pscustomobject]@{Box=$b;Name=$info.Name;Enabled=$info.IsEnabled}
+      }
+    }catch [Windows.Automation.ElementNotAvailableException]{}
+  }
+}
+function Wheel([int]$x,[int]$y,[int]$notches,[int]$delay=350){
+  Foreground
+  if(!$rect.Contains($x,$y) -or ![ReadingInput]::SetCursorPos($x,$y)){throw 'Cannot scroll outside the application'}
+  Start-Sleep -Milliseconds 80
+  # mouse_event takes the signed wheel distance as an unsigned DWORD.
+  $delta=[long]$notches*120
+  if($delta -lt 0){$delta+=4294967296}
+  [ReadingInput]::mouse_event(0x0800,0,0,[uint32]$delta,[UIntPtr]::Zero)
+  Start-Sleep -Milliseconds $delay
+  Foreground
+}
+# The companion panel scrolls on its own. Wheel over its left padding, never over a text field.
+function Panel-Node([string]$name,[string]$role='',[switch]$pattern){
+  $x=[int]($rect.Left+$rect.Width/2-243)
+  $y=[int]($rect.Top+$rect.Height/2)
+  foreach($turn in @(0)+@(-1)*16+@(1)*20){
+    if($turn){Wheel $x $y $turn}
+    $node=Look $name $role -pattern:$pattern
+    if($node -and $node.Box.Top -ge ($rect.Top+52) -and $node.Box.Bottom -le ($rect.Bottom-26)){return $node}
+  }
+  throw "Not reachable in the companion panel: $role $name"
+}
+function Panel-Click([string]$name,[string]$role='',[switch]$pattern){
+  $node=Panel-Node $name $role -pattern:$pattern
+  Click-Box $node.Box $name
+}
+function Gone([string]$name,[string]$role=''){
+  $deadline=[DateTime]::UtcNow.AddSeconds(9)
+  while(Look $name $role){
+    if([DateTime]::UtcNow -gt $deadline){throw "Still visible: $name"}
+    Start-Sleep -Milliseconds 350
+  }
+}
+function Read-Field([string]$label){
+  $node=Panel-Node "^$label" 'Edit' -pattern
+  Click-Box $node.Box $label
+  if([Windows.Automation.AutomationElement]::FocusedElement.Current.Name -notmatch "^$label"){throw "Unexpected focus instead of $label"}
+  [Windows.Forms.Clipboard]::Clear()
+  try{
+    [Windows.Forms.SendKeys]::SendWait('^a')
+    Start-Sleep -Milliseconds 180
+    [Windows.Forms.SendKeys]::SendWait('^c')
+    Start-Sleep -Milliseconds 350
+    $value=[Windows.Forms.Clipboard]::GetText()
+  }finally{[Windows.Forms.Clipboard]::Clear()}
+  Foreground
+  return $value
+}
+function Check-Field([string]$label,[string]$expected){
+  $value=Read-Field $label
+  if($value -cne $expected){throw "$label differs from the synthetic text"}
+  Trace "$label exact text verified"
+}
+function Request-Count([string]$kind){
+  return @(Get-Content -LiteralPath "$out/reading.ndjson" | ForEach-Object {$_ | ConvertFrom-Json} |
+    Where-Object {$_.kind -ceq $kind}).Count
+}
+function No-Writes([string]$stage){
+  if(Select-String -Quiet -Path "$out/reading.ndjson" -Pattern 'blocked-|/api/reading/drive'){throw "Unexpected write or cloud request: $stage"}
+}
+# An ordinary mouse drag over one line of the rendered paragraph.
+function Drag-Text([string]$line,[int]$characters){
+  $b=(Visible $line 'Text')
+  $size=$b.Width/$line.Length
+  if($size -lt 15 -or $size -gt 26 -or $b.Height -gt 60){throw "Unexpected text line geometry $b"}
+  $x=[int]($b.Left+2)
+  $y=[int]($b.Top+$b.Height/2)
+  $end=[int]($b.Left+$size*($characters+0.2))
+  Foreground
+  if(!$rect.Contains($x,$y) -or !$rect.Contains($end,$y)){throw 'Text outside the application'}
+  [void][ReadingInput]::SetCursorPos($x,$y)
+  Start-Sleep -Milliseconds 180
+  [ReadingInput]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+  try{
+    foreach($step in 1..8){
+      Start-Sleep -Milliseconds 60
+      [void][ReadingInput]::SetCursorPos([int]($x+($end-$x)*$step/8),$y)
+    }
+    Start-Sleep -Milliseconds 150
+  }finally{[ReadingInput]::mouse_event(4,0,0,0,[UIntPtr]::Zero)}
+  Trace "Mouse drag $x to $end at $y over $characters character(s)"
+  Start-Sleep -Milliseconds 500
+  Foreground
+}
+# Percentage plus the first fully visible synthetic paragraph. No data is taken from the WebView.
+function Reading-Place {
+  Start-Sleep -Milliseconds 1700
+  $percent=(Visible '^\d+%$' 'Text' -pattern)
+  $text=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Text)
+  $place=[pscustomobject]@{Percent='';Line='';Top=0}
+  foreach($node in $root.FindAll($scope,$text)){
+    try {
+      $info=$node.Current
+      $b=$info.BoundingRectangle
+      if($info.IsOffscreen -or $b.Height -le 0){continue}
+      if($info.Name -match '^\d+%$' -and [Math]::Abs($b.Top-$percent.Top) -lt 2){$place.Percent=$info.Name}
+      if(!$place.Line -and $info.Name -match '^合成随笔第 \d+ 段' -and $b.Top -gt ($rect.Top+130) -and $b.Bottom -lt ($rect.Bottom-80)){
+        $place.Line=$info.Name
+        $place.Top=$b.Top
+      }
+    }catch [Windows.Automation.ElementNotAvailableException]{}
+  }
+  if(!$place.Percent -or !$place.Line){throw 'Reading position not visible'}
+  return $place
+}
+function Same-Place($expected,[string]$stage){
+  $actual=Reading-Place
+  Trace "Reading place $stage $($expected.Percent) $($expected.Top) then $($actual.Percent) $($actual.Top)"
+  if($actual.Percent -cne $expected.Percent -or $actual.Line -cne $expected.Line -or [Math]::Abs($actual.Top-$expected.Top) -gt 3){
+    Shot 'place-differs'
+    throw "Reading place changed $stage"
+  }
+}
+function Away-And-Back([switch]$offline){
+  Foreground
+  [void][CompanionInput]::ShowWindow($handle,6)
+  Start-Sleep -Milliseconds 2500
+  if(![CompanionInput]::IsIconic($handle)){throw 'Window did not minimize'}
+  if($offline){
+    New-Item -ItemType File -Force -Path "$env:RUNNER_TEMP/companion-offline" | Out-Null
+    Start-Sleep -Milliseconds 800
+  }
+  [void][CompanionInput]::ShowWindow($handle,9)
+  Start-Sleep -Milliseconds 600
+  foreach($try in 1..12){
+    if([ReadingInput]::GetForegroundWindow() -eq $handle){break}
+    # Windows may refuse a background script. Alt is the documented way to allow the switch.
+    if($try -gt 3){[CompanionInput]::keybd_event(0x12,0,0,[UIntPtr]::Zero)}
+    [void][ReadingInput]::SetForegroundWindow($handle)
+    if($try -gt 3){[CompanionInput]::keybd_event(0x12,0,2,[UIntPtr]::Zero)}
+    Start-Sleep -Milliseconds 400
+  }
+  Foreground
+  $now=$root.Current.BoundingRectangle
+  if([Math]::Abs($now.Left-$bounds.Left) -gt 2 -or [Math]::Abs($now.Top-$bounds.Top) -gt 2 -or
+    [Math]::Abs($now.Width-$bounds.Width) -gt 2 -or [Math]::Abs($now.Height-$bounds.Height) -gt 2){throw 'Window geometry changed after restore'}
+  Start-Sleep -Milliseconds 1800
+}
+# The search button stays disabled until the room has confirmed the sign-in and loaded its shelf.
+function Open-Library {
+  Open-Control '书房'
+  $deadline=[DateTime]::UtcNow.AddSeconds(15)
+  while(!(Look '搜书' 'Button').Enabled){
+    if([DateTime]::UtcNow -gt $deadline){throw 'Bookroom did not finish loading'}
+    Start-Sleep -Milliseconds 400
+  }
+}
+# The first cover can reach below the window, so click its upper part.
+function Open-Cover([string]$title){
+  $deadline=[DateTime]::UtcNow.AddSeconds(9)
+  while(!($cover=Look "阅读《$title》" 'Button')){
+    if([DateTime]::UtcNow -gt $deadline){throw "No cover for $title"}
+    Start-Sleep -Milliseconds 350
+  }
+  Click-Box $cover.Box "阅读《$title》" 0.5 0.2
+}
+function Check-Companion {
+  $title='浮生六记'
+  $sentence='霁，是雨停以后天色转晴。'
+  $line=$sentence+'檐下的水滴慢慢停了。'
+  $question='「霁」怎么读、什么意思、在这句里怎么讲？'
+  $thought='雨停了，心里也亮起来。合成感悟，还没保存'
+  $notice='请先登录好多鱼，再打开书房。'
+  Open-Library
+  Open-Control '搜索书名或作者'
+  Type-Synthetic $title
+  Open-Control '搜书'
+  Open-Cover $title
+  Require-Request 'synthetic-lib-25192' 1
+  [void](Visible $line 'Text')
+  Shot '52-companion-book'
+
+  # Select one character with the mouse, look it up, review, then send once.
+  Drag-Text $line 1
+  Shot '53-mouse-selection'
+  Open-Control '小书童'
+  Check-Field '书中原文' '霁'
+  Shot '54-companion-panel'
+  Panel-Click '查字' 'Button'
+  Check-Field '我的问题' $question
+  $deadline=[DateTime]::UtcNow.AddSeconds(12)
+  do{
+    $send=Panel-Node '发送问题' 'Button'
+    if($send.Enabled){break}
+    if([DateTime]::UtcNow -gt $deadline){throw 'No synthetic model available for the question'}
+    Start-Sleep -Milliseconds 400
+  }while($true)
+  [void](Panel-Node '不使用 API' 'Text' -pattern)
+  Panel-Click '将发送：所在句子和这个问题'
+  $preview=(Panel-Node '^请按原文回答' 'Text' -pattern).Name
+  Shot '55-exact-preview'
+  if(!$preview.Contains($sentence) -or !$preview.Contains($question) -or $preview.Contains('檐下') -or $preview.Contains('合成随笔')){throw 'Unexpected text in the preview'}
+  if((Request-Count 'reader-ask') -ne 0){throw 'Question sent before the owner clicked send'}
+  Panel-Click '发送问题' 'Button'
+  Require-Request 'reader-ask' 1
+  Require-Request 'reader-pending' 1
+  Require-Request 'reader-answer' 1
+  $sent=Get-Content -LiteralPath "$out/reader-question.txt" -Raw -Encoding UTF8
+  # UI Automation may expose line breaks differently. Every other character must match.
+  if(($sent -replace '\s','') -cne ($preview -replace '\s','')){throw 'Preview differs from the sent text'}
+  $answer='^AI 整理 · Codex · GPT-6\.3 Astra · [\s\S]+（北京时间）\s*「霁」读 jì，指雨雪停止、天空放晴。这是合成回答，只供走查。$'
+  [void](Visible $answer 'Text' -pattern)
+  Shot '56-answer'
+  Check-Field '我的感悟' ''
+  Trace 'Lookup previewed the whole sentence, matched the single sent question and showed the fixed synthetic answer.'
+  Panel-Click '存为笔记' 'Button'
+  [void](Visible '已保存到本机')
+  $source='^《浮生六记》 · 沈复 · 第一回 雨后小院$'
+  [void](Panel-Node $source 'Button' -pattern)
+  [void](Panel-Node "我的问题 · $question" 'Text')
+  [void](Panel-Node $answer 'Text' -pattern)
+  Shot '57-saved-note'
+
+  # Tick, review, cancel. The fixture would record any write as blocked.
+  Panel-Click '选入生活碎碎念' 'CheckBox'
+  Panel-Click '预览入库' 'Button'
+  [void](Visible '^确认将以下内容存进生活碎碎念？' 'Text' -pattern)
+  Shot '58-review'
+  Panel-Click '取消' 'Button'
+  Gone '取消' 'Button'
+  Start-Sleep -Milliseconds 1200
+  No-Writes 'cancelled note'
+  if(Look '已入库' 'Text' -pattern){throw 'Cancelled note marked as stored'}
+  Trace 'Ticked, reviewed and cancelled. No write request.'
+  Escape-Panel
+  Gone '本书笔记'
+
+  # Read on, open the note source, return to the same place.
+  Open-Control '下一章'
+  [void](Visible '第二回 山路来信')
+  Wheel ([int]($rect.Left+$rect.Width/2)) ([int]($rect.Top+$rect.Height/2)) -4 900
+  $place=Reading-Place
+  Shot '59-before-source'
+  Open-Control '小书童'
+  Panel-Click '本书笔记'
+  Panel-Click $source 'Button' -pattern
+  [void](Visible '回到刚才读到的地方')
+  [void](Visible '从这里继续读')
+  [void](Visible $line 'Text')
+  Shot '60-source'
+  Open-Control '回到刚才读到的地方'
+  Gone '回到刚才读到的地方'
+  Same-Place $place 'after the source'
+  Shot '61-source-return'
+  Open-Control '返回书房'
+  Open-Cover $title
+  Require-Request 'synthetic-lib-25192' 2
+  Same-Place $place 'after reopening the book'
+
+  # Keep an unsaved thought through minimize and restore, then through an unreachable site.
+  Open-Control '小书童'
+  Check-Field '我的感悟' ''
+  Type-Synthetic $thought
+  Check-Field '我的感悟' $thought
+  Shot '62-draft'
+  $checks=Request-Count '/api/reading/session'
+  Away-And-Back
+  Check-Field '我的感悟' $thought
+  Shot '63-draft-restored-window'
+  Trace "Unsaved thought intact after minimize and restore. Session rechecks $((Request-Count '/api/reading/session')-$checks)."
+  $offline="$env:RUNNER_TEMP/companion-offline"
+  try{
+    Away-And-Back -offline
+    $deadline=[DateTime]::UtcNow.AddSeconds(8)
+    do{
+      $locked=[bool](Look $notice)
+      if(!$locked){Start-Sleep -Milliseconds 400}
+    }until($locked -or [DateTime]::UtcNow -gt $deadline)
+    Shot '64-offline'
+    if($locked){
+      if(Look '^我的感悟' '' -pattern){throw 'Locked room still shows the note panel'}
+    }else{Check-Field '我的感悟' $thought}
+  }finally{Remove-Item -LiteralPath $offline -Force -ErrorAction SilentlyContinue}
+  Start-Sleep -Milliseconds 1200
+  # The runtime decides whether a minimized page counts as hidden. Either way leave and come back.
+  Trace "Offline return locked the room: $locked. Dropped requests $(Request-Count 'offline-drop')."
+  if(!$locked){
+    Escape-Panel
+    Panel-Click '保留草稿并关闭' 'Button'
+    Gone '保留草稿并关闭' 'Button'
+    Open-Control '返回书房'
+  }
+  Open-Control '返回工作台'
+  Open-Library
+  Click-Box (Visible '浮生六记[\s\S]*继续阅读' 'Button' -pattern) '继续阅读《浮生六记》'
+  Require-Request 'synthetic-lib-25192' 3
+  Same-Place $place 'after the offline return'
+  Open-Control '小书童'
+  [void](Visible '已恢复本机草稿')
+  Check-Field '我的感悟' $thought
+  Shot '65-draft-recovered'
+  Trace 'The same unsaved thought was restored from this device after the offline return.'
+  # Discard only this synthetic draft so the application can exit without a pending edit.
+  Escape-Panel
+  Panel-Click '放弃修改' 'Button'
+  Gone '放弃修改' 'Button'
+  Open-Control '返回书房'
+  Open-Control '返回工作台'
+  [void](Visible '鱼搭子')
+  Shot '66-companion-back'
+  if((Request-Count 'reader-ask') -ne 1){throw 'Expected exactly one synthetic question'}
+  No-Writes 'companion'
+}
 try {
   Check-NotesAndReports
 } catch {
@@ -608,6 +936,14 @@ try {
   Trace 'Only synthetic owner home start/read POSTs accepted. No chat sends, model changes, grants, settings saves or Drive access.'
 } catch {
   Shot 'failed-home'
+  throw
+}
+try {
+  Check-Companion
+  Trace 'Only one synthetic reader question accepted. No note, chat, model or cloud writes from the companion.'
+} catch {
+  Trace "Companion check failed: $($_.Exception.Message)"
+  Shot 'failed-companion'
   throw
 }
 if($aiFailure){throw $aiFailure}

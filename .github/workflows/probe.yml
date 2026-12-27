@@ -1,5 +1,5 @@
-name: Verify released Windows 3.11.10 against isolated web 333
-run-name: Windows 3.11.10 web 333 at 471d264c on ${{ github.sha }}
+name: Verify released Windows 3.11.10 against isolated web 334
+run-name: Windows 3.11.10 web 334 at 471d264c on ${{ github.sha }}
 on:
   push:
     branches: [codex/verify-reading-330-desktop]
@@ -18,7 +18,7 @@ jobs:
       REVIEWED_HEAD: '5f0a90ef23c74913ddb3ffd446a4157fce16c24b'
       PACKAGE_RUN: '51984990571'
       MSI_SHA256: '601c3aae9edd3f7eb32be9eecfcd20f0aafb1986b5c6ba4e1a5671d6f31c9abb'
-    timeout-minutes: 9
+    timeout-minutes: 14
     steps:
       - uses: actions/checkout@v4
         with:
@@ -56,23 +56,23 @@ jobs:
           ref: 471d264c727224ff18073aee12bdd214a7532e35
           path: live-website
           persist-credentials: false
-      - name: Build pinned website 333 on the disposable Windows runner
+      - name: Build pinned website 334 on the disposable Windows runner
         working-directory: live-website
         run: |
           $webHead=git rev-parse HEAD
           if ($webHead -cne '471d264c727224ff18073aee12bdd214a7532e35'){throw 'unexpected website head'}
-          "Website 333: $webHead. Synthetic login and diary, buddy and three-chapter fixtures, no remote book access." | Set-Content -Encoding utf8 "$env:RUNNER_TEMP/entry/website.txt"
+          "Website 334: $webHead. Synthetic login and diary, buddy, reading companion and three-chapter fixtures, no remote book access." | Set-Content -Encoding utf8 "$env:RUNNER_TEMP/entry/website.txt"
           npm ci --ignore-scripts --no-audit --no-fund
           if ($LASTEXITCODE) { throw 'candidate dependencies unavailable' }
           npm run build
           if ($LASTEXITCODE) { throw 'candidate build failed' }
           git diff --quiet HEAD -- public reading/site-assets.json
           if ($LASTEXITCODE) { throw 'candidate resource mismatch' }
-      - name: Launch the Start menu shortcut and check reading, diary, calendar and buddy in the installed app
+      - name: Launch the Start menu shortcut and check reading, companion, diary, calendar and buddy in the installed app
         run: ./probe-entry.ps1
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: workbench-333-${{ matrix.os }}
+          name: workbench-334-${{ matrix.os }}
           path: ${{ runner.temp }}/entry/
           retention-days: 7

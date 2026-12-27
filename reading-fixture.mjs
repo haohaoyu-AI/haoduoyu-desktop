@@ -143,6 +143,54 @@ const fakeBook=[
   '第三回　合成终章 · 纸船靠岸',
   '合成故事结束。'
 ].join('\n');
+// The companion has its own longer synthetic book. The three short chapters above stay unchanged.
+const companionBook=[
+  '第一回　雨后小院',
+  '霁，是雨停以后天色转晴。檐下的水滴慢慢停了。',
+  '院里的猫踩着湿石板走来，又在窗台边坐下。',
+  '这是 Windows 客户端的合成测试正文，并非散文原文。',
+  '第二回　山路来信',
+  ...Array.from({length:20},(_,i)=>'合成随笔第 '+(i+1)+' 段。山路绕过竹林，溪水在石头间慢慢流过，远处有人推着小车往桥边走去。'),
+  '第三回　灯下',
+  '合成故事结束。灯下只剩翻书的声音。'
+].join('\n');
+const books={'/api/reading/public/lib-24264':fakeBook,'/api/reading/public/lib-25192':companionBook};
+// One question from the companion, answered with fixed text. Nothing reaches a model or a dispatcher.
+const {readingQuestion}=await import('./live-website/reading/question.mjs');
+let asked;
+const readerHeaders=h=>h['x-public-business']==='1'&&h['x-buddy-chat']==='1';
+async function askReader(req){
+  const h=req.headers;
+  if(asked||!loggedIn(req)||!readerHeaders(h)||h.origin!=='https://haoduoyu.xyz'||h['x-buddy-grant']!==grant||
+    h['content-type']!=='application/json'||!/^\d{1,4}$/.test(h['content-length']))return;
+  let raw='';
+  for await(const chunk of req)raw+=chunk;
+  const body=JSON.parse(raw),{id,model}=body;
+  // Exactly the selected sentence, its location and the lookup question. No thoughts, notes or history.
+  if(Object.keys(body).sort().join()!=='chapterTitle,id,model,question,quote,title'||
+    typeof id!=='string'||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id)||model!=='cli-astra'||
+    body.title!=='浮生六记'||body.chapterTitle!=='第一回 雨后小院'||body.quote!=='霁，是雨停以后天色转晴。'||
+    body.question!=='「霁」怎么读、什么意思、在这句里怎么讲？')return;
+  const text=readingQuestion(body);
+  if(!text)return;
+  // The walk compares this synthetic text with the preview shown before sending.
+  await writeFile(resolve(temp,'entry','reader-question.txt'),text);
+  asked={id,model,reads:0};
+  record('reader-ask',200,0);
+  return {message:{id,model,role:'me',state:'queued',text}};
+}
+function readerReply(req,query){
+  if(!loggedIn(req)||!readerHeaders(req.headers))return;
+  if(!query.size)return {grant,models:['cli-astra','cli-opus']};
+  if([...query.keys()].join()!=='id'||req.headers['x-buddy-grant']!==grant)return;
+  const id=query.get('id');
+  if(asked?.id!==id)return {id,found:false};
+  // The first receipt is still being worked on. The page must ask again for the answer.
+  const done=asked.reads++>0;
+  record(done?'reader-answer':'reader-pending',200,0);
+  return {id,found:true,model:asked.model,...(done?{state:'done',at:new Date().toISOString(),
+    answer:'「霁」读 jì，指雨雪停止、天空放晴。这是合成回答，只供走查。'}:{state:'taken'})};
+}
 const files=JSON.parse(await readFile('live-website/reading/site-assets.json','utf8')).files;
 const record=(kind,status,bytes)=>appendFileSync(resolve(temp,'entry','reading.ndjson'),JSON.stringify({kind,status,bytes,at:Date.now()})+'\n');
 const reply=(res,data)=>res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'private, no-store'}).end(JSON.stringify({data}));
@@ -171,13 +219,24 @@ const server=createServer({pfx:await readFile(resolve(temp,'website-test.pfx')),
       if(!['GET','HEAD'].includes(req.method))record('blocked-origin',403,0);
       return res.writeHead(403).end();
     }
+    // The walk turns the site unreachable for a few seconds. Writes still take the refusing path below.
+    if(['GET','HEAD'].includes(req.method)&&existsSync(resolve(temp,'companion-offline'))){
+      record('offline-drop',0,0);
+      return req.socket.destroy();
+    }
     if(!['GET','HEAD'].includes(req.method)){
-      // Never forward a POST. Only the two steps of a synthetic owner view can succeed.
+      // Never forward a POST. Only a synthetic owner view and one reader question can succeed.
       const match=req.method==='POST'&&/^\/api\/v1\/buddy\/chat\/(aya|erha)\/home$/.exec(req.url);
       if(match){
         const data=await readHome(req,match[1]).catch(()=>null);
         if(data)return reply(res,data);
         record('blocked-home',403,0);
+        return res.writeHead(403).end();
+      }
+      if(req.method==='POST'&&req.url==='/api/v1/buddy/chat/reader'){
+        const data=await askReader(req).catch(()=>null);
+        if(data)return reply(res,data);
+        record('blocked-reader',403,0);
         return res.writeHead(403).end();
       }
       // The todo page tries one automatic carry on entry. Still deny it.
@@ -187,6 +246,12 @@ const server=createServer({pfx:await readFile(resolve(temp,'website-test.pfx')),
     if(path==='/api/v1/ai-providers'&&req.method==='GET'&&!url.search)return reply(res,await aiSettings(req));
     if(path==='/api/v1/ai-providers/models'){
       record('blocked-models',403,0);
+      return res.writeHead(403).end();
+    }
+    if(path==='/api/v1/buddy/chat/reader'){
+      const data=readerReply(req,url.searchParams);
+      if(data)return reply(res,data);
+      record('blocked-reader',403,0);
       return res.writeHead(403).end();
     }
     if(/^\/api\/v1\/(?:buddy\b|auth\/(?:ayah|buddy-chat)-devices|speech\b)/.test(path)){
@@ -201,14 +266,15 @@ const server=createServer({pfx:await readFile(resolve(temp,'website-test.pfx')),
     const asset=path.startsWith('/reading/')?(path.slice(9)||'index.html'):null;
     if(asset&&!Object.hasOwn(files,asset))return res.writeHead(404).end();
     const api=path.startsWith('/api/reading/');
-    const book=path==='/api/reading/public/lib-24264';
+    const book=Object.hasOwn(books,path);
     if(api&&!book&&!['/api/reading/session','/api/reading/drive'].includes(path))return res.writeHead(404).end();
     const result=await worker.fetch(new Request(app.origin+(book?'/api/reading/session':path+url.search),
       {method:req.method,headers:req.headers}),env);
     if(book){
       if(!result.ok||req.headers['x-reading-owner']!==(await result.json()).scope) return res.writeHead(403).end();
-      record('synthetic-lib-24264',200,Buffer.byteLength(fakeBook));
-      return res.writeHead(200,{'Content-Type':'text/plain; charset=utf-8','Cache-Control':'private, no-store'}).end(fakeBook);
+      const text=books[path];
+      record('synthetic-'+path.split('/').at(-1),200,Buffer.byteLength(text));
+      return res.writeHead(200,{'Content-Type':'text/plain; charset=utf-8','Cache-Control':'private, no-store'}).end(text);
     }
     const data=Buffer.from(await result.arrayBuffer());
     if(path==='/api/v1/daily-scores'&&url.searchParams.get('date')===past&&result.ok){
@@ -222,7 +288,7 @@ const server=createServer({pfx:await readFile(resolve(temp,'website-test.pfx')),
     }
     if(asset&&result.status===200&&req.method==='GET'&&createHash('sha256').update(data).digest('hex')!==files[asset][1])
       throw Error('Candidate asset mismatch');
-    if(path==='/'&&!data.toString().includes('name="haoduoyu-web-build" content="333"'))throw Error('Wrong web version');
+    if(path==='/'&&!data.toString().includes('name="haoduoyu-web-build" content="334"'))throw Error('Wrong web version');
     if(path==='/'||asset||api||/^\/api\/v1\/assistant\/(monthly|weekly|day-line)$/.test(path))record(path,result.status,data.length);
     if(path.startsWith('/api/v1/drive-archive/diaries'))record('local-diary',result.status,data.length);
     const headers=Object.fromEntries(result.headers);
