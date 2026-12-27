@@ -1,5 +1,5 @@
 name: Verify released Windows 3.11.10 against isolated web 334
-run-name: Windows 3.11.10 web 334 at 344213cb on ${{ github.sha }}
+run-name: Windows 3.11.10 web 334 at 664037bb on ${{ github.sha }}
 on:
   push:
     branches: [codex/verify-reading-330-desktop]
@@ -53,14 +53,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: haohaoyu-AI/haoduoyu-web
-          ref: 344213cb4fd5b3b8f81a5586031e6778025ed879
+          ref: 664037bb3ad685756ead41c3020c050ca1fac893
           path: live-website
           persist-credentials: false
       - name: Build pinned website 334 on the disposable Windows runner
         working-directory: live-website
         run: |
           $webHead=git rev-parse HEAD
-          if ($webHead -cne '344213cb4fd5b3b8f81a5586031e6778025ed879'){throw 'unexpected website head'}
+          if ($webHead -cne '664037bb3ad685756ead41c3020c050ca1fac893'){throw 'unexpected website head'}
           "Website 334: $webHead. Synthetic login and diary, buddy, reading companion and three-chapter fixtures, no remote book access." | Set-Content -Encoding utf8 "$env:RUNNER_TEMP/entry/website.txt"
           npm ci --ignore-scripts --no-audit --no-fund
           if ($LASTEXITCODE) { throw 'candidate dependencies unavailable' }
