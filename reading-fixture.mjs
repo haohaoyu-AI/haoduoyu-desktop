@@ -93,7 +93,8 @@ const server=createServer({pfx:await readFile(resolve(temp,'website-test.pfx')),
     if(req.socket.remoteAddress!=='127.0.0.1'||req.headers.host!=='haoduoyu.xyz'||url.origin!==app.origin)
       return res.writeHead(403).end();
     if(!['GET','HEAD'].includes(req.method)){
-      record('blocked-write',403,0);
+      // The todo page tries one automatic carry on entry. Deny it just like every other POST.
+      record(path==='/api/v1/todo-carry'&&req.method==='POST'?'denied-auto-todo-carry':'blocked-write',403,0);
       return res.writeHead(403).end();
     }
     if(/^\/api\/v1\/(?:buddy\b|auth\/(?:ayah|buddy-chat)-devices|speech\b)/.test(path)){

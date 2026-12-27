@@ -237,20 +237,28 @@ function Check-Diary {
   [void](Visible '改小标题：湖畔听风')
   [void](Visible '改分数，现在 8 分')
   $line=Visible '打开今天的日记'
-  [void](Visible '傍晚沿湖散步，看见最后一束阳光落在水面。' 'Text')
-  [void](Visible '雨刚停，我沿着老街一路走回家。' 'Text')
+  [void](Visible '微雨散步\s*7\s*分\s*雨刚停，我沿着老街一路走回家。$' 'Button' -pattern)
   # Count actual cream pixels under today's preview in the native screenshot.
   $image=[Drawing.Bitmap]::FromFile("$out/12-diary-list.png")
   try {
     $cream=0
-    for($x=[int]($line.Left-$rect.Left);$x -lt $line.Right-$rect.Left;$x+=4){
-      for($y=[int]($line.Top-$rect.Top);$y -lt $line.Bottom-$rect.Top;$y+=3){
-        if($image.GetPixel($x,$y).Name -eq 'fffff5e3'){$cream++}
+    $ink=0
+    for($x=[int]($line.Left-$rect.Left);$x -lt $line.Right-$rect.Left-25;$x++){
+      for($y=[int]($line.Top-$rect.Top);$y -lt $line.Bottom-$rect.Top;$y++){
+        $pixel=$image.GetPixel($x,$y)
+        if($pixel.Name -eq 'fffff5e3'){$cream++}
+        if($pixel.G -lt 175){$ink++}
       }
     }
-    if($cream -lt 120){throw 'today preview lost its cream background'}
-    Trace "Today title, score, line and cream background ($cream samples), yesterday stripped preview confirmed."
+    if($cream -lt 4000 -or $ink -lt 300){throw 'today preview missing text or cream background'}
+    Trace "Today title, score and preview ($ink ink, $cream cream pixels), yesterday stripped preview confirmed."
   }finally{$image.Dispose()}
+  # Chromium exposes the preview as a button with aria-describedby, not a standalone Text node.
+  # Match the exact rendered sentence in the opened day and keep the list for visual comparison.
+  Click-Box $line '打开今天的日记'
+  [void](Visible '傍晚沿湖散步，看见最后一束阳光落在水面。')
+  Shot '12-today-full'
+  Open-Control '回到列表'
   $recall='^时光回顾\s*\d+\s*天'
   $story='白鹭归来.*我在湖边散步.*读全文'
   Click-Box (Visible $recall 'Button' -pattern) '时光回顾'
@@ -378,7 +386,7 @@ try {Check-Diary} catch {
 try {
   Check-Buddy
   if(Select-String -Quiet -Path "$out/reading.ndjson" -Pattern 'blocked-|/api/reading/drive'){throw 'unexpected write, speech or cloud request'}
-  Trace 'Only synthetic read-only interactions. No writes or cloud book access.'
+  Trace 'Read-only loopback. No chat, speech or diary writes and no cloud book access.'
 } catch {
   Shot 'failed-buddy'
   throw
