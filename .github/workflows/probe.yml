@@ -1,5 +1,5 @@
-name: Verify released Windows 3.11.10 against isolated web 332
-run-name: Windows 3.11.10 web 332 at 8f2ed7fb on ${{ github.sha }}
+name: Verify released Windows 3.11.10 against isolated web 333
+run-name: Windows 3.11.10 web 333 at 8f2ed7fb on ${{ github.sha }}
 on:
   push:
     branches: [codex/verify-reading-330-desktop]
@@ -56,12 +56,12 @@ jobs:
           ref: 8f2ed7fb67ecf0575d1fe18a2b58c7ac12597768
           path: live-website
           persist-credentials: false
-      - name: Build pinned website 332 on the disposable Windows runner
+      - name: Build pinned website 333 on the disposable Windows runner
         working-directory: live-website
         run: |
           $webHead=git rev-parse HEAD
           if ($webHead -cne '8f2ed7fb67ecf0575d1fe18a2b58c7ac12597768'){throw 'unexpected website head'}
-          "Website 332: $webHead. Synthetic login and diary, buddy and three-chapter fixtures, no remote book access." | Set-Content -Encoding utf8 "$env:RUNNER_TEMP/entry/website.txt"
+          "Website 333: $webHead. Synthetic login and diary, buddy and three-chapter fixtures, no remote book access." | Set-Content -Encoding utf8 "$env:RUNNER_TEMP/entry/website.txt"
           npm ci --ignore-scripts --no-audit --no-fund
           if ($LASTEXITCODE) { throw 'candidate dependencies unavailable' }
           npm run build
@@ -73,6 +73,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: workbench-332-${{ matrix.os }}
+          name: workbench-333-${{ matrix.os }}
           path: ${{ runner.temp }}/entry/
           retention-days: 7

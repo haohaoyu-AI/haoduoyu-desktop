@@ -161,7 +161,7 @@ Trace '3.11.10 caption checked in the foreground'
 Shot '00-home'
 Press '每日待办' 79 276 3200
 Press '今天想完成什么？' 540 274 300
-Type-Synthetic '合成草稿 332'
+Type-Synthetic '合成草稿 333'
 Shot '01-before'
 Press '书房' 785 122 2200
 Require-Request '/reading/' 1
@@ -368,15 +368,15 @@ function Check-Buddy {
   Shot '27-model-options'
   Escape-Panel
   Open-Control '跟阿雅说的话'
-  Type-Synthetic '未发出草稿甲 332'
+  Type-Synthetic '未发出草稿甲 333'
   Shot '28-aya-draft'
   Click-Box (Visible '^二哈' 'TabItem' -pattern) '二哈'
   Require-Request '/api/v1/buddy/chat/agent-erha' 1
   Check-Draft '跟二哈说的话' ''
-  Type-Synthetic '未发出草稿乙 332'
+  Type-Synthetic '未发出草稿乙 333'
   Shot '29-erha-draft'
   Click-Box (Visible '^阿雅' 'TabItem' -pattern) '阿雅'
-  Check-Draft '跟阿雅说的话' '未发出草稿甲 332'
+  Check-Draft '跟阿雅说的话' '未发出草稿甲 333'
   Shot '30-aya-return'
   Open-Control '更多'
   [void](Visible '书房')
@@ -386,18 +386,152 @@ function Check-Buddy {
   [void](Visible '返回工作台')
   Shot '32-buddy-reading'
   Open-Control '返回工作台'
-  Check-Draft '跟阿雅说的话' '未发出草稿甲 332'
+  Check-Draft '跟阿雅说的话' '未发出草稿甲 333'
   Shot '33-buddy-return'
-  [Windows.Forms.SendKeys]::SendWait('{BACKSPACE}')
-  Start-Sleep -Milliseconds 500
+  # Keep both unsent drafts until we have revisited the fixed assistants from the new menu.
   Click-Box (Visible '^二哈' 'TabItem' -pattern) '二哈'
-  Check-Draft '跟二哈说的话' '未发出草稿乙 332'
+  Check-Draft '跟二哈说的话' '未发出草稿乙 333'
   Shot '34-erha-return'
-  [Windows.Forms.SendKeys]::SendWait('{BACKSPACE}')
-  Start-Sleep -Milliseconds 600
   Open-Control '返回'
   [void](Visible '鱼搭子')
   Shot '35-back'
+}
+function Scroll-Settings([uint32]$delta){
+  Foreground
+  if(![ReadingInput]::SetCursorPos(($rect.Left+$rect.Width*0.66),($rect.Top+$rect.Height*0.65))){throw 'Cannot scroll settings'}
+  Start-Sleep -Milliseconds 100
+  [ReadingInput]::mouse_event(0x0800,0,0,$delta,[UIntPtr]::Zero)
+  Start-Sleep -Milliseconds 400
+}
+function Show-Setting([string]$text){
+  for($i=0;$i -lt 30;$i++){
+    $line=ByName $text
+    if($line -and $line.Top -gt $rect.Top+55 -and $line.Bottom -lt $rect.Bottom-25){
+      [void](Visible $text 'Text')
+      return
+    }
+    # One notch down (-120 as the unsigned DWORD used by mouse_event).
+    Scroll-Settings 4294967176
+  }
+  throw "Setting not visible: $text"
+}
+function Check-AiSettings {
+  Click-Box (Visible '^设置(，数据管理中心有.*)?$' 'Hyperlink' -pattern) '设置'
+  Click-Box (Visible 'API 管理' 'Button') 'API 管理'
+  Require-Request 'synthetic-ai-resources' 1
+  [void](Visible '我的钥匙与 AI 资源')
+  Show-Setting '直聊已连接 · 自动使用待核实'
+  $api=Visible 'API 赠额' 'Text'
+  $reference=Visible '每月参考 $17' 'Text'
+  $unknown=Visible '待核实 · 余额和有效期未知' 'Text'
+  $cli=Visible 'CLI 订阅' 'Text'
+  $connected=Visible '直聊已连接 · 自动使用待核实' 'Text'
+  if($reference.Top -lt $api.Top-6 -or $unknown.Top -lt $reference.Top-6 -or $unknown.Top -ge $cli.Top -or
+     $connected.Top -lt $cli.Top-6 -or $connected.Top -gt $cli.Bottom+35){throw 'Resource lines do not belong to the expected rows'}
+  if(ByName '已确认不会额外扣款'){throw 'Connection incorrectly presented as billing evidence'}
+  Shot '43-ai-resources'
+  Show-Setting '自动选用已暂停 · CLI 直聊没有自动使用的费用凭据'
+  [void](Visible '待办和碎碎念识别')
+  Shot '44-ai-paused'
+  Trace 'API gift reference $17 remains unverified. CLI connected, automatic selection paused for lack of billing evidence.'
+  Scroll-Settings 4800
+  [void](Visible '鱼搭子')
+}
+function Check-Transcript([string[]]$expected){
+  foreach($line in $expected){[void](Visible $line 'Text')}
+  $textNodes=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Text)
+  $lines=@($root.FindAll($scope,$textNodes) | ForEach-Object {$_.Current.Name} | Where-Object {$_ -clike '合成样例：*'})
+  if($lines.Count -ne $expected.Count -or (Compare-Object $expected $lines -CaseSensitive)){throw 'Missing, repeated, stale or cross-chat line'}
+}
+function Check-Home([string]$who,[int]$round,[string]$model,[string]$effort,[string]$state,[int]$reads=1){
+  $person=if($who -eq 'aya'){'阿雅'}else{'二哈'}
+  $site=if($who -eq 'aya'){'阿雅的纸船'}else{'二哈的画册'}
+  $recent=if($who -eq 'aya'){'阿雅湖畔'}else{'二哈松林'}
+  Require-Request "home-$who-$round-start" $reads
+  Require-Request "home-$who-$round-read" $reads
+  [void](Visible "^$person\s*$state" 'TabItem' -pattern)
+  Check-Transcript @("合成样例：$site。","合成样例：$($recent)近况 $round。")
+  Check-Draft "跟$($person)说的话" ''
+  $title="$($person)的 Orca 主聊天 · Demo · $model · $effort。请到 Orca 打开$($person)的主聊天，调整模型和推理强度。"
+  $summary=Visible $title
+  $direct=Visible '模型直连，打开独立对话' 'ComboBox'
+  $combos=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::ComboBox)
+  foreach($combo in $root.FindAll($scope,$combos)){
+    if(!$combo.Current.IsOffscreen -and $combo.Current.Name -cne '模型直连，打开独立对话'){throw 'Unexpected model picker in main chat'}
+  }
+  $send=Visible '发送' 'Button'
+  if($summary.Right -gt $send.Left+1 -or $summary.Top -le $direct.Bottom){throw 'Main chat summary out of place'}
+  Shot "45-$who-$round-$reads"
+  Click-Box $summary "$person $model $effort"
+  [void](Visible "$person · Orca 主聊天")
+  [void](Visible "Demo · $model" 'Text')
+  [void](Visible "推理强度 · $effort" 'Text')
+  [void](Visible "请到 Orca 打开$($person)的主聊天调整。上方「模型直连」只打开独立对话。" 'Text')
+  Shot "46-$who-$round-$reads"
+  Escape-Panel
+  if(ByName "$person · Orca 主聊天"){throw 'Main chat details did not close'}
+  Trace "$person $model $effort $state. Verified one shared line, one current sealed line and the Orca-only instructions."
+}
+function Pick-Chat([string]$name,[int]$up,[string]$shot){
+  Click-Box (Visible $name 'ComboBox') $name
+  # Count from the last enabled option so the disabled placeholder never counts.
+  [Windows.Forms.SendKeys]::SendWait("{END}{UP $up}")
+  Start-Sleep -Milliseconds 300
+  Shot $shot
+  # Never press Enter on a chat field or a button.
+  $focus=[Windows.Automation.AutomationElement]::FocusedElement.Current
+  if($focus.ControlType.ProgrammaticName -notin @('ControlType.ComboBox','ControlType.ListItem','ControlType.MenuItem') -or
+    ($focus.ControlType -eq [Windows.Automation.ControlType]::ComboBox -and $focus.Name -cne $name)){
+    throw 'Chat option list lost focus'
+  }
+  [Windows.Forms.SendKeys]::SendWait('{ENTER}')
+  Start-Sleep -Milliseconds 1200
+  Foreground
+}
+function Check-BuddyHome {
+  # The fixture announces both homes on the next full snapshot. No settings request.
+  New-Item -ItemType File -Path "$env:RUNNER_TEMP/home-enabled" | Out-Null
+  Open-Control '鱼搭子'
+  [void](Visible '跟二哈说的话')
+  Click-Box (Visible '^阿雅' 'TabItem' -pattern) '阿雅主聊天'
+  Check-Home 'aya' 1 'Lake-1' '最高' '主聊天'
+  Click-Box (Visible '^二哈' 'TabItem' -pattern) '二哈主聊天'
+  Check-Home 'erha' 1 'Pine-1' '持续' '在办'
+  New-Item -ItemType File -Path "$env:RUNNER_TEMP/home-changed" | Out-Null
+  Click-Box (Visible '^阿雅' 'TabItem' -pattern) '阿雅新修订'
+  Check-Home 'aya' 2 'Lake-2' '持续' '在办'
+  Click-Box (Visible '^二哈' 'TabItem' -pattern) '二哈新版本'
+  Check-Home 'erha' 2 'Pine-2' '极高' '主聊天'
+  Pick-Chat '模型直连，打开独立对话' 5 '47-cli-list'
+  Require-Request '/api/v1/buddy/chat/cli-astra' 1
+  Check-Transcript @('合成样例：独立直聊。')
+  Check-Draft '跟Codex · GPT-6.3 Astra说的话' ''
+  Shot '48-cli'
+  Click-Box (Visible '^二哈' 'TabItem' -pattern) '从直聊回到二哈'
+  Check-Transcript @('合成样例：二哈的画册。','合成样例：二哈松林近况 2。')
+  Open-Control '返回'
+  Open-Control '鱼搭子'
+  Check-Home 'erha' 2 'Pine-2' '极高' '主聊天' 2
+  # The two fixed assistants precede the six independent models in the native list.
+  foreach($item in @(
+    @{name='阿雅';up=7;line='合成样例：湖边散步。';draft='未发出草稿甲 333'},
+    @{name='二哈';up=6;line='合成样例：书店看画册。';draft='未发出草稿乙 333'}
+  )){
+    Open-Control '更多'
+    Pick-Chat 'Orca 工具与原对话' $item.up "49-menu-$($item.name)"
+    [void](Visible "$($item.name)下一条消息的模型和强度" 'ComboBox')
+    Check-Transcript @($item.line)
+    Check-Draft "跟$($item.name)说的话" $item.draft
+    Shot "50-fixed-$($item.name)"
+    [Windows.Forms.SendKeys]::SendWait('{BACKSPACE}')
+    Start-Sleep -Milliseconds 600
+  }
+  Open-Control '返回'
+  [void](Visible '鱼搭子')
+  Shot '51-back'
+  $views=@(Get-Content -LiteralPath "$out/reading.ndjson" | ForEach-Object {$_ | ConvertFrom-Json} |
+    Where-Object {$_.kind -like 'home-*'})
+  if($views.Count -ne 10){throw 'Expected exactly five one-shot home start/read pairs'}
 }
 function Check-NotesAndReports {
   [void](Visible '取消重点：花市挑一束花')
@@ -458,4 +592,21 @@ try {
   Shot 'failed-buddy'
   throw
 }
+$aiFailure=$null
+try {Check-AiSettings} catch {
+  $aiFailure=$_
+  Shot 'failed-ai-settings'
+  Trace "AI settings check failed: $($_.Exception.Message)"
+  Scroll-Settings 4800
+  if(!(ByName '鱼搭子')){throw}
+}
+try {
+  Check-BuddyHome
+  if(Select-String -Quiet -Path "$out/reading.ndjson" -Pattern 'blocked-|/api/reading/drive'){throw 'unexpected write, speech or cloud request'}
+  Trace 'Only synthetic owner home start/read POSTs accepted. No chat sends, model changes, grants, settings saves or Drive access.'
+} catch {
+  Shot 'failed-home'
+  throw
+}
+if($aiFailure){throw $aiFailure}
 if($diaryFailure){throw $diaryFailure}

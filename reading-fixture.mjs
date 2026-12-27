@@ -2,9 +2,9 @@
 // The only book response is new synthetic text, never downloaded from a book service.
 import {createServer} from 'node:https';
 import {readFile, writeFile} from 'node:fs/promises';
-import {appendFileSync} from 'node:fs';
+import {appendFileSync, existsSync} from 'node:fs';
 import {resolve} from 'node:path';
-import {createHash, randomBytes, randomUUID} from 'node:crypto';
+import {createHash, randomBytes, randomUUID, webcrypto} from 'node:crypto';
 if (process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_OS!=='Windows') throw Error('Windows Actions only');
 const {fixture}=await import('./live-website/tests/harness.mjs');
 const {shift}=await import('./live-website/src/lib/time.mjs');
@@ -57,23 +57,81 @@ await prepare('assistant/monthly',{month:last,markdown:'## 上月回望\n\n上�
 await prepare('assistant/weekly',{week:monday,markdown:'## 一周回望\n\n这一周去书店挑了三本画册。'});
 await writeFile(resolve(temp,'entry','calendar.json'),JSON.stringify({today,month,last,sunday,monday,past}));
 const grant=randomUUID();
+const loggedIn=req=>req.headers.cookie?.split(/;\s*/).includes(session.cookie)&&!req.headers.authorization;
+// The walk changes only these local fixture phases, never the app's settings or grants.
+const hex=()=>randomBytes(32).toString('hex');
+const homeInfo=(model,effort,busy)=>({
+  provider:'Demo',model,effort,busy,version:hex(),revision:hex(),history:true,options:[]
+});
+const first={aya:homeInfo('Lake-1','max',false),erha:homeInfo('Pine-1','persistent',true)};
+const changed={aya:homeInfo('Lake-2','persistent',true),erha:homeInfo('Pine-2','xhigh',false)};
+const siteLines={aya:'阿雅的纸船',erha:'二哈的画册'};
+const sharedIds={aya:hex(),erha:hex()};
+const at=new Date().toISOString();
+const sharedLine=who=>({id:sharedIds[who],role:'buddy',at,text:'合成样例：'+siteLines[who]+'。'});
+let home;
 function syntheticBuddy(path){
   const now=new Date().toISOString();
   if(path==='/api/v1/buddy')return {chat:true,now,tasks:[],signal:{at:now,desk:'ok',aya:{on:true,busy:false},erha:{on:true,busy:false}}};
   if(path==='/api/v1/auth/ayah-devices')return {state:'allowed'};
   if(path==='/api/v1/auth/buddy-chat-devices')return {state:'allowed',grant,devices:[{current:true}]};
-  if(!/^\/api\/v1\/buddy\/chat(?:\/agent-(?:aya|erha))?$/.test(path))return null;
+  if(!/^\/api\/v1\/buddy\/chat(?:\/(?:agent-(?:aya|erha)|cli-astra))?$/.test(path))return null;
   const model=path.endsWith('/chat')?undefined:path.split('/').at(-1);
+  if(!model&&existsSync(resolve(temp,'home-enabled')))home=existsSync(resolve(temp,'home-changed'))?changed:first;
   const options={'cli-astra':['high','xhigh'],'cli-opus':['high']};
   const agents={'agent-aya':options,'agent-erha':options};
   const chats={},can={},on={};
   for(const who of model?[model]:['aya','erha']){
-    chats[who]={epoch:0,messages:[{id:'demo-'+who,role:'buddy',state:'done',kind:'say',
-      text:who.endsWith('aya')?'合成样例：湖边散步。':'合成样例：书店看画册。',at:now}]};
+    const line=model?{id:'demo-'+who,role:'buddy',at,text:who==='cli-astra'?'合成样例：独立直聊。':
+      who.endsWith('aya')?'合成样例：湖边散步。':'合成样例：书店看画册。'}:
+      {...sharedLine(who),id:'home-'+sharedIds[who]};
+    chats[who]={epoch:0,messages:[{...line,epoch:0,state:'done',kind:'say'}]};
     can[who]='';on[who]='all';
   }
-  return {device:'allowed',grant,model,now,agents,chats,can,agentActivity:{'agent-aya':'idle','agent-erha':'idle'},
+  return {device:'allowed',grant,model,now,agents,chats,can,home:model?undefined:home,agentActivity:{'agent-aya':'idle','agent-erha':'idle'},
     desk:{on,slots:{aya:[0],erha:[0]}}};
+}
+// Exercise the website's real decrypt/merge path. The first row overlaps the site
+// snapshot, the second exists only in this one-shot, in-memory response.
+async function sealRecent(who,{id,key,version,revision},busy,round){
+  const curve={name:'ECDH',namedCurve:'P-256'},crypto=webcrypto.subtle;
+  const recipient=await crypto.importKey('raw',Buffer.from(key,'base64'),curve,false,[]);
+  const pair=await crypto.generateKey(curve,false,['deriveKey']);
+  const secret=await crypto.deriveKey({name:'ECDH',public:recipient},pair.privateKey,{name:'AES-GCM',length:256},false,['encrypt']);
+  const iv=randomBytes(12),additionalData=Buffer.from(['buddy-home-1',who,id,version].join('\n'));
+  const messages=[sharedLine(who),{id:hex(),role:'buddy',at:new Date().toISOString(),
+    text:'合成样例：'+(who==='aya'?'阿雅湖畔':'二哈松林')+'近况 '+round+'。'}];
+  const clear=Buffer.from(JSON.stringify({who,id,version,revision,busy,more:false,messages}));
+  const data=await crypto.encrypt({name:'AES-GCM',iv,additionalData},secret,clear);
+  return {key:Buffer.from(await crypto.exportKey('raw',pair.publicKey)).toString('base64'),
+    iv:iv.toString('base64'),data:Buffer.from(data).toString('base64')};
+}
+// A single foreground viewer, four snapshots plus one fresh read after re-entry.
+let pending,views=0;
+async function readHome(req,who){
+  const h=req.headers,info=home?.[who],round=home===first?1:2;
+  if(!info||views>=5||!loggedIn(req)||h.origin!=='https://haoduoyu.xyz'||h['x-buddy-grant']!==grant||
+    h['x-public-business']!=='1'||h['x-buddy-chat']!=='1'||h['content-type']!=='application/json'||
+    !/^\d{1,3}$/.test(h['content-length']))return;
+  let raw='';
+  for await(const chunk of req)raw+=chunk;
+  const body=JSON.parse(raw),{id,version,revision,op,key}=body;
+  if(typeof id!=='string'||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id)||
+    version!==info.version||revision!==info.revision)return;
+  const fields=Object.keys(body).sort().join();
+  if(op==='read'&&fields==='id,op,revision,version'){
+    if(pending?.id!==id||pending.who!==who||pending.info!==info||pending.expires<=Date.now())return;
+    const {box}=pending;
+    pending=null;
+    views++;
+    record('home-'+who+'-'+round+'-read',200,0);
+    return {id,pending:false,box};
+  }
+  if(pending||op!=='start'||fields!=='id,key,op,revision,version'||typeof key!=='string'||!/^[A-Za-z0-9+/]{87}=$/.test(key))return;
+  const box=await sealRecent(who,body,info.busy,round);
+  pending={id,who,info,box,expires:Date.now()+45000};
+  record('home-'+who+'-'+round+'-start',200,0);
+  return {id,pending:true};
 }
 const fakeBook=[
   '第一回　合成正文 · 纸船出发',
@@ -87,25 +145,58 @@ const fakeBook=[
 ].join('\n');
 const files=JSON.parse(await readFile('live-website/reading/site-assets.json','utf8')).files;
 const record=(kind,status,bytes)=>appendFileSync(resolve(temp,'entry','reading.ndjson'),JSON.stringify({kind,status,bytes,at:Date.now()})+'\n');
+const reply=(res,data)=>res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'private, no-store'}).end(JSON.stringify({data}));
+// Supply only a connection report to the real settings GET. Simulate the monthly
+// reference and a previously selected automatic mode in the response, never save.
+async function aiSettings(req){
+  if(!loggedIn(req))throw Error('Missing synthetic owner');
+  const aiResourceBridge={list:async()=>[{owner,provider:'openai',kind:'cli',model:'gpt-6.3-astra',reported:true,checkedAt:Date.now()}]};
+  const response=await worker.fetch(new Request(app.origin+'/api/v1/ai-providers',{headers:req.headers}),{...env,aiResourceBridge});
+  if(!response.ok)throw Error('Settings read failed');
+  const {data}=await response.json();
+  const card=data.providers.find(item=>item.id==='openai'),todo=data.features.find(item=>item.id==='todo');
+  if(data.providers.some(item=>item.keys.length)||card.resources.length!==1||!card.resources[0].reported||
+    card.resources[0].verified!==false||todo.off||todo.now||todo.automatic.next||
+    todo.automatic.reason!=='CLI 直聊没有自动使用的费用凭据')throw Error('Unexpected resource status');
+  card.account.gift_usd=17;
+  todo.automatic.enabled=true;
+  record('synthetic-ai-resources',200,0);
+  return data;
+}
 const server=createServer({pfx:await readFile(resolve(temp,'website-test.pfx')),passphrase:'runner-fixture'},async(req,res)=>{
   try{
     const url=new URL(req.url,app.origin);
     const path=url.pathname;
-    if(req.socket.remoteAddress!=='127.0.0.1'||req.headers.host!=='haoduoyu.xyz'||url.origin!==app.origin)
+    if(req.socket.remoteAddress!=='127.0.0.1'||req.headers.host!=='haoduoyu.xyz'||url.origin!==app.origin){
+      if(!['GET','HEAD'].includes(req.method))record('blocked-origin',403,0);
       return res.writeHead(403).end();
+    }
     if(!['GET','HEAD'].includes(req.method)){
-      // The todo page tries one automatic carry on entry. Deny it just like every other POST.
+      // Never forward a POST. Only the two steps of a synthetic owner view can succeed.
+      const match=req.method==='POST'&&/^\/api\/v1\/buddy\/chat\/(aya|erha)\/home$/.exec(req.url);
+      if(match){
+        const data=await readHome(req,match[1]).catch(()=>null);
+        if(data)return reply(res,data);
+        record('blocked-home',403,0);
+        return res.writeHead(403).end();
+      }
+      // The todo page tries one automatic carry on entry. Still deny it.
       record(path==='/api/v1/todo-carry'&&req.method==='POST'?'denied-auto-todo-carry':'blocked-write',403,0);
       return res.writeHead(403).end();
     }
+    if(path==='/api/v1/ai-providers'&&req.method==='GET'&&!url.search)return reply(res,await aiSettings(req));
+    if(path==='/api/v1/ai-providers/models'){
+      record('blocked-models',403,0);
+      return res.writeHead(403).end();
+    }
     if(/^\/api\/v1\/(?:buddy\b|auth\/(?:ayah|buddy-chat)-devices|speech\b)/.test(path)){
-      const data=syntheticBuddy(path);
-      if(!data||!req.headers.cookie?.split(/;\s*/).includes(session.cookie)){
+      const data=loggedIn(req)&&syntheticBuddy(path);
+      if(!data){
         record('blocked-buddy',403,0);
         return res.writeHead(403).end();
       }
       record(path,200,0);
-      return res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'}).end(JSON.stringify({data}));
+      return reply(res,data);
     }
     const asset=path.startsWith('/reading/')?(path.slice(9)||'index.html'):null;
     if(asset&&!Object.hasOwn(files,asset))return res.writeHead(404).end();
@@ -131,7 +222,7 @@ const server=createServer({pfx:await readFile(resolve(temp,'website-test.pfx')),
     }
     if(asset&&result.status===200&&req.method==='GET'&&createHash('sha256').update(data).digest('hex')!==files[asset][1])
       throw Error('Candidate asset mismatch');
-    if(path==='/'&&!data.toString().includes('name="haoduoyu-web-build" content="332"'))throw Error('Wrong web version');
+    if(path==='/'&&!data.toString().includes('name="haoduoyu-web-build" content="333"'))throw Error('Wrong web version');
     if(path==='/'||asset||api||/^\/api\/v1\/assistant\/(monthly|weekly|day-line)$/.test(path))record(path,result.status,data.length);
     if(path.startsWith('/api/v1/drive-archive/diaries'))record('local-diary',result.status,data.length);
     const headers=Object.fromEntries(result.headers);
