@@ -64,6 +64,10 @@ function Press([string]$name,[int]$x,[int]$y,[int]$delay=1250){
       $x=$cx; $y=$cy; $mode='UIA'
     }
   }
+  Click-Point $name $x $y $mode $delay
+}
+function Click-Point([string]$name,[int]$x,[int]$y,[string]$mode,[int]$delay){
+  Foreground
   if(!$rect.Contains($x,$y) -or ![ReadingInput]::SetCursorPos($x,$y)){throw 'outside application'}
   Start-Sleep -Milliseconds 180
   Foreground
@@ -73,6 +77,52 @@ function Press([string]$name,[int]$x,[int]$y,[int]$delay=1250){
   Trace "Click $mode $name $x $y at $([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())"
   Start-Sleep -Milliseconds $delay
   Foreground
+}
+function Visible([string]$name,[string]$role='',[switch]$pattern){
+  $deadline=[DateTime]::UtcNow.AddSeconds(9)
+  $condition=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,$name)
+  if($pattern){$condition=[Windows.Automation.Condition]::TrueCondition}
+  do {
+    Foreground
+    foreach($node in $root.FindAll($scope,$condition)){
+      try {
+        $info=$node.Current
+        if($role -and $info.ControlType.ProgrammaticName -ne "ControlType.$role"){continue}
+        if($pattern -and $info.Name -notmatch $name){continue}
+        $b=$info.BoundingRectangle
+        if(!$info.IsOffscreen -and $b.Width -gt 0 -and $b.Height -gt 0 -and
+          $rect.Contains([int]($b.Left+$b.Width/2),[int]($b.Top+$b.Height/2))){return $b}
+      }catch [Windows.Automation.ElementNotAvailableException]{}
+    }
+    Start-Sleep -Milliseconds 350
+  }until([DateTime]::UtcNow -gt $deadline)
+  throw "No visible UIA $role for $name"
+}
+function Click-Box($b,[string]$name,[double]$fx=0.5,[double]$fy=0.5){
+  Click-Point $name ($b.Left+$b.Width*$fx) ($b.Top+$b.Height*$fy) 'UIA' 1150
+}
+function Open-Control([string]$name){
+  Click-Box (Visible $name) $name
+}
+function Escape-Panel {
+  Foreground
+  [Windows.Forms.SendKeys]::SendWait('{ESC}')
+  Start-Sleep -Milliseconds 900
+  Foreground
+}
+function Check-Draft([string]$field,[string]$value){
+  Open-Control $field
+  if([Windows.Automation.AutomationElement]::FocusedElement.Current.Name -cne $field){throw 'unexpected draft focus'}
+  [Windows.Forms.Clipboard]::Clear()
+  try{
+    [Windows.Forms.SendKeys]::SendWait('^a')
+    Start-Sleep -Milliseconds 180
+    [Windows.Forms.SendKeys]::SendWait('^c')
+    Start-Sleep -Milliseconds 350
+    if([Windows.Forms.Clipboard]::GetText() -cne $value){throw 'draft mismatch'}
+  }finally{[Windows.Forms.Clipboard]::Clear()}
+  Foreground
+  Trace "$field exact unsent draft verified"
 }
 function Type-Synthetic([string]$value){
   Foreground
@@ -111,7 +161,7 @@ Trace '3.11.10 caption checked in the foreground'
 Shot '00-home'
 Press '每日待办' 79 276 3200
 Press '今天想完成什么？' 540 274 300
-Type-Synthetic '合成草稿 330'
+Type-Synthetic '合成草稿 331'
 Shot '01-before'
 Press '书房' 785 122 2200
 Require-Request '/reading/' 1
@@ -160,3 +210,177 @@ Trace 'Session drive=false, sync=false, no cloud book requests.'
 if((Chapter '04-reading') -eq (Chapter '05-next')){throw 'next chapter did not change'}
 if((Chapter '05-next') -ne (Chapter '09-resumed')){throw 'resume pixels differ from chapter two'}
 Trace 'Chapter 2 differs from chapter 1. Reopened chapter matches the chapter 2 viewport. Review foreground screenshots for the title, text and return.'
+
+function Month-Label([string]$month){
+  return $month.Substring(0,4)+'年'+[int]$month.Substring(5)+'月'
+}
+function Check-Summary([string]$label,[string]$content,[string]$file){
+  [void](Visible $label)
+  [void](Visible $content 'Text')
+  Shot $file
+  Trace "Confirmed $label reader and its exact fixture text."
+  Escape-Panel
+  [void](Visible '关闭日历')
+}
+function Check-Diary {
+  $dates=Get-Content -Path "$out/calendar.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+  $month=Month-Label $dates.month
+  $last=Month-Label $dates.last
+  $week="$($dates.monday) 至 $($dates.sunday) 周小结"
+  $range=$dates.monday.Substring(5).Replace('-','.')+' – '+$dates.sunday.Substring(5).Replace('-','.')
+  Open-Control '日记'
+  Require-Request 'local-diary' 1
+  Require-Request '/api/v1/assistant/day-line' 1
+  Require-Request '/api/v1/assistant/monthly' 1
+  Start-Sleep -Milliseconds 1200
+  Shot '12-diary-list'
+  [void](Visible '改小标题：湖畔听风')
+  [void](Visible '改分数，现在 8 分')
+  $line=Visible '打开今天的日记'
+  [void](Visible '傍晚沿湖散步，看见最后一束阳光落在水面。' 'Text')
+  [void](Visible '雨刚停，我沿着老街一路走回家。' 'Text')
+  # Count actual cream pixels under today's preview in the native screenshot.
+  $image=[Drawing.Bitmap]::FromFile("$out/12-diary-list.png")
+  try {
+    $cream=0
+    for($x=[int]($line.Left-$rect.Left);$x -lt $line.Right-$rect.Left;$x+=4){
+      for($y=[int]($line.Top-$rect.Top);$y -lt $line.Bottom-$rect.Top;$y+=3){
+        if($image.GetPixel($x,$y).Name -eq 'fffff5e3'){$cream++}
+      }
+    }
+    if($cream -lt 120){throw 'today preview lost its cream background'}
+    Trace "Today title, score, line and cream background ($cream samples), yesterday stripped preview confirmed."
+  }finally{$image.Dispose()}
+  $recall='^时光回顾\s*\d+\s*天'
+  $story='白鹭归来.*我在湖边散步.*读全文'
+  Click-Box (Visible $recall 'Button' -pattern) '时光回顾'
+  [void](Visible "$($dates.past) 上周")
+  $card=Visible $story 'Button' -pattern
+  Shot '13-revisit'
+  Click-Box $card '读全文'
+  [void](Visible '回到列表')
+  [void](Visible '回家后把白鹭画进了速写本。' 'Text')
+  Shot '14-full'
+  Open-Control '回到列表'
+  [void](Visible $story 'Button' -pattern)
+  Shot '15-revisit-return'
+  Trace 'Previous week opened through the last paragraph beyond the excerpt and returned to the expanded story.'
+  Click-Box (Visible $recall 'Button' -pattern) '收起时光回顾'
+  Open-Control '打开日历'
+  [void](Visible "$month 月小结")
+  Shot '16-calendar'
+  Open-Control "$month 月小结"
+  Check-Summary "月小结 · $month" '本月的散步路线绕过了湖心岛。' '17-month'
+  Click-Box (Visible '月，选择月份$' 'Button' -pattern) '选择月份'
+  if($dates.month.Substring(0,4) -ne $dates.last.Substring(0,4)){Open-Control '上一页'}
+  [void](Visible "$last 月小结")
+  Shot '18-year'
+  Open-Control "$last 月小结"
+  Check-Summary "月小结 · $last" '上个月在山脚种下了一棵树。' '19-year-month'
+  $tile='^'+[int]$dates.last.Substring(5)+'\s*月\s*\d+\s*篇'
+  Click-Box (Visible $tile 'Button' -pattern) '切换至上月'
+  Require-Request '/api/v1/assistant/weekly' 1
+  [void](Visible $week)
+  Shot '20-switched'
+  Open-Control "$last 月小结"
+  Check-Summary "月小结 · $last" '上个月在山脚种下了一棵树。' '21-switched-month'
+  Open-Control $week
+  Check-Summary "周小结 · $range" '这一周去书店挑了三本画册。' '22-week'
+  $date="$($dates.sunday) 有日记 6分"
+  foreach($target in @('date','score')){
+    $day=Visible $date
+    $tag=Visible $week
+    $fy=if($target -eq 'date'){0.26}else{0.71}
+    if($tag.Width -lt 24 -or $tag.Height -lt 24 -or $tag.Left -lt $day.Left -or $tag.Right -gt ($day.Right+1) -or
+      $tag.Bottom -ge $day.Bottom -or $tag.Contains(($day.Left+$day.Width/2),($day.Top+$day.Height*$fy))){throw 'calendar overlap'}
+    Click-Box $day $target 0.5 $fy
+    [void](Visible '回到日历')
+    [void](Visible '周日我从旧书店带回了一本图册。' 'Text')
+    Shot "23-$target"
+    Open-Control '回到日历'
+    [void](Visible $week)
+    Trace "Sunday $target opens the diary independently of the week tag and returns to calendar."
+  }
+  Shot '24-calendar-return'
+  Open-Control '关闭日历'
+}
+function Check-Buddy {
+  Open-Control '鱼搭子'
+  Require-Request '/api/v1/buddy/chat/agent-aya' 1
+  [void](Visible '跟阿雅说的话')
+  Start-Sleep -Milliseconds 850
+  Shot '25-buddy'
+  $back=Visible '返回' 'Button'
+  $aya=Visible '^阿雅' 'TabItem' -pattern
+  $erha=Visible '^二哈' 'TabItem' -pattern
+  $direct=Visible '模型直连，打开独立对话'
+  $more=Visible '更多' 'Button'
+  $right=$rect.Left
+  foreach($box in @($back,$aya,$erha,$direct,$more)){
+    if($box.Left -lt $right-1 -or $box.Right -gt $rect.Right -or $box.Height -lt 34 -or
+      [Math]::Abs(($box.Top+$box.Height/2)-($back.Top+$back.Height/2)) -gt 3){throw 'buddy header wraps or overlaps'}
+    $right=$box.Right
+  }
+  $send=Visible '发送' 'Button'
+  $mic=Visible '语音输入：先转成字，核对后再发'
+  $model=Visible '阿雅下一条消息的模型和强度'
+  $field=Visible '跟阿雅说的话'
+  if($field.Bottom -gt $mic.Top+1 -or $mic.Right -gt $model.Left+1 -or $model.Right -gt $send.Left+1 -or
+    $send.Bottom -gt $rect.Bottom -or $field.Top -le $back.Bottom){throw 'buddy composer overlap'}
+  Trace 'Buddy controls in one header row. Input, mic, model and send regions are separated.'
+  Click-Box $direct '模型直连'
+  Shot '26-direct-options'
+  Escape-Panel
+  Open-Control '阿雅下一条消息的模型和强度'
+  Shot '27-model-options'
+  Escape-Panel
+  Open-Control '跟阿雅说的话'
+  Type-Synthetic '未发出草稿甲 331'
+  Shot '28-aya-draft'
+  Click-Box (Visible '^二哈' 'TabItem' -pattern) '二哈'
+  Require-Request '/api/v1/buddy/chat/agent-erha' 1
+  Check-Draft '跟二哈说的话' ''
+  Type-Synthetic '未发出草稿乙 331'
+  Shot '29-erha-draft'
+  Click-Box (Visible '^阿雅' 'TabItem' -pattern) '阿雅'
+  Check-Draft '跟阿雅说的话' '未发出草稿甲 331'
+  Shot '30-aya-return'
+  Open-Control '更多'
+  [void](Visible '书房')
+  Shot '31-menu'
+  Open-Control '书房'
+  Require-Request '/api/reading/session' 3
+  [void](Visible '返回工作台')
+  Shot '32-buddy-reading'
+  Open-Control '返回工作台'
+  Check-Draft '跟阿雅说的话' '未发出草稿甲 331'
+  Shot '33-buddy-return'
+  [Windows.Forms.SendKeys]::SendWait('{BACKSPACE}')
+  Start-Sleep -Milliseconds 500
+  Click-Box (Visible '^二哈' 'TabItem' -pattern) '二哈'
+  Check-Draft '跟二哈说的话' '未发出草稿乙 331'
+  Shot '34-erha-return'
+  [Windows.Forms.SendKeys]::SendWait('{BACKSPACE}')
+  Start-Sleep -Milliseconds 600
+  Open-Control '返回'
+  [void](Visible '鱼搭子')
+  Shot '35-back'
+}
+$diaryFailure=$null
+try {Check-Diary} catch {
+  $diaryFailure=$_
+  Shot 'failed-diary'
+  Trace "Diary check failed: $($_.Exception.Message)"
+  # If the header is still available, collect the independent buddy result in this run.
+  # Either failure keeps the job red.
+  if(!(ByName '鱼搭子')){throw}
+}
+try {
+  Check-Buddy
+  if(Select-String -Quiet -Path "$out/reading.ndjson" -Pattern 'blocked-|/api/reading/drive'){throw 'unexpected write, speech or cloud request'}
+  Trace 'Only synthetic read-only interactions. No writes or cloud book access.'
+} catch {
+  Shot 'failed-buddy'
+  throw
+}
+if($diaryFailure){throw $diaryFailure}
