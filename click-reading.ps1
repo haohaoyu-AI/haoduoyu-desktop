@@ -403,17 +403,20 @@ function Check-NotesAndReports {
   [void](Visible '取消重点：花市挑一束花')
   [void](Visible '开始专注：花市挑一束花')
   Shot '36-star'
-  Open-Control '来自碎碎念'
+  # Both the enclosing list row and the button can expose this label.
+  $sourceButton=Visible '来自碎碎念' 'Button'
+  Trace "Origin button rectangle $sourceButton"
+  Click-Box $sourceButton '来自碎碎念'
   [void](Visible '整理碎碎念')
   [void](Visible '^碎碎念原文' '' -pattern)
   Shot '37-original'
   Escape-Panel
   Open-Control '碎碎念'
-  Open-Control '待办 0/2'
+  Click-Box (Visible '待办 0/2' 'Button') '待办 0/2'
   [void](Visible '给朋友寄书' '' -pattern)
   Shot '38-note'
-  Open-Control '待办 0/2'
-  Open-Control '整理'
+  Click-Box (Visible '待办 0/2' 'Button') '待办 0/2'
+  Click-Box (Visible '整理' 'Button') '整理'
   [void](Visible '自己划一句')
   Shot '39-pieces'
   Escape-Panel
