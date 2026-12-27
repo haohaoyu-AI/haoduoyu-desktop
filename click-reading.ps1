@@ -289,6 +289,14 @@ function Check-Diary {
   [void](Visible $archiveDay 'Button')
   Shot '16b-archive-return'
   Open-Control '关闭日历'
+  # Closing the calendar scrolls the selected diary into view, below the toolbar.
+  Shot '16b-selected-list'
+  Foreground
+  if(![ReadingInput]::SetCursorPos(($rect.Left+$rect.Width/2),($rect.Top+$rect.Height/2))){throw 'Cannot scroll diary list'}
+  Start-Sleep -Milliseconds 180
+  Foreground
+  [ReadingInput]::mouse_event(0x0800,0,0,1200,[UIntPtr]::Zero)
+  Start-Sleep -Milliseconds 950
   Open-Control '打开日历'
   [void](Visible "$month 月小结")
   [void](Visible $archiveDay 'Button')
