@@ -109,12 +109,10 @@ if (self === top && location.origin === 'https://haoduoyu.xyz' && location.pathn
   const cards = () => [...document.querySelectorAll('#books .open')];
   const readable = card => (card.getAttribute('aria-label') || '').startsWith('阅读《');
   function latest() {
-    const button = document.querySelector('#resume button');
-    const title = button?.querySelector('strong')?.textContent;
-    const all = cards();
-    // 只有微信读书记录、没有正文的书，点开是带封面的记录页。跳过它，找最近在读、有正文的那本。
-    if (button && (!all.some(card => !readable(card)) || all.some(card => card.getAttribute('aria-label') === '阅读《' + title + '》'))) return button;
-    return button ? all.find(card => readable(card) && /\d%/.test(card.querySelector('.hint')?.textContent || '')) : null;
+    // 有 #record 的新书架里，「接着读」可能是只有微信读书划线的书，还可能和有正文的书同名，光看书名分不出来。
+    // 书架按最近读的排，直接取第一本有正文、读到一半的。只有划线的书留给本人自己点。
+    if ($('record')) return cards().find(card => readable(card) && /\d%/.test(card.querySelector('.hint')?.textContent || ''));
+    return document.querySelector('#resume button');
   }
   let started = false;
   async function start(title) {

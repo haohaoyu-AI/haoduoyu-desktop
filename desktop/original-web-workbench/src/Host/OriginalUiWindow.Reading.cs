@@ -74,7 +74,8 @@ internal sealed partial class OriginalUiWindow
           const shadow=first.querySelector('.reading-host')?.shadowRoot;
           const reader=shadow?.querySelector('#reader');
           const title=reader && !reader.hidden?shadow.querySelector('#current')?.textContent||'':'';
-          if(shadow?.querySelector('dialog[open]') || first.querySelector('dialog[open]'))return {title,kept:true};
+          const typing=[...shadow?.querySelectorAll('.tutor:not([hidden]) textarea')||[]].some(box=>box.value.trim());
+          if(typing || shadow?.querySelector('dialog[open]') || first.querySelector('dialog[open]'))return {title,kept:true};
           for(let i=0;i<30 && room()===first;i++){
             window.__haoduoyuBack?.();
             await new Promise(done=>setTimeout(done,70));
@@ -136,12 +137,15 @@ internal sealed partial class OriginalUiWindow
         try {
             var title = "";
             var left = false;
+            // 工作台的书房还开着，或没问清楚：它可能接着往下读。小窗这一页只算临时的，下次打开重新接进度。
+            var shared = true;
             if (websiteReady) {
                 try {
                     if (await EvaluateWebsiteAsync(LeaveReadingRoom) is { ValueKind: JsonValueKind.Object } room) {
                         title = room.GetProperty("title").GetString() ?? "";
                         left = true;
-                    }
+                        shared = room.GetProperty("kept").GetBoolean();
+                    } else shared = false;
                 } catch (Exception ex) when (ex is InvalidOperationException or COMException or JsonException) { }
                 if (surfaceClosed || loginPage || flushingClose) return;
             }
@@ -153,7 +157,7 @@ internal sealed partial class OriginalUiWindow
                 }
                 CloseReading();
             }
-            readingStale = false;
+            readingStale = shared;
             var window = new ReadingWidgetWindow(Path.GetDirectoryName(profileDirectory)!, new WindowInteropHelper(this).Handle);
             window.WorkbenchRequested += () => {
                 if (readingWindow != window) return;

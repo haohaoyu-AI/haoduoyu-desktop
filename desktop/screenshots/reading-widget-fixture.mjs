@@ -30,7 +30,7 @@ if (existsSync(resolve(site, 'reading/ui/record.mjs'))) {
   const drive = simulatedDrive();
   env.DRIVE_ARCHIVE_AUDIO = secret;
   drive.folder('away', '微信读书', 'shelf');
-  setRecord = reading => drive.file('books', 'books.json', JSON.stringify([{id: '9001', title: '合成划线书', author: '小枚',
+  setRecord = (reading, title = '合成划线书') => drive.file('books', 'books.json', JSON.stringify([{id: '9001', title, author: '小枚',
     link: 'https://weread.qq.com/web/reader/synthetic', state: reading ? '在读' : '读完', progress: reading ? 40 : 100, minutes: 90,
     last: reading ? '2099-01-01' : '2026-01-02', thoughts: [],
     marks: [{ch: [1, '第一章'], text: '桥下的水慢慢亮起来。', date: '2026-01-02', range: '10-20'}]}]), 'away');
@@ -82,7 +82,7 @@ const server = createServer({pfx: await readFile(resolve(temp, 'website-test.pfx
     // 每走一步都换一个新的网站进程。上一步留在资料里的登录照样算数，和真网站上升级后不用重新登录一样。
     if (req.headers.cookie) req.headers.cookie = req.headers.cookie.split(/;\s*/).map(item => item.startsWith(cookieName) ? session.cookie : item).join('; ');
     if (path === '/__fixture/progress') return reply(res, progress);
-    if (path === '/__fixture/record') { setRecord(url.searchParams.has('reading')); return reply(res, {}); }
+    if (path === '/__fixture/record') { setRecord(url.searchParams.has('reading'), url.searchParams.get('title') || undefined); return reply(res, {}); }
     if (path === '/api/v1/buddy/chat/reader') return await companion(req, res, url);
     const read = ['GET', 'HEAD'].includes(req.method);
     const state = req.method === 'PUT' && path.startsWith('/api/reading/state/');

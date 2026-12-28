@@ -377,7 +377,7 @@ internal static class ReadingEvidence
             Check(Kept(),"恢复时没有抢焦点");
 
             // 10 选字问小书童，回答在小窗里看。Esc 连书童一起收，再打开还在。
-            if(fresh){await Companion();await Recent();}
+            if(fresh){await Companion();await Recent();await Kept();}
 
             // 11 进度：小窗里翻到第三回，工作台的书房接着是第三回。
             await Eval(Page,"document.querySelector('#next').click()");
@@ -502,17 +502,56 @@ internal static class ReadingEvidence
         await GoHome();
     }
 
-    // 最近在读的那本只有划线：小窗跳过它，接着读有正文的那本。
+    // 最近在读的那本只有划线，连书名都和有正文的一样：小窗仍接着读有正文的那本，划线页留给本人点。
     static async Task Recent()
     {
         if(!await OneShelf())return;
-        foreach(var reading in new[]{true,false}){
-            await Eval(Page,"fetch('/__fixture/record"+(reading?"?reading=1":"")+"').then(r=>r.ok)");
+        foreach(var title in new[]{"合成划线书",Book,""}){
+            await Eval(Page,"fetch('/__fixture/record"+(title==""?"":"?reading=1&title="+Uri.EscapeDataString(title))+"').then(r=>r.ok)");
             await GoHome();
             await Hotkey();await Ready();
             await Reach(Page,"!document.querySelector('#reader').hidden && document.querySelector('#text h1')?.textContent.includes('雨后小院')","接着读有正文的书");
-            Check((await Eval(Page,"document.querySelector('#record').hidden && document.querySelector('#resume strong')?.textContent==="+JsonSerializer.Serialize(reading?"合成划线书":Book))).GetBoolean(),
-                reading?"「接着读」排在最前的是只有划线的书，小窗仍打开有正文的那本":"恢复后「接着读」就是有正文的那本");
+            var first=(await Eval(Page,"document.querySelector('#record').hidden && document.querySelector('#books .open').getAttribute('aria-label')")).ToString();
+            if(title==""){Check(first=="阅读《"+Book+"》","恢复后排在最前的是有正文的书");continue;}
+            Check(first=="看《"+title+"》的划线","最近在读的是只有划线的《"+title+"》，小窗仍打开有正文的那本");
+            if(title!=Book)continue;
+            await Eval(Page,"document.querySelector('#back').click()");
+            await Reach(Page,"!document.querySelector('#library').hidden","回到书架");
+            await Click(Page,"document.querySelector('.open[aria-label^=\"看《\"]')");
+            await Reach(Page,"!document.querySelector('#record').hidden && document.querySelector('#reader').hidden","同名的划线页");
+            Mark("通过 同名的两张卡都在，自己点划线那张仍能看划线");
+            await Eval(Page,"document.querySelector('#record-back').click()");
+            await Reach(Page,"!document.querySelector('#library').hidden","从划线页回到书架");
+        }
+    }
+
+    // 工作台书房开着弹层时不动它。之后在工作台里往下读，再打开小窗要接新的位置，不能回到旧的那页。
+    static async Task Kept()
+    {
+        foreach(var (open,dialog,turn,chapter) in new[]{("#toc","#panel[open]","#next","灯下"),("#reader-notes,#reader-companion","dialog.companion[open]","#prev","雨后小院")}){
+            await Press(Page,"Escape",27);await Until(()=>!Shown,"收起");
+            await OpenRoom();
+            await Reach(main.Core,In("#resume button"),"继续阅读");
+            await Eval(main.Core,In("#resume button")+".click()");
+            await Reach(main.Core,In("#text h1"),"工作台打开正文");
+            await Task.Delay(300);
+            await Eval(main.Core,In(open)+".click()");
+            await Reach(main.Core,In(dialog),"工作台打开弹层");
+            await Hotkey();await Ready();
+            Check((await Eval(main.Core,"!!"+In(dialog))).GetBoolean(),"打开小窗时，工作台里开着的 "+dialog+" 没被关掉");
+            await Reach(Page,"!document.querySelector('#reader').hidden && document.querySelector('#text h1')","小窗也打开正文");
+            await Press(Page,"Escape",27);await Until(()=>!Shown,"收起");
+            await Eval(main.Core,"window.__haoduoyuBack()");
+            await Reach(main.Core,"!"+In(dialog),"弹层关闭");
+            await Eval(main.Core,In(turn)+".click()");
+            await Reach(main.Core,In("#text h1")+"?.textContent.includes('"+chapter+"')","工作台接着读");
+            await Task.Delay(1500);
+            await LeaveRoom();
+            await Hotkey();await Ready();
+            await Reach(Page,"document.querySelector('#text h1')?.textContent.includes('"+chapter+"')","小窗接上工作台的新位置",8);
+            await Task.Delay(1500);
+            var saved=await Progress();
+            Check(saved[saved.GetArrayLength()-1].GetProperty("chapter").GetInt32()==(turn=="#next"?2:1),"工作台新读到的「"+chapter+"」没有被小窗的旧位置盖掉");
         }
     }
 
