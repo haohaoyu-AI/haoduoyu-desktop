@@ -761,6 +761,9 @@ internal static class ReadingEvidence
         Mark((ok?"通过 ":"问题 没有做到：")+what);
         if(!ok)File.AppendAllText(Path.Combine(output,"issues.txt"),"没有做到："+what+Environment.NewLine);
     }
+    // 要靠网站改的几处。修好的网站用 READING_SITE_FITS=1 跑，做不到就算失败；还没修的旧网站只记下来。
+    static readonly bool Fits=Environment.GetEnvironmentVariable("READING_SITE_FITS")=="1";
+    static void Site(bool ok,string what){if(Fits)Check(ok,what);else Note(ok,what);}
     static async Task Hover(double x,double y){
         var spot=View.PointToScreen(new Point(x,y));
         SetCursorPos((int)spot.X-2,(int)spot.Y);await Task.Delay(50);SetCursorPos((int)spot.X,(int)spot.Y);
@@ -797,8 +800,8 @@ internal static class ReadingEvidence
         Check(found.GetProperty("looked").GetInt32()>15,"这段时间里确实一帧一帧看了 "+found.GetProperty("looked")+" 次");
         return found;
     }
-    // 在露出来的正文里挑一段，low 取靠下的，双击选一个词，问书童，答完再关。
-    static async Task<(double before,double open,double closed)> AskAndClose(bool low,string shot)
+    // 在露出来的正文里挑一段，low 取靠下的，双击选一个词，问书童，答完再关。turn 是关之前本人先往下翻一点。
+    static async Task<(double before,double open,double closed)> AskAndClose(bool low,string shot,bool turn=false)
     {
         await Eval(Page,"(()=>{document.querySelector('[data-spot]')?.removeAttribute('data-spot');const all=[...document.querySelectorAll('#text p')].filter(p=>{const b=p.getClientRects()[0],q=p.getBoundingClientRect();return b.top>90&&q.bottom<innerHeight-70});"+
             "all.at("+(low?"-1":"0")+").dataset.spot=''})()");
@@ -818,11 +821,19 @@ internal static class ReadingEvidence
         var bars=await Bars();
         Check(!Drawn(bars.GetProperty("head")) && !Drawn(bars.GetProperty("foot")),"书童开着时两条栏仍收着");
         await Shot(shot);
+        if(turn){
+            // 书童占着下半边，滚轮要转在上面露着的正文上。
+            await Send(Page,"Input.dispatchMouseEvent",new{type="mouseWheel",x=View.ActualWidth/2,y=90,deltaX=0,deltaY=40});
+            await Task.Delay(500);
+            double turned=await At();
+            Check(turned>open,"书童开着时自己往下翻，正文动了 "+open+" → "+turned);
+            open=turned;
+        }
         await Click(Page,"document.querySelector('.tutor:not([hidden]) header .control')");
         await Reach(Page,"!document.querySelector('.tutor:not([hidden])')","书童关闭");
         await Task.Delay(500);
         double closed=await At();
-        Mark((low?"靠下":"靠上")+"的一段：提问前 "+before+"，书童开着 "+open+"，关掉后 "+closed);
+        Mark((low?"靠下":"靠上")+"的一段"+(turn?"，中途翻动过":"")+"：提问前 "+before+"，书童开着 "+open+"，关掉后 "+closed);
         return (before,open,closed);
     }
 
@@ -873,7 +884,7 @@ internal static class ReadingEvidence
         var up=await Watched(()=>Wheel(-60,2));
         Check((await Bars()).GetProperty("bars").GetString()=="on","往上滑时网站放出两条栏");
         Mark("往上滑时一帧一帧看 "+up);
-        Note(up.GetProperty("frames").GetInt32()==0,"往上滑时，小窗里的工具栏没有闪出来（"+up.GetProperty("bars")+" 露出 "+up.GetProperty("frames")+" 帧，约 "+up.GetProperty("ms")+" 毫秒，最深 "+up.GetProperty("peak")+"）");
+        Site(up.GetProperty("frames").GetInt32()==0,"往上滑时，小窗里的工具栏没有闪出来（"+up.GetProperty("bars")+" 露出 "+up.GetProperty("frames")+" 帧，约 "+up.GetProperty("ms")+" 毫秒，最深 "+up.GetProperty("peak")+"）");
         async Task Middle(){
             foreach(var type in new[]{"mousePressed","mouseReleased"})
                 await Send(Page,"Input.dispatchMouseEvent",new{type,x=View.ActualWidth/2,y=View.ActualHeight/2,button="left",buttons=type=="mousePressed"?1:0,clickCount=1});
@@ -884,7 +895,7 @@ internal static class ReadingEvidence
         await Reach(Page,"document.querySelector('#reader').dataset.bars==='off'","点正文中间收起",5);
         var tap=await Watched(Middle);
         Check((await Bars()).GetProperty("bars").GetString()=="on" && await At()==held,"点正文中间，网站收起又放出，正文没有移动");
-        Note(tap.GetProperty("frames").GetInt32()==0,"点正文中间时，小窗里的工具栏没有闪出来（"+tap.GetProperty("bars")+" 露出 "+tap.GetProperty("frames")+" 帧，约 "+tap.GetProperty("ms")+" 毫秒，最深 "+tap.GetProperty("peak")+"）");
+        Site(tap.GetProperty("frames").GetInt32()==0,"点正文中间时，小窗里的工具栏没有闪出来（"+tap.GetProperty("bars")+" 露出 "+tap.GetProperty("frames")+" 帧，约 "+tap.GetProperty("ms")+" 毫秒，最深 "+tap.GetProperty("peak")+"）");
         if(tap.GetProperty("frames").GetInt32()>0){
             // 把闪的那一下停在第 40 毫秒，截一张图。
             await Middle();
@@ -895,13 +906,16 @@ internal static class ReadingEvidence
             await Eval(Page,"window.__held?.forEach(a=>a.finish()),true");
         }
 
-        // 2 选字提问再关掉。窄窗里书童从底部升起，靠下的一段会先让到书童上面，关掉时眼前的字不再跳。
+        // 2 选字提问再关掉。窄窗里书童从底部升起，靠下的一段会先让到书童上面。没再翻动就关上的，回到提问前那一行；自己翻动过的，留在翻到的地方。
         await Eval(Page,"document.querySelector('#viewport').scrollTop=600");await Task.Delay(1000);await Rested();
         var high=await AskAndClose(false,"15-ask-upper");
         Check(high.open==high.before && high.closed==high.before,"靠上的一段：提问、关掉，正文一直在原处");
         var deep=await AskAndClose(true,"16-ask-lower");
-        Check(deep.closed==deep.open,"靠下的一段：关掉书童时正文没有跳");
-        Note(deep.closed==deep.before,"靠下的一段：关掉书童后回到提问前的位置（差 "+(deep.closed-deep.before)+" 像素）");
+        Check(deep.open>deep.before,"靠下的一段：正文先让到书童上面");
+        Site(deep.closed==deep.before,"靠下的一段：关掉书童后回到提问前的位置（差 "+(deep.closed-deep.before)+" 像素）");
+        await Eval(Page,"document.querySelector('#viewport').scrollTop=600");await Task.Delay(1000);await Rested();
+        var moved=await AskAndClose(true,"16b-ask-turned",turn:true);
+        Check(moved.closed==moved.open,"靠下的一段：书童开着时自己翻动过，关掉后留在翻到的地方，没有被拉回去");
 
         // 3 书签、目录、从目录跳走再回来。
         await Eval(Page,"document.querySelector('#viewport').scrollTop=500");await Task.Delay(1200);
@@ -979,7 +993,7 @@ internal static class ReadingEvidence
         called=await Bars();
         Mark("宽窗从上边叫出 "+called);
         Check(Whole(called.GetProperty("head")),"宽窗里顶栏整条出现");
-        Note(Whole(called.GetProperty("foot")),"宽窗里从上边叫出工具时，底栏也是整条（露出 "+called.GetProperty("foot").GetProperty("height")+"，整条 "+called.GetProperty("foot").GetProperty("full")+" 像素）");
+        Site(Whole(called.GetProperty("foot")),"宽窗里从上边叫出工具时，底栏也是整条（露出 "+called.GetProperty("foot").GetProperty("height")+"，整条 "+called.GetProperty("foot").GetProperty("full")+" 像素）");
         await Shot("21-wide-top");
         await Rested();
         await Hover(View.ActualWidth/2,View.ActualHeight-14);
