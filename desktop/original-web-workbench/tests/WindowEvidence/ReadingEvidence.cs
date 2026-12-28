@@ -800,8 +800,8 @@ internal static class ReadingEvidence
         Check(found.GetProperty("looked").GetInt32()>15,"这段时间里确实一帧一帧看了 "+found.GetProperty("looked")+" 次");
         return found;
     }
-    // 在露出来的正文里挑一段，low 取靠下的，双击选一个词，问书童，答完再关。turn 是关之前本人先往下翻一点。
-    static async Task<(double before,double open,double closed)> AskAndClose(bool low,string shot,bool turn=false)
+    // 在露出来的正文里挑一段，low 取靠下的，双击选一个词，问书童，答完再关。turn 是关之前本人先往下翻一点，back 是翻完又翻回同一处。
+    static async Task<(double before,double open,double closed)> AskAndClose(bool low,string shot,bool turn=false,bool back=false)
     {
         await Eval(Page,"(()=>{document.querySelector('[data-spot]')?.removeAttribute('data-spot');const all=[...document.querySelectorAll('#text p')].filter(p=>{const b=p.getClientRects()[0],q=p.getBoundingClientRect();return b.top>90&&q.bottom<innerHeight-70});"+
             "all.at("+(low?"-1":"0")+").dataset.spot=''})()");
@@ -823,17 +823,18 @@ internal static class ReadingEvidence
         await Shot(shot);
         if(turn){
             // 书童占着下半边，滚轮要转在上面露着的正文上。
-            await Send(Page,"Input.dispatchMouseEvent",new{type="mouseWheel",x=View.ActualWidth/2,y=90,deltaX=0,deltaY=40});
-            await Task.Delay(500);
+            async Task Turn(int by){await Send(Page,"Input.dispatchMouseEvent",new{type="mouseWheel",x=View.ActualWidth/2,y=90,deltaX=0,deltaY=by});await Task.Delay(500);}
+            await Turn(40);
             double turned=await At();
             Check(turned>open,"书童开着时自己往下翻，正文动了 "+open+" → "+turned);
-            open=turned;
+            if(back){await Turn(-40);Check(await At()==open,"又翻回同一处 "+open);}
+            else open=turned;
         }
         await Click(Page,"document.querySelector('.tutor:not([hidden]) header .control')");
         await Reach(Page,"!document.querySelector('.tutor:not([hidden])')","书童关闭");
         await Task.Delay(500);
         double closed=await At();
-        Mark((low?"靠下":"靠上")+"的一段"+(turn?"，中途翻动过":"")+"：提问前 "+before+"，书童开着 "+open+"，关掉后 "+closed);
+        Mark((low?"靠下":"靠上")+"的一段"+(back?"，翻走又翻回来":turn?"，中途翻动过":"")+"：提问前 "+before+"，书童开着 "+open+"，关掉后 "+closed);
         return (before,open,closed);
     }
 
@@ -916,6 +917,9 @@ internal static class ReadingEvidence
         await Eval(Page,"document.querySelector('#viewport').scrollTop=600");await Task.Delay(1000);await Rested();
         var moved=await AskAndClose(true,"16b-ask-turned",turn:true);
         Check(moved.closed==moved.open,"靠下的一段：书童开着时自己翻动过，关掉后留在翻到的地方，没有被拉回去");
+        await Eval(Page,"document.querySelector('#viewport').scrollTop=600");await Task.Delay(1000);await Rested();
+        var again=await AskAndClose(true,"16c-ask-back",turn:true,back:true);
+        Check(again.closed==again.open,"靠下的一段：翻走又翻回同一处，也算自己翻动过，关掉后不动");
 
         // 3 书签、目录、从目录跳走再回来。
         await Eval(Page,"document.querySelector('#viewport').scrollTop=500");await Task.Delay(1200);
