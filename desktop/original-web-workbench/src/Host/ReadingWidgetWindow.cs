@@ -471,7 +471,9 @@ internal sealed class ReadingWidgetWindow : Window
                 if (GetWindowRect(hwnd, out var dropped)) FitMinimum(dropped);
                 Remember();
                 break;
-            case 0x02E0: // WM_DPICHANGED：WPF 会先自己缩放一次，等它做完再按记住的大小核对
+            case 0x02E0: // WM_DPICHANGED：WPF 会先自己缩放一次，等它做完再核对
+                Dispatcher.InvokeAsync(ScaleChanged, DispatcherPriority.Background);
+                break;
             case 0x007E: // WM_DISPLAYCHANGE
             case 0x001A when (long)wParam == 0x2F: // SPI_SETWORKAREA
                 Dispatcher.InvokeAsync(DisplayChanged, DispatcherPriority.Background);
@@ -490,14 +492,30 @@ internal sealed class ReadingWidgetWindow : Window
         Place();
     }
 
+    /// <summary>Win+Shift+方向键把小窗送到缩放不同的屏幕时，没有拖动的通知。那是主人要的新位置，记下来，不拉回去。</summary>
+    private void ScaleChanged()
+    {
+        if (final || !IsVisible || moving) return;
+        var raw = new Box { Left = saved.Left, Top = saved.Top, Right = saved.Right, Bottom = saved.Bottom };
+        var home = MonitorFromRect(ref raw, 0);
+        if (placed && !displaced && home != IntPtr.Zero && home != MonitorFromWindow(Handle, 2) && GetWindowRect(Handle, out var now)) {
+            FitMinimum(now);
+            Remember();
+            return;
+        }
+        Place();
+    }
+
     private void Place()
     {
         var hwnd = Handle;
         if (hwnd == IntPtr.Zero) return;
-        var wanted = saved.Right > saved.Left && saved.Bottom > saved.Top
-            ? Rescaled(new Box { Left = saved.Left, Top = saved.Top, Right = saved.Right, Bottom = saved.Bottom }) : Default();
+        var raw = new Box { Left = saved.Left, Top = saved.Top, Right = saved.Right, Bottom = saved.Bottom };
+        bool known = raw.Right > raw.Left && raw.Bottom > raw.Top;
+        var wanted = known ? Rescaled(raw) : Default();
         var target = Reachable(wanted);
-        displaced = !Same(target, wanted);
+        // 换算时会顺手收进剩下的屏幕，所以要拿没换算过的位置问「原来的地方还在不在」。不在就只算临时，不改记录。
+        displaced = !Same(target, wanted) || known && !Same(Reachable(raw), raw);
         FitMinimum(target);
         for (int i = 0; i < 2; i++) {
             if (GetWindowRect(hwnd, out var now) && Same(now, target)) break;

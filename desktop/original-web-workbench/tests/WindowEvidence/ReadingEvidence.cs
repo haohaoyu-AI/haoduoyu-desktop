@@ -646,11 +646,15 @@ internal static class ReadingEvidence
         await Press(Page,"Escape",27);await Until(()=>!Shown,"收起");
         var field=Widget!.GetType().GetField("saved",Members)!;
         var record=field.GetValue(Widget)!;
-        foreach(var (name,value) in new[]{("Left",9000),("Top",9000),("Right",9420),("Bottom",9640)})
+        foreach(var (name,value) in new[]{("Left",9000),("Top",9000),("Right",9630),("Bottom",9960),("Dpi",144)})
             record.GetType().GetProperty(name)!.SetValue(record,value);
         await Hotkey();await Ready();
         var home=System.Windows.Forms.Screen.PrimaryScreen!.WorkingArea;var now=Rect(Widget!);
         Check(now.Left>=home.Left && now.Right<=home.Right && now.Top>=home.Top && now.Bottom<=home.Bottom,"原来的显示器不在时，小窗回到看得见的地方 "+Text(now));
+        Check(Math.Abs(now.Right-now.Left-420)<=1 && Math.Abs(now.Bottom-now.Top-640)<=1,"从 150% 的屏幕换到 100% 的屏幕，大小跟着换算");
+        await Press(Page,"Escape",27);await Until(()=>!Shown,"收起");
+        var after=JsonSerializer.Serialize(field.GetValue(Widget),field.FieldType);
+        Check(after.Contains("\"Left\":9000,\"Top\":9000,\"Right\":9630,\"Bottom\":9960") && after.Contains("\"Dpi\":144"),"临时挪过来的位置没有盖掉原位置，显示器接回来还能回去");
     }
 
     static async Task CloseAll(bool widget)
