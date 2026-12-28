@@ -457,6 +457,8 @@ internal static class ReadingEvidence
         await Until(()=>!Tools,"工具收起",5);
         // 真的双击选中一个词。
         await Click(Page,"document.querySelector('#text p')",2);
+        // 新书架那版选字后自己弹菜单，书童从侧边或底部升起；线上这版要点工具栏里的「小书童」。
+        if((await Eval(Page,"!document.querySelector('#reader-companion')")).GetBoolean()){await Tutor();return;}
         await Reach(Page,"!getSelection().isCollapsed && document.documentElement.hasAttribute('data-reading-tools')","选字后出现「小书童」",6);
         var picked=(await Eval(Page,"String(getSelection())")).GetString();
         await Shot("07a-selected");
@@ -478,6 +480,27 @@ internal static class ReadingEvidence
         await Task.Delay(200);
         await Eval(Page,"[...document.querySelectorAll('.companion-confirm button')].find(b=>b.textContent==='保留草稿并关闭')?.click()");
         await Reach(Page,"!document.querySelector('dialog.companion').open","书童关闭");
+    }
+
+    static async Task Tutor()
+    {
+        await Reach(Page,"!getSelection().isCollapsed && document.querySelector('.pick-menu:not([hidden]) [data-act=ask]')","选字后弹出菜单",6);
+        var picked=(await Eval(Page,"String(getSelection())")).GetString();
+        Check((await Eval(Page,"(()=>{const b=document.querySelector('.pick-menu').getBoundingClientRect();return b.left>=0&&b.right<=innerWidth&&b.top>=0&&b.bottom<=innerHeight})()")).GetBoolean(),"选字菜单整条都在小窗里");
+        await Shot("07a-selected");
+        await Click(Page,"document.querySelector('.pick-menu [data-act=ask]')");
+        await Reach(Page,"document.querySelector('.tutor:not([hidden]) blockquote')","小书童打开");
+        Check((await Eval(Page,"document.querySelector('.tutor blockquote').textContent")).GetString()==picked,"小书童拿到选中的字「"+picked+"」");
+        await Reach(Page,"document.querySelector('.tutor .answer-text')?.textContent.includes('合成回答')","回答出现在小窗里",30);
+        Aside();
+        await Shot("07b-answer");
+        await Press(Page,"Escape",27);
+        await Until(()=>!Shown,"Esc 连书童一起收起");
+        await Hotkey();await Ready();
+        await Reach(Page,"!document.querySelector('.reading-surface').dataset.checking","重新核对登录");
+        Check((await Eval(Page,"!document.querySelector('.tutor').hidden && document.querySelector('.tutor .answer-text').textContent.includes('合成回答')")).GetBoolean(),"再打开时书童和回答都还在");
+        await Click(Page,"document.querySelector('.tutor header .control')");
+        await Reach(Page,"document.querySelector('.tutor').hidden","书童关闭");
     }
 
     static async Task Reopen(string data)

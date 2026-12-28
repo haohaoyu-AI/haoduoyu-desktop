@@ -287,9 +287,19 @@ jobs:
             ${{ runner.temp }}/release-assets/notes.md
           if-no-files-found: error
   # 阅读小窗：装好的程序配隔离的真网站书房，全新安装和从 3.11.10 升级各走一遍，截图留在产物里。
+  # 网站书房有两版：线上这版，和还没合并的新书架（网站 PR #575）。两版各走一遍，谁先上线都能用。
   reading-widget:
+    name: reading-widget (${{ matrix.site }})
     runs-on: windows-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - site: live
+            ref: 066dc37bfc9ec60eb2574a18d73577c78ac875fb # Website main, reading room and companion
+          - site: next
+            ref: 1c421c465aa6e98c2f84b5b2b98c97893573b29f # Website PR #575, one shelf, selection menu and side companion
     steps:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
@@ -311,7 +321,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: haohaoyu-AI/haoduoyu-web
-          ref: 066dc37bfc9ec60eb2574a18d73577c78ac875fb # Website main, reading room and companion
+          ref: ${{ matrix.ref }}
           path: reading-website
           persist-credentials: false
       - name: Build the isolated website with its reading room
@@ -349,7 +359,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always() && github.event_name != 'push'
         with:
-          name: windows-reading-widget
+          name: windows-reading-widget-${{ matrix.site }}
           path: ${{ runner.temp }}/reading-evidence/
           if-no-files-found: warn
   screenshots:
