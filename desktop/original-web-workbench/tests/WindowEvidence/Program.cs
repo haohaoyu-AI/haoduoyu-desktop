@@ -18,12 +18,13 @@ internal static class Program
 {
     [STAThread] static int Main(string[] args){
         if(args.Length!=4 || Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true")return 2;
+        var minutes=args[1].StartsWith("reading-",StringComparison.Ordinal)?7:4;
         using var watchdog=new System.Threading.Timer(_=>{
-            var reason="The isolated installed-window harness exceeded its four-minute deadline in "+args[1];
+            var reason="The isolated installed-window harness exceeded its "+minutes+"-minute deadline in "+args[1];
             Console.Error.WriteLine(reason);
             File.AppendAllText(Path.Combine(args[2],"watchdog.txt"),reason);
             Environment.Exit(1);
-        },null,TimeSpan.FromMinutes(4),System.Threading.Timeout.InfiniteTimeSpan);
+        },null,TimeSpan.FromMinutes(minutes),System.Threading.Timeout.InfiniteTimeSpan);
         var installed=Path.GetFullPath(args[0]);
         AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY",installed+Path.DirectorySeparatorChar);
         AssemblyLoadContext.Default.Resolving+=(_,name)=>{
@@ -54,6 +55,10 @@ internal static class Scenario
         if(phase=="login-lost-offline")data=Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"evidence-profile-login-lost");
         if(phase=="login-expired-offline")data=Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"evidence-profile-login-expired");
         if(phase=="login-offline")data=Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"evidence-profile-login-widget");
+        // 升级前、升级后和重启三步用同一份资料。
+        if(phase is "reading-before" or "reading-upgrade" or "reading-reopen")data=Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"evidence-profile-reading");
+        if(phase=="reading-two-again")data=Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"evidence-profile-reading-two");
+        if(phase.StartsWith("reading-",StringComparison.Ordinal))return ReadingEvidence.Run(app,assets,data,directory,phase);
         var profile=FileSystemTrust.PrepareProfile(data);
         if(phase=="legacy-seed")return WebsiteLegacySeed.Run(app,assets,directory);
 #if LOGIN_ACCEPTANCE

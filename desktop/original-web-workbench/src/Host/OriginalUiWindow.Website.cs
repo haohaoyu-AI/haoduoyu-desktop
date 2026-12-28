@@ -481,6 +481,7 @@ internal sealed partial class OriginalUiWindow
             """.Replace("__TOGGLE__",toggleToken));
         await core.AddScriptToExecuteOnDocumentCreatedAsync(SettingsScript);
         EnableNativeStickyEntry(core);
+        await InstallReadingEntryAsync(core, environment);
 #endif
         await InstallWebsiteFollowAsync(core);
         InstallReconnect();
@@ -577,6 +578,10 @@ internal sealed partial class OriginalUiWindow
         websiteFocusSession=default;websiteFocusKnown=false;focusReadAt=default;
         caption.Widget.IsEnabled=false;
         if(stickyWindow?.Content is Haoduoyu.NativeSticky.GlassTodoView view)view.RequireLogin(true);
+        // 只剩小窗在屏幕上时，关掉它就什么都看不到了，把登录页拿出来。
+        bool onlyReading=readingWindow is {IsVisible:true} && !IsVisible;
+        CloseReading();
+        if(onlyReading)ShowWorkspace();
 #endif
         ClearWebsiteRecovery();
         RevealContent();
@@ -608,6 +613,7 @@ internal sealed partial class OriginalUiWindow
         PauseNativeQueues();
         caption.Widget.IsEnabled=false;
         if(stickyWindow?.Content is Haoduoyu.NativeSticky.GlassTodoView pane)pane.RequireLogin(true);
+        CloseReading();
     }
 
     private bool nativeQueuesReady;

@@ -55,6 +55,7 @@ internal sealed partial class OriginalUiWindow
         if(captureTaken)taken.Add($"快速记录快捷键 {Shortcut(captureKey)} 被其他程序占用，现在按了没用，请换一个。");
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
         if(noteTaken)taken.Add("挂件碎碎念快捷键 Ctrl+Alt+N 被其他程序占用，现在按了没用。");
+        if(readingTaken)taken.Add("阅读小窗快捷键 Ctrl+Alt+B 被其他程序占用，现在按了没用。");
 #endif
         return string.Join("\n",taken);
     }

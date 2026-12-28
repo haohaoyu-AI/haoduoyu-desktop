@@ -102,7 +102,7 @@ internal sealed partial class OriginalUiWindow
           function shortcuts(section){
             picker(section,'录音快捷键','desktop-record-key',['R','M','F9'].map(key=>['Ctrl+Alt+'+key,key]),'shortcut');
             picker(section,'快速记录快捷键','desktop-capture-key',[['Ctrl+Alt+空格','Space'],['Ctrl+Alt+J','J'],['Ctrl+Alt+K','K']],'capture');
-            hint(section,'desktop-note-key').textContent='挂件碎碎念快捷键 Ctrl+Alt+N';
+            hint(section,'desktop-note-key').textContent='挂件碎碎念快捷键 Ctrl+Alt+N\n阅读小窗快捷键 Ctrl+Alt+B，按一下打开，再按一下收起';
             const status=hint(section,'desktop-shortcut-status');
             status.setAttribute('role','status');status.style.color='var(--color-danger,#ad4132)';
           }

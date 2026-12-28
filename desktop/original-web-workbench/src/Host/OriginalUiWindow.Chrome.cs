@@ -166,19 +166,64 @@ internal sealed partial class OriginalUiWindow
         await Task.Delay(TimeSpan.FromSeconds(3));
         if (!surfaceClosed && !Dispatcher.HasShutdownStarted) RevealContent();
     }
+    private bool revealing;
     private void RevealContent(){
         if(surfaceClosed || failed)return;
         // Native WebView2 windows always paint over WPF siblings, regardless of Panel.ZIndex.
         // Keep the editor and retry buttons visible throughout offline recovery, including reloads.
+        var covered=false;
 #if DESKTOP_PRODUCTION
-        browser.Visibility=websiteError is null ? Visibility.Visible : Visibility.Hidden;
-#else
-        browser.Visibility=Visibility.Visible;
+        covered=websiteError is not null;
 #endif
+        if(!covered && !revealed && windowSurface.Children.Contains(splash)){
+            if(!revealing)_=RevealFirstFrameAsync();
+            return;
+        }
+        CompleteReveal(covered);
+    }
+    private void CompleteReveal(bool covered=false){
+        browser.Margin=default;
+        browser.Visibility=covered ? Visibility.Hidden : Visibility.Visible;
         if(revealed)return;
         revealed=true;
         _=ShowWidgetTipSoonAsync();
         windowSurface.Children.Remove(splash);
+    }
+    // Resolves once the browser reports that real content has been presented, not merely that the DOM is ready.
+    private const string FirstFrame = """
+        new Promise(done => {
+          const drawn = () => performance.getEntriesByName('first-contentful-paint').length > 0;
+          const settle = () => requestAnimationFrame(() => requestAnimationFrame(() => done(true)));
+          if (drawn()) return settle();
+          new PerformanceObserver((_, watch) => { if (drawn()) { watch.disconnect(); settle(); } }).observe({ type: 'paint', buffered: true });
+        })
+        """;
+    /// <summary>网页是原生窗口，一显示就盖住开屏，而它隐藏时一帧也不画。先让它在窗口可视区外画出第一帧，再换上来，中间不露空白。
+    /// 两秒还没画出来（例如窗口最小化）就照旧直接显示，不把主人挡在开屏外。</summary>
+    private async Task RevealFirstFrameAsync(){
+        revealing=true;
+        try {
+            var aside=SystemParameters.VirtualScreenWidth+1;
+            browser.Margin=new Thickness(-aside,0,aside,0);
+            browser.Visibility=Visibility.Visible;
+            windowSurface.UpdateLayout();
+            var request=JsonSerializer.Serialize(new { expression=FirstFrame, awaitPromise=true, returnByValue=true });
+            for(var end=Environment.TickCount64+2000; !surfaceClosed && !failed && !revealed;){
+                var left=end-Environment.TickCount64;
+                if(left<=0)break;
+                try {
+                    var reply=await Core.CallDevToolsProtocolMethodAsync("Runtime.evaluate",request).WaitAsync(TimeSpan.FromMilliseconds(left));
+                    using var answer=JsonDocument.Parse(reply);
+                    if(answer.RootElement.GetProperty("result").TryGetProperty("value",out var drawn) && drawn.ValueKind==JsonValueKind.True)break;
+                } catch(Exception ex) when(ex is not OutOfMemoryException) {
+                    // The page may be navigating. Ask the new document.
+                }
+                await Task.Delay(30);
+            }
+            if(surfaceClosed || failed || revealed)return;
+            // From here on this is the ordinary reveal, with a page that already has something to show.
+            CompleteReveal();
+        } finally { revealing=false; }
     }
     private async Task ShowWidgetTipSoonAsync(){
         // Let the page settle on screen first; a widget-only launch shows it on the first ShowWorkspace.

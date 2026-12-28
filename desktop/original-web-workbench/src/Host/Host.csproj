@@ -7,6 +7,7 @@
   <Content Include="../../../../local-ui/frontend/web/core/safe-markdown.mjs;../../../../local-ui/frontend/web/core/dom.mjs" Link="RecordingsPage/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
   <AssemblyMetadata Include="BeijingBuildMinute" Value="$(DesktopBuildMinute)"/>
   <EmbeddedResource Include="DesktopWorkbench.css" LogicalName="DesktopWorkbenchCss"/>
+  <EmbeddedResource Include="ReadingWidget.js" LogicalName="ReadingWidgetJs"/>
 </ItemGroup>
 <PropertyGroup><DesktopImportAddonPath Condition="'$(DesktopImportAddonPath)' == ''">../../bundle/desktop-import.js</DesktopImportAddonPath></PropertyGroup>
 <PropertyGroup Condition="'$(DesktopProduction)' == 'true'">

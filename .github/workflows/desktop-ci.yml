@@ -286,6 +286,82 @@ jobs:
             ${{ runner.temp }}/release-assets/SHA256SUMS.txt
             ${{ runner.temp }}/release-assets/notes.md
           if-no-files-found: error
+  # 阅读小窗：装好的程序配隔离的真网站书房，全新安装和从 3.11.10 升级各走一遍，截图留在产物里。
+  # 网站书房有两版：线上这版，和还没合并的新书架（网站 PR #575）。两版各走一遍，谁先上线都能用。
+  reading-widget:
+    name: reading-widget (${{ matrix.site }})
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - site: live
+            ref: 066dc37bfc9ec60eb2574a18d73577c78ac875fb # Website main, reading room and companion
+          - site: next
+            ref: 93ff9722f7df200ca16c65e13c3f2e759ca2867a # Website PR #575, one shelf, selection menu and side companion
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: desktop/original-web-workbench/global.json
+      - run: npm ci
+        working-directory: local-ui
+      - name: Package the stable MSI
+        run: |
+          dotnet tool install wix --version 4.0.6 --tool-path "$env:RUNNER_TEMP/wix"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./desktop/original-web-workbench/packaging/Build-ReadOnlyInstaller.ps1 -Production -OutputRoot "$env:RUNNER_TEMP/desktop-package" -WixPath "$env:RUNNER_TEMP/wix/wix.exe"
+      - uses: actions/checkout@v4
+        with:
+          repository: haohaoyu-AI/haoduoyu-web
+          ref: ${{ matrix.ref }}
+          path: reading-website
+          persist-credentials: false
+      - name: Build the isolated website with its reading room
+        working-directory: reading-website
+        run: |
+          npm ci
+          npm run build
+      - uses: actions/checkout@v4
+        with:
+          repository: imniko/SetDPI
+          ref: fb11d54403d825a38c96314d081af66ca00522a9
+          path: dpi-fixture
+          persist-credentials: false
+      - uses: microsoft/setup-msbuild@v2
+      - name: Build the runner's display scale control
+        run: |
+          $source = Get-Content dpi-fixture/SetDpi.cpp -Raw
+          Set-Content dpi-fixture/SetDpi.cpp ($source.Replace('#include <cstringt.h>', '#include <cstring>'))
+          msbuild dpi-fixture/SetDpi.vcxproj /nologo /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143 "/p:OutDir=$env:RUNNER_TEMP/dpi-tool/"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Trust the isolated HTTPS fixture and keep the website and WeRead on loopback
+        run: |
+          $temp=$env:RUNNER_TEMP
+          Add-Content -LiteralPath "$env:SystemRoot/System32/drivers/etc/hosts" -Encoding ascii -Value "`r`n127.0.0.1 haoduoyu.xyz weread.qq.com`r`n::1 haoduoyu.xyz weread.qq.com"
+          ipconfig /flushdns | Out-Null
+          $cert=New-SelfSignedCertificate -DnsName 'haoduoyu.xyz' -CertStoreLocation Cert:\CurrentUser\My
+          $password=ConvertTo-SecureString 'runner-fixture' -AsPlainText -Force
+          Export-PfxCertificate -Cert $cert -FilePath "$temp/website-test.pfx" -Password $password | Out-Null
+          Export-Certificate -Cert $cert -FilePath "$temp/website-test.cer" | Out-Null
+          Import-Certificate -FilePath "$temp/website-test.cer" -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+      - name: Walk through the reading widget after a fresh install and after upgrading 3.11.10
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./desktop/original-web-workbench/packaging/Test-ReadingWidget.ps1 -Package "$env:RUNNER_TEMP/desktop-package/msi" -Website "$env:GITHUB_WORKSPACE/reading-website" -Evidence "$env:RUNNER_TEMP/reading-evidence"
+      - uses: actions/upload-artifact@v4
+        if: always() && github.event_name != 'push'
+        with:
+          name: windows-reading-widget-${{ matrix.site }}
+          path: ${{ runner.temp }}/reading-evidence/
+          if-no-files-found: warn
   screenshots:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
