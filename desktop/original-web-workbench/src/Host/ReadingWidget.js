@@ -48,7 +48,7 @@ if (self === top && location.origin === 'https://haoduoyu.xyz' && location.pathn
     turned = 0;
   }, {capture: true, passive: false});
 
-  // 工具在三种时候出现：指针靠近上下边、键盘走到工具上、指针在小窗自己的顶条上。拖选正文时不出现。
+  // 工具在三种时候出现：指针靠近上下边或右边那列按钮、键盘走到工具上、指针在小窗自己的顶条上。拖选正文时不出现。
   let edge = false, keys = false, strip = false, picked = false, shown = false, leaving = 0;
   function tools() {
     const on = edge || keys || strip || picked;
@@ -62,9 +62,15 @@ if (self === top && location.origin === 'https://haoduoyu.xyz' && location.pathn
     if (on === shown || on) { clearTimeout(leaving); leaving = 0; }
     if (on !== shown) { if (on) apply(); else leaving ||= setTimeout(apply, 450); }
   }
+  // 窗口够宽时，网站把按钮竖着排在正文右边。指针走到那一列也算靠边，工具已经出来时，从上边往下走到按钮的一路都算。
+  const atColumn = e => {
+    const box = document.querySelector('#reader[data-rail] .controls')?.getBoundingClientRect();
+    if (!box?.width) return false;
+    return shown ? e.clientX > box.left - 24 : e.clientX >= box.left && e.clientX <= box.right && e.clientY >= box.top && e.clientY <= box.bottom;
+  };
   const atEdge = e => {
     const reach = shown ? 76 : 44;
-    return e.clientY < reach || e.clientY > innerHeight - reach;
+    return e.clientY < reach || e.clientY > innerHeight - reach || atColumn(e);
   };
   addEventListener('pointermove', e => {
     if (e.buttons || e.pointerType === 'touch') return;

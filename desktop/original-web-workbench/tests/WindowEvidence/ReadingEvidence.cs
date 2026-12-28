@@ -1023,8 +1023,33 @@ internal static class ReadingEvidence
         for(int i=1;i<=8;i++){await Hover(fx+(tx-fx)*i/8,18+(ty-18)*i/8);await Task.Delay(40);}
         await Task.Delay(800);
         bool reachable=(await Eval(Page,"(()=>{const hit=document.elementFromPoint("+tx.ToString(System.Globalization.CultureInfo.InvariantCulture)+","+ty.ToString(System.Globalization.CultureInfo.InvariantCulture)+");return !!hit?.closest('#toc')&&__seen().head.opacity>.98})()")).GetBoolean();
-        Note(reachable,"指针从上边移到右边的「目录」圆按钮上，停一下，按钮还在、点得到");
+        Check(reachable,"指针从上边移到右边的「目录」圆按钮上，停一下，按钮还在、点得到");
         await Shot("25-rail-hover");
+        await Rested();
+        now=await Bars();
+        Check(!Drawn(now.GetProperty("head")) && !Drawn(now.GetProperty("foot")),"指针回到正文，右边的按钮收起");
+        // 慢慢地从上边沿着右边往下走，半路不收。
+        await Hover(tx,18);
+        await Reach(Page,"document.documentElement.hasAttribute('data-reading-tools')","指针靠近上边时工具出现",5);
+        for(int i=1;i<=6;i++){
+            await Hover(tx,18+(ty-18)*i/6);await Task.Delay(500);
+            Check((await Bars()).GetProperty("tools").GetBoolean(),"沿右边慢慢往下走，第 "+i+" 步工具还在");
+        }
+        await Rested();
+        // 正文里靠近右边的地方不叫出工具，直接移到那一列上才叫出来，点一下目录真的打开。
+        await Hover(tx-90,ty);await Task.Delay(700);
+        Check(!(await Bars()).GetProperty("tools").GetBoolean(),"指针在正文右侧，工具没有出来");
+        double still=await At();
+        await Hover(tx,ty);
+        await Reach(Page,"document.documentElement.hasAttribute('data-reading-tools')","指针直接移到右边那一列，工具出现",5);
+        await Task.Delay(800);
+        Check(await At()==still && (await Bars()).GetProperty("tools").GetBoolean(),"停在右边的按钮上，工具一直在，正文没有移动");
+        foreach(var type in new[]{"mousePressed","mouseReleased"})
+            await Send(Page,"Input.dispatchMouseEvent",new{type,x=tx,y=ty,button="left",buttons=type=="mousePressed"?1:0,clickCount=1});
+        await Reach(Page,"document.querySelector('#panel').open && document.querySelector('.contents-tabs')","点右边的「目录」，面板打开",5);
+        await Shot("25b-rail-click");
+        await Eval(Page,"document.querySelector('#close').click()");
+        await Reach(Page,"!document.querySelector('#panel').open","目录面板关闭",5);
         await Rested();
 
         // 5 工作台里的书房：右边那一列多了一个「小窗」，也要放得下。
