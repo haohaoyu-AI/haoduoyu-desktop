@@ -24,7 +24,7 @@ function Get-InstalledApp {
 function Invoke-Phase($phase) {
     $app=Get-InstalledApp
     $server=$null
-    $account=switch ($phase) {'reading-fresh' {'fresh'} 'reading-draft' {'draft'} 'reading-two' {'two'} 'reading-two-again' {'two'} default {'upgrade'}}
+    $account=switch ($phase) {'reading-fresh' {'fresh'} 'reading-draft' {'draft'} 'reading-bars' {'bars'} 'reading-two' {'two'} 'reading-two-again' {'two'} default {'upgrade'}}
     Remove-Item "$temp/website-ready.txt" -ErrorAction SilentlyContinue
     try {
         $server=Start-Process node -PassThru -WindowStyle Hidden -ArgumentList @("$env:GITHUB_WORKSPACE/desktop/screenshots/reading-widget-fixture.mjs",$Website,$temp,$account) -RedirectStandardError "$temp/reading-fixture-errors.txt" -RedirectStandardOutput "$temp/reading-fixture-log.txt"
@@ -43,7 +43,10 @@ function Invoke-Phase($phase) {
 }
 $failed=@()
 Invoke-Installer i $candidate
-foreach ($phase in 'reading-fresh','reading-draft') {try {Invoke-Phase $phase} catch {Write-Warning $_; $failed+=$phase}}
+$fresh=@('reading-fresh','reading-draft')
+# 网站 348 起阅读页的两条栏会自己收放，另走一遍。
+if (Test-Path (Join-Path $Website 'reading/ui/bars.mjs')) {$fresh+='reading-bars'}
+foreach ($phase in $fresh) {try {Invoke-Phase $phase} catch {Write-Warning $_; $failed+=$phase}}
 # 「桌面挂件」和「阅读小窗」一起用，再重启核对各自的位置、置顶和没交出去的字。
 try {
     Invoke-Phase 'reading-two'

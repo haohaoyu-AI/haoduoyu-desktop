@@ -287,7 +287,7 @@ jobs:
             ${{ runner.temp }}/release-assets/notes.md
           if-no-files-found: error
   # 阅读小窗：装好的程序配隔离的真网站书房，全新安装和从 3.11.10 升级各走一遍，截图留在产物里。
-  # 网站书房有两版：线上这版，和还没合并的新书架（网站 PR #575）。两版各走一遍，谁先上线都能用。
+  # 网站书房有三版：最早上线的、新书架（网站 336，PR #575）、新阅读页（网站 348，PR #590）。各走一遍，网站往前走或退回都能用。
   reading-widget:
     name: reading-widget (${{ matrix.site }})
     runs-on: windows-latest
@@ -300,6 +300,8 @@ jobs:
             ref: 066dc37bfc9ec60eb2574a18d73577c78ac875fb # Website main, reading room and companion
           - site: next
             ref: 93ff9722f7df200ca16c65e13c3f2e759ca2867a # Website PR #575, one shelf, selection menu and side companion
+          - site: '348'
+            ref: e895aa3d40af67b7603e7bfc9305440de7187b83 # Website 348 (PR #590), restyled reader with folding bars and contents panel
     steps:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
