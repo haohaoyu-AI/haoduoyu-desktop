@@ -299,7 +299,7 @@ jobs:
           - site: live
             ref: 066dc37bfc9ec60eb2574a18d73577c78ac875fb # Website main, reading room and companion
           - site: next
-            ref: 1c421c465aa6e98c2f84b5b2b98c97893573b29f # Website PR #575, one shelf, selection menu and side companion
+            ref: 93ff9722f7df200ca16c65e13c3f2e759ca2867a # Website PR #575, one shelf, selection menu and side companion
     steps:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
