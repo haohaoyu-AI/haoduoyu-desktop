@@ -8,7 +8,7 @@ import {pathToFileURL} from 'node:url';
 import {randomUUID} from 'node:crypto';
 
 if (process.env.GITHUB_ACTIONS !== 'true' || process.env.RUNNER_OS !== 'Windows') throw Error('Windows Actions only');
-const [site, temp] = process.argv.slice(2);
+const [site, temp, account] = process.argv.slice(2);
 const load = path => import(pathToFileURL(resolve(site, path)));
 const {fixture} = await load('tests/harness.mjs');
 const {openReadingDB} = await load('reading/tests/server-db.mjs');
@@ -43,6 +43,13 @@ const cookieName = session.cookie.slice(0, session.cookie.indexOf('=') + 1);
 const loggedIn = req => (req.headers.cookie || '').split(/;\s*/).includes(session.cookie);
 const reply = (res, data, status = 200) => res.writeHead(status, {'Content-Type': 'application/json', 'Cache-Control': 'private, no-store'}).end(JSON.stringify(data));
 const grant = randomUUID();
+// 真网站上账号编号不会变，本机的书按它分开存。这里每走一步都重开网站进程，所以把编号和进度接上。
+const scope = '5'.repeat(64), kept = resolve(temp, 'reading-state-' + account + '.json');
+let ownScope = '';
+const states = new Map(existsSync(kept) ? JSON.parse(await readFile(kept, 'utf8')) : []);
+for (const s of states.values()) await env.READING_DB.prepare(`INSERT INTO reading_state
+  (owner_id, id, saved, chapter, offset, progress, updated_at, revision) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+  .bind(owner, s.id, Number(s.saved), s.chapter, s.offset, s.progress, s.updatedAt, s.revision).all();
 const asked = new Map();
 let progress = [];
 async function body(req) {
@@ -84,10 +91,22 @@ const server = createServer({pfx: await readFile(resolve(temp, 'website-test.pfx
     const sent = state ? await body(req) : undefined;
     const headers = new Headers();
     for (const [name, value] of Object.entries(req.headers)) if (!['host', 'connection', 'content-length'].includes(name)) headers.set(name, String(value));
+    if (headers.get('x-reading-owner') === scope) headers.set('x-reading-owner', ownScope);
     const result = await worker.fetch(new Request(app.origin + path + url.search, {method: req.method, headers, body: sent}), env);
-    const data = Buffer.from(await result.arrayBuffer());
-    if (state && result.ok) progress.push(JSON.parse(data).item);
+    let data = Buffer.from(await result.arrayBuffer());
+    if (state && result.ok) {
+      const {item} = JSON.parse(data);
+      progress.push(item);
+      states.set(item.id, item);
+      await writeFile(kept, JSON.stringify([...states]));
+    }
     const out = Object.fromEntries(result.headers);
+    if (path === '/api/reading/session' && result.ok) {
+      const reply = JSON.parse(data);
+      ownScope = reply.scope;
+      data = Buffer.from(JSON.stringify({...reply, scope}));
+      delete out['content-length'];
+    }
     // 首页每次都带上合成账号的登录，等于这台电脑登录过。小窗自己从不下发登录。
     if (path === '/') out['set-cookie'] = session.cookie + '; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=1800';
     res.writeHead(result.status, out).end(data);

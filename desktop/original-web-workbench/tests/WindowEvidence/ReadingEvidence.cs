@@ -340,6 +340,8 @@ internal static class ReadingEvidence
             // 7 最窄 320×480，工具放得下，正文不横向滚动。
             Widget!.Width=200;Widget.Height=300;await Task.Delay(500);
             Check(Math.Abs(Widget.ActualWidth-320)<1 && Math.Abs(Widget.ActualHeight-480)<1,"最小停在 320×480");
+            Run(Widget,"TakeFocus");
+            await Reach(Page,"document.hasFocus()","窄窗有键盘焦点",5);
             await Eval(Page,"document.querySelector('#reader .reader-bar button').focus({focusVisible:true})");
             await Reach(Page,"document.documentElement.hasAttribute('data-reading-tools')","窄窗工具出现",5);
             var fits=await Eval(Page,"(()=>{const v=document.querySelector('#viewport');return {wide:document.documentElement.scrollWidth-innerWidth,text:v.scrollWidth-v.clientWidth,"+

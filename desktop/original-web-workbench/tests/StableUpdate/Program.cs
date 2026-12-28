@@ -182,7 +182,8 @@ internal static class Program
                 window.AddUpdateMenuItem(menu);
                 if(menu.Items.Count==0 || !menu.Items[0].Enabled)throw new IOException("No tray update entry");
                 await Wait(()=>loginLoaded && card.Install.IsVisible && card.Message.Text=="3.11.10 → 3.12.0");
-                if(window.Ready.IsCompletedSuccessfully || Panel.GetZIndex(card)<=0)throw new IOException("Expected login under update card");
+                // 3.11.10 起更新条自己占一行，不再盖在网页上面。
+                if(window.Ready.IsCompletedSuccessfully || Grid.GetRow(card)!=1)throw new IOException("Expected login above update card: ready "+window.Ready.Status+", row "+Grid.GetRow(card));
                 if(fixture.Downloads!=1)throw new IOException("Published updater download count: "+fixture.Downloads);
                 Shot(evidence,"10-published-3111-ready");
                 File.WriteAllText(Path.Combine(evidence,"update-directory.txt"),Path.Combine(root,"Updates"));

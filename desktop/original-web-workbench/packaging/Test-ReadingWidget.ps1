@@ -26,7 +26,7 @@ function Invoke-Phase($phase) {
     $server=$null
     Remove-Item "$temp/website-ready.txt" -ErrorAction SilentlyContinue
     try {
-        $server=Start-Process node -PassThru -WindowStyle Hidden -ArgumentList @("$env:GITHUB_WORKSPACE/desktop/screenshots/reading-widget-fixture.mjs",$Website,$temp) -RedirectStandardError "$temp/reading-fixture-errors.txt" -RedirectStandardOutput "$temp/reading-fixture-log.txt"
+        $server=Start-Process node -PassThru -WindowStyle Hidden -ArgumentList @("$env:GITHUB_WORKSPACE/desktop/screenshots/reading-widget-fixture.mjs",$Website,$temp,$(if ($phase -eq 'reading-fresh') {'fresh'} else {'upgrade'})) -RedirectStandardError "$temp/reading-fixture-errors.txt" -RedirectStandardOutput "$temp/reading-fixture-log.txt"
         $deadline=[DateTime]::UtcNow.AddMinutes(2)
         while (!(Test-Path "$temp/website-ready.txt")) {
             if ($server.HasExited -or [DateTime]::UtcNow -gt $deadline) {throw ('Reading website did not start: '+(Get-Content "$temp/reading-fixture-errors.txt" -Raw))}
