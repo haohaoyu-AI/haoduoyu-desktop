@@ -377,7 +377,7 @@ internal static class ReadingEvidence
             Check(Kept(),"恢复时没有抢焦点");
 
             // 10 选字问小书童，回答在小窗里看。Esc 连书童一起收，再打开还在。
-            if(fresh){await Companion();await Recent();await Kept();}
+            if(fresh){await Companion();await Recent();await SharedRoom();}
 
             // 11 进度：小窗里翻到第三回，工作台的书房接着是第三回。
             await Eval(Page,"document.querySelector('#next').click()");
@@ -526,7 +526,7 @@ internal static class ReadingEvidence
     }
 
     // 工作台书房开着弹层时不动它。之后在工作台里往下读，再打开小窗要接新的位置，不能回到旧的那页。
-    static async Task Kept()
+    static async Task SharedRoom()
     {
         foreach(var (open,dialog,turn,chapter) in new[]{("#toc","#panel[open]","#next","灯下"),("#reader-notes,#reader-companion","dialog.companion[open]","#prev","雨后小院")}){
             await Press(Page,"Escape",27);await Until(()=>!Shown,"收起");
