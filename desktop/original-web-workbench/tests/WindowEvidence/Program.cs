@@ -57,6 +57,7 @@ internal static class Scenario
         if(phase=="login-offline")data=Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"evidence-profile-login-widget");
         // 升级前、升级后和重启三步用同一份资料。
         if(phase is "reading-before" or "reading-upgrade" or "reading-reopen")data=Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"evidence-profile-reading");
+        if(phase=="reading-two-again")data=Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"evidence-profile-reading-two");
         if(phase.StartsWith("reading-",StringComparison.Ordinal))return ReadingEvidence.Run(app,assets,data,directory,phase);
         var profile=FileSystemTrust.PrepareProfile(data);
         if(phase=="legacy-seed")return WebsiteLegacySeed.Run(app,assets,directory);

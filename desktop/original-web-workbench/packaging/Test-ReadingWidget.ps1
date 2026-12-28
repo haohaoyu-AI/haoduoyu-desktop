@@ -1,5 +1,5 @@
 param([Parameter(Mandatory)][string]$Package,[Parameter(Mandatory)][string]$Website,[Parameter(Mandatory)][string]$Evidence)
-# 阅读小窗验收：全新安装一遍；再从正式发布的 3.11.10 升级一遍，书和进度都要在；最后重启核对位置。
+# 阅读小窗验收：全新安装一遍；再从正式发布的 3.11.10 升级一遍，书和进度都要在；最后重启核对位置。另外核对它和桌面挂件互不影响。
 # 只在一次性的 Windows runner 上跑，网站是 127.0.0.1 上的隔离副本，书和回答都是合成的。
 $ErrorActionPreference='Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows') {throw 'Temporary Windows runner required'}
@@ -24,16 +24,17 @@ function Get-InstalledApp {
 function Invoke-Phase($phase) {
     $app=Get-InstalledApp
     $server=$null
+    $account=switch ($phase) {'reading-fresh' {'fresh'} 'reading-draft' {'draft'} 'reading-two' {'two'} 'reading-two-again' {'two'} default {'upgrade'}}
     Remove-Item "$temp/website-ready.txt" -ErrorAction SilentlyContinue
     try {
-        $server=Start-Process node -PassThru -WindowStyle Hidden -ArgumentList @("$env:GITHUB_WORKSPACE/desktop/screenshots/reading-widget-fixture.mjs",$Website,$temp,$(if ($phase -eq 'reading-fresh') {'fresh'} else {'upgrade'})) -RedirectStandardError "$temp/reading-fixture-errors.txt" -RedirectStandardOutput "$temp/reading-fixture-log.txt"
+        $server=Start-Process node -PassThru -WindowStyle Hidden -ArgumentList @("$env:GITHUB_WORKSPACE/desktop/screenshots/reading-widget-fixture.mjs",$Website,$temp,$account) -RedirectStandardError "$temp/reading-fixture-errors.txt" -RedirectStandardOutput "$temp/reading-fixture-log.txt"
         $deadline=[DateTime]::UtcNow.AddMinutes(2)
         while (!(Test-Path "$temp/website-ready.txt")) {
             if ($server.HasExited -or [DateTime]::UtcNow -gt $deadline) {throw ('Reading website did not start: '+(Get-Content "$temp/reading-fixture-errors.txt" -Raw))}
             Start-Sleep -Milliseconds 300
         }
         $folder=New-Item -ItemType Directory -Force (Join-Path $Evidence $phase)
-        dotnet run --project (Join-Path $PSScriptRoot '../tests/WindowEvidence/WindowEvidence.csproj') -c Release "-p:AppDir=$app" -- $app $phase $folder.FullName unused
+        dotnet run --project (Join-Path $PSScriptRoot '../tests/WindowEvidence/WindowEvidence.csproj') -c Release "-p:WidgetAcceptance=$($phase -ne 'reading-before')" "-p:AppDir=$app" -- $app $phase $folder.FullName unused
         if ($LASTEXITCODE) {throw "Reading widget walkthrough failed: $phase"}
     } finally {
         if ($server) {Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue}
@@ -42,7 +43,12 @@ function Invoke-Phase($phase) {
 }
 $failed=@()
 Invoke-Installer i $candidate
-try {Invoke-Phase 'reading-fresh'} catch {Write-Warning $_; $failed+='reading-fresh'}
+foreach ($phase in 'reading-fresh','reading-draft') {try {Invoke-Phase $phase} catch {Write-Warning $_; $failed+=$phase}}
+# 「桌面挂件」和「阅读小窗」一起用，再重启核对各自的位置、置顶和没交出去的字。
+try {
+    Invoke-Phase 'reading-two'
+    Invoke-Phase 'reading-two-again'
+} catch {Write-Warning $_; $failed+='reading-two'}
 Invoke-Installer x $candidate
 Invoke-Installer i $previous
 Invoke-Phase 'reading-before'

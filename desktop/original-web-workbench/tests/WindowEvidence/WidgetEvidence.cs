@@ -240,8 +240,13 @@ internal static class WidgetEvidence
                 Shot(Path.Combine(directory,"widget-note-unsynced.png"));
             } finally {File.Delete(flag);}
             Click((Button)view.FindName("NoticeIcon"));
-            await Wait(()=>((TextBlock)view.FindName("WidgetFeedback")).Text.Contains("已传到网站") && !((Button)view.FindName("NoticeIcon")).IsVisible &&
-                !Descendants<TextBlock>(notes).Any(t=>t.IsVisible && t.Text=="未同步"),"retry confirmed and pending badge cleared");
+            // 提示只留 5 秒，图标和「未同步」要等列表重读完才收；两样都要看到，但不要求在同一刻。
+            await Wait(()=>((TextBlock)view.FindName("WidgetFeedback")).Text.Contains("已传到网站"),"retry confirmed");
+            await Wait(()=>!((Button)view.FindName("NoticeIcon")).IsVisible &&
+                !Descendants<TextBlock>(notes).Any(t=>t.IsVisible && t.Text=="未同步"),"pending badge cleared after retry");
+            var resent=await evaluate("fetch('/api/v1/note-entries?category=life&date='+new Date(Date.now()+28800000).toISOString().slice(0,10),{cache:'no-store'}).then(r=>r.json()).then(r=>r.data)");
+            if(resent.GetProperty("entries").EnumerateArray().Count(n=>n.GetProperty("text").GetString()=="网站无法确认时保留的原文")!=1)
+                throw new IOException("Retry must leave exactly one copy on the website");
             ((ScrollViewer)view.FindName("NoteScroll")).ScrollToEnd();await Task.Delay(150);
             Shot(Path.Combine(directory,"widget-note-retried.png"));
             await SplitEditors(main,widget,view,input,directory);

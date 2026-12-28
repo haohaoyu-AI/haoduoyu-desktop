@@ -45,7 +45,7 @@ const reply = (res, data, status = 200) => res.writeHead(status, {'Content-Type'
 const grant = randomUUID();
 // 真网站上账号编号不会变，本机的书按它分开存。这里每走一步都重开网站进程，所以把编号和进度接上。
 const scope = '5'.repeat(64), kept = resolve(temp, 'reading-state-' + account + '.json');
-let ownScope = '';
+let ownScope = '', ownRecords = '';
 const states = new Map(existsSync(kept) ? JSON.parse(await readFile(kept, 'utf8')) : []);
 for (const s of states.values()) await env.READING_DB.prepare(`INSERT INTO reading_state
   (owner_id, id, saved, chapter, offset, progress, updated_at, revision) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
@@ -92,6 +92,7 @@ const server = createServer({pfx: await readFile(resolve(temp, 'website-test.pfx
     const headers = new Headers();
     for (const [name, value] of Object.entries(req.headers)) if (!['host', 'connection', 'content-length'].includes(name)) headers.set(name, String(value));
     if (headers.get('x-reading-owner') === scope) headers.set('x-reading-owner', ownScope);
+    for (const name of ['x-diary-owner', 'x-todo-owner', 'x-recording-owner']) if (headers.get(name) === scope) headers.set(name, ownRecords);
     const result = await worker.fetch(new Request(app.origin + path + url.search, {method: req.method, headers, body: sent}), env);
     let data = Buffer.from(await result.arrayBuffer());
     if (state && result.ok) {
@@ -105,6 +106,13 @@ const server = createServer({pfx: await readFile(resolve(temp, 'website-test.pfx
       const reply = JSON.parse(data);
       ownScope = reply.scope;
       data = Buffer.from(JSON.stringify({...reply, scope}));
+      delete out['content-length'];
+    }
+    // 桌面挂件没交出去的字、录音也按账号编号分开存，同样要接上，否则重启后算作另一个账号的旧内容。
+    if (path === '/api/v1/auth/me' && result.ok) {
+      const reply = JSON.parse(data);
+      if (reply.data?.recordingScope) { ownRecords = reply.data.recordingScope; reply.data.recordingScope = scope; }
+      data = Buffer.from(JSON.stringify(reply));
       delete out['content-length'];
     }
     // 首页每次都带上合成账号的登录，等于这台电脑登录过。小窗自己从不下发登录。

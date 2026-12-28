@@ -31,7 +31,10 @@ internal static class ReadingEvidence
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd,out Box box);
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hwnd,IntPtr after,int x,int y,int w,int h,uint flags);
     [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr hwnd);
-    [DllImport("user32.dll",EntryPoint="SystemParametersInfoW")] static extern bool SetWorkArea(uint action,uint zero,ref Box area,uint flags);
+    [StructLayout(LayoutKind.Sequential)] struct BarData { public int Size; public IntPtr Hwnd; public uint Callback,Edge; public Box Area; public IntPtr State; }
+    [DllImport("shell32.dll")] static extern UIntPtr SHAppBarMessage(uint message,ref BarData data);
+    [DllImport("user32.dll",EntryPoint="SendMessageW")] static extern IntPtr SendMessage(IntPtr hwnd,uint message,IntPtr wParam,IntPtr lParam);
+    [DllImport("user32.dll")] static extern bool GetLayeredWindowAttributes(IntPtr hwnd,out uint key,out byte alpha,out uint flags);
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
     [DllImport("user32.dll")] static extern bool SetCursorPos(int x,int y);
@@ -212,6 +215,11 @@ internal static class ReadingEvidence
         main=new OriginalUiWindow(assets,profile,Path.Combine(data,"Recovery"),false){Title="好多鱼工作台"};
         typeof(OriginalUiWindow).GetProperty("LiveWebsite",Members)!.SetValue(main,true);
         typeof(OriginalUiWindow).GetProperty("IsolatedWebsiteFixture",Members)!.SetValue(main,true);
+#if WIDGET_ACCEPTANCE
+        if(phase.StartsWith("reading-two",StringComparison.Ordinal))
+            main.AttachRecorder(new Haoduoyu.OriginalUi.Recorder.WidgetRecorder(data,_=>new SteadyTone(),new System.Net.Http.HttpClient(new NoNetwork())));
+        else
+#endif
         Run(main,"StartRecorderQueue",data);
         int exit=1;
         main.Loaded+=async(_,_)=>{
@@ -220,6 +228,9 @@ internal static class ReadingEvidence
                 switch(phase){
                 case "reading-before": await Import(); await LeaveRoom(); break;
                 case "reading-reopen": await Reopen(data); break;
+                case "reading-draft": await DraftText(); break;
+                case "reading-two": await TwoWidgets(data); break;
+                case "reading-two-again": await TwoAgain(data); break;
                 default: await Walk(data,phase=="reading-fresh"); break;
                 }
                 await CloseAll(phase!="reading-before");
@@ -567,6 +578,85 @@ internal static class ReadingEvidence
         }
     }
 
+    // 草稿正文：真的打字，点网站自己的「保留草稿并关闭」，再打开时逐字比对。小窗和工作台的书房各核对一次。
+    static async Task DraftText()
+    {
+        const string text="合成草稿：雨停了，檐下还有灯。\n第二行  留两个空格，標點「」——🌧";
+        const string small="document";
+        string All(string root,string selector)=>"[..."+root+".querySelectorAll("+JsonSerializer.Serialize(selector)+")]";
+        string Named(string root,string name)=>All(root,"dialog.companion[open] button")+".find(b=>b.textContent==='"+name+"')";
+        string Box(string root)=>All(root,"dialog.companion[open] label")+".find(l=>/^我的(感悟|想法)/.test(l.textContent))?.querySelector('textarea')";
+        async Task<string> Fields(CoreWebView2 core,string root)=>(await Eval(core,"JSON.stringify("+All(root,"dialog.companion[open] textarea")+".map(t=>[t.closest('label')?.firstChild.textContent,t.value]))")).GetString()!;
+        async Task Keep(CoreWebView2 core,string root)
+        {
+            await Click(core,Named(root,"关闭"));
+            await Reach(core,Named(root,"保留草稿并关闭"),"网站先问一句",5);
+            await Click(core,Named(root,"保留草稿并关闭"));
+            await Reach(core,"!"+root+".querySelector('dialog.companion[open]') && !"+root+".querySelector('dialog.companion textarea')","面板关闭，编辑框也清掉了",5);
+        }
+        async Task Again(CoreWebView2 core,string root,bool side)
+        {
+            await Eval(core,root+".querySelector('"+(side?"#reader-notes":"#reader-companion")+"').click()");
+            if(side){
+                await Reach(core,All(root,"dialog.companion[open] button")+".some(b=>b.textContent.startsWith('继续草稿'))","笔记里有「继续草稿」");
+                await Click(core,All(root,"dialog.companion[open] button")+".find(b=>b.textContent.startsWith('继续草稿'))");
+            }
+            await Reach(core,Box(root),"草稿重新打开");
+        }
+        async Task Same(CoreWebView2 core,string root,string expected,string where)
+        {
+            var now=await Fields(core,root);
+            Mark(where+" "+now);
+            Check((await Eval(core,Box(root)+".value")).GetString()==text && now==expected,where+"：草稿和原文逐字一致");
+        }
+
+        await Import();
+        main.Activate();SetForegroundWindow(Hwnd(main));
+        await Click(main.Core,In("#reader [data-desktop-reading]"));
+        await Ready();
+        await Reach(Page,"!document.querySelector('#reader').hidden && document.querySelector('#text h1')?.textContent.includes('雨后小院')","小窗打开正文");
+        bool side=(await Eval(Page,"!document.querySelector('#reader-companion')")).GetBoolean();
+        await Click(Page,"document.querySelector('#text p')",2);
+        if(side){
+            await Reach(Page,"document.querySelector('.pick-menu:not([hidden]) [data-act=think]')","选字后弹出菜单",6);
+            await Click(Page,"document.querySelector('.pick-menu:not([hidden]) [data-act=think]')");
+        }else{
+            await Reach(Page,"!getSelection().isCollapsed && document.documentElement.hasAttribute('data-reading-tools')","选字后出现「小书童」",6);
+            await Click(Page,"document.querySelector('#reader-companion')");
+        }
+        await Reach(Page,Box(small),"打开写想法");
+        await Task.Delay(300);
+        await Eval(Page,Box(small)+".focus()");
+        await Send(Page,"Input.insertText",new{text});
+        await Reach(Page,Box(small)+".value.length>0","打上字",5);
+        var expected=await Fields(Page,small);
+        Check((await Eval(Page,Box(small)+".value")).GetString()==text,"关掉前就是这段合成原文");
+        await Keep(Page,small);
+        await Again(Page,small,side);
+        await Same(Page,small,expected,"小窗点「保留草稿并关闭」后再打开");
+        await Shot("draft-widget");
+        await Keep(Page,small);
+        await Press(Page,"Escape",27);await Until(()=>!Shown,"收起");
+
+        await OpenRoom();
+        await Reach(main.Core,In("#resume button"),"继续阅读");
+        await Eval(main.Core,In("#resume button")+".click()");
+        await Reach(main.Core,In("#text h1"),"工作台打开正文");
+        await Task.Delay(300);
+        await Again(main.Core,Room,side);
+        await Same(main.Core,Room,expected,"工作台书房打开同一份草稿");
+        // 和共用书房那一段一样，从返回键进到网站的确认。
+        await Eval(main.Core,"window.__haoduoyuBack()");
+        await Reach(main.Core,Named(Room,"保留草稿并关闭"),"返回时网站先问一句",5);
+        await Click(main.Core,Named(Room,"保留草稿并关闭"));
+        await Reach(main.Core,"!"+In("dialog.companion[open]"),"工作台面板关闭",5);
+        await Again(main.Core,Room,side);
+        await Same(main.Core,Room,expected,"工作台点「保留草稿并关闭」后再打开");
+        await Shot("draft-workbench",main);
+        await Keep(main.Core,Room);
+        await LeaveRoom();
+    }
+
     static async Task Companion()
     {
         await Eval(Page,"document.querySelector('#viewport').scrollTop=0");
@@ -631,6 +721,8 @@ internal static class ReadingEvidence
         }
     }
 
+    static Drawing.Rectangle WorkArea()=>System.Windows.Forms.Screen.FromHandle(Hwnd(Widget!)).WorkingArea;
+
     static async Task Reopen(string data)
     {
         using var saved=JsonDocument.Parse(File.ReadAllText(Directory.EnumerateFiles(data,"reading-widget.json",SearchOption.AllDirectories).Single()));
@@ -656,10 +748,19 @@ internal static class ReadingEvidence
                 box=Rect(Widget!);
 
                 // 工作区比最小高度还矮：小窗让到工作区那么高，顶条和底栏都够得着；工作区恢复后回到原来的大小。
-                var full=new Box{Left=work.Left,Top=work.Top,Right=work.Right,Bottom=work.Bottom};
-                var low=full;low.Bottom=low.Top+(int)(480*scale)-40;
-                Check(SetWorkArea(0x2F,0,ref low,2),"工作区压矮");
+                // 直接改工作区系统只回成功、并不生效。像真的程序那样在底边停一条应用栏，系统自己让出高度。
+                var low=new Box{Left=work.Left,Top=work.Top,Right=work.Right,Bottom=work.Top+(int)(480*scale)-40};
+                var bar=new Window{Title="验收应用栏",WindowStyle=WindowStyle.None,ResizeMode=ResizeMode.NoResize,ShowInTaskbar=false,ShowActivated=false,Background=Brushes.SlateGray};
+                bar.Show();
+                var dock=new BarData{Size=Marshal.SizeOf<BarData>(),Hwnd=Hwnd(bar),Callback=0x8001,Edge=3,Area=new Box{Left=work.Left,Top=low.Bottom,Right=work.Right,Bottom=work.Bottom}};
                 try{
+                    SHAppBarMessage(0,ref dock);SHAppBarMessage(2,ref dock);
+                    dock.Area.Top=low.Bottom;
+                    SHAppBarMessage(3,ref dock);
+                    SetWindowPos(dock.Hwnd,IntPtr.Zero,dock.Area.Left,dock.Area.Top,dock.Area.Right-dock.Area.Left,dock.Area.Bottom-dock.Area.Top,0x14);
+                    await Until(()=>WorkArea().Bottom<=low.Bottom,"系统把工作区让矮",8);
+                    low.Bottom=WorkArea().Bottom;
+                    Mark("工作区压矮到 "+WorkArea());
                     await Until(()=>Rect(Widget!).Bottom<=low.Bottom,"小窗收进压矮的工作区",8);
                     await Task.Delay(500);
                     Mark("最小高度要 "+480*scale+" 像素，工作区只有 "+(low.Bottom-low.Top)+"，小窗 "+Text(Rect(Widget!)));
@@ -669,15 +770,16 @@ internal static class ReadingEvidence
                     await Reach(Page,"document.hasFocus()","有键盘焦点",5);
                     await Eval(Page,"document.querySelector('#toc').focus({focusVisible:true})");
                     await Reach(Page,"document.documentElement.hasAttribute('data-reading-tools')","工具出现",5);
-                    var bar=await Eval(Page,"(()=>{const b=document.querySelector('#reader>.pager').getBoundingClientRect();return {top:b.top,bottom:b.bottom,height:innerHeight}})()");
-                    Check(bar.GetProperty("bottom").GetDouble()<=bar.GetProperty("height").GetDouble()+.5 && bar.GetProperty("top").GetDouble()>0 &&
+                    var pager=await Eval(Page,"(()=>{const b=document.querySelector('#reader>.pager').getBoundingClientRect();return {top:b.top,bottom:b.bottom,height:innerHeight}})()");
+                    Check(pager.GetProperty("bottom").GetDouble()<=pager.GetProperty("height").GetDouble()+.5 && pager.GetProperty("top").GetDouble()>0 &&
                         View.PointToScreen(new Point(0,View.ActualHeight)).Y<=low.Bottom,"工作区不够高时，底栏也整条在屏幕里");
                     await Click(Page,"document.querySelector('#toc')");
                     await Reach(Page,"document.querySelector('#panel').open","底栏的「目录」点得到",5);
                     await Eval(Page,"document.querySelector('#close').click()");
                     await Shot("10-low-work-area");
                     await Steady(lowArea,"工作区不够高时");
-                }finally{SetWorkArea(0x2F,0,ref full,2);}
+                }finally{SHAppBarMessage(1,ref dock);bar.Close();}
+                await Until(()=>WorkArea()==work,"系统恢复工作区",8);
                 await Until(()=>Text(Rect(Widget!))==Text(box),"工作区恢复后小窗回到原来的位置和大小",8);
                 Mark("通过 工作区恢复后小窗回到原来的位置和大小");
             }finally{await RunnerDisplay.SetScale(100);await Task.Delay(1500);}
@@ -696,6 +798,191 @@ internal static class ReadingEvidence
         var after=JsonSerializer.Serialize(field.GetValue(Widget),field.FieldType);
         Check(after.Contains("\"Left\":9000,\"Top\":9000,\"Right\":9630,\"Bottom\":9960") && after.Contains("\"Dpi\":144"),"临时挪过来的位置没有盖掉原位置，显示器接回来还能回去");
     }
+
+    // ---- 「桌面挂件」（里面有「待办」「碎碎念」两页）和「阅读小窗」是两扇各自独立的窗 ----
+    static Window? Board=>Get(main,"stickyWindow") as Window;
+    static T Part<T>(string name) where T:FrameworkElement=>(T)((FrameworkElement)Board!.Content).FindName(name);
+    // 和拖完松手时一样，让窗口自己记位置。
+    static void Moved(Window window,int x,int y,int w,int h){
+        var hwnd=Hwnd(window);
+        SendMessage(hwnd,0x0231,IntPtr.Zero,IntPtr.Zero);
+        SetWindowPos(hwnd,IntPtr.Zero,x,y,w,h,0x14);
+        SendMessage(hwnd,0x0232,IntPtr.Zero,IntPtr.Zero);
+    }
+    static string Look(Window window){
+        var hwnd=Hwnd(window);
+        byte alpha=255;
+        if(((long)GetWindowLongPtr(hwnd,-20)&0x80000)!=0 && GetLayeredWindowAttributes(hwnd,out _,out var set,out var flags) && (flags&2)!=0)alpha=set;
+        return "位置 "+Text(Rect(window))+"，"+(((long)GetWindowLongPtr(hwnd,-20)&8)!=0?"置顶":"不置顶")+"，不透明 "+Math.Round(alpha/2.55)+"%，"+(IsWindowVisible(hwnd)?"开着":"收起");
+    }
+    static void Tap(params byte[] keys){
+        foreach(var key in keys)keybd_event(key,0,0,UIntPtr.Zero);
+        foreach(var key in Enumerable.Reverse(keys))keybd_event(key,0,2,UIntPtr.Zero);
+    }
+    static async Task NoteKey(){ // Ctrl+Alt+N，桌面挂件自己的快捷键
+        Tap(0x11,0x12,0x4E);
+        for(int i=0;i<40;i++){await Task.Delay(50);if(Board is {IsVisible:true,IsActive:true})break;}
+        if(Board is not {IsVisible:true,IsActive:true}){Mark("系统按键没有送到，改发 WM_HOTKEY");PostMessage(Hwnd(main),0x0312,(IntPtr)0x41d2,IntPtr.Zero);}
+        await Until(()=>Board is {IsVisible:true},"桌面挂件打开");
+        await Until(()=>Part<RadioButton>("NoteTab").IsChecked==true && Part<TextBox>("DraftBox").IsVisible,"停在「碎碎念」页");
+    }
+    static string Stored(string data,string name)=>File.ReadAllText(Directory.EnumerateFiles(data,name,SearchOption.AllDirectories).Single());
+    const string BoardPlace="widget-placement.json",ReadingPlace="reading-widget.json",Unsent="没交出去的碎碎念";
+
+    static async Task TwoWidgets(string data)
+    {
+        await Import();await LeaveRoom();
+        SetWindowPos(Hwnd(main),IntPtr.Zero,0,0,700,620,0x14);
+
+        // 各开各的
+        await NoteKey();
+        Check(!Shown,"Ctrl+Alt+N 只打开「桌面挂件」，不带出阅读小窗");
+        await Hotkey();await Ready();
+        await Reach(Page,"document.querySelector('#text h1')?.textContent.includes('雨后小院')","阅读小窗打开正文");
+        Check(Board is {IsVisible:true},"Ctrl+Alt+B 只打开「阅读小窗」，桌面挂件还开着");
+        var titles=Titles();
+        Check(titles.Count(t=>t=="好多鱼 · 桌面挂件")==1 && titles.Count(t=>t=="阅读小窗")==1,"桌面上正好是「好多鱼 · 桌面挂件」和「阅读小窗」两扇");
+
+        // 位置、置顶、透明度各记各的
+        Moved(Board!,30,80,376,528);Moved(Widget!,820,60,400,560);
+        await Until(()=>Stored(data,BoardPlace).Contains("\"Left\":30,\"Top\":80") && Stored(data,ReadingPlace).Contains("\"Left\":820,\"Top\":60"),"两边各自记下位置",5);
+        string board=Look(Board!),boardFile=Stored(data,BoardPlace);
+        var pin=Find<ToggleButton>(Widget!).Single(b=>b.Content is "置顶");
+        Moved(Widget!,800,90,420,580);pin.IsChecked=true;Find<Slider>(Widget!).Single().Value=60;
+        await Task.Delay(600);
+        Mark("桌面挂件 "+Look(Board!)+"；阅读小窗 "+Look(Widget!));
+        Check(Look(Board!)==board && Stored(data,BoardPlace)==boardFile,"移动、置顶、调淡阅读小窗，桌面挂件的样子和位置文件都没变");
+        string reading=Look(Widget!),readingFile=Stored(data,ReadingPlace);
+        Check(reading.Contains("，置顶，不透明 60%"),"阅读小窗自己置顶、调到 60%");
+        Moved(Board!,50,60,360,500);
+        typeof(ButtonBase).GetMethod("OnClick",Members)!.Invoke(Part<Button>("Pin"),null);
+        await Until(()=>Board!.Topmost,"桌面挂件置顶",5);
+        await Task.Delay(600);
+        Check(Look(Widget!)==reading && Stored(data,ReadingPlace)==readingFile,"移动、置顶桌面挂件，阅读小窗的样子和位置文件都没变");
+        pin.IsChecked=false;await Task.Delay(300);
+        Check(Board!.Topmost && ((long)GetWindowLongPtr(Hwnd(Board!),-20)&8)!=0,"取消阅读小窗的置顶，桌面挂件仍然置顶");
+
+        // 「待办」「碎碎念」是同一扇窗里的两页
+        Part<RadioButton>("TodoTab").IsChecked=true;
+        await Until(()=>Part<ItemsControl>("TodoRows").IsVisible,"换到「待办」页",5);
+        Check(Shown && Titles().Count(t=>t=="好多鱼 · 桌面挂件")==1,"换「待办」「碎碎念」页只在桌面挂件里换，不多出窗口");
+        await NoteKey();
+        Part<TextBox>("DraftBox").Text=Unsent;
+        board=Look(Board!);reading=Look(Widget!);
+        bool Intact()=>Board is {IsVisible:true} && Look(Board!)==board && Part<TextBox>("DraftBox").Text==Unsent && Part<RadioButton>("NoteTab").IsChecked==true;
+
+        // Esc 各管各的
+        async Task ReadingEsc(){
+            Run(Widget!,"TakeFocus");await Reach(Page,"document.hasFocus()","键盘在阅读小窗",5);
+            await Press(Page,"Escape",27);await Until(()=>!Shown,"阅读小窗收起");
+            await Task.Delay(400);
+        }
+        await ReadingEsc();
+        Check(Intact(),"在阅读小窗按 Esc 只收起阅读小窗，桌面挂件和没交出去的字都在");
+        await Hotkey();await Ready();
+        Check(Look(Widget!)==reading && Intact(),"阅读小窗回到原处，桌面挂件没动");
+        await Eval(Page,"window.__two=1");
+        Board!.Activate();SetForegroundWindow(Hwnd(Board!));Part<TextBox>("DraftBox").Focus();
+        await Until(()=>Board!.IsActive && Part<TextBox>("DraftBox").IsKeyboardFocused,"键盘在桌面挂件",5);
+        var heard=0;
+        System.Windows.Input.KeyEventHandler listen=(_,e)=>{if(e.Key==System.Windows.Input.Key.Escape)heard++;};
+        Board!.AddHandler(System.Windows.Input.Keyboard.PreviewKeyDownEvent,listen,true);
+        Tap(0x1B);await Task.Delay(500);
+        if(heard==0){
+            Mark("系统按键没有送到，改发窗口键盘消息");
+            PostMessage(Hwnd(Board!),0x0100,(IntPtr)0x1B,(IntPtr)0x00010001);PostMessage(Hwnd(Board!),0x0101,(IntPtr)0x1B,unchecked((IntPtr)(int)0xC0010001));
+            await Until(()=>heard>0,"桌面挂件收到 Esc",5);await Task.Delay(400);
+        }
+        Board!.RemoveHandler(System.Windows.Input.Keyboard.PreviewKeyDownEvent,listen);
+        Check(Shown && Look(Widget!)==reading && (await Eval(Page,"window.__two===1 && !document.querySelector('#reader').hidden")).GetBoolean(),"在桌面挂件按 Esc，阅读小窗不动，书也没换");
+        Check(Intact(),"桌面挂件自己也没丢字");
+        var screen=System.Windows.Forms.Screen.PrimaryScreen!.Bounds;
+        using(var image=new Drawing.Bitmap(screen.Width,screen.Height)){
+            using(var g=Drawing.Graphics.FromImage(image))g.CopyFromScreen(0,0,0,0,image.Size);
+            image.Save(Path.Combine(output,"11-two-widgets.png"),ImageFormat.Png);
+        }
+
+        // 收成胶囊、展开
+        Run(Board!,"SetCollapsed",true);await Task.Delay(400);
+        Check(Look(Widget!)==reading,"桌面挂件收成胶囊，阅读小窗不动");
+        await ReadingEsc();
+        Check((bool)Get(Board!,"Collapsed")!,"阅读小窗收起时，胶囊还是胶囊");
+        await Hotkey();await Ready();
+        Run(Board!,"SetCollapsed",false);await Task.Delay(400);
+        Check(Intact() && Look(Widget!)==reading,"桌面挂件展开后还在原处，字也在");
+
+#if WIDGET_ACCEPTANCE
+        // 桌面挂件录着音时开关阅读小窗（合成声音）
+        var recorder=(Haoduoyu.OriginalUi.Recorder.WidgetRecorder)Get(main,"widgetRecorder")!;
+        var record=Part<Button>("RecordButton");var time=Part<TextBlock>("RecordingClock");
+        await Until(()=>record.IsVisible && record.IsEnabled,"桌面挂件可以录音");
+        void Mic()=>typeof(ButtonBase).GetMethod("OnClick",Members)!.Invoke(record,null);
+        Mic();
+        await Until(()=>recorder.IsRecording && time.IsVisible,"桌面挂件开始录音",15);
+        var started=recorder.Elapsed;
+        await ReadingEsc();
+        Check(recorder.IsRecording && !recorder.IsPaused && time.IsVisible,"在阅读小窗按 Esc，桌面挂件的录音没停");
+        await Hotkey();await Ready();
+        await Eval(Page,"document.querySelector('#back').click()");
+        await Reach(Page,"!document.querySelector('#library').hidden","回到书架");
+        await Click(Page,"document.querySelector('#return-home')");
+        await Until(()=>Widget is null,"阅读小窗整个关掉");
+        await Hotkey();await Ready();
+        await Task.Delay(1200);
+        Check(recorder.IsRecording && !recorder.IsPaused && recorder.Elapsed>started+TimeSpan.FromSeconds(2) && SteadyTone.Starts==1 && SteadyTone.Stops==0,"阅读小窗关掉再开，录音还是同一段，计时一直在走 "+time.Text);
+        Mic();
+        await Until(()=>!recorder.IsRecording && !recorder.Changing,"桌面挂件停止录音",15);
+        Check(SteadyTone.Stops==1 && new Haoduoyu.OriginalUi.Recorder.RecordingLibrary(recorder.Store,recorder.Reporter.Identity).List().Count()==1,"录音存成一条");
+        Check(Shown && Part<TextBox>("DraftBox").Text==Unsent,"录音前后，阅读小窗开着，没交出去的字还在");
+#endif
+
+        // 关一边、再开
+        await Until(()=>Widget is not null && Look(Widget!)==reading,"阅读小窗在原处",5);
+        board=Look(Board!);
+        Board!.Close();await Until(()=>Board is null,"关掉桌面挂件");
+        Check(Shown && Look(Widget!)==reading,"关掉桌面挂件，阅读小窗不动");
+        await NoteKey();await Task.Delay(500);
+        Check(Intact() && Look(Widget!)==reading,"桌面挂件重新打开：原位置、仍置顶、没交出去的字还在");
+        File.WriteAllLines(Path.Combine(data,"two.txt"),[Look(Board!),Look(Widget!)]);
+        Mark("退出前 桌面挂件 "+Look(Board!)+"；阅读小窗 "+Look(Widget!));
+    }
+
+    static async Task TwoAgain(string data)
+    {
+        var want=File.ReadAllLines(Path.Combine(data,"two.txt"));
+        await Hotkey();await Ready();
+        await Task.Delay(500);
+        Check(Look(Widget!)==want[1],"重启后，阅读小窗回到自己的位置、置顶和透明度："+want[1]);
+        await NoteKey();await Task.Delay(500);
+        Check(Look(Board!)==want[0],"重启后，桌面挂件回到自己的位置和置顶："+want[0]);
+        Check(Part<TextBox>("DraftBox").Text==Unsent,"重启后，桌面挂件里没交出去的字还在");
+        Check(Look(Widget!)==want[1],"打开桌面挂件没有带动阅读小窗");
+        await Reach(Page,"document.querySelector('#text h1')?.textContent.includes('雨后小院')","重启后接着读");
+    }
+#if WIDGET_ACCEPTANCE
+    sealed class SteadyTone : Haoduoyu.OriginalUi.Recorder.IRecordingCapture
+    {
+        internal static int Starts,Stops;
+        public Task Start(string directory){
+            Starts++;
+            // 64 kbps 的合成静音 MP3。
+            var frame=new byte[208];new byte[]{0xFF,0xFB,0x50,0xC4}.CopyTo(frame,0);
+            using var file=File.Create(Path.Combine(directory,Haoduoyu.OriginalUi.Recorder.RecordingFiles.Audio));
+            for(int i=0;i<200;i++)file.Write(frame);
+            return Task.CompletedTask;
+        }
+        public Task Stop(){Stops++;return Task.CompletedTask;}
+        public Task Pause()=>Task.CompletedTask;
+        public Task Resume()=>Task.CompletedTask;
+        public double? Level=>.3;
+        public void Dispose(){ }
+    }
+    sealed class NoNetwork : System.Net.Http.HttpMessageHandler
+    {
+        protected override Task<System.Net.Http.HttpResponseMessage> SendAsync(System.Net.Http.HttpRequestMessage request,System.Threading.CancellationToken cancel)=>
+            Task.FromResult(new System.Net.Http.HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+    }
+#endif
 
     static async Task CloseAll(bool widget)
     {
