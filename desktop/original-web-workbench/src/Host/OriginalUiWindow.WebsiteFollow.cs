@@ -219,7 +219,11 @@ internal sealed partial class OriginalUiWindow
     private async Task FollowSoonAsync()
     {
         await Task.Delay(TimeSpan.FromSeconds(2));
-        await TryFollowWebsiteAsync();
+        // 专注计时每 10 秒问一次网站，刚好碰上就换不了。隔一秒再试几次，不必等到下一分钟；要等的事照样会拦住它。
+        for (var tries = 0; tries < 5 && followTarget != null && !surfaceClosed && WebsiteOutOfSight(); tries++) {
+            if (tries > 0) await Task.Delay(TimeSpan.FromSeconds(1));
+            await TryFollowWebsiteAsync();
+        }
     }
 
     /// <summary>有新版且主人没在看、页面上没有要等的事时，先让网站存好草稿，再重新载入。开屏消失后窗口在眼前就不换。</summary>
