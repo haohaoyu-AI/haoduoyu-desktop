@@ -623,7 +623,7 @@ internal static class ReadingEvidence
                 await Task.Delay(2500);
                 var work=System.Windows.Forms.Screen.FromHandle(Hwnd(Widget!)).WorkingArea;var box=Rect(Widget!);
                 Mark("150% 时小窗 "+Text(box)+"，工作区 "+work);
-                Check(box.Top>=work.Top-4 && box.Left<work.Right-100,"换到 150% 后顶条仍够得着");
+                Check(box.Right-box.Left>=590 && box.Top>=work.Top-4 && box.Left>=work.Left && box.Right<=work.Right && box.Bottom<=work.Bottom+16,"换到 150% 后小窗跟着放大，整个还在屏幕里");
                 await Shot("09-scale-150");
                 await Press(Page,"Escape",27);await Until(()=>!Shown,"收起");
                 box=Rect(Widget!);

@@ -32,7 +32,7 @@ internal sealed class ReadingWidgetWindow : Window
     private const int GwlExStyle = -20, GwlStyle = -16;
     private const long WsExLayered = 0x80000, WsExToolWindow = 0x80, WsExAppWindow = 0x40000, WsMaximizeBox = 0x10000;
 
-    internal sealed record Saved(int Left, int Top, int Right, int Bottom, bool Pinned = false, int Opacity = 100, int Zoom = 100, string Paper = "F8F4E9");
+    internal sealed record Saved(int Left, int Top, int Right, int Bottom, bool Pinned = false, int Opacity = 100, int Zoom = 100, string Paper = "F8F4E9", int Dpi = 96);
 
     [StructLayout(LayoutKind.Sequential)] private struct Box { public int Left, Top, Right, Bottom; }
     [StructLayout(LayoutKind.Sequential)] private struct Dot { public int X, Y; }
@@ -45,6 +45,7 @@ internal sealed class ReadingWidgetWindow : Window
     [DllImport("user32.dll")] private static extern IntPtr MonitorFromWindow(IntPtr hwnd, int flags);
     [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW")] private static extern bool GetMonitorInfo(IntPtr monitor, ref ScreenInfo info);
     [DllImport("shcore.dll")] private static extern int GetDpiForMonitor(IntPtr monitor, int kind, out uint x, out uint y);
+    [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr hwnd);
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] private static extern IntPtr GetWindowLongPtr(IntPtr hwnd, int index);
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] private static extern IntPtr SetWindowLongPtr(IntPtr hwnd, int index, IntPtr value);
     [DllImport("user32.dll")] private static extern bool SetLayeredWindowAttributes(IntPtr hwnd, uint key, byte alpha, uint flags);
@@ -60,7 +61,7 @@ internal sealed class ReadingWidgetWindow : Window
     private readonly string file;
     private readonly IntPtr nearby;
     private Saved saved;
-    private bool placed, displaced, final, pageTools;
+    private bool placed, displaced, final, pageTools, moving;
     private string openTitle = "";
 
     /// <summary>点「返回工作台」，不论是顶条上的钮还是书房页里自己的那个。</summary>
@@ -461,10 +462,15 @@ internal sealed class ReadingWidgetWindow : Window
                 Marshal.StructureToPtr(style, lParam, false);
                 handled = true;
                 break;
+            case 0x0231: // WM_ENTERSIZEMOVE
+                moving = true;
+                break;
             case 0x0232: // WM_EXITSIZEMOVE
+                moving = false;
                 displaced = false;
                 Remember();
                 break;
+            case 0x02E0: // WM_DPICHANGED：WPF 会先自己缩放一次，等它做完再按记住的大小核对
             case 0x007E: // WM_DISPLAYCHANGE
             case 0x001A when (long)wParam == 0x2F: // SPI_SETWORKAREA
                 Dispatcher.InvokeAsync(DisplayChanged, DispatcherPriority.Background);
@@ -478,7 +484,8 @@ internal sealed class ReadingWidgetWindow : Window
     /// <summary>拔掉显示器时先挪到看得见的地方，但记着原来的位置，显示器回来后下次打开还在原处。</summary>
     private void DisplayChanged()
     {
-        if (final || !IsVisible) return;
+        // 正拖着跨屏时不插手，松手后再记。
+        if (final || !IsVisible || moving) return;
         Place();
     }
 
@@ -487,7 +494,7 @@ internal sealed class ReadingWidgetWindow : Window
         var hwnd = Handle;
         if (hwnd == IntPtr.Zero) return;
         var wanted = saved.Right > saved.Left && saved.Bottom > saved.Top
-            ? new Box { Left = saved.Left, Top = saved.Top, Right = saved.Right, Bottom = saved.Bottom } : Default();
+            ? Rescaled(new Box { Left = saved.Left, Top = saved.Top, Right = saved.Right, Bottom = saved.Bottom }) : Default();
         var target = Reachable(wanted);
         displaced = !Same(target, wanted);
         for (int i = 0; i < 2; i++) {
@@ -509,6 +516,20 @@ internal sealed class ReadingWidgetWindow : Window
         return new Box { Left = left, Top = top, Right = left + width, Bottom = top + height };
     }
 
+    /// <summary>位置按像素记。那块屏幕的缩放变了，或换到缩放不同的屏幕，就按比例换算大小，再收进屏幕里。</summary>
+    private Box Rescaled(Box box)
+    {
+        var monitor = MonitorFromRect(ref box, 2);
+        var info = new ScreenInfo { Size = Marshal.SizeOf<ScreenInfo>() };
+        if (GetDpiForMonitor(monitor, 0, out var dpi, out _) != 0 || dpi == saved.Dpi || !GetMonitorInfo(monitor, ref info)) return box;
+        var work = info.Work;
+        double scale = dpi / (double)saved.Dpi;
+        int width = Math.Min((int)Math.Round((box.Right - box.Left) * scale), work.Right - work.Left);
+        int height = Math.Min((int)Math.Round((box.Bottom - box.Top) * scale), work.Bottom - work.Top);
+        int left = Math.Clamp(box.Left, work.Left, work.Right - width), top = Math.Clamp(box.Top, work.Top, work.Bottom - height);
+        return new Box { Left = left, Top = top, Right = left + width, Bottom = top + height };
+    }
+
     /// <summary>顶条还够得着就不动，主人可以故意把小窗搭在屏幕边上。够不着才挪回最近的显示器。</summary>
     private static Box Reachable(Box box)
     {
@@ -526,8 +547,10 @@ internal sealed class ReadingWidgetWindow : Window
     private void Remember()
     {
         if (!placed || displaced || !GetWindowRect(Handle, out var box)) return;
-        if (box.Left == saved.Left && box.Top == saved.Top && box.Right == saved.Right && box.Bottom == saved.Bottom) return;
-        saved = saved with { Left = box.Left, Top = box.Top, Right = box.Right, Bottom = box.Bottom };
+        var dpi = (int)GetDpiForWindow(Handle);
+        if (dpi <= 0) dpi = 96;
+        if (dpi == saved.Dpi && box.Left == saved.Left && box.Top == saved.Top && box.Right == saved.Right && box.Bottom == saved.Bottom) return;
+        saved = saved with { Left = box.Left, Top = box.Top, Right = box.Right, Bottom = box.Bottom, Dpi = dpi };
         Save();
     }
 
@@ -537,6 +560,7 @@ internal sealed class ReadingWidgetWindow : Window
         try {
             if (!File.Exists(file) || JsonSerializer.Deserialize<Saved>(File.ReadAllText(file)) is not { } read) return fresh;
             return read with {
+                Dpi = read.Dpi is >= 72 and <= 960 ? read.Dpi : 96,
                 Opacity = Math.Clamp(read.Opacity, MinOpacity, 100),
                 Zoom = ZoomLevels.Contains(read.Zoom) ? read.Zoom : 100,
                 Paper = read.Paper is { Length: 6 } paper && paper.All(char.IsAsciiHexDigit) ? paper : fresh.Paper
