@@ -18,12 +18,13 @@ internal static class Program
 {
     [STAThread] static int Main(string[] args){
         if(args.Length!=4 || Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true")return 2;
+        var minutes=args[1].StartsWith("reading-",StringComparison.Ordinal)?7:4;
         using var watchdog=new System.Threading.Timer(_=>{
-            var reason="The isolated installed-window harness exceeded its four-minute deadline in "+args[1];
+            var reason="The isolated installed-window harness exceeded its "+minutes+"-minute deadline in "+args[1];
             Console.Error.WriteLine(reason);
             File.AppendAllText(Path.Combine(args[2],"watchdog.txt"),reason);
             Environment.Exit(1);
-        },null,TimeSpan.FromMinutes(4),System.Threading.Timeout.InfiniteTimeSpan);
+        },null,TimeSpan.FromMinutes(minutes),System.Threading.Timeout.InfiniteTimeSpan);
         var installed=Path.GetFullPath(args[0]);
         AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY",installed+Path.DirectorySeparatorChar);
         AssemblyLoadContext.Default.Resolving+=(_,name)=>{

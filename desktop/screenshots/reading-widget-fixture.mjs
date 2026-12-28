@@ -1,6 +1,7 @@
 // 阅读小窗验收用的隔离网站：真的 Worker、书房页面和进度接口，只在 Windows Actions 的 127.0.0.1 上。
-// 账号、书、小书童的回答都是合成的。除阅读进度和一次提问外，不接受任何写入。
+// 账号、书、小书童的回答都是合成的。除阅读进度和提问外，不接受任何写入。
 import {createServer} from 'node:https';
+import {existsSync} from 'node:fs';
 import {readFile, writeFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -21,10 +22,29 @@ const env = {DB: app.db, SITE_ORIGIN: app.origin, PUBLIC_BUSINESS_MODE: '1', PUB
   PUBLIC_BUSINESS_ACCOUNT_IDS: '["toutiao-haoduoyu"]', DAILY_NOTES_OWNER_ID: owner, MEMOS_OWNER_ID: owner,
   LOGIN_REQUIRED: '1', READING_DB: openReadingDB()};
 
+// 新书架那版还读云盘里的微信读书记录。沿用网站自己的假云盘，放一本只有划线、没有正文的书。
+// 平时是「读完」，不出现在「接着读」里；要核对「最近在读的是它」时临时改成在读。
+let setRecord = () => {};
+if (existsSync(resolve(site, 'reading/ui/record.mjs'))) {
+  const {simulatedDrive, secret} = await load('reading/tests/server-drive-fixture.mjs');
+  const drive = simulatedDrive();
+  env.DRIVE_ARCHIVE_AUDIO = secret;
+  drive.folder('away', '微信读书', 'shelf');
+  setRecord = reading => drive.file('books', 'books.json', JSON.stringify([{id: '9001', title: '合成划线书', author: '小枚',
+    link: 'https://weread.qq.com/web/reader/synthetic', state: reading ? '在读' : '读完', progress: reading ? 40 : 100, minutes: 90,
+    last: reading ? '2099-01-01' : '2026-01-02', thoughts: [],
+    marks: [{ch: [1, '第一章'], text: '桥下的水慢慢亮起来。', date: '2026-01-02', range: '10-20'}]}]), 'away');
+  setRecord(false);
+  // 网站往外的请求全部落在假云盘上，不会离开这台机器。
+  globalThis.fetch = (input, init) => drive.reply(new Request(input, init));
+}
+
+const cookieName = session.cookie.slice(0, session.cookie.indexOf('=') + 1);
 const loggedIn = req => (req.headers.cookie || '').split(/;\s*/).includes(session.cookie);
 const reply = (res, data, status = 200) => res.writeHead(status, {'Content-Type': 'application/json', 'Cache-Control': 'private, no-store'}).end(JSON.stringify(data));
 const grant = randomUUID();
-let asked, progress = [];
+const asked = new Map();
+let progress = [];
 async function body(req) {
   const parts = [];
   for await (const part of req) parts.push(part);
@@ -34,16 +54,17 @@ async function companion(req, res, url) {
   if (!loggedIn(req)) return reply(res, {error: {code: 'UNAUTHORIZED'}}, 401);
   if (req.method === 'POST') {
     const question = JSON.parse(await body(req)), text = readingQuestion(question);
-    if (asked || !text) return reply(res, {error: {code: 'VALIDATION_ERROR'}}, 400);
-    asked = {...question, reads: 0};
+    if (!text || asked.has(question.id)) return reply(res, {error: {code: 'VALIDATION_ERROR'}}, 400);
+    asked.set(question.id, {...question, reads: 0});
     await writeFile(resolve(temp, 'reading-question.json'), JSON.stringify(question));
     return reply(res, {data: {message: {id: question.id, model: question.model, role: 'me', state: 'queued', text}}});
   }
   const id = url.searchParams.get('id');
   if (!id) return reply(res, {data: {grant, models: ['cli-opus', 'cli-astra']}});
-  if (asked?.id !== id) return reply(res, {data: {id, found: false}});
-  const done = asked.reads++ > 0;
-  return reply(res, {data: {id, found: true, model: asked.model, ...(done ? {state: 'done', at: new Date().toISOString(),
+  const question = asked.get(id);
+  if (!question) return reply(res, {data: {id, found: false}});
+  const done = question.reads++ > 0;
+  return reply(res, {data: {id, found: true, model: question.model, ...(done ? {state: 'done', at: new Date().toISOString(),
     answer: '合成回答：这句说的是雨停之后天色转晴。只供走查，没有问过任何模型。'} : {state: 'taken'})}});
 }
 
@@ -51,7 +72,10 @@ const server = createServer({pfx: await readFile(resolve(temp, 'website-test.pfx
   try {
     const url = new URL(req.url, app.origin), path = url.pathname;
     if (req.socket.remoteAddress !== '127.0.0.1' || req.headers.host !== 'haoduoyu.xyz') return res.writeHead(403).end();
+    // 每走一步都换一个新的网站进程。上一步留在资料里的登录照样算数，和真网站上升级后不用重新登录一样。
+    if (req.headers.cookie) req.headers.cookie = req.headers.cookie.split(/;\s*/).map(item => item.startsWith(cookieName) ? session.cookie : item).join('; ');
     if (path === '/__fixture/progress') return reply(res, progress);
+    if (path === '/__fixture/record') { setRecord(url.searchParams.has('reading')); return reply(res, {}); }
     if (path === '/api/v1/buddy/chat/reader') return await companion(req, res, url);
     const read = ['GET', 'HEAD'].includes(req.method);
     const state = req.method === 'PUT' && path.startsWith('/api/reading/state/');

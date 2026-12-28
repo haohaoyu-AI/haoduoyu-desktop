@@ -153,7 +153,7 @@ internal static class Program
             {Title="好多鱼工作台",LiveWebsite=true,IsolatedWebsiteFixture=true};
         // Feed the released WebView a login-only document. Its splash can stay up,
         // but the native card and the tray must both work without workbench readiness.
-        var browser=(Microsoft.Web.WebView2.Wpf.WebView2CompositionControl)typeof(OriginalUiWindow)
+        var browser=(Microsoft.Web.WebView2.Wpf.WebView2)typeof(OriginalUiWindow)
             .GetField("browser",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(window)!;
         bool loginLoaded=false;
         browser.CoreWebView2InitializationCompleted+=(_,args)=>{

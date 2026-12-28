@@ -236,7 +236,7 @@ internal static class ReadingEvidence
     {
         // 主窗口放左边，中间垫一块纯色的窗口，透过小窗看得见它，也用它核对焦点有没有被抢走。
         SetWindowPos(Hwnd(main),IntPtr.Zero,0,0,900,700,0x14);
-        if(fresh)await Import();
+        if(fresh){await Empty();await Import();}
         var desk=new Window{Title="验收垫板",WindowStyle=WindowStyle.None,ResizeMode=ResizeMode.NoResize,Background=Brushes.Red,ShowInTaskbar=false};
         var typing=new TextBox{Width=200,Height=30,VerticalAlignment=VerticalAlignment.Bottom};desk.Content=typing;
         desk.Show();SetWindowPos(Hwnd(desk),IntPtr.Zero,700,20,640,700,0x14);
@@ -247,6 +247,7 @@ internal static class ReadingEvidence
             if(fresh){
                 main.Activate();SetForegroundWindow(Hwnd(main));
                 await Shot("00-room-entry",main);
+                Check((await Eval(main.Core,In("#tune b")+".getBoundingClientRect().height")).GetDouble()<36,"多了「小窗」后，书房原来的钮没有被挤成两行");
                 await Click(main.Core,In("#reader [data-desktop-reading]"));
                 await Ready();
                 Check(!(await Eval(main.Core,"!!document.querySelector('dialog.reading-room')")).GetBoolean(),"从书房点「小窗」后，工作台里的书房退出，同一本书只在一处开着");
@@ -268,7 +269,7 @@ internal static class ReadingEvidence
             await Reach(Page,"!document.documentElement.hasAttribute('data-reading-tools')","工具收起");
             await Until(()=>!Tools,"顶条收起");
             var quiet=await Eval(Page,"(()=>{const shown=s=>[...document.querySelectorAll(s)].some(e=>e.checkVisibility({opacityProperty:true,visibilityProperty:true}));"+
-                "return {bars:shown('.reader-bar'),title:shown('#current'),count:shown('.kicker'),shelf:shown('#library'),cover:shown('.jacket'),text:shown('#text p'),top:document.querySelector('#viewport').getBoundingClientRect().top}})()");
+                "return {bars:shown('#reader .reader-bar'),title:shown('#current'),count:shown('.kicker'),shelf:shown('#library'),cover:shown('.jacket'),text:shown('#text p'),top:document.querySelector('#viewport').getBoundingClientRect().top}})()");
             Mark("默认画面 "+quiet);
             Check(!quiet.GetProperty("bars").GetBoolean() && !quiet.GetProperty("title").GetBoolean() && !quiet.GetProperty("count").GetBoolean() &&
                 !quiet.GetProperty("shelf").GetBoolean() && !quiet.GetProperty("cover").GetBoolean() && quiet.GetProperty("text").GetBoolean() && quiet.GetProperty("top").GetDouble()==0,
@@ -374,7 +375,7 @@ internal static class ReadingEvidence
             Check(Kept(),"恢复时没有抢焦点");
 
             // 10 选字问小书童，回答在小窗里看。Esc 连书童一起收，再打开还在。
-            if(fresh)await Companion();
+            if(fresh){await Companion();await Recent();}
 
             // 11 进度：小窗里翻到第三回，工作台的书房接着是第三回。
             await Eval(Page,"document.querySelector('#next').click()");
@@ -451,6 +452,68 @@ internal static class ReadingEvidence
     }
     static IEnumerable<Window> app_windows()=>Application.Current.Windows.OfType<Window>();
 
+    static async Task<bool> OneShelf()=>(await Eval(Page,"!!document.querySelector('#record')")).GetBoolean();
+    static async Task GoHome(){
+        if((await Eval(Page,"!document.querySelector('#reader').hidden")).GetBoolean()){
+            await Eval(Page,"document.querySelector('#back').click()");
+            await Reach(Page,"!document.querySelector('#library').hidden","回到书架");
+        }
+        await Click(Page,"document.querySelector('#return-home')");
+        await Until(()=>Widget is null,"返回工作台关掉小窗");
+        await Until(()=>main.IsActive,"工作台到前面",8);
+        await Task.Delay(1300);
+    }
+
+    // 还没有在读的书：停在书架上。新书架那版再点开一本只有划线的书，走完它自己的记录页。
+    static async Task Empty()
+    {
+        await Hotkey();await Ready();
+        SetWindowPos(Hwnd(Widget!),IntPtr.Zero,820,60,420,600,0x14);
+        Check((await Eval(Page,"!document.querySelector('#library').hidden && document.querySelector('#reader').hidden && !document.querySelector('#resume button')")).GetBoolean(),"没有在读的书时停在书架，不乱开书");
+        Aside();await Shot("00a-empty-shelf");
+        if(await OneShelf()){
+            await Reach(Page,"document.querySelector('.open[aria-label=\"看《合成划线书》的划线\"]')","只有划线的书在书架上");
+            Check((await Eval(Page,"document.querySelector('#record').hidden")).GetBoolean(),"只有划线的书不会被当成正文自动打开");
+            await Click(Page,"document.querySelector('.open[aria-label=\"看《合成划线书》的划线\"]')");
+            await Reach(Page,"!document.querySelector('#record').hidden && document.querySelector('#reader').hidden && document.querySelector('.record-quote')","划线页打开");
+            await Shot("00b-record");
+            var external=new List<string>();
+            Widget!.GetType().GetEvent("ExternalRequested",Members)!.GetAddMethod(true)!.Invoke(Widget,new object[]{(Action<string>)external.Add});
+            await Click(Page,"document.querySelector('#record-view a[target=_blank]')");
+            await Until(()=>external.Count==1,"「继续读」交给系统浏览器",8);
+            Check(external[0]=="https://weread.qq.com/web/reader/synthetic" && Page.Source.StartsWith("https://haoduoyu.xyz/reading/",StringComparison.Ordinal),"划线页的「继续读」走系统浏览器，小窗仍在书房");
+            await Task.Delay(1500);
+            foreach(var process in Process.GetProcessesByName("msedge"))try{process.Kill();}catch(Exception){}
+            await Click(Page,"document.querySelector('.record-quote')");
+            await Click(Page,"document.querySelector('.pick-menu:not([hidden]) [data-act=ask]')");
+            await Reach(Page,"document.querySelector('.tutor:not([hidden]) .answer-text')?.textContent.includes('合成回答')","划线页里也能问书童",30);
+            await Press(Page,"Escape",27);
+            await Until(()=>!Shown,"Esc 收起划线页和书童");
+            await Hotkey();await Ready();
+            await Reach(Page,"!document.querySelector('.reading-surface').dataset.checking","重新核对登录");
+            Check((await Eval(Page,"!document.querySelector('#record').hidden && !!document.querySelector('.tutor:not([hidden]) .answer-text')")).GetBoolean(),"再打开时还在划线页，书童也在");
+            await Click(Page,"document.querySelector('.tutor:not([hidden]) header .control')");
+            await Reach(Page,"!document.querySelector('.tutor:not([hidden])')","书童关闭");
+            await Click(Page,"document.querySelector('#record-back')");
+            await Reach(Page,"document.querySelector('#record').hidden && !document.querySelector('#library').hidden","从划线页回到书架");
+        }
+        await GoHome();
+    }
+
+    // 最近在读的那本只有划线：小窗跳过它，接着读有正文的那本。
+    static async Task Recent()
+    {
+        if(!await OneShelf())return;
+        foreach(var reading in new[]{true,false}){
+            await Eval(Page,"fetch('/__fixture/record"+(reading?"?reading=1":"")+"').then(r=>r.ok)");
+            await GoHome();
+            await Hotkey();await Ready();
+            await Reach(Page,"!document.querySelector('#reader').hidden && document.querySelector('#text h1')?.textContent.includes('雨后小院')","接着读有正文的书");
+            Check((await Eval(Page,"document.querySelector('#record').hidden && document.querySelector('#resume strong')?.textContent==="+JsonSerializer.Serialize(reading?"合成划线书":Book))).GetBoolean(),
+                reading?"「接着读」排在最前的是只有划线的书，小窗仍打开有正文的那本":"恢复后「接着读」就是有正文的那本");
+        }
+    }
+
     static async Task Companion()
     {
         await Eval(Page,"document.querySelector('#viewport').scrollTop=0");
@@ -486,21 +549,21 @@ internal static class ReadingEvidence
     {
         await Reach(Page,"!getSelection().isCollapsed && document.querySelector('.pick-menu:not([hidden]) [data-act=ask]')","选字后弹出菜单",6);
         var picked=(await Eval(Page,"String(getSelection())")).GetString();
-        Check((await Eval(Page,"(()=>{const b=document.querySelector('.pick-menu').getBoundingClientRect();return b.left>=0&&b.right<=innerWidth&&b.top>=0&&b.bottom<=innerHeight})()")).GetBoolean(),"选字菜单整条都在小窗里");
+        Check((await Eval(Page,"(()=>{const b=document.querySelector('.pick-menu:not([hidden])').getBoundingClientRect();return b.left>=0&&b.right<=innerWidth&&b.top>=0&&b.bottom<=innerHeight})()")).GetBoolean(),"选字菜单整条都在小窗里");
         await Shot("07a-selected");
-        await Click(Page,"document.querySelector('.pick-menu [data-act=ask]')");
+        await Click(Page,"document.querySelector('.pick-menu:not([hidden]) [data-act=ask]')");
         await Reach(Page,"document.querySelector('.tutor:not([hidden]) blockquote')","小书童打开");
-        Check((await Eval(Page,"document.querySelector('.tutor blockquote').textContent")).GetString()==picked,"小书童拿到选中的字「"+picked+"」");
-        await Reach(Page,"document.querySelector('.tutor .answer-text')?.textContent.includes('合成回答')","回答出现在小窗里",30);
+        Check((await Eval(Page,"document.querySelector('.tutor:not([hidden]) blockquote').textContent")).GetString()==picked,"小书童拿到选中的字「"+picked+"」");
+        await Reach(Page,"document.querySelector('.tutor:not([hidden]) .answer-text')?.textContent.includes('合成回答')","回答出现在小窗里",30);
         Aside();
         await Shot("07b-answer");
         await Press(Page,"Escape",27);
         await Until(()=>!Shown,"Esc 连书童一起收起");
         await Hotkey();await Ready();
         await Reach(Page,"!document.querySelector('.reading-surface').dataset.checking","重新核对登录");
-        Check((await Eval(Page,"!document.querySelector('.tutor').hidden && document.querySelector('.tutor .answer-text').textContent.includes('合成回答')")).GetBoolean(),"再打开时书童和回答都还在");
-        await Click(Page,"document.querySelector('.tutor header .control')");
-        await Reach(Page,"document.querySelector('.tutor').hidden","书童关闭");
+        Check((await Eval(Page,"!!document.querySelector('.tutor:not([hidden]) .answer-text')?.textContent.includes('合成回答')")).GetBoolean(),"再打开时书童和回答都还在");
+        await Click(Page,"document.querySelector('.tutor:not([hidden]) header .control')");
+        await Reach(Page,"!document.querySelector('.tutor:not([hidden])')","书童关闭");
     }
 
     static async Task Reopen(string data)

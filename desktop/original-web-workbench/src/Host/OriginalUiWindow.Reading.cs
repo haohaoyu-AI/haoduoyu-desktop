@@ -48,6 +48,10 @@ internal sealed partial class OriginalUiWindow
             const shadow=room?.querySelector('.reading-host')?.shadowRoot;
             if(!shadow || shadow.desktopReading)return;
             shadow.desktopReading=true;
+            // 多了一个钮，窄窗口里别把「Aa」挤成两行。
+            const sheet=new CSSStyleSheet();
+            sheet.replaceSync('#reader .controls>*{flex:none;white-space:nowrap}');
+            shadow.adoptedStyleSheets.push(sheet);
             add(shadow);
             new MutationObserver(()=>add(shadow)).observe(shadow,{childList:true});
           }

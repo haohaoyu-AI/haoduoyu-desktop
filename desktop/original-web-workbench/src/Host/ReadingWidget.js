@@ -14,6 +14,7 @@ if (self === top && location.origin === 'https://haoduoyu.xyz' && location.pathn
     #reader>.reader-bar:first-child{top:0}
     #reader>.pager{bottom:0}
     html[data-reading-tools] #reader>.reader-bar,#reader>.reader-bar:has(:focus-visible){opacity:1;pointer-events:auto}
+    #viewport,.tutor-body,#record-view{scrollbar-width:thin;scrollbar-color:#80808066 transparent}
     #current{visibility:hidden!important}
     #busy-label{display:none!important}
     #text:not(.pdf)>.kicker{display:none!important}
@@ -48,17 +49,18 @@ if (self === top && location.origin === 'https://haoduoyu.xyz' && location.pathn
   }, {capture: true, passive: false});
 
   // 工具在三种时候出现：指针靠近上下边、键盘走到工具上、指针在小窗自己的顶条上。拖选正文时不出现。
-  let edge = false, keys = false, strip = false, picked = false, shown = false, leaving;
+  let edge = false, keys = false, strip = false, picked = false, shown = false, leaving = 0;
   function tools() {
     const on = edge || keys || strip || picked;
-    clearTimeout(leaving);
-    if (on === shown) return;
     const apply = () => {
+      leaving = 0;
       shown = on;
       root().toggleAttribute('data-reading-tools', on);
       post('reading:tools:' + (on ? 1 : 0));
     };
-    if (on) apply(); else leaving = setTimeout(apply, 450);
+    // 宿主会连着几次说「指针不在了」。已经在等着收起，就不要从头再等。
+    if (on === shown || on) { clearTimeout(leaving); leaving = 0; }
+    if (on !== shown) { if (on) apply(); else leaving ||= setTimeout(apply, 450); }
   }
   const atEdge = e => {
     const reach = shown ? 76 : 44;
@@ -69,11 +71,19 @@ if (self === top && location.origin === 'https://haoduoyu.xyz' && location.pathn
     const near = atEdge(e);
     if (near !== edge) { edge = near; tools(); }
   }, {capture: true, passive: true});
+  // 图片书点正文左右两侧会翻页。手指点上下边叫出工具的那一下，不同时翻页。
+  let summoned = -1e4;
   addEventListener('pointerup', e => {
     if (e.pointerType !== 'touch') return;
     edge = atEdge(e);
+    if (edge && !shown) summoned = e.timeStamp;
     tools();
   }, {capture: true, passive: true});
+  addEventListener('click', e => {
+    if (e.timeStamp - summoned > 500 || !e.target.closest?.('#viewport')?.querySelector('#text.pictures')) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  }, true);
   addEventListener('blur', () => { if (keys) { keys = false; tools(); } });
   chrome.webview.addEventListener('message', ({data}) => {
     if (data?.kind === 'reading-strip') { strip = data.on === true; tools(); }
