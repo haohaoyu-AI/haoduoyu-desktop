@@ -1096,6 +1096,11 @@ internal static class ReadingEvidence
             // 只有一块屏时，用换缩放来走跨屏会走的那条路：小窗要还在屏幕里，再打开大小不乱。
             await RunnerDisplay.SetScale(150);
             try{
+                // 慢的机器要过一会儿才换缩放，偶尔还会漏掉一次。换不成的话，下面照样算失败。
+                for(int i=0;i<50 && GetDpiForWindow(Hwnd(Widget!))<=96;i++){
+                    if(i==25){Mark("系统还没换缩放，再请求一次");await RunnerDisplay.SetScale(150);}
+                    await Task.Delay(200);
+                }
                 await Task.Delay(2500);
                 // 小屏幕给不到 150%，以系统实际给的缩放为准。
                 var work=System.Windows.Forms.Screen.FromHandle(Hwnd(Widget!)).WorkingArea;var box=Rect(Widget!);
