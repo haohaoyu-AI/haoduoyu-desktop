@@ -30,6 +30,8 @@ internal static class ReadingEvidence
     [StructLayout(LayoutKind.Sequential)] struct Box { public int Left,Top,Right,Bottom; }
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd,out Box box);
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hwnd,IntPtr after,int x,int y,int w,int h,uint flags);
+    [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr hwnd);
+    [DllImport("user32.dll",EntryPoint="SystemParametersInfoW")] static extern bool SetWorkArea(uint action,uint zero,ref Box area,uint flags);
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
     [DllImport("user32.dll")] static extern bool SetCursorPos(int x,int y);
@@ -82,10 +84,16 @@ internal static class ReadingEvidence
     static Task Send(CoreWebView2 core,string method,object body)=>core.CallDevToolsProtocolMethodAsync(method,JsonSerializer.Serialize(body));
     // 走浏览器自己的命中测试，点到的是真的可点的地方，事件也带 isTrusted。
     static async Task Click(CoreWebView2 core,string element,int count=1){
-        var at=await Eval(core,"(async()=>{const el="+element+";if(!el)return null;el.scrollIntoView({block:'nearest'});await new Promise(r=>setTimeout(r,60));"+
+        JsonElement at=default;
+        // 书架重画时，刚找到的那张卡会被换掉，重新找一次再点。
+        for(int n=0;n<6;n++){
+            if(n>0)await Task.Delay(250);
+            at=await Eval(core,"(async()=>{const el="+element+";if(!el)return null;el.scrollIntoView({block:'nearest'});await new Promise(r=>setTimeout(r,60));"+
             "const b=el.getClientRects()[0];if(!b)return null;const x=b.left+Math.min(b.width/2,120),y=b.top+Math.min(b.height/2,14);"+
             "let hit=document.elementFromPoint(x,y);while(hit?.shadowRoot){const next=hit.shadowRoot.elementFromPoint(x,y);if(!next||next===hit)break;hit=next;}"+
             "return {x,y,hit:hit===el||el.contains(hit),over:hit?.outerHTML?.slice(0,120)}})()");
+            if(at.ValueKind==JsonValueKind.Object && at.GetProperty("hit").GetBoolean())break;
+        }
         if(at.ValueKind!=JsonValueKind.Object || !at.GetProperty("hit").GetBoolean())throw new IOException("点不到 "+element+" "+at);
         double x=at.GetProperty("x").GetDouble(),y=at.GetProperty("y").GetDouble();
         for(int n=1;n<=count;n++)foreach(var type in new[]{"mousePressed","mouseReleased"})
@@ -542,6 +550,9 @@ internal static class ReadingEvidence
             await Reach(Page,"!document.querySelector('#reader').hidden && document.querySelector('#text h1')","小窗也打开正文");
             await Press(Page,"Escape",27);await Until(()=>!Shown,"收起");
             await Eval(main.Core,"window.__haoduoyuBack()");
+            await Task.Delay(300);
+            // 笔记里有没保存的草稿时，网站会先问一句。
+            await Eval(main.Core,"[..."+Room+".querySelectorAll('button')].find(b=>b.textContent==='保留草稿并关闭')?.click()");
             await Reach(main.Core,"!"+In(dialog),"弹层关闭");
             await Eval(main.Core,In(turn)+".click()");
             await Reach(main.Core,In("#text h1")+"?.textContent.includes('"+chapter+"')","工作台接着读");
@@ -607,6 +618,18 @@ internal static class ReadingEvidence
         await Reach(Page,"!document.querySelector('.tutor:not([hidden])')","书童关闭");
     }
 
+    static bool Within(Drawing.Rectangle work){var b=Rect(Widget!);return b.Left>=work.Left && b.Top>=work.Top && b.Right<=work.Right && b.Bottom<=work.Bottom;}
+    static async Task Steady(Drawing.Rectangle work,string when){
+        await Press(Page,"Escape",27);await Until(()=>!Shown,"收起");
+        var box=Rect(Widget!);
+        for(int n=1;n<=2;n++){
+            await Hotkey();await Ready();
+            Check(Text(Rect(Widget!))==Text(box) && Within(work),when+"收起再打开第 "+n+" 次，位置大小不变，仍在工作区里");
+            if(n==2)break;
+            await Press(Page,"Escape",27);await Until(()=>!Shown,"再收起");
+        }
+    }
+
     static async Task Reopen(string data)
     {
         using var saved=JsonDocument.Parse(File.ReadAllText(Directory.EnumerateFiles(data,"reading-widget.json",SearchOption.AllDirectories).Single()));
@@ -621,25 +644,41 @@ internal static class ReadingEvidence
             await RunnerDisplay.SetScale(150);
             try{
                 await Task.Delay(2500);
+                // 小屏幕给不到 150%，以系统实际给的缩放为准。
                 var work=System.Windows.Forms.Screen.FromHandle(Hwnd(Widget!)).WorkingArea;var box=Rect(Widget!);
-                Mark("150% 时小窗 "+Text(box)+"，工作区 "+work);
-                Check(box.Right-box.Left>=590 && box.Top>=work.Top-4 && box.Left>=work.Left && box.Right<=work.Right && box.Bottom<=work.Bottom,"换到 150% 后小窗跟着放大，整个还在工作区里");
-                Mark("150% 时 480 的最小高度要 720 像素，工作区只有 "+work.Height+"，小窗高 "+(box.Bottom-box.Top));
-                Run(Widget!,"TakeFocus");
-                await Reach(Page,"document.hasFocus()","150% 下有键盘焦点",5);
-                await Eval(Page,"document.querySelector('#toc').focus({focusVisible:true})");
-                await Reach(Page,"document.documentElement.hasAttribute('data-reading-tools')","150% 下工具出现",5);
-                var bar=await Eval(Page,"(()=>{const b=document.querySelector('#reader>.pager').getBoundingClientRect();return {top:b.top,bottom:b.bottom,height:innerHeight}})()");
-                Check(bar.GetProperty("bottom").GetDouble()<=bar.GetProperty("height").GetDouble()+.5 && bar.GetProperty("top").GetDouble()>0 &&
-                    View.PointToScreen(new Point(0,View.ActualHeight)).Y<=work.Bottom,"工作区不够高时，底栏也整条在屏幕里");
-                await Shot("09-scale-150");
-                await Press(Page,"Escape",27);await Until(()=>!Shown,"收起");
+                double scale=GetDpiForWindow(Hwnd(Widget!))/96d;
+                double wide=(want.GetProperty("Right").GetInt32()-want.GetProperty("Left").GetInt32())*scale,high=Math.Min((want.GetProperty("Bottom").GetInt32()-want.GetProperty("Top").GetInt32())*scale,work.Height);
+                Mark("实际缩放 "+scale*100+"%，小窗 "+Text(box)+"，工作区 "+work);
+                Check(scale>1 && Math.Abs(box.Right-box.Left-wide)<=1 && Math.Abs(box.Bottom-box.Top-high)<=1 && Within(work),"换缩放后小窗跟着放大，整个还在工作区里");
+                await Shot("09-scaled");
+                await Steady(work,"换缩放后");
                 box=Rect(Widget!);
-                await Hotkey();await Ready();
-                Check(Text(Rect(Widget!))==Text(box) && Rect(Widget!).Bottom<=work.Bottom,"150% 下收起再打开，位置大小不变，仍在工作区里");
-                await Press(Page,"Escape",27);await Until(()=>!Shown,"再收起");
-                await Hotkey();await Ready();
-                Check(Text(Rect(Widget!))==Text(box),"连着收起两次也不会越变越大");
+
+                // 工作区比最小高度还矮：小窗让到工作区那么高，顶条和底栏都够得着；工作区恢复后回到原来的大小。
+                var full=new Box{Left=work.Left,Top=work.Top,Right=work.Right,Bottom=work.Bottom};
+                var low=full;low.Bottom=low.Top+(int)(480*scale)-40;
+                Check(SetWorkArea(0x2F,0,ref low,2),"工作区压矮");
+                try{
+                    await Until(()=>Rect(Widget!).Bottom<=low.Bottom,"小窗收进压矮的工作区",8);
+                    await Task.Delay(500);
+                    Mark("最小高度要 "+480*scale+" 像素，工作区只有 "+(low.Bottom-low.Top)+"，小窗 "+Text(Rect(Widget!)));
+                    Check(Rect(Widget!).Bottom-Rect(Widget!).Top==low.Bottom-low.Top,"最小高度让到工作区那么高");
+                    var lowArea=Drawing.Rectangle.FromLTRB(low.Left,low.Top,low.Right,low.Bottom);
+                    Run(Widget!,"TakeFocus");
+                    await Reach(Page,"document.hasFocus()","有键盘焦点",5);
+                    await Eval(Page,"document.querySelector('#toc').focus({focusVisible:true})");
+                    await Reach(Page,"document.documentElement.hasAttribute('data-reading-tools')","工具出现",5);
+                    var bar=await Eval(Page,"(()=>{const b=document.querySelector('#reader>.pager').getBoundingClientRect();return {top:b.top,bottom:b.bottom,height:innerHeight}})()");
+                    Check(bar.GetProperty("bottom").GetDouble()<=bar.GetProperty("height").GetDouble()+.5 && bar.GetProperty("top").GetDouble()>0 &&
+                        View.PointToScreen(new Point(0,View.ActualHeight)).Y<=low.Bottom,"工作区不够高时，底栏也整条在屏幕里");
+                    await Click(Page,"document.querySelector('#toc')");
+                    await Reach(Page,"document.querySelector('#panel').open","底栏的「目录」点得到",5);
+                    await Eval(Page,"document.querySelector('#close').click()");
+                    await Shot("10-low-work-area");
+                    await Steady(lowArea,"工作区不够高时");
+                }finally{SetWorkArea(0x2F,0,ref full,2);}
+                await Until(()=>Text(Rect(Widget!))==Text(box),"工作区恢复后小窗回到原来的位置和大小",8);
+                Mark("通过 工作区恢复后小窗回到原来的位置和大小");
             }finally{await RunnerDisplay.SetScale(100);await Task.Delay(1500);}
         }
         // 拔掉显示器后，上次的位置已经不在任何屏幕上。
