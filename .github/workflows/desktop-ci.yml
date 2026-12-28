@@ -302,6 +302,9 @@ jobs:
             ref: 93ff9722f7df200ca16c65e13c3f2e759ca2867a # Website PR #575, one shelf, selection menu and side companion
           - site: '348'
             ref: e895aa3d40af67b7603e7bfc9305440de7187b83 # Website 348 (PR #590), restyled reader with folding bars and contents panel
+          - site: 348-fit
+            ref: 9b57c577b7fbe865bf4b7cb9fb2baed20b1af32b # Website 348 plus the reading widget fixes (branch reading-widget-350)
+            fits: '1' # The website side is fixed here, so those checks must pass instead of only being noted
     steps:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
@@ -357,6 +360,7 @@ jobs:
       - name: Walk through the reading widget after a fresh install and after upgrading 3.11.10
         env:
           GH_TOKEN: ${{ github.token }}
+          READING_SITE_FITS: ${{ matrix.fits }}
         run: ./desktop/original-web-workbench/packaging/Test-ReadingWidget.ps1 -Package "$env:RUNNER_TEMP/desktop-package/msi" -Website "$env:GITHUB_WORKSPACE/reading-website" -Evidence "$env:RUNNER_TEMP/reading-evidence"
       - uses: actions/upload-artifact@v4
         if: always() && github.event_name != 'push'
