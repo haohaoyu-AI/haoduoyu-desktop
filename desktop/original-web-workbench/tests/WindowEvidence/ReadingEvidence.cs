@@ -552,8 +552,9 @@ internal static class ReadingEvidence
             await Eval(main.Core,"window.__haoduoyuBack()");
             await Task.Delay(300);
             // 笔记里有没保存的草稿时，网站会先问一句。
-            await Eval(main.Core,"[..."+Room+".querySelectorAll('button')].find(b=>b.textContent==='保留草稿并关闭')?.click()");
+            var asked=(await Eval(main.Core,"(()=>{const b=[..."+Room+".querySelectorAll('button')].find(b=>b.textContent==='保留草稿并关闭');b?.click();return !!b})()")).GetBoolean();
             await Reach(main.Core,"!"+In(dialog),"弹层关闭");
+            if(asked)Check((await Eval(main.Core,"Object.keys(localStorage).some(k=>k.startsWith('hdy-reader-draft:'))")).GetBoolean(),"没保存的笔记草稿还在");
             await Eval(main.Core,In(turn)+".click()");
             await Reach(main.Core,In("#text h1")+"?.textContent.includes('"+chapter+"')","工作台接着读");
             await Task.Delay(1500);
