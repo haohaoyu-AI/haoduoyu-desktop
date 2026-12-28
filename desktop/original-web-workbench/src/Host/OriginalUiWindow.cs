@@ -378,8 +378,10 @@ internal sealed partial class OriginalUiWindow : Window
         if (tray is not null && preferences.Resident && !exiting && !failed && !closeAuthorized) { args.Cancel=true; Hide(); return; }
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
         // The tray's 「退出」 sets exiting and always exits, even when the widget is kept.
-        if(preferences.KeepWidget && stickyWindow!=null && !closeAuthorized && !failed && !exiting) {
-            args.Cancel=true; closeWhenWidgetCloses=true; Hide(); return;
+        // 阅读小窗开着时也算挂件：主窗口收起，托盘图标在，小窗接着读。
+        bool keepReading=readingWindow is {IsVisible:true} && tray is not null;
+        if(preferences.KeepWidget && (stickyWindow!=null || keepReading) && !closeAuthorized && !failed && !exiting) {
+            args.Cancel=true; closeWhenWidgetCloses=stickyWindow!=null; readingKept=keepReading; Hide(); return;
         }
 #endif
         StopDesktopVoice(VoiceEnabled && !failed && ready.Task.IsCompletedSuccessfully ? Core : null);

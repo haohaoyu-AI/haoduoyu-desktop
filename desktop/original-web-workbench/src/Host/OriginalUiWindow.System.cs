@@ -42,6 +42,9 @@ internal sealed partial class OriginalUiWindow
     /// widget-only launch restores the remembered position; closing the widget no longer exits.</summary>
     internal void ShowWorkspace() {
         closeWhenWidgetCloses=false;
+#if DESKTOP_NATIVE_STICKY_CANDIDATE
+        readingKept=false;
+#endif
         // Asked for while still loading unseen: end that load here, so the widget's readiness never hides it again.
         // The remembered place is applied first, so the first show is already in the right spot.
         EndOffscreen(ApplyDeferredPlacement()); workbenchUnseen=false;
@@ -91,7 +94,11 @@ internal sealed partial class OriginalUiWindow
                 } else if (parts[2] is "resident" or "alerts" or "keepWidget") {
                     var next=parts[2]=="resident"?preferences with {Resident=enabled}:parts[2]=="keepWidget"?preferences with {KeepWidget=enabled}:preferences with {Alerts=enabled};
                     SaveSystem("preferences.json",next);preferences=next;
+#if DESKTOP_NATIVE_STICKY_CANDIDATE
+                    UpdateTrayPresence();
+#else
                     if(tray is not null)tray.Visible=preferences.Resident;
+#endif
                 }
             }
             Core.PostWebMessageAsJson(JsonSerializer.Serialize(new {kind="system-settings",resident=preferences.Resident,
@@ -121,12 +128,16 @@ internal sealed partial class OriginalUiWindow
                     trayMenu=TrayMenu.Build(data,row=>_ = RunTrayAction("toggle",row),ShowWorkspace,()=>{exiting=true;Close();});
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
                     trayMenu.Items.Insert(0,new Forms.ToolStripMenuItem(WidgetOpen ? "关闭桌面挂件" : "打开桌面挂件", null, async (_,_)=>await ToggleWidgetAsync()));
+                    trayMenu.Items.Insert(1,new Forms.ToolStripMenuItem(readingWindow is {IsVisible:true} ? "收起阅读小窗" : "打开阅读小窗", null, async (_,_)=>await ToggleReadingAsync(false)));
 #endif
                     AddUpdateMenuItem(trayMenu);
                     trayMenu.Show(Forms.Cursor.Position);
                 }catch{
                     trayMenu?.Dispose(); trayMenu=new Forms.ContextMenuStrip();
                     trayMenu.Items.Add("打开工作台", null, (_,_)=>ShowWorkspace());
+#if DESKTOP_NATIVE_STICKY_CANDIDATE
+                    if(readingWindow is not null)trayMenu.Items.Add(readingWindow.IsVisible ? "收起阅读小窗" : "打开阅读小窗", null, async (_,_)=>await ToggleReadingAsync(false));
+#endif
                     trayMenu.Items.Add("退出", null, (_,_)=>{exiting=true;Close();});
                     AddUpdateMenuItem(trayMenu);
                     trayMenu.Show(Forms.Cursor.Position);
