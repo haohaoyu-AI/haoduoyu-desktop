@@ -28,7 +28,7 @@ internal sealed class ReadingWidgetWindow : Window
     internal const string Address = "https://haoduoyu.xyz/reading/";
     private static readonly int[] ZoomLevels = [75, 85, 100, 110, 125, 150, 175, 200];
     private const int MinOpacity = 30;
-    private const double Edge = 5, StripHeight = 26;
+    private const double Edge = 5, StripHeight = 26, LeastWidth = 320, LeastHeight = 480;
     private const int GwlExStyle = -20, GwlStyle = -16;
     private const long WsExLayered = 0x80000, WsExToolWindow = 0x80, WsExAppWindow = 0x40000, WsMaximizeBox = 0x10000;
 
@@ -81,7 +81,7 @@ internal sealed class ReadingWidgetWindow : Window
         saved = Load(file);
         // 标题只写功能名。书名不进标题，任务切换和读屏都不会替主人说出在读什么。
         Title = "阅读小窗";
-        Width = 420; Height = 640; MinWidth = 320; MinHeight = 480;
+        Width = 420; Height = 640; MinWidth = LeastWidth; MinHeight = LeastHeight;
         WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.CanResize;
         WindowStartupLocation = WindowStartupLocation.Manual;
         ShowInTaskbar = false; ShowActivated = false; Topmost = saved.Pinned;
@@ -468,6 +468,7 @@ internal sealed class ReadingWidgetWindow : Window
             case 0x0232: // WM_EXITSIZEMOVE
                 moving = false;
                 displaced = false;
+                if (GetWindowRect(hwnd, out var dropped)) FitMinimum(dropped);
                 Remember();
                 break;
             case 0x02E0: // WM_DPICHANGED：WPF 会先自己缩放一次，等它做完再按记住的大小核对
@@ -497,6 +498,7 @@ internal sealed class ReadingWidgetWindow : Window
             ? Rescaled(new Box { Left = saved.Left, Top = saved.Top, Right = saved.Right, Bottom = saved.Bottom }) : Default();
         var target = Reachable(wanted);
         displaced = !Same(target, wanted);
+        FitMinimum(target);
         for (int i = 0; i < 2; i++) {
             if (GetWindowRect(hwnd, out var now) && Same(now, target)) break;
             // 第一次移过去可能触发按新显示器缩放，第二次才定得住大小。
@@ -530,13 +532,24 @@ internal sealed class ReadingWidgetWindow : Window
         return new Box { Left = left, Top = top, Right = left + width, Bottom = top + height };
     }
 
-    /// <summary>顶条还够得着就不动，主人可以故意把小窗搭在屏幕边上。够不着才挪回最近的显示器。</summary>
+    /// <summary>平时最小 320×480。放大显示的小屏幕连这么大都放不下时，最小尺寸让到工作区那么大，顶条和底栏才都够得着。</summary>
+    private void FitMinimum(Box box)
+    {
+        var monitor = MonitorFromRect(ref box, 2);
+        var info = new ScreenInfo { Size = Marshal.SizeOf<ScreenInfo>() };
+        if (GetDpiForMonitor(monitor, 0, out var dpi, out _) != 0 || dpi == 0 || !GetMonitorInfo(monitor, ref info)) return;
+        MinWidth = Math.Min(LeastWidth, Math.Floor((info.Work.Right - info.Work.Left) * 96d / dpi));
+        MinHeight = Math.Min(LeastHeight, Math.Floor((info.Work.Bottom - info.Work.Top) * 96d / dpi));
+    }
+
+    /// <summary>顶条还够得着就不动，主人可以故意把小窗搭在屏幕边上。够不着，或比屏幕还大，才收进最近的显示器。</summary>
     private static Box Reachable(Box box)
     {
         var info = new ScreenInfo { Size = Marshal.SizeOf<ScreenInfo>() };
         if (!GetMonitorInfo(MonitorFromRect(ref box, 2), ref info)) return box;
         var work = info.Work;
-        if (Math.Min(box.Right, work.Right) - Math.Max(box.Left, work.Left) >= 120 && box.Top >= work.Top - 4 && box.Top <= work.Bottom - 48) return box;
+        bool fits = box.Right - box.Left <= work.Right - work.Left && box.Bottom - box.Top <= work.Bottom - work.Top;
+        if (fits && Math.Min(box.Right, work.Right) - Math.Max(box.Left, work.Left) >= 120 && box.Top >= work.Top - 4 && box.Top <= work.Bottom - 48) return box;
         int width = Math.Min(box.Right - box.Left, work.Right - work.Left), height = Math.Min(box.Bottom - box.Top, work.Bottom - work.Top);
         int left = Math.Clamp(box.Left, work.Left, work.Right - width), top = Math.Clamp(box.Top, work.Top, work.Bottom - height);
         return new Box { Left = left, Top = top, Right = left + width, Bottom = top + height };

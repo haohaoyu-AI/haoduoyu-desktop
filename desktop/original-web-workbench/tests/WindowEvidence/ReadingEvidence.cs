@@ -623,12 +623,23 @@ internal static class ReadingEvidence
                 await Task.Delay(2500);
                 var work=System.Windows.Forms.Screen.FromHandle(Hwnd(Widget!)).WorkingArea;var box=Rect(Widget!);
                 Mark("150% 时小窗 "+Text(box)+"，工作区 "+work);
-                Check(box.Right-box.Left>=590 && box.Top>=work.Top-4 && box.Left>=work.Left && box.Right<=work.Right && box.Bottom<=work.Bottom+16,"换到 150% 后小窗跟着放大，整个还在屏幕里");
+                Check(box.Right-box.Left>=590 && box.Top>=work.Top-4 && box.Left>=work.Left && box.Right<=work.Right && box.Bottom<=work.Bottom,"换到 150% 后小窗跟着放大，整个还在工作区里");
+                Mark("150% 时 480 的最小高度要 720 像素，工作区只有 "+work.Height+"，小窗高 "+(box.Bottom-box.Top));
+                Run(Widget!,"TakeFocus");
+                await Reach(Page,"document.hasFocus()","150% 下有键盘焦点",5);
+                await Eval(Page,"document.querySelector('#toc').focus({focusVisible:true})");
+                await Reach(Page,"document.documentElement.hasAttribute('data-reading-tools')","150% 下工具出现",5);
+                var bar=await Eval(Page,"(()=>{const b=document.querySelector('#reader>.pager').getBoundingClientRect();return {top:b.top,bottom:b.bottom,height:innerHeight}})()");
+                Check(bar.GetProperty("bottom").GetDouble()<=bar.GetProperty("height").GetDouble()+.5 && bar.GetProperty("top").GetDouble()>0 &&
+                    View.PointToScreen(new Point(0,View.ActualHeight)).Y<=work.Bottom,"工作区不够高时，底栏也整条在屏幕里");
                 await Shot("09-scale-150");
                 await Press(Page,"Escape",27);await Until(()=>!Shown,"收起");
                 box=Rect(Widget!);
                 await Hotkey();await Ready();
-                Check(Text(Rect(Widget!))==Text(box),"150% 下收起再打开，位置大小不变");
+                Check(Text(Rect(Widget!))==Text(box) && Rect(Widget!).Bottom<=work.Bottom,"150% 下收起再打开，位置大小不变，仍在工作区里");
+                await Press(Page,"Escape",27);await Until(()=>!Shown,"再收起");
+                await Hotkey();await Ready();
+                Check(Text(Rect(Widget!))==Text(box),"连着收起两次也不会越变越大");
             }finally{await RunnerDisplay.SetScale(100);await Task.Delay(1500);}
         }
         // 拔掉显示器后，上次的位置已经不在任何屏幕上。
