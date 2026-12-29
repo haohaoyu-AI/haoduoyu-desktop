@@ -746,10 +746,12 @@ internal static class ReadingEvidence
           range.setStart(node,k);range.setEnd(node,k+1);
           return range.getClientRects()[0].top-document.querySelector('#viewport').getBoundingClientRect().top;
         };
+        // 段首的字按整段的上沿量：字号一变，字在行里的高低也跟着变，段的上沿才说得清有没有挪。
+        window.__place=(p,k)=>k?__letter(p,k):document.querySelectorAll('#text p')[p].getBoundingClientRect().top-document.querySelector('#viewport').getBoundingClientRect().top;
         window.__word=()=>{
           const all=[...document.querySelectorAll('#text p')],edge=document.querySelector('#viewport').getBoundingClientRect().top;
           for(let p=0;p<all.length;p++)if(all[p].getBoundingClientRect().bottom>edge)
-            for(let k=0;k<all[p].textContent.length;k++)if(__letter(p,k)>=-1)return {p,k,y:__letter(p,k)};
+            for(let k=0;k<all[p].textContent.length;k++)if(__letter(p,k)>=-1)return {p,k,y:__place(p,k)};
           return null;
         };
         window.__watch=()=>{
@@ -888,7 +890,7 @@ internal static class ReadingEvidence
         }finally{factor=1;await RunnerDisplay.SetScale(100);restore();await Task.Delay(1500);}
     }
 
-    static async Task<double> Letter(JsonElement word)=>(await Eval(Page,"__letter("+word.GetProperty("p")+","+word.GetProperty("k")+")")).GetDouble();
+    static async Task<double> Letter(JsonElement word)=>(await Eval(Page,"__place("+word.GetProperty("p")+","+word.GetProperty("k")+")")).GetDouble();
     static async Task Size(string name,int pixels=0)
     {
         const string row="[...document.querySelectorAll('#panel .option-row')].find(r=>r.firstElementChild.textContent==='字号')";
@@ -939,8 +941,8 @@ internal static class ReadingEvidence
         word=await Eval(Page,"__word()");
         await AskAndClose(true,"20d-ask-size",during:()=>Size("24",24));
         drift=await Letter(word)-word.GetProperty("y").GetDouble();
-        Mark("开着书童换字号再关，最上面那个字挪了 "+drift+" 像素");
-        Check(Math.Abs(drift)<=2,"开着书童换字号，关掉后提问前最上面那个字还在原处");
+        Mark("开着书童换字号再关，最上面那个字 "+word+" 挪了 "+drift+" 像素");
+        Check(Math.Abs(drift)<=1,"开着书童换字号，关掉后提问前最上面那个字还在原处");
         await Shot("20e-ask-size-closed");
         var next=await AskAndClose(true,"20f-ask-again");
         Check(next.closed==next.before,"换完字号再问一次，关掉仍回到提问前");
