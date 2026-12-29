@@ -286,10 +286,10 @@ jobs:
             ${{ runner.temp }}/release-assets/SHA256SUMS.txt
             ${{ runner.temp }}/release-assets/notes.md
           if-no-files-found: error
-  # 阅读小窗：装好的程序配隔离的真网站书房，全新安装和从 3.11.10 升级各走一遍，截图留在产物里。
+  # 阅读小窗：装好的程序配隔离的真网站书房，全新安装、从 3.12.0 升级、退回 3.12.0 各走一遍，另走一遍从 3.11.10 直接升级，截图留在产物里。
   # 网站书房有三版：最早上线的、新书架（网站 336，PR #575）、新阅读页（网站 348，PR #590）。各走一遍，网站往前走或退回都能用。
   reading-widget:
-    name: reading-widget (${{ matrix.site }})
+    name: reading-widget (${{ matrix.site }}${{ matrix.from && format(' from {0}', matrix.from) }})
     runs-on: windows-latest
     timeout-minutes: 30
     strategy:
@@ -305,6 +305,10 @@ jobs:
           - site: '350'
             ref: 78f91b4a99d9cb94e0d3652faa81afcd5e59a190 # Website 350 (PR #592), fixes the reading widget on its side
             fits: '1' # So those checks must pass here instead of only being noted
+          - site: '350'
+            ref: 78f91b4a99d9cb94e0d3652faa81afcd5e59a190
+            fits: '1'
+            from: '3.11.10' # Skipping 3.12.0, only the upgrade part
     steps:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
@@ -357,15 +361,15 @@ jobs:
           Export-PfxCertificate -Cert $cert -FilePath "$temp/website-test.pfx" -Password $password | Out-Null
           Export-Certificate -Cert $cert -FilePath "$temp/website-test.cer" | Out-Null
           Import-Certificate -FilePath "$temp/website-test.cer" -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
-      - name: Walk through the reading widget after a fresh install and after upgrading 3.11.10
+      - name: Walk through the reading widget after a fresh install, after upgrading a published version and after going back
         env:
           GH_TOKEN: ${{ github.token }}
           READING_SITE_FITS: ${{ matrix.fits }}
-        run: ./desktop/original-web-workbench/packaging/Test-ReadingWidget.ps1 -Package "$env:RUNNER_TEMP/desktop-package/msi" -Website "$env:GITHUB_WORKSPACE/reading-website" -Evidence "$env:RUNNER_TEMP/reading-evidence"
+        run: ./desktop/original-web-workbench/packaging/Test-ReadingWidget.ps1 -Package "$env:RUNNER_TEMP/desktop-package/msi" -Website "$env:GITHUB_WORKSPACE/reading-website" -Evidence "$env:RUNNER_TEMP/reading-evidence" -From "${{ matrix.from || '3.12.0' }}"
       - uses: actions/upload-artifact@v4
         if: always() && github.event_name != 'push'
         with:
-          name: windows-reading-widget-${{ matrix.site }}
+          name: windows-reading-widget-${{ matrix.site }}${{ matrix.from && format('-from-{0}', matrix.from) }}
           path: ${{ runner.temp }}/reading-evidence/
           if-no-files-found: warn
   screenshots:

@@ -22,7 +22,7 @@ using Microsoft.Web.WebView2.Wpf;
 using Drawing=System.Drawing;
 
 // 阅读小窗验收：装好的程序 + 隔离的真网站书房 + 合成的一本书。
-// 小窗的类型旧版没有，全部用反射取，这样同一份工具也能先跑 3.11.10 造升级前的资料。
+// 小窗的类型旧版没有，全部用反射取，这样同一份工具也能先跑 3.11.10 和 3.12.0 造升级前的资料。
 internal static class ReadingEvidence
 {
     const BindingFlags Members=BindingFlags.Instance|BindingFlags.NonPublic|BindingFlags.Public;
@@ -238,8 +238,11 @@ internal static class ReadingEvidence
         main.Loaded+=async(_,_)=>{
             try{
                 await main.Ready.WaitAsync(TimeSpan.FromSeconds(90));
+                var running=FileVersionInfo.GetVersionInfo(typeof(OriginalUiWindow).Assembly.Location).ProductVersion!.Split('+')[0];
+                Check(running==Environment.GetEnvironmentVariable("READING_EXPECT_VERSION"),"跑的是装好的 "+running);
                 switch(phase){
-                case "reading-before": await Import(); await LeaveRoom(); break;
+                case "reading-before": await Import(); await LeaveRoom(); await Leave(data); break;
+                case "reading-back": await Back(data); break;
                 case "reading-reopen": await Reopen(data); break;
                 case "reading-draft": await DraftText(); break;
                 case "reading-bars": await NewLook(); break;
@@ -266,6 +269,34 @@ internal static class ReadingEvidence
         main.Show();app.Run();return exit;
     }
 
+    // 升级前在旧版里把小窗挪到一处、读到一半再收起。3.11.10 还没有小窗。
+    const string LeftAt="700,40,1130,660";
+    static async Task Leave(string data)
+    {
+        if(main.GetType().GetProperty("ReadingWidget",Members) is null && main.GetType().GetField("ReadingWidget",Members) is null)return;
+        await Hotkey();await Ready();
+        await Reach(Page,"document.querySelector('#text h1')?.textContent.includes('雨后小院')","旧版小窗接着读到第二回");
+        Moved(Widget!,700,40,430,620);await Task.Delay(500);
+        await Eval(Page,"document.querySelector('#viewport').scrollTop=300");await Task.Delay(1500);
+        await Press(Page,"Escape",27);await Until(()=>!Shown,"收起");
+        Check(Stored(data,ReadingPlace).Contains("\"Left\":700") && Stored(data,ReadingPlace).Contains("\"Right\":1130"),"旧版记下了小窗的位置");
+    }
+    // 装回旧版：新版留下的资料照样能用。
+    static async Task Back(string data)
+    {
+        int opacity;
+        using(var saved=JsonDocument.Parse(Stored(data,ReadingPlace)))opacity=saved.RootElement.GetProperty("Opacity").GetInt32();
+        await Hotkey();await Ready();
+        await Reach(Page,"document.querySelector('#text h1')?.textContent.includes('灯下')","退回旧版，小窗接着第三回");
+        Check(Within(WorkArea()) && Find<Slider>(Widget!).Single().Value==opacity,"退回旧版，小窗在屏幕里，透明度还在");
+        await Shot("11-back");
+        await (Task)Run(main,"ToggleWidgetAsync")!;
+        await Until(()=>Get(main,"stickyWindow") is Window {IsVisible:true},"退回旧版，待办挂件打开");
+        Check(Shown,"退回旧版，待办挂件和小窗可以同时开");
+        ((Window)Get(main,"stickyWindow")!).Close();
+        await Until(()=>Get(main,"stickyWindow") is null,"待办挂件关闭");
+    }
+
     static async Task Walk(string data,bool fresh)
     {
         // 主窗口放左边，中间垫一块纯色的窗口，透过小窗看得见它，也用它核对焦点有没有被抢走。
@@ -286,17 +317,25 @@ internal static class ReadingEvidence
                 await Ready();
                 Check(!(await Eval(main.Core,"!!document.querySelector('dialog.reading-room')")).GetBoolean(),"从书房点「小窗」后，工作台里的书房退出，同一本书只在一处开着");
             }else{
+                bool placed=Directory.EnumerateFiles(data,ReadingPlace,SearchOption.AllDirectories).Any();
                 Focus();
                 await Hotkey();
                 Check(Kept(),"快捷键第一次打开小窗，正在打字的窗口仍有焦点");
                 await Ready();
                 await Task.Delay(800);
                 Check(Kept(),"书房载入完，焦点仍没有被抢走");
+                if(placed){
+                    await Reach(Page,"document.querySelector('#text h1')?.textContent.includes('雨后小院')","接着读到第二回");
+                    await Task.Delay(800);
+                    Check(Text(Rect(Widget!))==LeftAt,"升级后，小窗还在旧版放的位置，大小没变 "+LeftAt);
+                    Check(Math.Abs(await At()-300)<=5,"升级后，停在旧版读到的那一行");
+                    await Eval(Page,"document.querySelector('#viewport').scrollTop=0");await Task.Delay(1200);
+                }
             }
             SetWindowPos(Hwnd(desk),IntPtr.Zero,700,20,640,700,0x14);
             SetWindowPos(Hwnd(Widget!),IntPtr.Zero,820,60,420,600,0x14);
             await Reach(Page,"!document.querySelector('#reader').hidden && document.querySelector('#text h1')?.textContent.includes('雨后小院')","接着读到第二回");
-            Mark(fresh?"小窗接着读到第二回":"升级后，3.11.10 里导入的书和读到的位置都在，小窗直接接着读");
+            Mark(fresh?"小窗接着读到第二回":"升级后，旧版里导入的书和读到的位置都在，小窗直接接着读");
 
             // 2 默认只有正文。
             Aside();
@@ -1167,6 +1206,53 @@ internal static class ReadingEvidence
         await Shot("25b-rail-click");
         await Eval(Page,"document.querySelector('#close').click()");
         await Reach(Page,"!document.querySelector('#panel').open","目录面板关闭",5);
+        await Rested();
+        // 指针从按钮上直接移出小窗，也要收起。
+        await Hover(tx,ty);
+        await Reach(Page,"document.documentElement.hasAttribute('data-reading-tools')","指针回到右边那一列，工具出现",5);
+        Aside();
+        await Reach(Page,"!document.documentElement.hasAttribute('data-reading-tools')","指针移出小窗，工具收起",8);
+        await Rested();
+
+        // 键盘：从正文往回按 Shift+Tab，右边五个钮逐个走到，走到就看得见，空格能打开。
+        Run(Widget!,"TakeFocus");
+        await Reach(Page,"document.hasFocus()","宽窗有键盘焦点",5);
+        await Eval(Page,"document.querySelector('#viewport').focus()");
+        var visited=new List<string>();
+        // 正文和按钮之间可能还有「上次读到哪了？」这类小钮，走过去就是。
+        for(int i=0;i<8 && visited.Count<5;i++){
+            await Press(Page,"Tab",9,8);
+            await Task.Delay(400);
+            if(!(await Eval(Page,"!!document.querySelector('#reader .controls :focus-visible')")).GetBoolean())continue;
+            await Reach(Page,"document.documentElement.hasAttribute('data-reading-tools')","键盘走到右边的按钮，工具出现",5);
+            var button=await Eval(Page,"(()=>{const f=document.activeElement,b=f.getBoundingClientRect();return {id:f.id,seen:__seen().head.opacity>.98&&!!document.elementFromPoint(b.left+b.width/2,b.top+b.height/2)?.closest('#'+f.id)}})()");
+            Check(button.GetProperty("seen").GetBoolean(),"键盘走到右边的「"+button.GetProperty("id")+"」，看得见");
+            visited.Add(button.GetProperty("id").GetString()!);
+        }
+        Check(visited.Distinct().Count()==5 && visited[^1]=="toc","键盘走遍右边五个按钮 "+string.Join("、",visited));
+        await Shot("25c-rail-keyboard");
+        await Press(Page," ",32);
+        await Reach(Page,"document.querySelector('#panel').open && document.querySelector('.contents-tabs')","按空格打开目录",5);
+        await Eval(Page,"document.querySelector('#close').click()");
+        await Reach(Page,"!document.querySelector('#panel').open","目录面板关闭",5);
+        await Eval(Page,"document.querySelector('#viewport').focus()");
+        await Rested();
+
+        // 键盘选字：双击选一个词，Shift+→ 多选两个字，工具不跳出来，按回车就问书童。
+        await Eval(Page,"(()=>{document.querySelector('[data-spot]')?.removeAttribute('data-spot');[...document.querySelectorAll('#text p')].find(p=>p.getBoundingClientRect().top>120).dataset.spot=''})()");
+        await Click(Page,"document.querySelector('[data-spot]')",2);
+        await Reach(Page,"!getSelection().isCollapsed && document.querySelector('.pick-menu:not([hidden])')","选字后弹出菜单",6);
+        int first=(await Eval(Page,"String(getSelection()).length")).GetInt32();
+        for(int i=0;i<2;i++)await Press(Page,"ArrowRight",39,8);
+        await Task.Delay(500);
+        var chosen=(await Eval(Page,"String(getSelection())")).GetString()!;
+        Check(chosen.Length==first+2 && !(await Bars()).GetProperty("tools").GetBoolean(),"Shift+→ 多选了两个字「"+chosen+"」，工具没有跳出来");
+        await Press(Page,"Enter",13);
+        await Reach(Page,Quote,"按回车打开小书童");
+        Check((await Eval(Page,Quote+".textContent")).GetString()==chosen,"小书童拿到键盘选的字「"+chosen+"」");
+        await Reach(Page,"document.querySelector('.tutor:not([hidden]) .answer-text')?.textContent.includes('只供走查')","回答写完",30);
+        await Click(Page,"document.querySelector('.tutor:not([hidden]) header .control')");
+        await Reach(Page,"!document.querySelector('.tutor:not([hidden])')","书童关闭");
         await Rested();
 
         // 5 工作台里的书房：右边那一列多了一个「小窗」，也要放得下。
