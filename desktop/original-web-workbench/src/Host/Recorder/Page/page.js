@@ -67,19 +67,26 @@ function tag(name, node = 'span') {
   if (node === 'button') one.type = 'button';
   return one;
 }
-/** 顶栏：能导入时才有「导入录音」「导入进度」。进度上的小数字：有要处理的标红，否则是百分比。 */
+/** 没有进行中的工作时只保留导入。选「导入」来源后仍能查看本机导入记录。 */
 function paintImport() {
-  el('import').hidden = el('transfers').hidden = !site.canImport;
-  const now = site.transfers, badge = el('transferBadge');
-  const text = !now ? '' : now.attention ? String(now.attention) : now.sending ? (now.percent ? now.percent + '%' : String(now.sending)) : '';
+  const now = site.transfers, badge = el('transferBadge'), button = el('transfers');
+  const active = !!(now?.attention || now?.sending || now?.processing);
+  const history = !active && from === 'import' && filter !== 'history' && site.labels !== 'none' && now?.sent > 0;
+  el('import').hidden = !site.canImport;
+  button.hidden = !site.canImport || !(active || history);
+  const title = history ? '导入记录' : '导入进度';
+  button.firstChild.nodeValue = title;
+  button.title = history ? '查看本机导入记录' : '看导入的文件传到哪了';
+  const text = !now ? '' : now.attention ? String(now.attention) : now.sending ? (now.percent ? now.percent + '%' : String(now.sending)) :
+    now.processing ? '处理中' : '';
   badge.textContent = text;
   badge.hidden = !text;
   badge.classList.toggle('bad', !!now?.attention);
-  el('transfers').setAttribute('aria-label', !now ? '导入进度' : now.attention ? '导入进度，' + now.attention + ' 个文件需要处理'
-    : now.sending ? '导入进度，正在上传 ' + now.sending + ' 个文件' : '导入进度');
-  // 还有在传的、要处理的，才隔几秒问一次；都传完就不问了。
+  button.setAttribute('aria-label', now?.attention ? '导入进度，' + now.attention + ' 个文件需要处理'
+    : now?.sending ? '导入进度，正在上传 ' + now.sending + ' 个文件' :
+    now?.processing ? '导入进度，正在处理 ' + now.processing + ' 个文件' : title);
   clearTimeout(transferTimer);
-  if (site.canImport && now && (now.sending || now.attention)) transferTimer = setTimeout(() => send('transferStatus', ''), 5000);
+  if (site.canImport && active) transferTimer = setTimeout(() => send('transferStatus', ''), 5000);
 }
 /** 列表上面那排：来源里的「导入」只有新版网站才有；标签一排，点一下只看贴了它的。 */
 function paintFilters() {

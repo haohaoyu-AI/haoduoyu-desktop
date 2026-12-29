@@ -107,7 +107,7 @@ internal static class ImportEvidence
             await target("#site-nav [data-desktop-recordings]",null,true,true);
             await Until(()=>Field("recordingPage") is IWebView2 {CoreWebView2:not null},"录音页没有打开");
             var opened=(IWebView2)Field("recordingPage")!;
-            await Reach(opened,"!q('#import').hidden && !q('#transfers').hidden && !q('#origin [value=import]').hidden && !!q('"+Row(Imported)+"') && !!q('"+Row(Archive)+"')",
+            await Reach(opened,"!q('#import').hidden && q('#transfers').hidden && !q('#origin [value=import]').hidden && !!q('"+Row(Imported)+"') && !!q('"+Row(Archive)+"')",
                 "原生录音页没有拿到这版网站的导入、来源和标签");
             return opened;
         }
@@ -170,7 +170,9 @@ internal static class ImportEvidence
         capture.Mark("Label saved through host and website, origin kept: "+Labels(saved,Imported));
         await capture.Still("import-3-label-saved",page);
 
-        // 3 「导入进度」：只打开网站的进度窗口，不弹选文件。窗口里就有备用的「导入录音」。
+        // 3 空闲时没有进度按钮。模拟一条正在处理的回执，再用真实菜单打开进度窗口。
+        page.CoreWebView2.PostWebMessageAsJson("""{"transfers":{"sending":0,"sent":1,"attention":0,"processing":1,"percent":0}}""");
+        await Reach(page,"!q('#transfers').hidden && q('#transferBadge').textContent==='处理中'","处理中的进度入口没有出现");
         var before=Dialogs();
         await target("#transfers",page,true,true);
         await Until(()=>Field("recordingPage")==null,"点了导入进度，录音页没有让位给网站");
