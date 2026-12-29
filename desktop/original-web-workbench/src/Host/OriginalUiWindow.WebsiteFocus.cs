@@ -87,7 +87,12 @@ internal sealed partial class OriginalUiWindow
                 }
             }
         } catch(Exception){websiteFocusKnown=false;}
-        finally {websiteFocusGate.Release();}
+        finally {
+            websiteFocusGate.Release();
+            var seconds=Policy.FocusPolling.Seconds(websiteFocusKnown,focus.Active,HasWebsiteFocus,
+                pendingFocus.Count!=0,stickyWindow?.IsVisible==true);
+            nextFocusRead=FocusClock.GetUtcNow().AddSeconds(seconds);
+        }
         if(stickyWindow?.Content is GlassTodoView view)PaintFocus(view,FocusClock.GetUtcNow());
     }
 

@@ -207,6 +207,11 @@ internal sealed partial class OriginalUiWindow
 #endif
         RememberWidget(window);
         stickyWindow = window;
+#if DESKTOP_PRODUCTION
+        window.IsVisibleChanged += (_, _) => {
+            if(window.IsVisible && LiveWebsite && websiteReady && !loginPage)ScheduleFocusRefresh();
+        };
+#endif
         window.IsVisibleChanged += (_, _) => UpdateWidgetButton();
         // Changes are announced: the main page's own edits, website sync, the first website download and a
         // returning connection all call refreshWidget. The day token reads the local store, so it is read
