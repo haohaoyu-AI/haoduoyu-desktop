@@ -122,10 +122,13 @@ jobs:
           global-json-file: desktop/original-web-workbench/global.json
       - run: npm ci
         working-directory: local-ui
+      # Layout and login also use the synthetic recording. Each runner needs its own copy.
       - name: Verify widget recording with synthetic Windows audio and isolated Google responses
-        if: matrix.checks != 'layout'
         working-directory: desktop/original-web-workbench
-        run: dotnet run --project tests/WidgetRecorder -c Release
+        run: |
+          dotnet run --project tests/WidgetRecorder -c Release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (!(Test-Path "$env:RUNNER_TEMP/recording-tone.mp3" -PathType Leaf)) { throw 'Missing synthetic audio fixture' }
       - name: Test desktop sync transport
         if: matrix.checks != 'layout'
         working-directory: desktop/original-web-workbench
