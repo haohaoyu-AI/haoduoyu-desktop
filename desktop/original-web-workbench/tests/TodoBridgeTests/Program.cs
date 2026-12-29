@@ -8,6 +8,13 @@ static void Check(bool condition, string message)
     if (!condition) throw new InvalidOperationException(message);
 }
 
+Check(Haoduoyu.OriginalUi.Policy.FocusPolling.Seconds(true,false,false,false,false)==60, "hidden and idle");
+Check(Haoduoyu.OriginalUi.Policy.FocusPolling.Seconds(true,false,false,false,true)==30, "visible and idle");
+Check(Haoduoyu.OriginalUi.Policy.FocusPolling.Seconds(false,false,false,false,false)==10, "unverified");
+Check(Haoduoyu.OriginalUi.Policy.FocusPolling.Seconds(true,true,false,false,true)==10, "local timer");
+Check(Haoduoyu.OriginalUi.Policy.FocusPolling.Seconds(true,false,true,false,false)==10, "remote timer");
+Check(Haoduoyu.OriginalUi.Policy.FocusPolling.Seconds(true,false,false,true,false)==10, "upload pending");
+
 static async Task ExpectCode(Task operation, string expected)
 {
     try { await operation.WaitAsync(TimeSpan.FromSeconds(5)); }
