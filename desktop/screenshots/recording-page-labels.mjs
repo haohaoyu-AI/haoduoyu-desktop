@@ -71,6 +71,18 @@ try {
   const shot = name => shots ? page.screenshot({path: resolve(shots, name + '.png')}) : null;
   const cdp = await page.context().newCDPSession(page);
 
+  // 空闲时保留导入，处理结束后从「导入」来源还能回看。旧回执没有 processing。
+  await host(index({sending: 0, sent: 1, attention: 0, percent: 0}));
+  assert.equal(await page.isVisible('#import'), true);
+  assert.equal(await page.isVisible('#transfers'), false);
+  await shot('import-idle');
+  await page.selectOption('#origin','import');
+  assert.equal(await page.getByRole('button',{name:'导入记录'}).isVisible(),true);
+  await page.selectOption('#origin','');
+  await host({transfers:{sending:0, sent:1, attention:0, processing:1, percent:0}});
+  assert.equal(await page.isVisible('#transfers'),true);
+  assert.equal(await badge(),'处理中');
+  await shot('import-processing');
   // 1 新版网站的回执：有一个文件正在传（40%）。打开导入的那条，点「改标签」。
   await page.evaluate(() => { window.briefs = [{sending: 1, sent: 0, attention: 0, percent: 55}, {sending: 0, sent: 0, attention: 1, percent: 0}]; });
   await host(index({sending: 1, sent: 0, attention: 0, percent: 40}));
@@ -154,6 +166,7 @@ try {
   const before = (await sent('transferStatus')).length;
   await page.waitForFunction(count => window.sent.filter(message => message.action === 'transferStatus').length > count, before, {timeout: 9000});
   await page.waitForFunction(() => document.querySelector('#transferBadge').hidden);
+  assert.equal(await page.isVisible('#transfers'),false);
   const settled = (await sent('transferStatus')).length;
   await page.waitForTimeout(5600);
   assert.equal((await sent('transferStatus')).length, settled, '没有在传的、要处理的，就不再隔几秒问一次');
