@@ -22,7 +22,7 @@ using Microsoft.Web.WebView2.Wpf;
 using Drawing=System.Drawing;
 
 // 阅读小窗验收：装好的程序 + 隔离的真网站书房 + 合成的一本书。
-// 小窗的类型旧版没有，全部用反射取，这样同一份工具也能先跑 3.11.10 造升级前的资料。
+// 小窗的类型旧版没有，全部用反射取，这样同一份工具也能先跑 3.11.10 和 3.12.0 造升级前的资料。
 internal static class ReadingEvidence
 {
     const BindingFlags Members=BindingFlags.Instance|BindingFlags.NonPublic|BindingFlags.Public;
@@ -205,7 +205,20 @@ internal static class ReadingEvidence
         await Reach(main.Core,In("#text h1")+"?.textContent.includes('雨后小院')","翻到第二回");
         await Task.Delay(1800); // 书房停下 0.85 秒后记进度
     }
-    static async Task<JsonElement> Progress()=>await Eval(main.Core,"fetch('/__fixture/progress',{cache:'no-store'}).then(r=>r.json())");
+    static async Task<JsonElement> Fixture(string path)=>await Eval(main.Core,"fetch('/__fixture/"+path+"',{cache:'no-store'}).then(r=>r.json())");
+    // 网站 346 起，进度先存本机，稍后再随划线一起补传。等它到了，再停一会儿取最后一条，后面又被旧位置盖掉也看得出来。
+    static async Task<JsonElement> Progress(int chapter)
+    {
+        if((await Fixture("records")).GetBoolean()){
+            for(int i=0;i<60;i++){
+                var now=await Fixture("progress");
+                if(now.GetArrayLength()>0 && now[now.GetArrayLength()-1].GetProperty("chapter").GetInt32()==chapter)break;
+                await Task.Delay(250);
+            }
+            await Task.Delay(1500);
+        }
+        return await Fixture("progress");
+    }
 
     internal static int Run(Application app,AssetCatalog assets,string data,string directory,string phase)
     {
@@ -225,10 +238,15 @@ internal static class ReadingEvidence
         main.Loaded+=async(_,_)=>{
             try{
                 await main.Ready.WaitAsync(TimeSpan.FromSeconds(90));
+                var running=FileVersionInfo.GetVersionInfo(typeof(OriginalUiWindow).Assembly.Location).ProductVersion!.Split('+')[0];
+                Check(running==Environment.GetEnvironmentVariable("READING_EXPECT_VERSION"),"跑的是装好的 "+running);
                 switch(phase){
-                case "reading-before": await Import(); await LeaveRoom(); break;
+                case "reading-before": await Import(); await LeaveRoom(); await Leave(data); break;
+                case "reading-back": await Back(data); break;
                 case "reading-reopen": await Reopen(data); break;
                 case "reading-draft": await DraftText(); break;
+                case "reading-bars": await NewLook(); break;
+                case "reading-bars-150": await Scaled(); break;
                 case "reading-two": await TwoWidgets(data); break;
                 case "reading-two-again": await TwoAgain(data); break;
                 default: await Walk(data,phase=="reading-fresh"); break;
@@ -251,6 +269,34 @@ internal static class ReadingEvidence
         main.Show();app.Run();return exit;
     }
 
+    // 升级前在旧版里把小窗挪到一处、读到一半再收起。3.11.10 还没有小窗。
+    const string LeftAt="700,40,1130,660";
+    static async Task Leave(string data)
+    {
+        if(main.GetType().GetProperty("ReadingWidget",Members) is null && main.GetType().GetField("ReadingWidget",Members) is null)return;
+        await Hotkey();await Ready();
+        await Reach(Page,"document.querySelector('#text h1')?.textContent.includes('雨后小院')","旧版小窗接着读到第二回");
+        Moved(Widget!,700,40,430,620);await Task.Delay(500);
+        await Eval(Page,"document.querySelector('#viewport').scrollTop=300");await Task.Delay(1500);
+        await Press(Page,"Escape",27);await Until(()=>!Shown,"收起");
+        Check(Stored(data,ReadingPlace).Contains("\"Left\":700") && Stored(data,ReadingPlace).Contains("\"Right\":1130"),"旧版记下了小窗的位置");
+    }
+    // 装回旧版：新版留下的资料照样能用。
+    static async Task Back(string data)
+    {
+        int opacity;
+        using(var saved=JsonDocument.Parse(Stored(data,ReadingPlace)))opacity=saved.RootElement.GetProperty("Opacity").GetInt32();
+        await Hotkey();await Ready();
+        await Reach(Page,"document.querySelector('#text h1')?.textContent.includes('灯下')","退回旧版，小窗接着第三回");
+        Check(Within(WorkArea()) && Find<Slider>(Widget!).Single().Value==opacity,"退回旧版，小窗在屏幕里，透明度还在");
+        await Shot("11-back");
+        await (Task)Run(main,"ToggleWidgetAsync")!;
+        await Until(()=>Get(main,"stickyWindow") is Window {IsVisible:true},"退回旧版，待办挂件打开");
+        Check(Shown,"退回旧版，待办挂件和小窗可以同时开");
+        ((Window)Get(main,"stickyWindow")!).Close();
+        await Until(()=>Get(main,"stickyWindow") is null,"待办挂件关闭");
+    }
+
     static async Task Walk(string data,bool fresh)
     {
         // 主窗口放左边，中间垫一块纯色的窗口，透过小窗看得见它，也用它核对焦点有没有被抢走。
@@ -271,17 +317,25 @@ internal static class ReadingEvidence
                 await Ready();
                 Check(!(await Eval(main.Core,"!!document.querySelector('dialog.reading-room')")).GetBoolean(),"从书房点「小窗」后，工作台里的书房退出，同一本书只在一处开着");
             }else{
+                bool placed=Directory.EnumerateFiles(data,ReadingPlace,SearchOption.AllDirectories).Any();
                 Focus();
                 await Hotkey();
                 Check(Kept(),"快捷键第一次打开小窗，正在打字的窗口仍有焦点");
                 await Ready();
                 await Task.Delay(800);
                 Check(Kept(),"书房载入完，焦点仍没有被抢走");
+                if(placed){
+                    await Reach(Page,"document.querySelector('#text h1')?.textContent.includes('雨后小院')","接着读到第二回");
+                    await Task.Delay(800);
+                    Check(Text(Rect(Widget!))==LeftAt,"升级后，小窗还在旧版放的位置，大小没变 "+LeftAt);
+                    Check(Math.Abs(await At()-300)<=5,"升级后，停在旧版读到的那一行");
+                    await Eval(Page,"document.querySelector('#viewport').scrollTop=0");await Task.Delay(1200);
+                }
             }
             SetWindowPos(Hwnd(desk),IntPtr.Zero,700,20,640,700,0x14);
             SetWindowPos(Hwnd(Widget!),IntPtr.Zero,820,60,420,600,0x14);
             await Reach(Page,"!document.querySelector('#reader').hidden && document.querySelector('#text h1')?.textContent.includes('雨后小院')","接着读到第二回");
-            Mark(fresh?"小窗接着读到第二回":"升级后，3.11.10 里导入的书和读到的位置都在，小窗直接接着读");
+            Mark(fresh?"小窗接着读到第二回":"升级后，旧版里导入的书和读到的位置都在，小窗直接接着读");
 
             // 2 默认只有正文。
             Aside();
@@ -404,7 +458,7 @@ internal static class ReadingEvidence
             await Task.Delay(1500);
             await Press(Page,"Escape",27);
             await Until(()=>!Shown,"收起");
-            var saved=await Progress();
+            var saved=await Progress(2);
             Check(saved.GetArrayLength()>0 && saved[saved.GetArrayLength()-1].GetProperty("chapter").GetInt32()==2,"网站收到小窗的进度");
             await OpenRoom();
             await Until(()=>Widget is null,"工作台打开书房后，收着的小窗让位",5);
@@ -573,8 +627,8 @@ internal static class ReadingEvidence
             await Hotkey();await Ready();
             await Reach(Page,"document.querySelector('#text h1')?.textContent.includes('"+chapter+"')","小窗接上工作台的新位置",8);
             await Task.Delay(1500);
-            var saved=await Progress();
-            Check(saved[saved.GetArrayLength()-1].GetProperty("chapter").GetInt32()==(turn=="#next"?2:1),"工作台新读到的「"+chapter+"」没有被小窗的旧位置盖掉");
+            var saved=await Progress(turn=="#next"?2:1);
+            Check(saved.GetArrayLength()>0 && saved[saved.GetArrayLength()-1].GetProperty("chapter").GetInt32()==(turn=="#next"?2:1),"工作台新读到的「"+chapter+"」没有被小窗的旧位置盖掉");
         }
     }
 
@@ -688,6 +742,9 @@ internal static class ReadingEvidence
         await Reach(Page,"!document.querySelector('dialog.companion').open","书童关闭");
     }
 
+    // 小书童里那句引文：网站 348 起是 .tutor-quote，之前是面板正文里的 blockquote。两种都要和选中的字一字不差。
+    const string Quote="document.querySelector('.tutor:not([hidden]) :is(.tutor-quote,.tutor-body>blockquote)')";
+
     static async Task Tutor()
     {
         await Reach(Page,"!getSelection().isCollapsed && document.querySelector('.pick-menu:not([hidden]) [data-act=ask]')","选字后弹出菜单",6);
@@ -695,8 +752,8 @@ internal static class ReadingEvidence
         Check((await Eval(Page,"(()=>{const b=document.querySelector('.pick-menu:not([hidden])').getBoundingClientRect();return b.left>=0&&b.right<=innerWidth&&b.top>=0&&b.bottom<=innerHeight})()")).GetBoolean(),"选字菜单整条都在小窗里");
         await Shot("07a-selected");
         await Click(Page,"document.querySelector('.pick-menu:not([hidden]) [data-act=ask]')");
-        await Reach(Page,"document.querySelector('.tutor:not([hidden]) blockquote')","小书童打开");
-        Check((await Eval(Page,"document.querySelector('.tutor:not([hidden]) blockquote').textContent")).GetString()==picked,"小书童拿到选中的字「"+picked+"」");
+        await Reach(Page,Quote,"小书童打开");
+        Check((await Eval(Page,Quote+".textContent")).GetString()==picked,"小书童拿到选中的字「"+picked+"」");
         await Reach(Page,"document.querySelector('.tutor:not([hidden]) .answer-text')?.textContent.includes('合成回答')","回答出现在小窗里",30);
         Aside();
         await Shot("07b-answer");
@@ -707,6 +764,512 @@ internal static class ReadingEvidence
         Check((await Eval(Page,"!!document.querySelector('.tutor:not([hidden]) .answer-text')?.textContent.includes('合成回答')")).GetBoolean(),"再打开时书童和回答都还在");
         await Click(Page,"document.querySelector('.tutor:not([hidden]) header .control')");
         await Reach(Page,"!document.querySelector('.tutor:not([hidden])')","书童关闭");
+    }
+
+    // ---- 网站 348 的新阅读页：两条栏会自己收放，目录、书签、划线在一个面板里，宽窗右边另有一列圆按钮 ----
+    // 真正画在屏幕上的样子：不透明度、露出多高（算上挪出窗外和裁掉的）、本来多高。
+    const string BarsScript="""
+        window.__seen=()=>{
+          const reader=document.querySelector('#reader');
+          const one=bar=>{
+            const style=getComputedStyle(bar),box=bar.getBoundingClientRect(),clip=/^inset\(calc\(100% - ([\d.]+)px\)/.exec(style.clipPath);
+            const top=Math.max(0,box.top,clip?box.bottom-clip[1]:0),bottom=Math.min(innerHeight,box.bottom);
+            return {opacity:+(+style.opacity).toFixed(2),height:Math.max(0,Math.round(bottom-top)),full:Math.round(box.height)};
+          };
+          return {bars:reader.dataset.bars||'',tools:document.documentElement.hasAttribute('data-reading-tools'),
+            head:one(reader.querySelector('.reader-bar')),foot:one(reader.querySelector('.pager')),top:document.querySelector('#viewport').scrollTop};
+        };
+        // 露在最上面的第一个整字：第几段第几个字，离上边多远。换字号、开关书童以后还认得出是不是同一处。
+        window.__letter=(p,k)=>{
+          const node=document.querySelectorAll('#text p')[p].firstChild,range=document.createRange();
+          range.setStart(node,k);range.setEnd(node,k+1);
+          return range.getClientRects()[0].top-document.querySelector('#viewport').getBoundingClientRect().top;
+        };
+        // 段首的字按整段的上沿量：字号一变，字在行里的高低也跟着变，段的上沿才说得清有没有挪。
+        window.__place=(p,k)=>k?__letter(p,k):document.querySelectorAll('#text p')[p].getBoundingClientRect().top-document.querySelector('#viewport').getBoundingClientRect().top;
+        window.__word=()=>{
+          const all=[...document.querySelectorAll('#text p')],edge=document.querySelector('#viewport').getBoundingClientRect().top;
+          for(let p=0;p<all.length;p++)if(all[p].getBoundingClientRect().bottom>edge)
+            for(let k=0;k<all[p].textContent.length;k++)if(__letter(p,k)>=-1)return {p,k,y:__place(p,k)};
+          return null;
+        };
+        window.__watch=()=>{
+          const seen=window.__flashes=[];
+          window.__looked=0;
+          (function look(){
+            if(window.__flashes!==seen)return;
+            window.__looked++;
+            const now=__seen();
+            if(!now.tools)for(const bar of ['head','foot'])if(now[bar].opacity>.02 && now[bar].height>1)seen.push({bar,at:Math.round(performance.now()),...now[bar]});
+            requestAnimationFrame(look);
+          })();
+        };
+        true
+        """;
+    static async Task<JsonElement> Bars()=>await Eval(Page,"__seen()");
+    static bool Drawn(JsonElement bar)=>bar.GetProperty("opacity").GetDouble()>.02 && bar.GetProperty("height").GetInt32()>1;
+    static bool Whole(JsonElement bar)=>bar.GetProperty("opacity").GetDouble()>.98 && bar.GetProperty("height").GetInt32()>=bar.GetProperty("full").GetInt32()-1;
+    static async Task<double> At()=>(await Eval(Page,"document.querySelector('#viewport').scrollTop")).GetDouble();
+    // 不拦住验收、但要报给主人定的样子问题，单独记一份。
+    static void Note(bool ok,string what){
+        Mark((ok?"通过 ":"问题 没有做到：")+what);
+        if(!ok)File.AppendAllText(Path.Combine(output,"issues.txt"),"没有做到："+what+Environment.NewLine);
+    }
+    // 要靠网站改的几处。修好的网站用 READING_SITE_FITS=1 跑，做不到就算失败；还没修的旧网站只记下来。
+    static readonly bool Fits=Environment.GetEnvironmentVariable("READING_SITE_FITS")=="1";
+    static void Site(bool ok,string what){if(Fits)Check(ok,what);else Note(ok,what);}
+    static async Task Hover(double x,double y){
+        var spot=View.PointToScreen(new Point(x,y));
+        SetCursorPos((int)spot.X-2,(int)spot.Y);await Task.Delay(50);SetCursorPos((int)spot.X,(int)spot.Y);
+        // 托管机器有时收不到系统指针，浏览器里再走一次同一处。
+        await Send(Page,"Input.dispatchMouseEvent",new{type="mouseMoved",x,y});
+        await Task.Delay(60);
+    }
+    static async Task Wheel(double by,int times){
+        double x=View.ActualWidth/2,y=View.ActualHeight/2;
+        for(int i=0;i<times;i++){await Send(Page,"Input.dispatchMouseEvent",new{type="mouseWheel",x,y,deltaX=0,deltaY=by});await Task.Delay(90);}
+        await Task.Delay(400);
+    }
+    static async Task Rested(){
+        Aside();
+        await Send(Page,"Input.dispatchMouseEvent",new{type="mouseMoved",x=View.ActualWidth/2,y=View.ActualHeight/2});
+        await Reach(Page,"!document.documentElement.hasAttribute('data-reading-tools')","工具收起",8);
+        await Until(()=>!Tools,"顶条收起",5);
+        await Task.Delay(300);
+    }
+    static async Task Called(string how){
+        await Hover(View.ActualWidth/2,18);
+        await Reach(Page,"document.documentElement.hasAttribute('data-reading-tools')",how,5);
+        await Task.Delay(300);
+    }
+    static async Task Folded(){
+        await Wheel(100,3);
+        await Reach(Page,"document.querySelector('#reader').dataset.bars==='off'","往下读时网站收起两条栏",5);
+    }
+    static async Task<JsonElement> Watched(Func<Task> act){
+        await Eval(Page,"__watch(),true");
+        await act();
+        await Task.Delay(500);
+        var found=await Eval(Page,"(()=>{const f=__flashes;window.__flashes=null;return {looked:__looked,frames:f.length,ms:f.length?f.at(-1).at-f[0].at:0,peak:Math.max(0,...f.map(x=>x.opacity)),bars:[...new Set(f.map(x=>x.bar))].join()}})()");
+        Check(found.GetProperty("looked").GetInt32()>15,"这段时间里确实一帧一帧看了 "+found.GetProperty("looked")+" 次");
+        return found;
+    }
+    // 在露出来的正文里挑一段，low 取靠下的，双击选一个词，问书童，答完再关。turn 是关之前本人先往下翻一点，back 是翻完又翻回同一处。
+    static async Task<(double before,double open,double closed)> AskAndClose(bool low,string shot,bool turn=false,bool back=false,Func<Task>? during=null)
+    {
+        await Eval(Page,"(()=>{document.querySelector('[data-spot]')?.removeAttribute('data-spot');const all=[...document.querySelectorAll('#text p')].filter(p=>{const b=p.getClientRects()[0],q=p.getBoundingClientRect();return b.top>90&&q.bottom<innerHeight-70});"+
+            "all.at("+(low?"-1":"0")+").dataset.spot=''})()");
+        double before=await At();
+        await Click(Page,"document.querySelector('[data-spot]')",2);
+        await Reach(Page,"!getSelection().isCollapsed && document.querySelector('.pick-menu:not([hidden]) [data-act=ask]')","选字后弹出菜单",6);
+        var picked=(await Eval(Page,"String(getSelection())")).GetString();
+        Check(await At()==before,"选字时正文没动");
+        await Click(Page,"document.querySelector('.pick-menu:not([hidden]) [data-act=ask]')");
+        await Reach(Page,Quote,"小书童打开");
+        Check((await Eval(Page,Quote+".textContent")).GetString()==picked,"小书童拿到选中的字「"+picked+"」");
+        await Task.Delay(500);
+        double open=await At();
+        await Reach(Page,"document.querySelector('.tutor:not([hidden]) .answer-text')?.textContent.includes('只供走查')","回答写完",30);
+        Check(await At()==open,"回答边写边出时正文没动");
+        Check((await Eval(Page,"(()=>{const p=[...CSS.highlights.get('hdy-pick')][0].getBoundingClientRect(),t=document.querySelector('.tutor').getBoundingClientRect();return p.top>=0&&(t.width<innerWidth?p.right<=t.left+1&&p.bottom<=innerHeight:p.bottom<=t.top+1)})()")).GetBoolean(),"问的那几个字没有被书童挡住");
+        var bars=await Bars();
+        Check(!Drawn(bars.GetProperty("head")) && !Drawn(bars.GetProperty("foot")),"书童开着时两条栏仍收着");
+        await Shot(shot);
+        if(turn){
+            // 书童占着下半边，滚轮要转在上面露着的正文上。
+            async Task Turn(int by){await Send(Page,"Input.dispatchMouseEvent",new{type="mouseWheel",x=View.ActualWidth/2,y=90,deltaX=0,deltaY=by});await Task.Delay(500);}
+            await Turn(40);
+            double turned=await At();
+            Check(turned>open,"书童开着时自己往下翻，正文动了 "+open+" → "+turned);
+            if(back){await Turn(-40);Check(await At()==open,"又翻回同一处 "+open);}
+            else open=turned;
+        }
+        if(during is not null){await during();open=await At();}
+        await Click(Page,"document.querySelector('.tutor:not([hidden]) header .control')");
+        await Reach(Page,"!document.querySelector('.tutor:not([hidden])')","书童关闭");
+        await Task.Delay(500);
+        double closed=await At();
+        Mark((low?"靠下":"靠上")+"的一段"+(back?"，翻走又翻回来":turn?"，中途翻动过":"")+"：提问前 "+before+"，书童开着 "+open+"，关掉后 "+closed);
+        return (before,open,closed);
+    }
+
+    // 按 100% 写的位置和大小，放到系统缩放以后的屏幕上，整个留在工作区里。
+    static double factor=1;
+    static void Put(Window window,int x,int y,int width,int height)
+    {
+        int left=x,top=y;
+        if(factor>1){
+            var area=System.Windows.Forms.Screen.PrimaryScreen!.WorkingArea;
+            width=Math.Min((int)Math.Round(width*factor),area.Width);height=Math.Min((int)Math.Round(height*factor),area.Height);
+            left=Math.Min((int)Math.Round(x*factor),area.Right-width);top=Math.Min((int)Math.Round(y*factor),area.Bottom-height);
+        }
+        SetWindowPos(Hwnd(window),IntPtr.Zero,left,top,width,height,0x14);
+    }
+    // 测试机的小屏最多给到 125%。换成 1920×1080 再开 150%，同样的步子整个走一遍。
+    static async Task Scaled()
+    {
+        var restore=RunnerDisplay.TrySize(System.Windows.Forms.Screen.PrimaryScreen!.DeviceName,1920,1080)??throw new IOException("测试机给不到 1920×1080");
+        try{
+            await Task.Delay(800);
+            await RunnerDisplay.SetScale(150);
+            for(int i=0;i<50 && GetDpiForWindow(Hwnd(main))!=144;i++){
+                if(i==25){Mark("系统还没换缩放，再请求一次");await RunnerDisplay.SetScale(150);}
+                await Task.Delay(200);
+            }
+            Check(GetDpiForWindow(Hwnd(main))==144,"系统缩放真的是 150%");
+            await Task.Delay(1500);
+            factor=1.5;
+            await NewLook();
+        }catch(Exception){
+            var bounds=System.Windows.Forms.Screen.PrimaryScreen!.Bounds;
+            using var image=new Drawing.Bitmap(bounds.Width,bounds.Height);
+            using(var g=Drawing.Graphics.FromImage(image))g.CopyFromScreen(0,0,0,0,image.Size);
+            image.Save(Path.Combine(output,"error-150.png"),ImageFormat.Png);
+            throw;
+        }finally{factor=1;await RunnerDisplay.SetScale(100);restore();await Task.Delay(1500);}
+    }
+
+    static async Task<double> Letter(JsonElement word)=>(await Eval(Page,"__place("+word.GetProperty("p")+","+word.GetProperty("k")+")")).GetDouble();
+    static async Task Size(string name,int pixels=0)
+    {
+        const string row="[...document.querySelectorAll('#panel .option-row')].find(r=>r.firstElementChild.textContent==='字号')";
+        await Called("工具出现");
+        await Click(Page,"document.querySelector('#tune')");
+        await Reach(Page,"document.querySelector('#panel').open && "+row,"阅读设置打开",5);
+        string choice="[..."+row+".querySelectorAll('button')].find(b=>b.textContent==='"+name+"')";
+        await Click(Page,choice);
+        await Reach(Page,choice+".getAttribute('aria-pressed')==='true'"+(pixels>0?" && document.querySelector('#text').style.getPropertyValue('--size')==='"+pixels+"px'":""),"字号换成"+name,5);
+        await Click(Page,"document.querySelector('#close')");
+        await Reach(Page,"!document.querySelector('#panel').open","设置关上",5);
+        await Rested();
+    }
+    static Task<JsonElement> SizeNow()=>Eval(Page,"document.querySelector('#text').style.getPropertyValue('--size')");
+    // 换字号以后眼前还是那几句，收起再开、关掉小窗重开也一样。开着书童时换也不丢地方。
+    static async Task Sizes()
+    {
+        await Eval(Page,"document.querySelector('#viewport').scrollTop=600");await Task.Delay(1200);await Rested();
+        var word=await Eval(Page,"__word()");
+        await Size("28",28);
+        double drift=await Letter(word)-word.GetProperty("y").GetDouble();
+        Mark("换大字号，最上面那个字 "+word+" 挪了 "+drift+" 像素");
+        // 换的时候顶栏压着最上面一行，网站按栏下面那个字对，它上面的字会多占一行的高。
+        Check(Math.Abs(drift)<=60,"换大字号，眼前还是刚才那几句");
+        await Shot("20b-size-28");
+        await Task.Delay(1200);
+        double held=await At();
+        word=await Eval(Page,"__word()");
+        await Press(Page,"Escape",27);await Until(()=>!Shown,"收起");
+        await Hotkey();await Ready();
+        await Reach(Page,"!document.querySelector('.reading-surface').dataset.checking","重新核对登录");
+        Check(Math.Abs(await At()-held)<=1 && (await SizeNow()).GetString()=="28px","换过字号，收起再开还是大字，在原处");
+        await GoHome();
+        await Hotkey();await Ready();
+        await Reach(Page,"!document.querySelector('#reader').hidden && document.querySelector('#text h1')?.textContent.includes('雨后小院')","关掉小窗重开，接着第二回");
+        await Reach(Page,"!document.querySelector('.reading-surface').dataset.checking","重新核对登录");
+        await Send(Page,"Emulation.setEmulatedMedia",new{features=new[]{new{name="prefers-reduced-motion",value="no-preference"}}});
+        await Eval(Page,BarsScript);
+        await Task.Delay(1200);
+        double again=await Letter(word)-word.GetProperty("y").GetDouble();
+        Mark("关掉小窗重开，最上面那个字挪了 "+again+" 像素，字号 "+await SizeNow());
+        Check(Math.Abs(again)<=28 && (await SizeNow()).GetString()=="28px","换过字号，关掉小窗重开还是大字，停在刚才那几句");
+        await Shot("20c-size-reopened");
+        await Size("默认");
+        // 开着书童换字号是网站 350 才顾到的。
+        if(!Fits)return;
+        await Eval(Page,"document.querySelector('#viewport').scrollTop=600");await Task.Delay(1200);await Rested();
+        word=await Eval(Page,"__word()");
+        await AskAndClose(true,"20d-ask-size",during:()=>Size("24",24));
+        drift=await Letter(word)-word.GetProperty("y").GetDouble();
+        Mark("开着书童换字号再关，最上面那个字 "+word+" 挪了 "+drift+" 像素");
+        Check(Math.Abs(drift)<=1,"开着书童换字号，关掉后提问前最上面那个字还在原处");
+        await Shot("20e-ask-size-closed");
+        var next=await AskAndClose(true,"20f-ask-again");
+        Check(next.closed==next.before,"换完字号再问一次，关掉仍回到提问前");
+        await Size("默认");
+    }
+
+    static async Task NewLook()
+    {
+        await Import();await LeaveRoom();
+        Put(main,0,0,900,700);
+        await Hotkey();await Ready();
+        Put(Widget!,820,60,420,600);
+        await Reach(Page,"!document.querySelector('#reader').hidden && document.querySelector('#mark-spot') && document.querySelector('#text h1')?.textContent.includes('雨后小院')","新阅读页接着读到第二回");
+        await Eval(Page,BarsScript);
+        // 托管机器关着系统动画。主人的电脑多半开着，按开着的样子测。
+        Mark("系统减少动画 "+await Eval(Page,"matchMedia('(prefers-reduced-motion:reduce)').matches"));
+        await Send(Page,"Emulation.setEmulatedMedia",new{features=new[]{new{name="prefers-reduced-motion",value="no-preference"}}});
+        await Reach(Page,"!matchMedia('(prefers-reduced-motion:reduce)').matches","按开着动画测",5);
+        const string flat="(()=>{const v=document.querySelector('#viewport');return v.scrollWidth<=v.clientWidth&&document.documentElement.scrollWidth<=innerWidth})()";
+
+        // 1 滚动和两条栏的收放。小窗里平时都看不见，叫出来时要整条都在，正文始终不跳。
+        await Rested();
+        await Folded();
+        var now=await Bars();
+        Mark("往下滚以后 "+now);
+        Check(now.GetProperty("top").GetDouble()>200 && (await Eval(Page,flat)).GetBoolean(),"滚轮能往下读，没有横向滚动");
+        Check(!Drawn(now.GetProperty("head")) && !Drawn(now.GetProperty("foot")),"往下读时两条栏都看不见");
+        await Shot("12-scrolled");
+        var strip=Widget!.PointToScreen(new Point(Widget.ActualWidth/2,14));
+        SetCursorPos((int)strip.X,(int)strip.Y);await Task.Delay(60);SetCursorPos((int)strip.X+2,(int)strip.Y);
+        bool system=true;
+        try{await Until(()=>Tools,"指针在顶条上时工具出现",4);}catch(IOException){system=false;Mark("系统指针没有送到顶条，这一项没有测");}
+        if(system){
+            await Task.Delay(400);
+            var top=await Bars();
+            Mark("网站收着时，从顶条叫出 "+top);
+            Check(Whole(top.GetProperty("head")) && Whole(top.GetProperty("foot")),"网站收着两条栏时，从顶条叫出来仍是整条");
+            Check(top.GetProperty("top").GetDouble()==now.GetProperty("top").GetDouble(),"叫出来时正文没有移动");
+            await Shot("13-called");
+            await Rested();
+        }
+        await Called("指针靠近上边时工具出现");
+        var called=await Bars();
+        Check(Whole(called.GetProperty("head")) && Whole(called.GetProperty("foot")) && called.GetProperty("top").GetDouble()==now.GetProperty("top").GetDouble(),"指针靠近上边，两条栏整条出现，正文没有移动");
+        await Rested();
+        now=await Bars();
+        Check(!Drawn(now.GetProperty("head")) && !Drawn(now.GetProperty("foot")),"指针移开后两条栏都收起");
+
+        // 往上滑、点正文中间时，网站会把两条栏放出来。小窗里不该看见它们闪一下。
+        await Folded();
+        var up=await Watched(()=>Wheel(-60,2));
+        Check((await Bars()).GetProperty("bars").GetString()=="on","往上滑时网站放出两条栏");
+        Mark("往上滑时一帧一帧看 "+up);
+        Site(up.GetProperty("frames").GetInt32()==0,"往上滑时，小窗里的工具栏没有闪出来（"+up.GetProperty("bars")+" 露出 "+up.GetProperty("frames")+" 帧，约 "+up.GetProperty("ms")+" 毫秒，最深 "+up.GetProperty("peak")+"）");
+        async Task Middle(){
+            foreach(var type in new[]{"mousePressed","mouseReleased"})
+                await Send(Page,"Input.dispatchMouseEvent",new{type,x=View.ActualWidth/2,y=View.ActualHeight/2,button="left",buttons=type=="mousePressed"?1:0,clickCount=1});
+            await Task.Delay(500);
+        }
+        double held=await At();
+        await Middle();
+        await Reach(Page,"document.querySelector('#reader').dataset.bars==='off'","点正文中间收起",5);
+        var tap=await Watched(Middle);
+        Check((await Bars()).GetProperty("bars").GetString()=="on" && await At()==held,"点正文中间，网站收起又放出，正文没有移动");
+        Site(tap.GetProperty("frames").GetInt32()==0,"点正文中间时，小窗里的工具栏没有闪出来（"+tap.GetProperty("bars")+" 露出 "+tap.GetProperty("frames")+" 帧，约 "+tap.GetProperty("ms")+" 毫秒，最深 "+tap.GetProperty("peak")+"）");
+        if(tap.GetProperty("frames").GetInt32()>0){
+            // 把闪的那一下停在第 40 毫秒，截一张图。
+            await Middle();
+            await Eval(Page,"new MutationObserver((_,o)=>{o.disconnect();requestAnimationFrame(()=>{window.__held=document.querySelector('.pager').getAnimations();__held.forEach(a=>{a.pause();a.currentTime=40})})}).observe(document.querySelector('#reader'),{attributes:true,attributeFilter:['data-bars']}),true");
+            await Middle();
+            Mark("停在第 40 毫秒 "+await Bars());
+            await Shot("14-flash-frozen");
+            await Eval(Page,"window.__held?.forEach(a=>a.finish()),true");
+        }
+
+        // 2 选字提问再关掉。窄窗里书童从底部升起，靠下的一段会先让到书童上面。没再翻动就关上的，回到提问前那一行；自己翻动过的，留在翻到的地方。
+        await Eval(Page,"document.querySelector('#viewport').scrollTop=600");await Task.Delay(1000);await Rested();
+        var high=await AskAndClose(false,"15-ask-upper");
+        Check(high.open==high.before && high.closed==high.before,"靠上的一段：提问、关掉，正文一直在原处");
+        var deep=await AskAndClose(true,"16-ask-lower");
+        Check(deep.open>deep.before,"靠下的一段：正文先让到书童上面");
+        Site(deep.closed==deep.before,"靠下的一段：关掉书童后回到提问前的位置（差 "+(deep.closed-deep.before)+" 像素）");
+        await Eval(Page,"document.querySelector('#viewport').scrollTop=600");await Task.Delay(1000);await Rested();
+        var moved=await AskAndClose(true,"16b-ask-turned",turn:true);
+        Check(moved.closed==moved.open,"靠下的一段：书童开着时自己翻动过，关掉后留在翻到的地方，没有被拉回去");
+        await Eval(Page,"document.querySelector('#viewport').scrollTop=600");await Task.Delay(1000);await Rested();
+        var again=await AskAndClose(true,"16c-ask-back",turn:true,back:true);
+        Check(again.closed==again.open,"靠下的一段：翻走又翻回同一处，也算自己翻动过，关掉后不动");
+
+        // 3 书签、目录、从目录跳走再回来。
+        await Eval(Page,"document.querySelector('#viewport').scrollTop=500");await Task.Delay(1200);
+        double marked=await At();
+        const string mark="document.querySelector('#mark-spot')";
+        string Pressed(bool on)=>mark+".getAttribute('aria-pressed')==='"+(on?"true":"false")+"'";
+        await Called("工具出现");
+        Check((await Eval(Page,Pressed(false))).GetBoolean(),"这一屏原来没有书签");
+        await Click(Page,mark);
+        await Reach(Page,"[...document.querySelectorAll('#toast')].some(t=>!t.hidden&&t.textContent==='已加书签') && "+Pressed(true),"加上书签",5);
+        Check(await At()==marked,"加书签时正文没动");
+        await Shot("17-bookmark");
+        await Rested();
+        await Press(Page,"Escape",27);await Until(()=>!Shown,"收起");
+        await Hotkey();await Ready();
+        await Reach(Page,"!document.querySelector('.reading-surface').dataset.checking && "+Pressed(true),"收起再打开，书签还亮着");
+        await Wheel(120,6);
+        await Reach(Page,Pressed(false),"翻到别处，书签不亮",5);
+        double left=await At();
+        async Task Contents(string tab){
+            await Hover(View.ActualWidth/2,View.ActualHeight-14);
+            await Reach(Page,"document.documentElement.hasAttribute('data-reading-tools')","指针靠近下边时工具出现",5);
+            await Task.Delay(300);
+            await Click(Page,"document.querySelector('#toc')");
+            await Reach(Page,"document.querySelector('#panel').open && document.querySelector('.contents-tabs [data-tab="+tab+"]')","目录面板打开",5);
+            await Click(Page,"document.querySelector('.contents-tabs [data-tab="+tab+"]')");
+            await Reach(Page,"document.querySelector('.contents-tabs [data-tab="+tab+"]').getAttribute('aria-selected')==='true' && document.querySelector('.contents-list .contents-go')","列表出来",5);
+        }
+        await Contents("toc");
+        await Reach(Page,"document.querySelector('.contents-tabs [data-tab=bookmark] small')?.textContent==='1'","书签有 1 条",8);
+        Check((await Eval(Page,"document.querySelectorAll('.contents-list .contents-go').length===3 && document.querySelector('.contents-list [aria-current]').textContent.includes('雨后小院')")).GetBoolean(),"目录有三回，标出正读的第二回");
+        Check((await Eval(Page,"(()=>{const b=document.querySelector('#panel').getBoundingClientRect();return b.left>=0&&b.right<=innerWidth&&b.top>=0&&b.bottom<=innerHeight})()")).GetBoolean(),"目录面板整个在小窗里");
+        await Shot("18-contents");
+        // 面板开着时按 Esc 和快捷键：整个收起，再打开还在。
+        await Press(Page,"Escape",27);await Until(()=>!Shown,"面板开着时 Esc 收起小窗");
+        await Hotkey();await Ready();
+        await Reach(Page,"!document.querySelector('.reading-surface').dataset.checking","重新核对登录");
+        Check((await Eval(Page,"document.querySelector('#panel').open")).GetBoolean() && await At()==left,"再打开时目录面板还开着，正文在原处");
+        await Click(Page,"[...document.querySelectorAll('.contents-list .contents-go')].find(b=>b.textContent.includes('灯下'))");
+        await Reach(Page,"document.querySelector('#text h1')?.textContent.includes('灯下') && !document.querySelector('#panel').open","从目录跳到第三回");
+        await Rested();
+        const string back="[...document.querySelectorAll('.contents-return:not([hidden]) button')].find(b=>b.textContent==='回到刚才的位置')";
+        await Reach(Page,back,"出现「回到刚才的位置」",5);
+        Check((await Eval(Page,"(()=>{const b="+back+".getBoundingClientRect();return b.top>=0&&b.bottom<=innerHeight&&b.left>=0&&b.right<=innerWidth})()")).GetBoolean(),"「回到刚才的位置」整个在小窗里");
+        await Shot("19-return");
+        await Click(Page,back);
+        await Reach(Page,"document.querySelector('#text h1')?.textContent.includes('雨后小院')","回到第二回");
+        await Task.Delay(500);
+        Check(Math.Abs(await At()-left)<=2 && (await Eval(Page,"!document.querySelector('.contents-return:not([hidden])')")).GetBoolean(),"回到跳走前的那一行 "+left);
+        await Contents("bookmark");
+        await Shot("20-bookmarks");
+        await Click(Page,"document.querySelector('.contents-list .contents-go')");
+        await Reach(Page,"!document.querySelector('#panel').open && "+Pressed(true),"点书签跳过去",8);
+        await Task.Delay(500);
+        double jumped=await At();
+        Check(Math.Abs(jumped-marked)<=2,"点书签回到加书签的那一屏 "+marked+" → "+jumped);
+        await Rested();
+        await Called("工具出现");
+        await Click(Page,mark);
+        await Reach(Page,Pressed(false),"取消书签",5);
+        await Rested();
+        await Eval(Page,"document.querySelector('.contents-return:not([hidden]) [aria-label=\"不用回去\"]')?.click(),true");
+
+        await Sizes();
+
+        // 4 拉宽：超过 860 像素时顶栏一直在、进度条贴底才出来；够宽时按钮在右边排成一列。
+        async Task Wide(int x,int width){
+            Put(Widget!,x,20,width,700);
+            await Task.Delay(4500); // 网站刚换成宽窗时会让进度条留几秒
+            await Rested();
+        }
+        await Wide(200,1000);
+        now=await Bars();
+        Mark("宽 "+View.ActualWidth+" "+now);
+        Check(!Drawn(now.GetProperty("head")) && !Drawn(now.GetProperty("foot")) && (await Eval(Page,flat)).GetBoolean(),"拉宽后平时仍只有正文");
+        await Called("指针靠近上边时工具出现");
+        called=await Bars();
+        Mark("宽窗从上边叫出 "+called);
+        Check(Whole(called.GetProperty("head")),"宽窗里顶栏整条出现");
+        Site(Whole(called.GetProperty("foot")),"宽窗里从上边叫出工具时，底栏也是整条（露出 "+called.GetProperty("foot").GetProperty("height")+"，整条 "+called.GetProperty("foot").GetProperty("full")+" 像素）");
+        await Shot("21-wide-top");
+        await Rested();
+        await Hover(View.ActualWidth/2,View.ActualHeight-14);
+        await Reach(Page,"document.documentElement.hasAttribute('data-reading-tools') && __seen().bars==='on'","指针贴着下边时工具出现",5);
+        await Task.Delay(400);
+        called=await Bars();
+        Check(Whole(called.GetProperty("foot")),"宽窗里指针贴着下边，底栏整条出现");
+        await Shot("22-wide-bottom");
+        await Task.Delay(300);await Rested();await Task.Delay(1000);
+        await Eval(Page,"document.querySelector('#viewport').scrollTop=400");await Task.Delay(1200);
+        var side=await AskAndClose(true,"23-wide-ask");
+        Check(Math.Abs(side.closed-side.before)<=1,"宽窗里书童在右边，关掉后正文回到提问前的位置");
+
+        await Wide(80,factor>1?1200:1280); // 左边要留出一条放指针
+        Check((await Eval(Page,"document.querySelector('#reader').hasAttribute('data-rail')")).GetBoolean(),"够宽时按钮在右边排成一列");
+        await Called("指针靠近上边时工具出现");
+        const string rail="""
+            (()=>{const all=[...document.querySelectorAll('#reader .controls>*')].filter(b=>b.offsetWidth).map(b=>b.getBoundingClientRect()).sort((a,b)=>a.top-b.top);
+            const toc=document.querySelector('#toc').getBoundingClientRect();
+            return {n:all.length,fits:all.every((b,i)=>b.top>=0&&b.bottom<=innerHeight&&b.left>=0&&b.right<=innerWidth&&(!i||all[i-1].bottom<=b.top+.5)),x:toc.left+toc.width/2,y:toc.top+toc.height/2}})()
+            """;
+        var column=await Eval(Page,rail);
+        Mark("右边一列 "+column);
+        Check(column.GetProperty("n").GetInt32()==5 && column.GetProperty("fits").GetBoolean(),"右边五个圆按钮都在窗内，不重叠");
+        await Shot("24-rail");
+        double tx=column.GetProperty("x").GetDouble(),ty=column.GetProperty("y").GetDouble(),fx=View.ActualWidth/2;
+        for(int i=1;i<=8;i++){await Hover(fx+(tx-fx)*i/8,18+(ty-18)*i/8);await Task.Delay(40);}
+        await Task.Delay(800);
+        bool reachable=(await Eval(Page,"(()=>{const hit=document.elementFromPoint("+tx.ToString(System.Globalization.CultureInfo.InvariantCulture)+","+ty.ToString(System.Globalization.CultureInfo.InvariantCulture)+");return !!hit?.closest('#toc')&&__seen().head.opacity>.98})()")).GetBoolean();
+        Check(reachable,"指针从上边移到右边的「目录」圆按钮上，停一下，按钮还在、点得到");
+        await Shot("25-rail-hover");
+        await Rested();
+        now=await Bars();
+        Check(!Drawn(now.GetProperty("head")) && !Drawn(now.GetProperty("foot")),"指针回到正文，右边的按钮收起");
+        // 慢慢地从上边沿着右边往下走，半路不收。
+        await Hover(tx,18);
+        await Reach(Page,"document.documentElement.hasAttribute('data-reading-tools')","指针靠近上边时工具出现",5);
+        for(int i=1;i<=6;i++){
+            await Hover(tx,18+(ty-18)*i/6);await Task.Delay(500);
+            Check((await Bars()).GetProperty("tools").GetBoolean(),"沿右边慢慢往下走，第 "+i+" 步工具还在");
+        }
+        await Rested();
+        // 正文里靠近右边的地方不叫出工具，直接移到那一列上才叫出来，点一下目录真的打开。
+        await Hover(tx-90,ty);await Task.Delay(700);
+        Check(!(await Bars()).GetProperty("tools").GetBoolean(),"指针在正文右侧，工具没有出来");
+        double still=await At();
+        await Hover(tx,ty);
+        await Reach(Page,"document.documentElement.hasAttribute('data-reading-tools')","指针直接移到右边那一列，工具出现",5);
+        await Task.Delay(800);
+        Check(await At()==still && (await Bars()).GetProperty("tools").GetBoolean(),"停在右边的按钮上，工具一直在，正文没有移动");
+        foreach(var type in new[]{"mousePressed","mouseReleased"})
+            await Send(Page,"Input.dispatchMouseEvent",new{type,x=tx,y=ty,button="left",buttons=type=="mousePressed"?1:0,clickCount=1});
+        await Reach(Page,"document.querySelector('#panel').open && document.querySelector('.contents-tabs')","点右边的「目录」，面板打开",5);
+        await Shot("25b-rail-click");
+        await Eval(Page,"document.querySelector('#close').click()");
+        await Reach(Page,"!document.querySelector('#panel').open","目录面板关闭",5);
+        await Rested();
+        // 指针从按钮上直接移出小窗，也要收起。
+        await Hover(tx,ty);
+        await Reach(Page,"document.documentElement.hasAttribute('data-reading-tools')","指针回到右边那一列，工具出现",5);
+        Aside();
+        await Reach(Page,"!document.documentElement.hasAttribute('data-reading-tools')","指针移出小窗，工具收起",8);
+        await Rested();
+
+        // 键盘：从正文往回按 Shift+Tab，右边五个钮逐个走到，走到就看得见，空格能打开。
+        Run(Widget!,"TakeFocus");
+        await Reach(Page,"document.hasFocus()","宽窗有键盘焦点",5);
+        await Eval(Page,"document.querySelector('#viewport').focus()");
+        var visited=new List<string>();
+        // 正文和按钮之间可能还有「上次读到哪了？」这类小钮，走过去就是。
+        for(int i=0;i<8 && visited.Count<5;i++){
+            await Press(Page,"Tab",9,8);
+            await Task.Delay(400);
+            if(!(await Eval(Page,"!!document.querySelector('#reader .controls :focus-visible')")).GetBoolean())continue;
+            await Reach(Page,"document.documentElement.hasAttribute('data-reading-tools')","键盘走到右边的按钮，工具出现",5);
+            var button=await Eval(Page,"(()=>{const f=document.activeElement,b=f.getBoundingClientRect();return {id:f.id,seen:__seen().head.opacity>.98&&!!document.elementFromPoint(b.left+b.width/2,b.top+b.height/2)?.closest('#'+f.id)}})()");
+            Check(button.GetProperty("seen").GetBoolean(),"键盘走到右边的「"+button.GetProperty("id")+"」，看得见");
+            visited.Add(button.GetProperty("id").GetString()!);
+        }
+        Check(visited.Distinct().Count()==5 && visited[^1]=="toc","键盘走遍右边五个按钮 "+string.Join("、",visited));
+        await Shot("25c-rail-keyboard");
+        await Press(Page," ",32);
+        await Reach(Page,"document.querySelector('#panel').open && document.querySelector('.contents-tabs')","按空格打开目录",5);
+        await Eval(Page,"document.querySelector('#close').click()");
+        await Reach(Page,"!document.querySelector('#panel').open","目录面板关闭",5);
+        await Eval(Page,"document.querySelector('#viewport').focus()");
+        await Rested();
+
+        // 键盘选字：双击选一个词，Shift+→ 多选两个字，工具不跳出来，按回车就问书童。
+        await Eval(Page,"(()=>{document.querySelector('[data-spot]')?.removeAttribute('data-spot');[...document.querySelectorAll('#text p')].find(p=>p.getBoundingClientRect().top>120).dataset.spot=''})()");
+        await Click(Page,"document.querySelector('[data-spot]')",2);
+        await Reach(Page,"!getSelection().isCollapsed && document.querySelector('.pick-menu:not([hidden])')","选字后弹出菜单",6);
+        int first=(await Eval(Page,"String(getSelection()).length")).GetInt32();
+        for(int i=0;i<2;i++)await Press(Page,"ArrowRight",39,8);
+        await Task.Delay(500);
+        var chosen=(await Eval(Page,"String(getSelection())")).GetString()!;
+        Check(chosen.Length==first+2 && !(await Bars()).GetProperty("tools").GetBoolean(),"Shift+→ 多选了两个字「"+chosen+"」，工具没有跳出来");
+        await Press(Page,"Enter",13);
+        await Reach(Page,Quote,"按回车打开小书童");
+        Check((await Eval(Page,Quote+".textContent")).GetString()==chosen,"小书童拿到键盘选的字「"+chosen+"」");
+        await Reach(Page,"document.querySelector('.tutor:not([hidden]) .answer-text')?.textContent.includes('只供走查')","回答写完",30);
+        await Click(Page,"document.querySelector('.tutor:not([hidden]) header .control')");
+        await Reach(Page,"!document.querySelector('.tutor:not([hidden])')","书童关闭");
+        await Rested();
+
+        // 5 工作台里的书房：右边那一列多了一个「小窗」，也要放得下。
+        await Press(Page,"Escape",27);await Until(()=>!Shown,"收起");
+        Put(main,0,0,1366,728);
+        await OpenRoom();
+        await Reach(main.Core,In("#resume button"),"继续阅读");
+        await Eval(main.Core,In("#resume button")+".click()");
+        await Reach(main.Core,In("#text h1"),"工作台打开正文");
+        await Task.Delay(800);
+        var room=await Eval(main.Core,"(()=>{const root="+Room+",all=[...root.querySelectorAll('#reader .controls>*')].filter(b=>b.offsetWidth).map(b=>b.getBoundingClientRect()).sort((a,b)=>a.top-b.top||a.left-b.left);"+
+            "return {rail:root.querySelector('#reader').hasAttribute('data-rail'),n:all.length,entry:!!root.querySelector('#reader [data-desktop-reading]')?.offsetWidth,width:root.querySelector('#reader').clientWidth,"+
+            "fits:all.every((b,i)=>b.top>=0&&b.bottom<=innerHeight&&b.right<=innerWidth&&(!i||all[i-1].bottom<=b.top+.5||all[i-1].right<=b.left+.5))}})()");
+        Mark("工作台书房 "+room);
+        Check(room.GetProperty("entry").GetBoolean() && room.GetProperty("fits").GetBoolean(),"工作台的书房里，「小窗」和网站自己的按钮都在窗内，不重叠");
+        await Shot("26-room",main);
+        await LeaveRoom();
     }
 
     static bool Within(Drawing.Rectangle work){var b=Rect(Widget!);return b.Left>=work.Left && b.Top>=work.Top && b.Right<=work.Right && b.Bottom<=work.Bottom;}
@@ -736,6 +1299,11 @@ internal static class ReadingEvidence
             // 只有一块屏时，用换缩放来走跨屏会走的那条路：小窗要还在屏幕里，再打开大小不乱。
             await RunnerDisplay.SetScale(150);
             try{
+                // 慢的机器要过一会儿才换缩放，偶尔还会漏掉一次。换不成的话，下面照样算失败。
+                for(int i=0;i<50 && GetDpiForWindow(Hwnd(Widget!))<=96;i++){
+                    if(i==25){Mark("系统还没换缩放，再请求一次");await RunnerDisplay.SetScale(150);}
+                    await Task.Delay(200);
+                }
                 await Task.Delay(2500);
                 // 小屏幕给不到 150%，以系统实际给的缩放为准。
                 var work=System.Windows.Forms.Screen.FromHandle(Hwnd(Widget!)).WorkingArea;var box=Rect(Widget!);
@@ -768,6 +1336,8 @@ internal static class ReadingEvidence
                     var lowArea=Drawing.Rectangle.FromLTRB(low.Left,low.Top,low.Right,low.Bottom);
                     Run(Widget!,"TakeFocus");
                     await Reach(Page,"document.hasFocus()","有键盘焦点",5);
+                    // 刚打开时网站先确认阅读权限，这一会儿整页都不接键盘。
+                    await Reach(Page,"!document.querySelector('.reading-surface').dataset.checking","重新核对登录");
                     await Eval(Page,"document.querySelector('#toc').focus({focusVisible:true})");
                     await Reach(Page,"document.documentElement.hasAttribute('data-reading-tools')","工具出现",5);
                     var pager=await Eval(Page,"(()=>{const b=document.querySelector('#reader>.pager').getBoundingClientRect();return {top:b.top,bottom:b.bottom,height:innerHeight}})()");

@@ -1,8 +1,8 @@
-# Windows 3.12.0 安装与回退
+# Windows 3.12.1 安装与回退
 
-使用 3.11.10 正式版时，启动后会检查更新，保持运行时每隔四小时再检查。也可在设置的「桌面端更新」或托盘菜单点「检查更新」。下载校验完成后点「更新」，工作台会退出、安装并重新打开。请先结束录音并保存正在编辑的内容。
+使用 3.12.0 或更早的正式版时，启动后会检查更新，保持运行时每隔四小时再检查。也可在设置的「桌面端更新」或托盘菜单点「检查更新」。下载校验完成后点「更新」，工作台会退出、安装并重新打开。请先结束录音并保存正在编辑的内容。
 
-也可从 [3.12.0 正式 Release](https://github.com/haohaoyu-AI/haoduoyu-desktop/releases/tag/v3.12.0) 下载未签名的 `Haoduoyu.Desktop-3.12.0-win-x64.msi` 和 `SHA256SUMS.txt`。用 PowerShell 运行 `Get-FileHash .\Haoduoyu.Desktop-3.12.0-win-x64.msi -Algorithm SHA256`，与校验文件核对。
+也可从 [3.12.1 正式 Release](https://github.com/haohaoyu-AI/haoduoyu-desktop/releases/tag/v3.12.1) 下载未签名的 `Haoduoyu.Desktop-3.12.1-win-x64.msi` 和 `SHA256SUMS.txt`。用 PowerShell 运行 `Get-FileHash .\Haoduoyu.Desktop-3.12.1-win-x64.msi -Algorithm SHA256`，与校验文件核对。
 
 手动安装时，在托盘菜单选择「退出」，然后双击 MSI 直接覆盖，无需先卸载。安装后从开始菜单打开「好多鱼工作台」。客户端继续使用原有资料目录，新安装默认使用 `%LOCALAPPDATA%\HaoduoyuDesktop\v1`。左上角显示正式版本号，宽窗还会显示发布标签的北京时间。软件按当前用户安装，使用 Microsoft Edge WebView2 Runtime。
 
@@ -15,7 +15,7 @@
 ## 阅读小窗
 
 - 在工作台的「书房」里点小窗图标，或者按 Ctrl+Alt+B，或者从托盘菜单选「打开阅读小窗」。书房里正开着的书会搬过去，没开着就接着读最近的一本。
-- 指针移到上边或下边出现工具，键盘用 Ctrl+Alt+Shift+B 把焦点交给小窗，再按 Tab。顶条上可以返回工作台、调透明度（30% 到 100%）、置顶和收起。
+- 指针移到上边或下边出现工具。小窗拉得很宽时按钮排在正文右边，移到那一列也会出现。键盘用 Ctrl+Alt+Shift+B 把焦点交给小窗，再按 Tab。顶条上可以返回工作台、调透明度（30% 到 100%）、置顶和收起。
 - 拖顶条移动，拖四边改大小，最窄 320×480。Ctrl 加滚轮、加号、减号调文字大小，Ctrl+0 还原，只影响小窗。
 - Esc 收起，再按 Ctrl+Alt+B 回到原处。位置、大小、置顶、透明度重启后还在。原来的显示器不在时会移到看得见的地方。
 - 打开「关闭主窗口时保留挂件」后，关掉主窗口，小窗接着读，托盘图标会一直在。
@@ -48,4 +48,4 @@
 
 ## 回退
 
-退出程序，备份当前工作区及录音保存目录。若需回到 3.11.10，可在 Windows 设置中卸载 3.12.0，再安装原来的 [3.11.10 正式版](https://github.com/haohaoyu-AI/haoduoyu-desktop/releases/tag/v3.11.10) MSI。卸载会保留用户资料。恢复旧版联网写入前，请核对待办和录音的待处理记录。
+退出程序，备份当前工作区及录音保存目录。若需回到 3.12.0，可在 Windows 设置中卸载 3.12.1，再安装原来的 [3.12.0 正式版](https://github.com/haohaoyu-AI/haoduoyu-desktop/releases/tag/v3.12.0) MSI。回到旧版后仍会提示有新版，不点「更新」就不会安装。卸载会保留用户资料。恢复旧版联网写入前，请核对待办和录音的待处理记录。
