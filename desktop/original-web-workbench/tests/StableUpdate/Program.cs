@@ -105,14 +105,16 @@ internal static class Program
     }
     static void CheckFailedUpdateRelaunch(string installedDirectory,string workspace){
         string directory=Directory.CreateDirectory(Path.Combine(workspace,"Updates")).FullName;
-        string msi=Path.Combine(directory,"Haoduoyu.Desktop-3.12.3-win-x64.msi");
+        var installed=Version.Parse("3.12.3");
+        var next=new Version(installed.Major,installed.Minor,installed.Build+1);
+        string msi=Path.Combine(directory,$"Haoduoyu.Desktop-{next}-win-x64.msi");
         string evidence=Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"update-evidence");
         string exe=Path.Combine(installedDirectory,"Haoduoyu.OriginalUi.exe");
         foreach(bool locked in new[]{false,true}){
             File.WriteAllText(msi,"synthetic invalid MSI");
             using var held=locked?File.OpenRead(msi):null;
             var digest=locked?new string('0',64):Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(msi)));
-            new StableUpdate(new Version(3,12,3),msi,digest).InstallAfterExit(int.MaxValue);
+            new StableUpdate(next,msi,digest).InstallAfterExit(int.MaxValue);
             Process? reopened=null;
             try{
                 var deadline=Stopwatch.StartNew();
@@ -126,8 +128,8 @@ internal static class Program
                     var ui=AutomationElement.FromHandle(reopened.MainWindowHandle);
                     if(ui.FindFirst(TreeScope.Descendants,new PropertyCondition(AutomationElement.NameProperty,"再试一次"))!=null)break;
                 }
-                var error=UpdateInstallFailure.Read(directory,new Version(3,12,2));
-                if(reopened==null || deadline.Elapsed>=TimeSpan.FromSeconds(60) || error?.Version!=new Version(3,12,3) ||
+                var error=UpdateInstallFailure.Read(directory,installed);
+                if(reopened==null || deadline.Elapsed>=TimeSpan.FromSeconds(60) || error?.Version!=next ||
                     (locked?error.Reason!="Invalid installer digest":!error.Reason.StartsWith("Installer failed (")) ||
                     File.Exists(msi)!=locked || (!locked && !File.Exists(msi+".failed")))
                     throw new IOException("Installed workspace did not reopen with a retry action and matching failure: "+error);
