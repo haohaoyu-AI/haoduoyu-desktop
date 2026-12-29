@@ -243,6 +243,7 @@ internal static class ReadingEvidence
                 case "reading-reopen": await Reopen(data); break;
                 case "reading-draft": await DraftText(); break;
                 case "reading-bars": await NewLook(); break;
+                case "reading-bars-150": await Scaled(); break;
                 case "reading-two": await TwoWidgets(data); break;
                 case "reading-two-again": await TwoAgain(data); break;
                 default: await Walk(data,phase=="reading-fresh"); break;
@@ -739,6 +740,18 @@ internal static class ReadingEvidence
           return {bars:reader.dataset.bars||'',tools:document.documentElement.hasAttribute('data-reading-tools'),
             head:one(reader.querySelector('.reader-bar')),foot:one(reader.querySelector('.pager')),top:document.querySelector('#viewport').scrollTop};
         };
+        // 露在最上面的第一个整字：第几段第几个字，离上边多远。换字号、开关书童以后还认得出是不是同一处。
+        window.__letter=(p,k)=>{
+          const node=document.querySelectorAll('#text p')[p].firstChild,range=document.createRange();
+          range.setStart(node,k);range.setEnd(node,k+1);
+          return range.getClientRects()[0].top-document.querySelector('#viewport').getBoundingClientRect().top;
+        };
+        window.__word=()=>{
+          const all=[...document.querySelectorAll('#text p')],edge=document.querySelector('#viewport').getBoundingClientRect().top;
+          for(let p=0;p<all.length;p++)if(all[p].getBoundingClientRect().bottom>edge)
+            for(let k=0;k<all[p].textContent.length;k++)if(__letter(p,k)>=-1)return {p,k,y:__letter(p,k)};
+          return null;
+        };
         window.__watch=()=>{
           const seen=window.__flashes=[];
           window.__looked=0;
@@ -801,7 +814,7 @@ internal static class ReadingEvidence
         return found;
     }
     // 在露出来的正文里挑一段，low 取靠下的，双击选一个词，问书童，答完再关。turn 是关之前本人先往下翻一点，back 是翻完又翻回同一处。
-    static async Task<(double before,double open,double closed)> AskAndClose(bool low,string shot,bool turn=false,bool back=false)
+    static async Task<(double before,double open,double closed)> AskAndClose(bool low,string shot,bool turn=false,bool back=false,Func<Task>? during=null)
     {
         await Eval(Page,"(()=>{document.querySelector('[data-spot]')?.removeAttribute('data-spot');const all=[...document.querySelectorAll('#text p')].filter(p=>{const b=p.getClientRects()[0],q=p.getBoundingClientRect();return b.top>90&&q.bottom<innerHeight-70});"+
             "all.at("+(low?"-1":"0")+").dataset.spot=''})()");
@@ -830,6 +843,7 @@ internal static class ReadingEvidence
             if(back){await Turn(-40);Check(await At()==open,"又翻回同一处 "+open);}
             else open=turned;
         }
+        if(during is not null){await during();open=await At();}
         await Click(Page,"document.querySelector('.tutor:not([hidden]) header .control')");
         await Reach(Page,"!document.querySelector('.tutor:not([hidden])')","书童关闭");
         await Task.Delay(500);
@@ -838,12 +852,107 @@ internal static class ReadingEvidence
         return (before,open,closed);
     }
 
+    // 按 100% 写的位置和大小，放到系统缩放以后的屏幕上，整个留在工作区里。
+    static double factor=1;
+    static void Put(Window window,int x,int y,int width,int height)
+    {
+        int left=x,top=y;
+        if(factor>1){
+            var area=System.Windows.Forms.Screen.PrimaryScreen!.WorkingArea;
+            width=Math.Min((int)Math.Round(width*factor),area.Width);height=Math.Min((int)Math.Round(height*factor),area.Height);
+            left=Math.Min((int)Math.Round(x*factor),area.Right-width);top=Math.Min((int)Math.Round(y*factor),area.Bottom-height);
+        }
+        SetWindowPos(Hwnd(window),IntPtr.Zero,left,top,width,height,0x14);
+    }
+    // 测试机的小屏最多给到 125%。换成 1920×1080 再开 150%，同样的步子整个走一遍。
+    static async Task Scaled()
+    {
+        var restore=RunnerDisplay.TrySize(System.Windows.Forms.Screen.PrimaryScreen!.DeviceName,1920,1080)??throw new IOException("测试机给不到 1920×1080");
+        try{
+            await Task.Delay(800);
+            await RunnerDisplay.SetScale(150);
+            for(int i=0;i<50 && GetDpiForWindow(Hwnd(main))!=144;i++){
+                if(i==25){Mark("系统还没换缩放，再请求一次");await RunnerDisplay.SetScale(150);}
+                await Task.Delay(200);
+            }
+            Check(GetDpiForWindow(Hwnd(main))==144,"系统缩放真的是 150%");
+            await Task.Delay(1500);
+            factor=1.5;
+            await NewLook();
+        }catch(Exception){
+            var bounds=System.Windows.Forms.Screen.PrimaryScreen!.Bounds;
+            using var image=new Drawing.Bitmap(bounds.Width,bounds.Height);
+            using(var g=Drawing.Graphics.FromImage(image))g.CopyFromScreen(0,0,0,0,image.Size);
+            image.Save(Path.Combine(output,"error-150.png"),ImageFormat.Png);
+            throw;
+        }finally{factor=1;await RunnerDisplay.SetScale(100);restore();await Task.Delay(1500);}
+    }
+
+    static async Task<double> Letter(JsonElement word)=>(await Eval(Page,"__letter("+word.GetProperty("p")+","+word.GetProperty("k")+")")).GetDouble();
+    static async Task Size(string name,int pixels=0)
+    {
+        const string row="[...document.querySelectorAll('#panel .option-row')].find(r=>r.firstElementChild.textContent==='字号')";
+        await Called("工具出现");
+        await Click(Page,"document.querySelector('#tune')");
+        await Reach(Page,"document.querySelector('#panel').open && "+row,"阅读设置打开",5);
+        string choice="[..."+row+".querySelectorAll('button')].find(b=>b.textContent==='"+name+"')";
+        await Click(Page,choice);
+        await Reach(Page,choice+".getAttribute('aria-pressed')==='true'"+(pixels>0?" && document.querySelector('#text').style.getPropertyValue('--size')==='"+pixels+"px'":""),"字号换成"+name,5);
+        await Click(Page,"document.querySelector('#close')");
+        await Reach(Page,"!document.querySelector('#panel').open","设置关上",5);
+        await Rested();
+    }
+    static Task<JsonElement> SizeNow()=>Eval(Page,"document.querySelector('#text').style.getPropertyValue('--size')");
+    // 换字号以后眼前还是那几句，收起再开、关掉小窗重开也一样。开着书童时换也不丢地方。
+    static async Task Sizes()
+    {
+        await Eval(Page,"document.querySelector('#viewport').scrollTop=600");await Task.Delay(1200);await Rested();
+        var word=await Eval(Page,"__word()");
+        await Size("28",28);
+        double drift=await Letter(word)-word.GetProperty("y").GetDouble();
+        Mark("换大字号，最上面那个字 "+word+" 挪了 "+drift+" 像素");
+        // 换的时候顶栏压着最上面一行，网站按栏下面那个字对，它上面的字会多占一行的高。
+        Check(Math.Abs(drift)<=60,"换大字号，眼前还是刚才那几句");
+        await Shot("20b-size-28");
+        await Task.Delay(1200);
+        double held=await At();
+        word=await Eval(Page,"__word()");
+        await Press(Page,"Escape",27);await Until(()=>!Shown,"收起");
+        await Hotkey();await Ready();
+        await Reach(Page,"!document.querySelector('.reading-surface').dataset.checking","重新核对登录");
+        Check(Math.Abs(await At()-held)<=1 && (await SizeNow()).GetString()=="28px","换过字号，收起再开还是大字，在原处");
+        await GoHome();
+        await Hotkey();await Ready();
+        await Reach(Page,"!document.querySelector('#reader').hidden && document.querySelector('#text h1')?.textContent.includes('雨后小院')","关掉小窗重开，接着第二回");
+        await Reach(Page,"!document.querySelector('.reading-surface').dataset.checking","重新核对登录");
+        await Send(Page,"Emulation.setEmulatedMedia",new{features=new[]{new{name="prefers-reduced-motion",value="no-preference"}}});
+        await Eval(Page,BarsScript);
+        await Task.Delay(1200);
+        double again=await Letter(word)-word.GetProperty("y").GetDouble();
+        Mark("关掉小窗重开，最上面那个字挪了 "+again+" 像素，字号 "+await SizeNow());
+        Check(Math.Abs(again)<=28 && (await SizeNow()).GetString()=="28px","换过字号，关掉小窗重开还是大字，停在刚才那几句");
+        await Shot("20c-size-reopened");
+        await Size("默认");
+        // 开着书童换字号是网站 350 才顾到的。
+        if(!Fits)return;
+        await Eval(Page,"document.querySelector('#viewport').scrollTop=600");await Task.Delay(1200);await Rested();
+        word=await Eval(Page,"__word()");
+        await AskAndClose(true,"20d-ask-size",during:()=>Size("24",24));
+        drift=await Letter(word)-word.GetProperty("y").GetDouble();
+        Mark("开着书童换字号再关，最上面那个字挪了 "+drift+" 像素");
+        Check(Math.Abs(drift)<=2,"开着书童换字号，关掉后提问前最上面那个字还在原处");
+        await Shot("20e-ask-size-closed");
+        var next=await AskAndClose(true,"20f-ask-again");
+        Check(next.closed==next.before,"换完字号再问一次，关掉仍回到提问前");
+        await Size("默认");
+    }
+
     static async Task NewLook()
     {
         await Import();await LeaveRoom();
-        SetWindowPos(Hwnd(main),IntPtr.Zero,0,0,900,700,0x14);
+        Put(main,0,0,900,700);
         await Hotkey();await Ready();
-        SetWindowPos(Hwnd(Widget!),IntPtr.Zero,820,60,420,600,0x14);
+        Put(Widget!,820,60,420,600);
         await Reach(Page,"!document.querySelector('#reader').hidden && document.querySelector('#mark-spot') && document.querySelector('#text h1')?.textContent.includes('雨后小院')","新阅读页接着读到第二回");
         await Eval(Page,BarsScript);
         // 托管机器关着系统动画。主人的电脑多半开着，按开着的样子测。
@@ -983,9 +1092,11 @@ internal static class ReadingEvidence
         await Rested();
         await Eval(Page,"document.querySelector('.contents-return:not([hidden]) [aria-label=\"不用回去\"]')?.click(),true");
 
+        await Sizes();
+
         // 4 拉宽：超过 860 像素时顶栏一直在、进度条贴底才出来；够宽时按钮在右边排成一列。
         async Task Wide(int x,int width){
-            SetWindowPos(Hwnd(Widget!),IntPtr.Zero,x,20,width,700,0x14);
+            Put(Widget!,x,20,width,700);
             await Task.Delay(4500); // 网站刚换成宽窗时会让进度条留几秒
             await Rested();
         }
@@ -1011,7 +1122,7 @@ internal static class ReadingEvidence
         var side=await AskAndClose(true,"23-wide-ask");
         Check(Math.Abs(side.closed-side.before)<=1,"宽窗里书童在右边，关掉后正文回到提问前的位置");
 
-        await Wide(80,1280);
+        await Wide(80,factor>1?1200:1280); // 左边要留出一条放指针
         Check((await Eval(Page,"document.querySelector('#reader').hasAttribute('data-rail')")).GetBoolean(),"够宽时按钮在右边排成一列");
         await Called("指针靠近上边时工具出现");
         const string rail="""
@@ -1033,7 +1144,7 @@ internal static class ReadingEvidence
 
         // 5 工作台里的书房：右边那一列多了一个「小窗」，也要放得下。
         await Press(Page,"Escape",27);await Until(()=>!Shown,"收起");
-        SetWindowPos(Hwnd(main),IntPtr.Zero,0,0,1366,728,0x14);
+        Put(main,0,0,1366,728);
         await OpenRoom();
         await Reach(main.Core,In("#resume button"),"继续阅读");
         await Eval(main.Core,In("#resume button")+".click()");
