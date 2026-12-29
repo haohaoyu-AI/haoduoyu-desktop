@@ -302,9 +302,9 @@ jobs:
             ref: 93ff9722f7df200ca16c65e13c3f2e759ca2867a # Website PR #575, one shelf, selection menu and side companion
           - site: '348'
             ref: e895aa3d40af67b7603e7bfc9305440de7187b83 # Website 348 (PR #590), restyled reader with folding bars and contents panel
-          - site: 348-fit
-            ref: 9b57c577b7fbe865bf4b7cb9fb2baed20b1af32b # Website 348 plus the reading widget fixes (branch reading-widget-350)
-            fits: '1' # The website side is fixed here, so those checks must pass instead of only being noted
+          - site: '350'
+            ref: 78f91b4a99d9cb94e0d3652faa81afcd5e59a190 # Website 350 (PR #592), fixes the reading widget on its side
+            fits: '1' # So those checks must pass here instead of only being noted
     steps:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
