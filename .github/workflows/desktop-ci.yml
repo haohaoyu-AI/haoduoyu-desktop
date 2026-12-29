@@ -1,14 +1,38 @@
 name: Desktop CI
 on:
   pull_request:
+  schedule:
+    - cron: '7 19 * * *' # 03:07 Beijing, CI only
   workflow_dispatch:
   push:
     branches: [main]
 permissions:
   contents: read
   actions: read
+concurrency:
+  group: desktop-ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  scope:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      scope: ${{ steps.plan.outputs.scope }}
+      lanes: ${{ steps.plan.outputs.lanes }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: plan
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          SINGLE_RUN: ${{ contains(github.event.pull_request.body, 'desktop-evidence-key:') || github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' && (github.head_ref == 'codex/desktop-391-hotfix' || github.head_ref == 'codex/desktop-39-feedback' || github.head_ref == 'codex/widget-focus' || github.head_ref == 'codex/desktop-recordings' || github.head_ref == 'codex/widget-recorder' || github.head_ref == 'codex/desktop-36-batch-a' || github.head_ref == 'codex/desktop-3.3-integration' || github.head_ref == 'codex/desktop-glass-widget' || github.head_ref == 'claude/desktop-35-integration-fixes') }}
+        run: python3 .github/scripts/ci_scope.py
+
   widget-design:
+    needs: scope
+    if: needs.scope.outputs.scope == 'full' || needs.scope.outputs.scope == 'widget'
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@v4
@@ -34,7 +58,7 @@ jobs:
           Push-Location widget-baseline/desktop/native-sticky-prototype
           dotnet run --project Renderer -c Release -- --baseline "$env:RUNNER_TEMP/widget-design/baseline"
       - uses: actions/upload-artifact@v4
-        if: always() && github.event_name != 'push' && !contains(github.event.pull_request.body, 'desktop-evidence-key:')
+        if: always() && github.event_name != 'push' && github.event_name != 'schedule' && !contains(github.event.pull_request.body, 'desktop-evidence-key:')
         with:
           name: windows-widget-design
           path: ${{ runner.temp }}/widget-design/
@@ -43,6 +67,8 @@ jobs:
       - working-directory: desktop/native-sticky-prototype
         run: dotnet run --project UiTests -c Release
   shared-tests:
+    needs: scope
+    if: needs.scope.outputs.scope != 'docs'
     runs-on: windows-latest
     timeout-minutes: 12
     steps:
@@ -74,8 +100,15 @@ jobs:
           HAODUOYU_DESKTOP_TODO_WORKER: ${{ github.workspace }}/website-fixture
         run: npm run test:shared
   desktop:
+    needs: scope
+    if: needs.scope.outputs.scope != 'docs' && needs.scope.outputs.scope != 'reading'
     runs-on: windows-latest
-    timeout-minutes: 30
+    name: ${{ matrix.checks == 'layout' && 'desktop-layout' || 'desktop' }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        checks: ${{ fromJSON(needs.scope.outputs.lanes) }}
     steps:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
@@ -90,24 +123,29 @@ jobs:
       - run: npm ci
         working-directory: local-ui
       - name: Verify widget recording with synthetic Windows audio and isolated Google responses
+        if: matrix.checks != 'layout'
         working-directory: desktop/original-web-workbench
         run: dotnet run --project tests/WidgetRecorder -c Release
       - name: Test desktop sync transport
+        if: matrix.checks != 'layout'
         working-directory: desktop/original-web-workbench
         run: dotnet run --project tests/DesktopTodoTransport -c Release
       - name: Test the native data bridge (queueing, lost receipts, reloads)
+        if: matrix.checks != 'layout'
         working-directory: desktop/original-web-workbench
         run: dotnet run --project tests/TodoBridgeTests -c Release
       - name: Render and exercise the actual WPF capture window
+        if: matrix.checks != 'layout'
         working-directory: desktop/original-web-workbench
         run: dotnet run --project tests/QuickCapturePreview -c Release -- "$env:RUNNER_TEMP/capture-preview"
       - uses: actions/upload-artifact@v4
-        if: success() && github.event_name != 'push' && !contains(github.event.pull_request.body, 'desktop-evidence-key:')
+        if: matrix.checks != 'layout' && success() && github.event_name != 'push' && github.event_name != 'schedule' && !contains(github.event.pull_request.body, 'desktop-evidence-key:')
         with:
           name: windows-quick-capture
           path: ${{ runner.temp }}/capture-preview/
           if-no-files-found: error
       - name: Build Windows host and native sticky window
+        if: matrix.checks != 'layout'
         working-directory: desktop/original-web-workbench
         run: |
           $addon = Join-Path $env:RUNNER_TEMP desktop-import.js
@@ -139,6 +177,7 @@ jobs:
           python -m pip install imageio-ffmpeg==0.6.0
           ./local-ui/node_modules/.bin/esbuild.cmd desktop/screenshots/seed-window.mjs --bundle "--outfile=$env:RUNNER_TEMP/window-seed.js"
       - uses: actions/checkout@v4
+        if: matrix.checks != 'layout'
         with:
           repository: haohaoyu-AI/haoduoyu-web
           ref: d5b76a8f1df9d3b6dddbb3a880806000a2f57f71 # Deployed website, PR #297
@@ -146,11 +185,13 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Build the isolated live website for the installed WebView2
+        if: matrix.checks != 'layout'
         working-directory: live-website
         run: |
           npm ci
           npm run build
       - uses: actions/checkout@v4
+        if: matrix.checks != 'shell'
         with:
           repository: haohaoyu-AI/haoduoyu-web
           ref: e9ba18bde118deedaa39c6c2ca1933aba6419862 # Website main, build 161: sketch skin, one-stroke fish, new diary page
@@ -158,11 +199,13 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Build the latest website for the 3.10 follow-the-website walkthrough
+        if: matrix.checks != 'shell'
         working-directory: latest-website
         run: |
           npm ci
           npm run build
       - uses: actions/checkout@v4
+        if: matrix.checks != 'shell'
         with:
           repository: haohaoyu-AI/haoduoyu-web
           ref: 247fa7ae0ae1f3759fcf02ef71fd44b5d5935445 # Deployed website, PR #436
@@ -170,11 +213,13 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Build the isolated website for desktop layout checks
+        if: matrix.checks != 'shell'
         working-directory: feedback-website
         run: |
           npm ci
           npm run build
       - uses: actions/checkout@v4
+        if: matrix.checks != 'shell'
         with:
           repository: haohaoyu-AI/haoduoyu-web
           # 事项 193 的网站分支头（录音库导入、进度窗口、来源、标签）。这是新加的一份，上面几份旧版兼容基线不动。
@@ -184,6 +229,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Build the website with recording import, sources and labels for the joint walkthrough
+        if: matrix.checks != 'shell'
         working-directory: import-website
         run: |
           npm ci
@@ -203,21 +249,21 @@ jobs:
       - name: Upgrade the released preview, verify coexistence and data retention, and try a shell toast
         env:
           GH_TOKEN: ${{ github.token }}
-        run: ./desktop/original-web-workbench/packaging/Test-PreviewInstall.ps1 -Package "$env:RUNNER_TEMP/desktop-package/msi" -Evidence "$env:RUNNER_TEMP/install-evidence" -ToastXml "$env:RUNNER_TEMP/capture-preview/light/toast-todo.xml"
+        run: ./desktop/original-web-workbench/packaging/Test-PreviewInstall.ps1 -Package "$env:RUNNER_TEMP/desktop-package/msi" -Evidence "$env:RUNNER_TEMP/install-evidence" -ToastXml "$env:RUNNER_TEMP/capture-preview/light/toast-todo.xml" -Checks ${{ matrix.checks }}
       - uses: actions/upload-artifact@v4
-        if: always() && github.event_name != 'push' && !contains(github.event.pull_request.body, 'desktop-evidence-key:')
+        if: matrix.checks != 'shell' && always() && github.event_name != 'push' && github.event_name != 'schedule' && !contains(github.event.pull_request.body, 'desktop-evidence-key:')
         with:
           name: desktop-splash
           path: ${{ runner.temp }}/splash-evidence/
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
-        if: always() && github.event_name != 'push' && !contains(github.event.pull_request.body, 'desktop-evidence-key:')
+        if: matrix.checks != 'shell' && always() && github.event_name != 'push' && github.event_name != 'schedule' && !contains(github.event.pull_request.body, 'desktop-evidence-key:')
         with:
           name: desktop-login
           path: ${{ runner.temp }}/login-evidence/
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
-        if: always() && github.event_name != 'push' && !contains(github.event.pull_request.body, 'desktop-evidence-key:')
+        if: matrix.checks != 'layout' && always() && github.event_name != 'push' && github.event_name != 'schedule' && !contains(github.event.pull_request.body, 'desktop-evidence-key:')
         with:
           name: windows-install-toast-evidence
           path: |
@@ -226,9 +272,9 @@ jobs:
             ${{ runner.temp }}/install-evidence/*.xml
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
-        if: always() && github.event_name != 'push' && !contains(github.event.pull_request.body, 'desktop-evidence-key:')
+        if: always() && github.event_name != 'push' && github.event_name != 'schedule' && !contains(github.event.pull_request.body, 'desktop-evidence-key:')
         with:
-          name: windows-app-feel
+          name: ${{ matrix.checks == 'layout' && 'windows-layout' || 'windows-app-feel' }}
           path: |
             ${{ runner.temp }}/window-evidence/**/*.mp4
             ${{ runner.temp }}/window-evidence/**/*.png
@@ -238,7 +284,7 @@ jobs:
           if-no-files-found: warn
       - name: Upload the 3.10 latest-website walkthrough
         uses: actions/upload-artifact@v4
-        if: always() && github.event_name != 'push' && !contains(github.event.pull_request.body, 'desktop-evidence-key:')
+        if: matrix.checks != 'shell' && always() && github.event_name != 'push' && github.event_name != 'schedule' && !contains(github.event.pull_request.body, 'desktop-evidence-key:')
         with:
           name: desktop-live-site-walkthrough
           path: |
@@ -247,7 +293,7 @@ jobs:
           if-no-files-found: warn
       - name: Upload recording setup and widget recovery screenshots
         uses: actions/upload-artifact@v4
-        if: always() && github.event_name != 'push' && !contains(github.event.pull_request.body, 'desktop-evidence-key:')
+        if: matrix.checks != 'layout' && always() && github.event_name != 'push' && github.event_name != 'schedule' && !contains(github.event.pull_request.body, 'desktop-evidence-key:')
         with:
           name: desktop-392-walkthrough
           path: |
@@ -289,6 +335,8 @@ jobs:
   # 阅读小窗：装好的程序配隔离的真网站书房，全新安装、从 3.12.0 升级、退回 3.12.0 各走一遍，另走一遍从 3.11.10 直接升级，截图留在产物里。
   # 网站书房有三版：最早上线的、新书架（网站 336，PR #575）、新阅读页（网站 348，PR #590）。各走一遍，网站往前走或退回都能用。
   reading-widget:
+    needs: scope
+    if: needs.scope.outputs.scope == 'full' || needs.scope.outputs.scope == 'reading' || needs.scope.outputs.scope == 'layout'
     name: reading-widget (${{ matrix.site }}${{ matrix.from && format(' from {0}', matrix.from) }})
     runs-on: windows-latest
     timeout-minutes: 30
@@ -367,12 +415,14 @@ jobs:
           READING_SITE_FITS: ${{ matrix.fits }}
         run: ./desktop/original-web-workbench/packaging/Test-ReadingWidget.ps1 -Package "$env:RUNNER_TEMP/desktop-package/msi" -Website "$env:GITHUB_WORKSPACE/reading-website" -Evidence "$env:RUNNER_TEMP/reading-evidence" -From "${{ matrix.from || '3.12.0' }}"
       - uses: actions/upload-artifact@v4
-        if: always() && github.event_name != 'push'
+        if: always() && github.event_name != 'push' && github.event_name != 'schedule'
         with:
           name: windows-reading-widget-${{ matrix.site }}${{ matrix.from && format('-from-{0}', matrix.from) }}
           path: ${{ runner.temp }}/reading-evidence/
           if-no-files-found: warn
   screenshots:
+    needs: scope
+    if: needs.scope.outputs.scope != 'docs' && needs.scope.outputs.scope != 'reading'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -419,7 +469,7 @@ jobs:
       - name: Compare five pages and editing states against the unmodified website
         run: node desktop/screenshots/capture.mjs "$RUNNER_TEMP/current/site" website-fixture screenshots
       - uses: actions/upload-artifact@v4
-        if: always() && github.event_name != 'push' && !contains(github.event.pull_request.body, 'desktop-evidence-key:')
+        if: always() && github.event_name != 'push' && github.event_name != 'schedule' && !contains(github.event.pull_request.body, 'desktop-evidence-key:')
         with:
           name: desktop-website-parity
           path: screenshots/

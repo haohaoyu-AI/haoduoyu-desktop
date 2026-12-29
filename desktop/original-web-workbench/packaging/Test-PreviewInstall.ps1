@@ -1,4 +1,9 @@
-[CmdletBinding()]param([Parameter(Mandatory)][string]$Package,[Parameter(Mandatory)][string]$Evidence,[Parameter(Mandatory)][string]$ToastXml)
+[CmdletBinding()]param([Parameter(Mandatory)][string]$Package,[Parameter(Mandatory)][string]$Evidence,[Parameter(Mandatory)][string]$ToastXml,
+    [ValidateSet('all','layout','shell')][string]$Checks='all')
+# Each machine repeats the installation, retention and removal contract.
+# Keep stateful sequences together, including the 3.6 seed and recorder migration.
+$layoutChecks=$Checks -ne 'shell'
+$shellChecks=$Checks -ne 'layout'
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows') {throw 'Use an ephemeral Windows Actions runner.'}
 $msi = (Get-ChildItem -LiteralPath $Package -Filter '*.msi').FullName
@@ -38,7 +43,9 @@ if ($LASTEXITCODE -or (Get-FileHash $baseline).Hash -ine '0c8fa172371ae7a1152c0b
 Invoke-Installer i $baseline
 $activation=(Get-Item 'HKCU:\Software\Classes\haoduoyudesktop\shell\open\command').GetValue('')
 if ($activation -notmatch '^"([^"]+)"') {throw 'Baseline executable missing'}
-Test-InstalledLayout (Split-Path -Parent $Matches[1]) layout-before
+if ($layoutChecks) {
+    Test-InstalledLayout (Split-Path -Parent $Matches[1]) layout-before
+}
 Invoke-Installer x $baseline
 $programs=[Environment]::GetFolderPath('Programs')
 $link=Join-Path $programs '好多鱼工作台 体验版/好多鱼工作台 体验版.lnk'
@@ -68,7 +75,9 @@ if ((Get-FileHash $previous -Algorithm SHA256).Hash -ine 'd32e58b2da0dbe22274aa8
     throw 'Previous preview checksum mismatch'
 }
 Invoke-Installer i $previous
-& (Join-Path $PSScriptRoot 'Capture-WindowEvidence.ps1') -Phase before -Evidence "$env:RUNNER_TEMP/window-evidence" -Link $link
+if ($shellChecks) {
+    & (Join-Path $PSScriptRoot 'Capture-WindowEvidence.ps1') -Phase before -Evidence "$env:RUNNER_TEMP/window-evidence" -Link $link
+}
 $previousCommand=(Get-Item 'HKCU:\Software\Classes\haoduoyudesktoppreview\shell\open\command').GetValue('')
 if ($previousCommand -notmatch '^"([^"]+)"') {throw 'Missing installed 3.6 executable'}
 $previousApp=Split-Path -Parent $Matches[1]
@@ -94,11 +103,17 @@ if ($widgetLogin -notmatch '^"([^"]+\\App\\Haoduoyu\.OriginalUi\.exe)" --widget$
 $activation=(Get-Item 'HKCU:\Software\Classes\haoduoyudesktoppreview\shell\open\command').GetValue('')
 if ($activation -notmatch '^"([^"]+)"') {throw 'Installed executable missing'}
 $installedApp=Split-Path -Parent $Matches[1]
-Test-InstalledLayout $installedApp layout-upgrade
-& (Join-Path $PSScriptRoot "Test-Login.ps1") -AppDir $installedApp
-& (Join-Path $PSScriptRoot 'Capture-WindowEvidence.ps1') -Phase after -Evidence "$env:RUNNER_TEMP/window-evidence" -Link $link
-& (Join-Path $PSScriptRoot 'Test-LiveWebsite.ps1') -AppDir $installedApp -Evidence "$env:RUNNER_TEMP/window-evidence/live"
-& (Join-Path $PSScriptRoot 'Test-LatestWebsite.ps1') -AppDir $installedApp -Evidence "$env:RUNNER_TEMP/window-evidence/latest"
+if ($layoutChecks) {
+    Test-InstalledLayout $installedApp layout-upgrade
+    & (Join-Path $PSScriptRoot "Test-Login.ps1") -AppDir $installedApp
+}
+if ($shellChecks) {
+    & (Join-Path $PSScriptRoot 'Capture-WindowEvidence.ps1') -Phase after -Evidence "$env:RUNNER_TEMP/window-evidence" -Link $link
+    & (Join-Path $PSScriptRoot 'Test-LiveWebsite.ps1') -AppDir $installedApp -Evidence "$env:RUNNER_TEMP/window-evidence/live"
+}
+if ($layoutChecks) {
+    & (Join-Path $PSScriptRoot 'Test-LatestWebsite.ps1') -AppDir $installedApp -Evidence "$env:RUNNER_TEMP/window-evidence/latest"
+}
 $windowsInstaller=New-Object -ComObject WindowsInstaller.Installer
 $related=@($windowsInstaller.RelatedProducts('{'+$info.upgrade_code.Trim('{}').ToUpperInvariant()+'}'))
 if ($related.Count -ne 1 -or $windowsInstaller.ProductInfo($related[0],'VersionString') -ne $info.version) {
@@ -110,11 +125,13 @@ try {
     if ((Get-Item -LiteralPath $handler).GetValue('') -notmatch 'DesktopPreview.*Haoduoyu\.OriginalUi\.exe" "%1"') {throw 'Protocol registration differs'}
     $run=Get-Item 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
     if ($run.GetValue('HaoduoyuDesktopPreview')) {throw 'New preview must start with login launch disabled'}
-    & powershell.exe -NoProfile -File (Join-Path $PSScriptRoot 'Capture-FocusNotification.ps1') -Evidence $Evidence -WidgetEvidence "$env:RUNNER_TEMP/window-evidence/after"
-    if ($LASTEXITCODE -ne 0) {throw 'Focus notification capture failed'}
-    Copy-Item $ToastXml (Join-Path $Evidence 'toast.xml')
-    & powershell.exe -NoProfile -File (Join-Path $PSScriptRoot 'Capture-PreviewToast.ps1') -Evidence $Evidence
-    if ($LASTEXITCODE -ne 0) {throw 'Toast check failed'}
+    if ($shellChecks) {
+        & powershell.exe -NoProfile -File (Join-Path $PSScriptRoot 'Capture-FocusNotification.ps1') -Evidence $Evidence -WidgetEvidence "$env:RUNNER_TEMP/window-evidence/after"
+        if ($LASTEXITCODE -ne 0) {throw 'Focus notification capture failed'}
+        Copy-Item $ToastXml (Join-Path $Evidence 'toast.xml')
+        & powershell.exe -NoProfile -File (Join-Path $PSScriptRoot 'Capture-PreviewToast.ps1') -Evidence $Evidence
+        if ($LASTEXITCODE -ne 0) {throw 'Toast check failed'}
+    }
 } finally {Invoke-Installer x}
 $remaining=Get-Item -LiteralPath $handler -ErrorAction SilentlyContinue
 if ((Test-Path -LiteralPath $link) -or ($remaining -and $remaining.GetValue(''))) {throw 'Preview shell registration remains'}
@@ -129,12 +146,16 @@ if ($fresh -and $fresh.GetValue('HaoduoyuDesktopPreview.Widget')) {throw 'A fres
 $freshActivation=(Get-Item -LiteralPath $handler).GetValue('')
 if ($freshActivation -notmatch '^"([^"]+)"') {throw 'Fresh installation lacks executable'}
 $freshApp=Split-Path -Parent $Matches[1]
-Test-InstalledLayout $freshApp layout-fresh
-# 事项 193：装好的窗口配带导入、来源、标签的那版网站，原生录音页和网站一起走一遍（合成数据，不传录音）。
-Test-InstalledLayout $freshApp layout-import
-dotnet run --project (Join-Path $PSScriptRoot '../tests/WindowEvidence/WindowEvidence.csproj') -c Release "-p:AppDir=$freshApp" -- $freshApp website-clean-install "$env:RUNNER_TEMP/window-evidence/live" "$env:RUNNER_TEMP/window-seed.js"
-if ($LASTEXITCODE) {throw 'Fresh offline installation did not preserve the first local draft'}
-& (Join-Path $PSScriptRoot 'Test-LiveWebsite.ps1') -AppDir $freshApp -Evidence "$env:RUNNER_TEMP/window-evidence/fresh-recorder" -FreshRecorder
+if ($layoutChecks) {
+    Test-InstalledLayout $freshApp layout-fresh
+    # 事项 193：装好的窗口配带导入、来源、标签的那版网站，原生录音页和网站一起走一遍（合成数据，不传录音）。
+    Test-InstalledLayout $freshApp layout-import
+}
+if ($shellChecks) {
+    dotnet run --project (Join-Path $PSScriptRoot '../tests/WindowEvidence/WindowEvidence.csproj') -c Release "-p:AppDir=$freshApp" -- $freshApp website-clean-install "$env:RUNNER_TEMP/window-evidence/live" "$env:RUNNER_TEMP/window-seed.js"
+    if ($LASTEXITCODE) {throw 'Fresh offline installation did not preserve the first local draft'}
+    & (Join-Path $PSScriptRoot 'Test-LiveWebsite.ps1') -AppDir $freshApp -Evidence "$env:RUNNER_TEMP/window-evidence/fresh-recorder" -FreshRecorder
+}
 $freshCommand=(Get-Item -LiteralPath $handler).GetValue('') -replace ' "%1"$',' --widget'
 Set-ItemProperty -LiteralPath $runPath -Name 'HaoduoyuDesktopPreview.Widget' -Value $freshCommand
 Invoke-Installer x
