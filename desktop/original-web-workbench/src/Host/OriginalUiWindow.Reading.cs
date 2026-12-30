@@ -80,6 +80,8 @@ internal sealed partial class OriginalUiWindow
         if (roomWindow is { } open) { open.BringForward(); return; }
         // 没登录，或页面还没准备好：回主窗口去登录。书房不收集账号密码。
         if (loginPage || !websiteReady) { ShowWorkspace(); return; }
+        // 收着的小窗把同一本书也开着，两边会互相抢进度，先放掉它。再打开小窗时接最新的位置。
+        if (readingWindow is { IsVisible: false }) CloseReading();
         var window = new ReadingRoomWindow(Path.GetDirectoryName(profileDirectory)!);
         window.WorkbenchRequested += ShowWorkspace;
         window.WidgetRequested += () => _ = ShowReadingAsync(false, true);

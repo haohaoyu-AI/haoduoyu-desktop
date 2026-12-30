@@ -13,7 +13,9 @@ def classify(paths):
     for path in paths:
         if path == 'README.md' or (re.fullmatch(r'docs/.+\.md', path) and path != 'docs/install-preview.md'):
             continue
-        if path in {HOST + name for name in ('ReadingWidget.js', 'OriginalUiWindow.Reading.cs', 'ReadingWidgetWindow.cs')}:
+        if path in {HOST + name for name in (
+                'ReadingWidget.js', 'ReadingWidgetWindow.cs', 'ReadingRoom.js', 'ReadingRoomWindow.cs',
+                'ReadingShared.js', 'ReadingPage.cs', 'OriginalUiWindow.Reading.cs')}:
             groups.add('reading')
         elif path in {HOST + 'DesktopWorkbench.css', HOST + 'CaptionControlsTheme.xaml',
                       HOST + 'WorkbenchCaption.xaml', HOST + 'QuickCaptureWindow.xaml'}:
