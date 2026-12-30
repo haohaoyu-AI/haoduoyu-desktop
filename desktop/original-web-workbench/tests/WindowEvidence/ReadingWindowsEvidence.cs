@@ -553,8 +553,17 @@ internal static partial class ReadingEvidence
             Check(StripPixels()>200,"收起前，顶条垫着实底");
             await Press(Page,"Escape",27);await Until(()=>!Shown,"收起");
             await Hotkey();
-            int flash=0,looks=0;
-            for(var since=Stopwatch.StartNew();since.ElapsedMilliseconds<900;looks++){if(Shown)flash=Math.Max(flash,StripPixels());await Task.Delay(15);}
+            int flash=0,looks=0;var seenAt=new List<string>();
+            for(var since=Stopwatch.StartNew();since.ElapsedMilliseconds<900;looks++){
+                int found=Shown?StripPixels():0;
+                if(found>0){
+                    if(flash==0)Screen("quiet-08b-flash");
+                    seenAt.Add(since.ElapsedMilliseconds+" 毫秒 "+found+" 点，工具"+(Tools?"亮":"收"));
+                }
+                flash=Math.Max(flash,found);
+                await Task.Delay(15);
+            }
+            if(flash>0)Mark("顶条闪了："+string.Join("；",seenAt));
             Check(Shown && looks>8 && flash==0,"马上重开，看了 "+looks+" 次，顶条没有闪出实底");
             await Ready();
             await Reach(Page,"!document.querySelector('.reading-surface').dataset.checking","重新核对登录");

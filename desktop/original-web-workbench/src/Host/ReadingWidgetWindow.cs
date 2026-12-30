@@ -68,6 +68,7 @@ internal sealed class ReadingWidgetWindow : Window, IReadingPane
     private Saved saved;
     private bool placed, displaced, final, pageTools, moving, menuOpen, over, held, away;
     private Key woke;
+    private int showing;
     private ContextMenu? lookMenu;
     private string openTitle = "";
 
@@ -243,7 +244,7 @@ internal sealed class ReadingWidgetWindow : Window, IReadingPane
     {
         new WindowInteropHelper(this).EnsureHandle();
         Place();
-        if (!IsVisible) Show();
+        if (!IsVisible) ShowFresh();
         // 跨不同缩放的显示器时，窗口第一次露面会再按新缩放调一次大小，所以露面后再核对一次。
         Place();
         if (!Topmost) {
@@ -256,6 +257,27 @@ internal sealed class ReadingWidgetWindow : Window, IReadingPane
         Tell(new { kind = "reading-show" });
         pointerWatch.Start();
         if (focus) TakeFocus();
+    }
+
+    /// <summary>收着时窗口不重画，刚露面那一下还是收起前的样子。先让系统遮着，画好新的几帧再放出来；画不出来也最多等 0.3 秒。</summary>
+    private async void ShowFresh()
+    {
+        var turn = ++showing;
+        Cloak(true);
+        try {
+            Show();
+            var drawn = new TaskCompletionSource();
+            int frames = 0;
+            void Count(object? sender, EventArgs e) { if (++frames == 3) drawn.TrySetResult(); }
+            CompositionTarget.Rendering += Count;
+            try { await Task.WhenAny(drawn.Task, Task.Delay(300)); }
+            finally { CompositionTarget.Rendering -= Count; }
+        } finally { if (turn == showing && !final) Cloak(false); }
+    }
+    private void Cloak(bool on)
+    {
+        int value = on ? 1 : 0;
+        DwmSetWindowAttribute(Handle, 13, ref value, sizeof(int)); // DWMWA_CLOAK
     }
 
     internal void TakeFocus()
