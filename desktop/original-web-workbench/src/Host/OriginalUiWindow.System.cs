@@ -43,7 +43,7 @@ internal sealed partial class OriginalUiWindow
     internal void ShowWorkspace() {
         closeWhenWidgetCloses=false;
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
-        readingKept=false;
+        readingKept=closeWhenRoomCloses=false;
 #endif
         // Asked for while still loading unseen: end that load here, so the widget's readiness never hides it again.
         // The remembered place is applied first, so the first show is already in the right spot.
@@ -128,7 +128,8 @@ internal sealed partial class OriginalUiWindow
                     trayMenu=TrayMenu.Build(data,row=>_ = RunTrayAction("toggle",row),ShowWorkspace,()=>{exiting=true;Close();});
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
                     trayMenu.Items.Insert(0,new Forms.ToolStripMenuItem(WidgetOpen ? "关闭桌面挂件" : "打开桌面挂件", null, async (_,_)=>await ToggleWidgetAsync()));
-                    trayMenu.Items.Insert(1,new Forms.ToolStripMenuItem(readingWindow is {IsVisible:true} ? "收起阅读小窗" : "打开阅读小窗", null, async (_,_)=>await ToggleReadingAsync(false)));
+                    trayMenu.Items.Insert(1,new Forms.ToolStripMenuItem(roomWindow is null ? "打开书房" : "回到书房", null, async (_,_)=>await OpenRoomAsync()));
+                    trayMenu.Items.Insert(2,new Forms.ToolStripMenuItem(readingWindow is {IsVisible:true} ? "收起阅读小窗" : "打开阅读小窗", null, async (_,_)=>await ToggleReadingAsync(false)));
 #endif
                     AddUpdateMenuItem(trayMenu);
                     trayMenu.Show(Forms.Cursor.Position);
@@ -136,6 +137,7 @@ internal sealed partial class OriginalUiWindow
                     trayMenu?.Dispose(); trayMenu=new Forms.ContextMenuStrip();
                     trayMenu.Items.Add("打开工作台", null, (_,_)=>ShowWorkspace());
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
+                    if(roomWindow is not null)trayMenu.Items.Add("回到书房", null, async (_,_)=>await OpenRoomAsync());
                     if(readingWindow is not null)trayMenu.Items.Add(readingWindow.IsVisible ? "收起阅读小窗" : "打开阅读小窗", null, async (_,_)=>await ToggleReadingAsync(false));
 #endif
                     trayMenu.Items.Add("退出", null, (_,_)=>{exiting=true;Close();});

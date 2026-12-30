@@ -1,12 +1,5 @@
-// 阅读小窗里的书房页。只在 https://haoduoyu.xyz/reading/ 的最外层页面里运行，不改网站的数据和请求。
-// 选择器都来自网站书房自己的 id 和类名；哪天对不上，就退回网站原来的样子，正文照样能读。
-if (self === top && location.origin === 'https://haoduoyu.xyz' && location.pathname.startsWith('/reading/')) {
-  const post = chrome.webview.postMessage.bind(chrome.webview);
-  const $ = id => document.getElementById(id);
-  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
-  const root = () => document.documentElement;
-
   // 上下两条工具栏浮在正文上面，出现和收起都不推动正文。书名、章节计数和「正在打开《…》」不显示。
+  // 底板由小窗自己画，页面这一层全是透明的，所以底可以一直淡到没有，字不跟着变淡。
   const sheet = new CSSStyleSheet();
   sheet.replaceSync(`
     #reader>.reader-bar{position:absolute!important;grid-area:auto!important;left:0;right:0;z-index:2;
@@ -14,14 +7,27 @@ if (self === top && location.origin === 'https://haoduoyu.xyz' && location.pathn
     #reader>.reader-bar:first-child{top:0}
     #reader>.pager{bottom:0}
     html[data-reading-tools] #reader>.reader-bar,#reader>.reader-bar:has(:focus-visible){opacity:1;pointer-events:auto}
-    #viewport,.tutor-body,#record-view{scrollbar-width:thin;scrollbar-color:#80808066 transparent}
+    html,body,.reading-surface,#reading-app,#library,#reader,#viewport,#text,#record,#record .record-page{background:transparent!important}
+    #reader::before{display:none!important}
+    html,#viewport,#record-view{scrollbar-width:none!important}
+    .tutor-body{scrollbar-width:thin;scrollbar-color:#80808066 transparent}
+    /* 本人选了字色就按选的。描边很淡，只在底不是实的时候有，深浅花壁纸上都认得出字。 */
+    html[data-reading-ink] :is(#library,#viewport,#record-view){--ink:var(--reading-ink);--muted:var(--reading-ink);--seal:var(--reading-ink);color:var(--reading-ink)}
+    html[data-reading-clear] :is(#library main,#text,#record-view){text-shadow:0 0 2px var(--reading-halo,transparent),0 0 2px var(--reading-halo,transparent)}
+    html[data-reading-clear] :is(#library,#text,#record-view) :is(button:not(.open),input,.jacket){text-shadow:none}
+    /* 只有两三行高时，上下不再给工具栏留地方，工具都在小窗自己的顶条上。 */
+    html[data-reading-low] #reader#reader :is(#viewport,#text){--top:6px;--foot:6px}
+    html[data-reading-low] #reader>.reader-bar:not(:has(:focus-visible)){display:none}
+    /* 指针移开后整页字隐去，位置不动。 */
+    body{transition:opacity .16s}
+    html[data-reading-away] body{opacity:0!important}
     #current{visibility:hidden!important}
     #busy-label{display:none!important}
     #text:not(.pdf)>.kicker{display:none!important}
     html:not([data-reading-settled]) #library{visibility:hidden!important}
     html:not([data-reading-settled]) body::before{content:"正在打开…";position:fixed;inset:0;display:grid;place-items:center;
       color:var(--muted,#676e65);font-size:14px;pointer-events:none}
-    @media(prefers-reduced-motion:reduce){#reader>.reader-bar{transition:none}}
+    @media(prefers-reduced-motion:reduce){#reader>.reader-bar,body{transition:none}}
   `);
   document.adoptedStyleSheets.push(sheet);
 
@@ -33,20 +39,8 @@ if (self === top && location.origin === 'https://haoduoyu.xyz' && location.pathn
       e.preventDefault();
       e.stopImmediatePropagation();
       if (!e.repeat) post('reading:hide');
-    } else if (e.ctrlKey && !e.altKey && !e.metaKey && ['=', '+', '-', '0'].includes(e.key)) {
-      e.preventDefault();
-      post('reading:zoom:' + (e.key === '0' ? 'reset' : e.key === '-' ? 'out' : 'in'));
-    }
+    } else zoomKeys(e);
   }, true);
-  let turned = 0;
-  addEventListener('wheel', e => {
-    if (!e.ctrlKey) return;
-    e.preventDefault();
-    turned += e.deltaY;
-    if (Math.abs(turned) < 50) return;
-    post('reading:zoom:' + (turned < 0 ? 'in' : 'out'));
-    turned = 0;
-  }, {capture: true, passive: false});
 
   // 工具在三种时候出现：指针靠近上下边或右边那列按钮、键盘走到工具上、指针在小窗自己的顶条上。拖选正文时不出现。
   let edge = false, keys = false, strip = false, picked = false, shown = false, leaving = 0;
@@ -69,6 +63,7 @@ if (self === top && location.origin === 'https://haoduoyu.xyz' && location.pathn
     return shown ? e.clientX > box.left - 24 : e.clientX >= box.left && e.clientX <= box.right && e.clientY >= box.top && e.clientY <= box.bottom;
   };
   const atEdge = e => {
+    if (root().hasAttribute('data-reading-low')) return false;
     const reach = shown ? 76 : 44;
     return e.clientY < reach || e.clientY > innerHeight - reach || atColumn(e);
   };
@@ -91,68 +86,61 @@ if (self === top && location.origin === 'https://haoduoyu.xyz' && location.pathn
     e.stopImmediatePropagation();
   }, true);
   addEventListener('blur', () => { if (keys) { keys = false; tools(); } });
+
+  // 指针移开约一秒，字就隐去；移回来马上出现。小窗知道指针在不在它身上，网页自己先看到指针时不用等它说。
+  // 刚用快捷键打开、键盘还在用、开着面板或小书童、按着鼠标拖选、正在打字或选字时都不隐去。
+  let fade = false, near = false, typing = false, fresh = true, pressed = false, hold = false, going = 0;
+  const writing = () => document.activeElement?.matches?.('textarea,[contenteditable=true],input:not([type=range],[type=checkbox],[type=radio],[type=button])');
+  const staying = () => !fade || near || typing || fresh || pressed || hold || !root().hasAttribute('data-reading-settled') ||
+    layered() || typed() || writing() || drawn($('busy')) || !getSelection().isCollapsed;
+  const away = on => { if (root().hasAttribute('data-reading-away') !== on) { root().toggleAttribute('data-reading-away', on); post('reading:away:' + (on ? 1 : 0)); } };
+  function rest(ms = 1000) {
+    clearTimeout(going);
+    if (near || !fade) return away(false);
+    // 留着的原因没了以后，再过这么久才隐去。
+    going = setTimeout(() => staying() ? rest(700) : away(true), ms);
+  }
+  function here(on) {
+    if (on) { near = true; fresh = false; clearTimeout(going); away(false); return; }
+    if (!near) return;
+    near = typing = false;
+    rest();
+  }
+  const awake = () => { away(false); rest(); };
+  addEventListener('pointermove', e => { if (e.isTrusted && e.pointerType !== 'touch') here(true); }, {capture: true, passive: true});
+  addEventListener('pointerdown', () => { pressed = true; awake(); }, {capture: true, passive: true});
+  for (const type of ['pointerup', 'pointercancel']) addEventListener(type, () => { pressed = false; rest(); }, {capture: true, passive: true});
+  addEventListener('keydown', e => {
+    if (!e.isTrusted || ['Escape', 'Control', 'Alt', 'Shift', 'Meta'].includes(e.key)) return;
+    typing = true;
+    awake();
+  }, true);
+  addEventListener('blur', () => { typing = fresh = pressed = false; rest(); });
+
+  // 字色和描边。没选字色时用纸自己的字色，描边用纸色。
+  function look({clear, ink, halo}) {
+    const style = root().style;
+    root().toggleAttribute('data-reading-clear', clear === true);
+    root().toggleAttribute('data-reading-ink', !!ink);
+    if (ink) style.setProperty('--reading-ink', ink); else style.removeProperty('--reading-ink');
+    style.setProperty('--reading-halo', halo);
+  }
+  const low = () => root().toggleAttribute('data-reading-low', innerHeight < 260);
+  addEventListener('resize', low);
   chrome.webview.addEventListener('message', ({data}) => {
     if (data?.kind === 'reading-strip') { strip = data.on === true; tools(); }
     if (data?.kind === 'reading-rest') { edge = strip = false; tools(); }
-    if (data?.kind === 'reading-open') void start(typeof data.title === 'string' ? data.title : '');
+    if (data?.kind === 'reading-near') here(data.on === true);
+    if (data?.kind === 'reading-hold') { hold = data.on === true; rest(); }
+    if (data?.kind === 'reading-fade') { fade = data.on === true; rest(); }
+    if (data?.kind === 'reading-show') { fresh = true; awake(); }
+    if (data?.kind === 'reading-look') look(data);
+    if (data?.kind === 'reading-open') void openBook(typeof data.title === 'string' ? data.title : '').finally(() => root().setAttribute('data-reading-settled', ''));
   });
 
-  // 接着读：先等书架和云盘清单都有了，再点开指定的那本，没有指定就点「继续阅读」。
-  let asking = 0;
-  const fetching = window.fetch;
-  window.fetch = async function (input, ...rest) {
-    const path = new URL(input instanceof Request ? input.url : input, location.href).pathname;
-    if (!path.startsWith('/api/reading/')) return fetching.call(this, input, ...rest);
-    asking++;
-    try { return await fetching.call(this, input, ...rest); }
-    finally { setTimeout(() => asking--, 0); }
-  };
-  const settle = () => root().setAttribute('data-reading-settled', '');
-  const opened = () => {
-    const library = $('library');
-    return !library || library.hidden || library.classList.contains('locked') || !!document.querySelector('dialog[open]');
-  };
-  const cards = () => [...document.querySelectorAll('#books .open')];
-  const readable = card => (card.getAttribute('aria-label') || '').startsWith('阅读《');
-  function latest() {
-    // 有 #record 的新书架里，「接着读」可能是只有微信读书划线的书，还可能和有正文的书同名，光看书名分不出来。
-    // 书架按最近读的排，直接取第一本有正文、读到一半的。只有划线的书留给本人自己点。
-    if ($('record')) return cards().find(card => readable(card) && /\d%/.test(card.querySelector('.hint')?.textContent || ''));
-    return document.querySelector('#resume button');
-  }
-  let started = false;
-  async function start(title) {
-    if (started) return;
-    started = true;
-    const end = Date.now() + 12000;
-    let quiet = 0;
-    while (Date.now() < end && !opened()) {
-      const wanted = title && cards().find(card => card.getAttribute('aria-label') === '阅读《' + title + '》');
-      const drawn = $('query') && !$('query').disabled;
-      quiet = drawn && !asking ? quiet + 1 : 0;
-      const found = wanted || (quiet >= 4 || drawn && Date.now() > end - 8000 ? latest() : null);
-      if (found) {
-        found.click();
-        // 大书要读一会儿。页面自己有「取消」，取消后回到书架。
-        while (!opened()) {
-          await wait(100);
-          if ($('busy')?.hidden !== false) break;
-        }
-        break;
-      }
-      if (quiet >= 4) break;
-      await wait(100);
-    }
-    settle();
-  }
-
-  function paper() {
-    const rgb = getComputedStyle(document.querySelector('.reading-surface') || document.body).backgroundColor.match(/^rgb\((\d+), (\d+), (\d+)\)$/);
-    if (rgb) post('reading:paper:' + rgb.slice(1).map(n => Number(n).toString(16).padStart(2, '0')).join(''));
-  }
   document.addEventListener('DOMContentLoaded', () => {
-    paper();
-    new MutationObserver(paper).observe(document.querySelector('.reading-surface') || document.body, {attributes: true, attributeFilter: ['data-theme', 'class']});
+    low();
+    watchPaper(() => colorOf('var(--bg)'));
     document.addEventListener('mouseleave', () => { if (edge) { edge = false; tools(); } });
     const keyboard = () => {
       const now = !!document.querySelector('#reader>.reader-bar :focus-visible');
@@ -171,4 +159,3 @@ if (self === top && location.origin === 'https://haoduoyu.xyz' && location.pathn
     document.addEventListener('selectionchange', () => { if (picked && getSelection().isCollapsed) picking(); });
     post('reading:ready');
   }, {once: true});
-}

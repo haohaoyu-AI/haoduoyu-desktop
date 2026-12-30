@@ -264,7 +264,7 @@ internal sealed partial class OriginalUiWindow
                 return;
             }
 #if DESKTOP_PRODUCTION
-            if (closeWhenWidgetCloses && !IsVisible && readingWindow is null && !readingKept) {
+            if (closeWhenWidgetCloses && !IsVisible && readingWindow is null && roomWindow is null && !readingKept) {
                 closeWhenWidgetCloses=false; exiting=true;
                 Dispatcher.InvokeAsync(Close);
             }
