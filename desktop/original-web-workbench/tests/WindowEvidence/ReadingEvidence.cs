@@ -226,7 +226,8 @@ internal static partial class ReadingEvidence
         using var doc=JsonDocument.Parse(reply);
         await Send(Reading,"DOM.setFileInputFiles",new{files=new[]{file},objectId=doc.RootElement.GetProperty("result").GetProperty("objectId").GetString()});
         await Reach(Reading,In("#reader:not([hidden]) h1"),"合成书打开");
-        await Eval(Reading,In("#next")+".click()");
+        // 升级后书已经在了，会直接停在上次的第二回。
+        if(!(await Eval(Reading,In("#text h1")+".textContent.includes('雨后小院')")).GetBoolean())await Eval(Reading,In("#next")+".click()");
         await Reach(Reading,In("#text h1")+"?.textContent.includes('雨后小院')","翻到第二回");
         await Task.Delay(1800); // 书房停下 0.85 秒后记进度
     }

@@ -62,10 +62,12 @@ internal static partial class ReadingEvidence
         await Hotkey();await Ready();
         SetWindowPos(Hwnd(Widget!),IntPtr.Zero,820,60,420,600,0x14);
         await InWidget("雨后小院");
+        var white=new Window{Title="验收垫板",WindowStyle=WindowStyle.None,ResizeMode=ResizeMode.NoResize,Background=Brushes.White,ShowInTaskbar=false,ShowActivated=false};
+        white.Show();SetWindowPos(Hwnd(white),Hwnd(Widget!),760,20,560,680,0x10);
         Find<Slider>(Widget!).Single().Value=30;await Task.Delay(600);Aside();await Task.Delay(700);
         var ink=(await Eval(Page,"getComputedStyle(document.querySelector('#text p')).color")).GetString();
         Mark("旧版 把小窗调到最淡 30%：字本来是 "+ink+"，屏幕上最深的字是 "+Darkest(Widget!)+"，字也跟着淡了");
-        Screen("old-1-widget-30");
+        Screen("old-1-widget-30");white.Close();
         Find<Slider>(Widget!).Single().Value=100;
         await Eval(Page,"document.querySelector('#back').click()");
         await Reach(Page,"!document.querySelector('#library').hidden","回到书架");

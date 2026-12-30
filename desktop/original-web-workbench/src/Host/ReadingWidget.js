@@ -15,6 +15,8 @@
     html[data-reading-ink] :is(#library,#viewport,#record-view){--ink:var(--reading-ink);--muted:var(--reading-ink);--seal:var(--reading-ink);color:var(--reading-ink)}
     html[data-reading-clear] :is(#library main,#text,#record-view){text-shadow:0 0 2px var(--reading-halo,transparent),0 0 2px var(--reading-halo,transparent)}
     html[data-reading-clear] :is(#library,#text,#record-view) :is(button:not(.open),input,.jacket){text-shadow:none}
+    /* 章节号的小色块也是底板，标题的浅色在壁纸上看不清。 */
+    html[data-reading-clear] #text :is(h1,h2,h3,h1 *,h2 *,h3 *){background:none!important;border-color:transparent!important;box-shadow:none!important;color:var(--ink)!important}
     /* 只有两三行高时，上下不再给工具栏留地方，工具都在小窗自己的顶条上。 */
     html[data-reading-low] #reader#reader :is(#viewport,#text){--top:6px;--foot:6px}
     html[data-reading-low] #reader>.reader-bar:not(:has(:focus-visible)){display:none}
@@ -101,9 +103,10 @@
     going = setTimeout(() => staying() ? rest(700) : away(true), ms);
   }
   function here(on) {
-    if (on) { near = true; fresh = false; clearTimeout(going); away(false); return; }
+    // 鼠标又动了，就改由鼠标说了算；键盘正在用时只把鼠标移开，字不隐去，等键盘交给别的窗口再说。
+    if (on) { near = true; fresh = typing = false; clearTimeout(going); away(false); return; }
     if (!near) return;
-    near = typing = false;
+    near = false;
     rest();
   }
   const awake = () => { away(false); rest(); };
