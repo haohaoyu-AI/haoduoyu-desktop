@@ -224,6 +224,18 @@ internal static partial class ReadingEvidence
         await Task.Delay(1500);
         Check(main.IsVisible && (await Eval(main.Core,"window.__desk===1")).GetBoolean(),"关掉书房，工作台照常");
         Screen("room-08-room-closed");
+        // 照约定模拟会分窗口的新网页：带上标记后，点击归网页自己管，程序只听「open-reading-room」。
+        await Eval(main.Core,"(()=>{document.documentElement.dataset.readingWindows='1';window.__own=0;addEventListener('click',window.__catch=e=>{if(e.target.closest('[data-action=open-reading]')){e.stopImmediatePropagation();e.preventDefault();__own++}},true);return window.__haoduoyuWindows?.kind})()");
+        await PressEntry();await Task.Delay(800);
+        Check(RoomWindow is null && (await Eval(main.Core,"__own===1 && __haoduoyuWindows.kind==='desk' && __haoduoyuWindows.version===1")).GetBoolean(),"网页会分窗口时，程序不抢这一下点击");
+        await Eval(main.Core,"chrome.webview.postMessage('open-reading-room');chrome.webview.postMessage('open-reading-room')");
+        await Until(()=>RoomWindow is {IsVisible:true} && ((Microsoft.Web.WebView2.Wpf.WebView2)Get(RoomWindow!,"Browser")!).CoreWebView2 is not null,"网页发消息，书房打开");
+        await Reach(Reading,"window.__haoduoyuWindows?.kind==='room' && document.querySelector('#import') && !document.querySelector('#import').disabled","新开的书房报到为 room");
+        Check(app_windows().Count(w=>w.GetType().Name=="ReadingRoomWindow")==1,"连发两次也只有一个书房");
+        await Eval(Reading,"chrome.webview.postMessage('open-workbench')");
+        await Until(()=>main.IsActive && RoomWindow is {IsVisible:true},"书房发 open-workbench，工作台到前面，书房还在",8);
+        await Eval(main.Core,"delete document.documentElement.dataset.readingWindows;removeEventListener('click',window.__catch,true);true");
+        await LeaveRoom();
         await (Task)Run(main,"OpenRoomAsync")!; // 托盘菜单里的「打开书房」
         await Until(()=>RoomWindow is {IsVisible:true},"从托盘打开书房");
         Check(Text(Rect(RoomWindow!))==place,"书房回到上次的位置和大小 "+place);
