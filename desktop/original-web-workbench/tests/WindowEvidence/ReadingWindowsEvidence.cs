@@ -50,8 +50,8 @@ internal static partial class ReadingEvidence
         Marshal.ReleaseComObject(store);
         return value.Type==31?Marshal.PtrToStringUni(value.Value)??"":"";
     }
-    static async Task<double> RoomAt()=>(await Eval(Site,"document.querySelector('#viewport').scrollTop")).GetDouble();
-    static Task InRoom(string chapter)=>Reach(Site,"!document.querySelector('#reader').hidden && document.querySelector('#text h1')?.textContent.includes('"+chapter+"')","书房里是「"+chapter+"」");
+    static async Task<double> RoomAt()=>(await Eval(Reading,"document.querySelector('#viewport').scrollTop")).GetDouble();
+    static Task InRoom(string chapter)=>Reach(Reading,"!document.querySelector('#reader').hidden && document.querySelector('#text h1')?.textContent.includes('"+chapter+"')","书房里是「"+chapter+"」");
     static Task InWidget(string chapter)=>Reach(Page,"!document.querySelector('#reader').hidden && document.querySelector('#text h1')?.textContent.includes('"+chapter+"')","小窗里是「"+chapter+"」");
 
     // ---- 旧版 3.12.3：先把主人遇到的事重现出来，只记录，不算失败 ----
@@ -106,8 +106,8 @@ internal static partial class ReadingEvidence
     static async Task Upgraded(string data)
     {
         await PressEntry();
-        await Until(()=>RoomWindow is {IsVisible:true} && Site is not null,"升级后点「书房」，打开单独的窗口");
-        await Reach(Site,"document.querySelector('#resume button')","升级后，旧版里导入的书还在");
+        await Until(()=>RoomWindow is {IsVisible:true} && Reading is not null,"升级后点「书房」，打开单独的窗口");
+        await Reach(Reading,"document.querySelector('#resume button')","升级后，旧版里导入的书还在");
         await Task.Delay(500);Screen("room-00-upgraded");
         await LeaveRoom();
     }
@@ -124,7 +124,7 @@ internal static partial class ReadingEvidence
         await PressEntry();
         await Until(()=>RoomWindow is {IsVisible:true} && ((Microsoft.Web.WebView2.Wpf.WebView2)Get(RoomWindow!,"Browser")!).CoreWebView2 is not null,"书房窗口打开");
         SetWindowPos(Hwnd(RoomWindow!),IntPtr.Zero,240,90,980,600,0x14);
-        await Reach(Site,"document.querySelector('#import') && !document.querySelector('#import').disabled && document.documentElement.scrollHeight>0","书房准备好");
+        await Reach(Reading,"document.querySelector('#import') && !document.querySelector('#import').disabled && document.documentElement.scrollHeight>0","书房准备好");
         await Task.Delay(800);Screen("room-02-both-open");
         Check(app_windows().Count(w=>w.GetType().Name=="ReadingRoomWindow")==1,"连点两下也只有一个书房窗口");
         Check(main.IsVisible && (await Eval(main.Core,"!document.querySelector('dialog.reading-room') && window.__desk===1 && history.length==="+history)).GetBoolean(),"工作台还开着，页面没有动，也没有在里面再开一个书房");
@@ -133,10 +133,10 @@ internal static partial class ReadingEvidence
 
         // 2 导入一本，读到第二回中间。
         await Import();
-        await Eval(Site,"window.__room=1");
+        await Eval(Reading,"window.__room=1");
         var middle=((Microsoft.Web.WebView2.Wpf.WebView2)Get(RoomWindow!,"Browser")!).PointToScreen(new Point(300,300));
         await RealWheel((int)middle.X,(int)middle.Y,3);
-        if(await RoomAt()<100){Mark("系统滚轮没有送到，改用浏览器滚轮");await Send(Site,"Input.dispatchMouseEvent",new{type="mouseWheel",x=300,y=300,deltaX=0,deltaY=360});await Task.Delay(600);}
+        if(await RoomAt()<100){Mark("系统滚轮没有送到，改用浏览器滚轮");await Send(Reading,"Input.dispatchMouseEvent",new{type="mouseWheel",x=300,y=300,deltaX=0,deltaY=360});await Task.Delay(600);}
         await Task.Delay(1500);
         double at=await RoomAt();
         Check(at>100,"书房里往下读了 "+at);
@@ -144,38 +144,38 @@ internal static partial class ReadingEvidence
         Screen("room-03-reading");
 
         // 3 书房里点「工作台」：主窗口到前面，书房不关、原书原处。
-        bool direct=(await Eval(Site,"(()=>{const b=[...document.querySelectorAll('#reader .to-desk')].find(e=>e.offsetWidth);return !!b})()")).GetBoolean();
-        if(direct)await Click(Site,"[...document.querySelectorAll('#reader .to-desk')].find(e=>e.offsetWidth)");
+        bool direct=(await Eval(Reading,"(()=>{const b=[...document.querySelectorAll('#reader .to-desk')].find(e=>e.offsetWidth);return !!b})()")).GetBoolean();
+        if(direct)await Click(Reading,"[...document.querySelectorAll('#reader .to-desk')].find(e=>e.offsetWidth)");
         else{main.Activate();Mark("这一版网页读书时没有「工作台」钮，直接点工作台窗口");}
         await Until(()=>main.IsActive,"工作台到前面",8);
         await Task.Delay(700);Screen("room-04-desk-in-front");
-        Check(RoomWindow is {IsVisible:true} && (await Eval(Site,"window.__room===1")).GetBoolean() && Math.Abs(await RoomAt()-at)<2,"书房还开着，没有重新载入，还在原来那一行");
+        Check(RoomWindow is {IsVisible:true} && (await Eval(Reading,"window.__room===1")).GetBoolean() && Math.Abs(await RoomAt()-at)<2,"书房还开着，没有重新载入，还在原来那一行");
         Check((await Eval(main.Core,"window.__desk===1 && history.length==="+history)).GetBoolean(),"工作台没有被退页");
 
         // 4 工作台里点「书房」：叫回原来那个。最小化了也一样。
         await PressEntry();
         await Until(()=>RoomWindow!.IsActive,"书房回到前面",8);
-        Check((await Eval(Site,"window.__room===1")).GetBoolean() && Math.Abs(await RoomAt()-at)<2,"叫回的是同一个书房，原书原处");
+        Check((await Eval(Reading,"window.__room===1")).GetBoolean() && Math.Abs(await RoomAt()-at)<2,"叫回的是同一个书房，原书原处");
         RoomWindow!.WindowState=WindowState.Minimized;await Task.Delay(500);
         await PressEntry();
         await Until(()=>RoomWindow!.IsActive && RoomWindow.WindowState==WindowState.Normal,"最小化的书房被叫回来",8);
-        Check((await Eval(Site,"window.__room===1")).GetBoolean() && Math.Abs(await RoomAt()-at)<2,"还是原书原处");
+        Check((await Eval(Reading,"window.__room===1")).GetBoolean() && Math.Abs(await RoomAt()-at)<2,"还是原书原处");
         Screen("room-05-back-in-room");
 
         // 5 专注计时的变化转给另一个窗口；按住说话要的麦克风没有被拦。
-        await Eval(Site,"chrome.webview.postMessage('focus-changed')");
+        await Eval(Reading,"chrome.webview.postMessage('focus-changed')");
         await Reach(main.Core,"window.__told>0","书房里专注计时变了，工作台收到",5);
-        var mic=(await Eval(Site,"navigator.mediaDevices.getUserMedia({audio:true}).then(s=>{s.getTracks().forEach(t=>t.stop());return 'ok'},e=>e.name)")).GetString();
+        var mic=(await Eval(Reading,"navigator.mediaDevices.getUserMedia({audio:true}).then(s=>{s.getTracks().forEach(t=>t.stop());return 'ok'},e=>e.name)")).GetString();
         Check(mic!="NotAllowedError","书房里可以用麦克风（这台机器回的是 "+mic+"）");
 
         // 6 书房和小窗同时读一本。
-        await Click(Site,In("#reader [data-desktop-reading]"));
+        await Click(Reading,In("#reader [data-desktop-reading]"));
         await Ready();
         Check(RoomWindow!.WindowState==WindowState.Minimized && main.IsVisible && Shown,"点「小窗」后，书搬到小窗，书房最小化");
         SetWindowPos(Hwnd(Widget!),IntPtr.Zero,820,60,420,560,0x14);
         await InWidget("雨后小院");await Task.Delay(500);
         Check(Math.Abs(await At()/Math.Max(1,(await Eval(Page,"document.querySelector('#viewport').scrollHeight")).GetDouble())-
-            at/(await Eval(Site,"document.querySelector('#viewport').scrollHeight")).GetDouble())<.12,"小窗接着书房刚读到的地方");
+            at/(await Eval(Reading,"document.querySelector('#viewport').scrollHeight")).GetDouble())<.12,"小窗接着书房刚读到的地方");
         Screen("room-06-moved-to-widget");
         Run(Widget!,"TakeFocus");await Reach(Page,"document.hasFocus()","键盘在小窗",5);
         await Press(Page,"ArrowRight",39);await InWidget("灯下");await Task.Delay(300);
@@ -189,7 +189,7 @@ internal static partial class ReadingEvidence
         Screen("room-07-caught-up");
 
         // 反过来：书房往回翻，小窗还开着。小窗上的第一下滚轮不能把旧位置写回去。
-        await Press(Site,"ArrowLeft",37);await InRoom("雨后小院");
+        await Press(Reading,"ArrowLeft",37);await InRoom("雨后小院");
         await Until(()=>(bool)Get(Widget!,"Behind")!,"小窗知道自己的位置旧了",5);
         await Send(Page,"Input.dispatchMouseEvent",new{type="mouseWheel",x=150,y=200,deltaX=0,deltaY=120});
         await InWidget("雨后小院");
@@ -200,19 +200,19 @@ internal static partial class ReadingEvidence
 
         // 7 返回：读书 → 书架。鼠标侧键和 Alt+← 都行，退到书架为止。
         RoomWindow!.Activate();
-        await Press(Site,"ArrowLeft",37,1);
-        await Reach(Site,"!document.querySelector('#library').hidden","Alt+← 回到书架",8);
-        await Press(Site,"ArrowLeft",37,1);await Task.Delay(500);
-        Check((await Eval(Site,"location.pathname==='/reading/' && !document.querySelector('#library').hidden")).GetBoolean(),"在书架上再按返回，不会离开书房");
-        await Click(Site,"document.querySelector('.open[aria-label=\"阅读《"+Book+"》\"]')");await InRoom("雨后小院");
+        await Press(Reading,"ArrowLeft",37,1);
+        await Reach(Reading,"!document.querySelector('#library').hidden","Alt+← 回到书架",8);
+        await Press(Reading,"ArrowLeft",37,1);await Task.Delay(500);
+        Check((await Eval(Reading,"location.pathname==='/reading/' && !document.querySelector('#library').hidden")).GetBoolean(),"在书架上再按返回，不会离开书房");
+        await Click(Reading,"document.querySelector('.open[aria-label=\"阅读《"+Book+"》\"]')");await InRoom("雨后小院");
         var spot=((Microsoft.Web.WebView2.Wpf.WebView2)Get(RoomWindow!,"Browser")!).PointToScreen(new Point(300,300));
         await Point((int)spot.X,(int)spot.Y);
         mouse_event(0x0080,0,0,1,UIntPtr.Zero);await Task.Delay(50);mouse_event(0x0100,0,0,1,UIntPtr.Zero);
-        await Reach(Site,"!document.querySelector('#library').hidden","鼠标侧键回到书架",8);
+        await Reach(Reading,"!document.querySelector('#library').hidden","鼠标侧键回到书架",8);
         Mark("通过 鼠标侧键从书回到书架");
-        await Click(Site,"document.querySelector('#return-home')");
+        await Click(Reading,"document.querySelector('#return-home')");
         await Until(()=>main.IsActive,"书架上点「工作台」，工作台到前面",8);
-        Check(RoomWindow is {IsVisible:true} && (await Eval(Site,"location.pathname==='/reading/'")).GetBoolean(),"书房还开着，停在书架");
+        Check(RoomWindow is {IsVisible:true} && (await Eval(Reading,"location.pathname==='/reading/'")).GetBoolean(),"书房还开着，停在书架");
 
         // 8 关掉书房不影响工作台，再开时位置大小不变，从书架接着读。
         SetWindowPos(Hwnd(RoomWindow!),IntPtr.Zero,200,60,1000,620,0x14);await Task.Delay(300);
@@ -225,8 +225,8 @@ internal static partial class ReadingEvidence
         await (Task)Run(main,"OpenRoomAsync")!; // 托盘菜单里的「打开书房」
         await Until(()=>RoomWindow is {IsVisible:true},"从托盘打开书房");
         Check(Text(Rect(RoomWindow!))==place,"书房回到上次的位置和大小 "+place);
-        await Reach(Site,"document.querySelector('#resume button')","书架上有「接着读」");
-        await Eval(Site,In("#resume button")+".click()");await InRoom("雨后小院");
+        await Reach(Reading,"document.querySelector('#resume button')","书架上有「接着读」");
+        await Eval(Reading,In("#resume button")+".click()");await InRoom("雨后小院");
 
         // 9 退出登录，两个窗口里的书都收走。
         await Eval(main.Core,"fetch('/api/v1/auth/logout',{method:'POST'}).catch(()=>{})");
@@ -246,8 +246,8 @@ internal static partial class ReadingEvidence
         await Task.Delay(800);
         Check(RoomWindow is {IsVisible:true} && tray.Visible && !closed.Task.IsCompleted,"关掉工作台，书房还在，托盘有图标");
         Screen("room-09-desk-closed");
-        await Reach(Site,"!document.querySelector('#library').hidden","书架",10);
-        await Click(Site,"document.querySelector('#return-home')");
+        await Reach(Reading,"!document.querySelector('#library').hidden","书架",10);
+        await Click(Reading,"document.querySelector('#return-home')");
         await Until(()=>main.IsVisible && main.IsActive,"书房里点「工作台」，把关掉的工作台叫回来",8);
         main.Close();await Until(()=>!main.IsVisible,"再关一次工作台",8);
         RoomWindow!.Close();

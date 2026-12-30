@@ -186,7 +186,7 @@ internal static partial class ReadingEvidence
     // ---- 书房：新版是单独的窗口，旧版是工作台里的弹层。同一套步子两边都能走 ----
     static bool Apart=>main.GetType().GetProperty("ReadingRoom",Members) is not null;
     static Window? RoomWindow=>Apart?Get(main,"ReadingRoom") as Window:null;
-    static CoreWebView2 Site=>Apart?((WebView2)Get(RoomWindow!,"Browser")!).CoreWebView2:main.Core;
+    static CoreWebView2 Reading=>Apart?((WebView2)Get(RoomWindow!,"Browser")!).CoreWebView2:main.Core;
     static Window Around=>Apart?RoomWindow!:main;
     static string Room=>Apart?"document":"document.querySelector('dialog.reading-room .reading-host')?.shadowRoot";
     static string In(string selector)=>Room+"?.querySelector("+JsonSerializer.Serialize(selector)+")";
@@ -197,7 +197,7 @@ internal static partial class ReadingEvidence
     static async Task OpenRoom(){
         await PressEntry();
         if(Apart)await Until(()=>RoomWindow is {IsVisible:true} && ((WebView2)Get(RoomWindow!,"Browser")!).CoreWebView2 is not null,"书房窗口打开");
-        await Reach(Site,In("#import")+" && !"+In("#import")+".disabled","书房");
+        await Reach(Reading,In("#import")+" && !"+In("#import")+".disabled","书房");
     }
     static async Task LeaveRoom(){
         if(Apart){
@@ -211,7 +211,7 @@ internal static partial class ReadingEvidence
         }
         await Reach(main.Core,"!document.querySelector('dialog.reading-room')","离开书房");
     }
-    static Task Back()=>Eval(Site,Apart?"history.back()":"window.__haoduoyuBack()");
+    static Task Back()=>Eval(Reading,Apart?"history.back()":"window.__haoduoyuBack()");
     static async Task Import(){
         var chapters=new[]{("第一回　纸船出发","小枚折好一只纸船，放到水面。"),("第二回　雨后小院","霁，是雨停以后天色转晴。檐下的水滴慢慢停了。"),("第三回　灯下","灯下只剩翻书的声音。")};
         var text=new StringBuilder();
@@ -222,12 +222,12 @@ internal static partial class ReadingEvidence
         var file=Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,Book+".txt");
         File.WriteAllText(file,text.ToString(),new UTF8Encoding(false));
         await OpenRoom();
-        var reply=await Site.CallDevToolsProtocolMethodAsync("Runtime.evaluate",JsonSerializer.Serialize(new{expression=In("#file")}));
+        var reply=await Reading.CallDevToolsProtocolMethodAsync("Runtime.evaluate",JsonSerializer.Serialize(new{expression=In("#file")}));
         using var doc=JsonDocument.Parse(reply);
-        await Send(Site,"DOM.setFileInputFiles",new{files=new[]{file},objectId=doc.RootElement.GetProperty("result").GetProperty("objectId").GetString()});
-        await Reach(Site,In("#reader:not([hidden]) h1"),"合成书打开");
-        await Eval(Site,In("#next")+".click()");
-        await Reach(Site,In("#text h1")+"?.textContent.includes('雨后小院')","翻到第二回");
+        await Send(Reading,"DOM.setFileInputFiles",new{files=new[]{file},objectId=doc.RootElement.GetProperty("result").GetProperty("objectId").GetString()});
+        await Reach(Reading,In("#reader:not([hidden]) h1"),"合成书打开");
+        await Eval(Reading,In("#next")+".click()");
+        await Reach(Reading,In("#text h1")+"?.textContent.includes('雨后小院')","翻到第二回");
         await Task.Delay(1800); // 书房停下 0.85 秒后记进度
     }
     static async Task<JsonElement> Fixture(string path)=>await Eval(main.Core,"fetch('/__fixture/"+path+"',{cache:'no-store'}).then(r=>r.json())");
@@ -345,8 +345,8 @@ internal static partial class ReadingEvidence
             if(fresh){
                 main.Activate();SetForegroundWindow(Hwnd(main));
                 Around.Activate();await Shot("00-room-entry",Around);
-                Check((await Eval(Site,In("#tune b")+".getBoundingClientRect().height")).GetDouble()<36,"多了「小窗」后，书房原来的钮没有被挤成两行");
-                await Click(Site,In("#reader [data-desktop-reading]"));
+                Check((await Eval(Reading,In("#tune b")+".getBoundingClientRect().height")).GetDouble()<36,"多了「小窗」后，书房原来的钮没有被挤成两行");
+                await Click(Reading,In("#reader [data-desktop-reading]"));
                 await Ready();
                 Check(RoomWindow!.WindowState==WindowState.Minimized && main.IsVisible,"从书房点「小窗」后，书房最小化让开，工作台还在");
                 await LeaveRoom();
@@ -498,9 +498,9 @@ internal static partial class ReadingEvidence
             Check(saved.GetArrayLength()>0 && saved[saved.GetArrayLength()-1].GetProperty("chapter").GetInt32()==2,"网站收到小窗的进度");
             await OpenRoom();
             await Until(()=>Widget is null,"打开书房后，收着的小窗让位",5);
-            await Reach(Site,In("#resume button"),"继续阅读");
-            await Eval(Site,In("#resume button")+".click()");
-            await Reach(Site,In("#text h1")+"?.textContent.includes('灯下')","工作台书房接着第三回");
+            await Reach(Reading,In("#resume button"),"继续阅读");
+            await Eval(Reading,In("#resume button")+".click()");
+            await Reach(Reading,In("#text h1")+"?.textContent.includes('灯下')","工作台书房接着第三回");
             Mark("通过 工作台书房和小窗是同一份进度");
             await LeaveRoom();
 
@@ -641,24 +641,24 @@ internal static partial class ReadingEvidence
         foreach(var (open,dialog,turn,chapter) in new[]{("#toc","#panel[open]","#next","灯下"),("#reader-notes,#reader-companion","dialog.companion[open]","#prev","雨后小院")}){
             await Press(Page,"Escape",27);await Until(()=>!Shown,"收起");
             await OpenRoom();
-            await Reach(Site,In("#resume button"),"继续阅读");
-            await Eval(Site,In("#resume button")+".click()");
-            await Reach(Site,In("#text h1"),"工作台打开正文");
+            await Reach(Reading,In("#resume button"),"继续阅读");
+            await Eval(Reading,In("#resume button")+".click()");
+            await Reach(Reading,In("#text h1"),"工作台打开正文");
             await Task.Delay(300);
-            await Eval(Site,In(open)+".click()");
-            await Reach(Site,In(dialog),"工作台打开弹层");
+            await Eval(Reading,In(open)+".click()");
+            await Reach(Reading,In(dialog),"工作台打开弹层");
             await Hotkey();await Ready();
-            Check((await Eval(Site,"!!"+In(dialog))).GetBoolean(),"打开小窗时，工作台里开着的 "+dialog+" 没被关掉");
+            Check((await Eval(Reading,"!!"+In(dialog))).GetBoolean(),"打开小窗时，工作台里开着的 "+dialog+" 没被关掉");
             await Reach(Page,"!document.querySelector('#reader').hidden && document.querySelector('#text h1')","小窗也打开正文");
             await Press(Page,"Escape",27);await Until(()=>!Shown,"收起");
             await Back();
             await Task.Delay(300);
             // 笔记里有没保存的草稿时，网站会先问一句。
-            var asked=(await Eval(Site,"(()=>{const b=[..."+Room+".querySelectorAll('button')].find(b=>b.textContent==='保留草稿并关闭');b?.click();return !!b})()")).GetBoolean();
-            await Reach(Site,"!"+In(dialog),"弹层关闭");
-            if(asked)Check((await Eval(Site,"Object.keys(localStorage).some(k=>k.startsWith('hdy-reader-draft:'))")).GetBoolean(),"没保存的笔记草稿还在");
-            Around.Activate();await Press(Site,turn=="#next"?"ArrowRight":"ArrowLeft",turn=="#next"?39:37); // 真的按键，和本人翻页一样
-            await Reach(Site,In("#text h1")+"?.textContent.includes('"+chapter+"')","工作台接着读");
+            var asked=(await Eval(Reading,"(()=>{const b=[..."+Room+".querySelectorAll('button')].find(b=>b.textContent==='保留草稿并关闭');b?.click();return !!b})()")).GetBoolean();
+            await Reach(Reading,"!"+In(dialog),"弹层关闭");
+            if(asked)Check((await Eval(Reading,"Object.keys(localStorage).some(k=>k.startsWith('hdy-reader-draft:'))")).GetBoolean(),"没保存的笔记草稿还在");
+            Around.Activate();await Press(Reading,turn=="#next"?"ArrowRight":"ArrowLeft",turn=="#next"?39:37); // 真的按键，和本人翻页一样
+            await Reach(Reading,In("#text h1")+"?.textContent.includes('"+chapter+"')","工作台接着读");
             await Task.Delay(1500);
             await LeaveRoom();
             await Hotkey();await Ready();
@@ -703,7 +703,7 @@ internal static partial class ReadingEvidence
 
         await Import();
         Around.Activate();
-        await Click(Site,In("#reader [data-desktop-reading]"));
+        await Click(Reading,In("#reader [data-desktop-reading]"));
         await Ready();
         await Reach(Page,"!document.querySelector('#reader').hidden && document.querySelector('#text h1')?.textContent.includes('雨后小院')","小窗打开正文");
         bool side=(await Eval(Page,"!document.querySelector('#reader-companion')")).GetBoolean();
@@ -730,21 +730,21 @@ internal static partial class ReadingEvidence
         await Press(Page,"Escape",27);await Until(()=>!Shown,"收起");
 
         await OpenRoom();
-        await Reach(Site,In("#resume button"),"继续阅读");
-        await Eval(Site,In("#resume button")+".click()");
-        await Reach(Site,In("#text h1"),"工作台打开正文");
+        await Reach(Reading,In("#resume button"),"继续阅读");
+        await Eval(Reading,In("#resume button")+".click()");
+        await Reach(Reading,In("#text h1"),"工作台打开正文");
         await Task.Delay(300);
-        await Again(Site,Room,side);
-        await Same(Site,Room,expected,"工作台书房打开同一份草稿");
+        await Again(Reading,Room,side);
+        await Same(Reading,Room,expected,"工作台书房打开同一份草稿");
         // 和共用书房那一段一样，从返回键进到网站的确认。
         await Back();
-        await Reach(Site,Named(Room,"保留草稿并关闭"),"返回时网站先问一句",5);
-        await Click(Site,Named(Room,"保留草稿并关闭"));
-        await Reach(Site,"!"+In("dialog.companion[open]"),"工作台面板关闭",5);
-        await Again(Site,Room,side);
-        await Same(Site,Room,expected,"工作台点「保留草稿并关闭」后再打开");
+        await Reach(Reading,Named(Room,"保留草稿并关闭"),"返回时网站先问一句",5);
+        await Click(Reading,Named(Room,"保留草稿并关闭"));
+        await Reach(Reading,"!"+In("dialog.companion[open]"),"工作台面板关闭",5);
+        await Again(Reading,Room,side);
+        await Same(Reading,Room,expected,"工作台点「保留草稿并关闭」后再打开");
         await Shot("draft-room",Around);
-        await Keep(Site,Room);
+        await Keep(Reading,Room);
         await LeaveRoom();
     }
 
@@ -1296,11 +1296,11 @@ internal static partial class ReadingEvidence
         await Press(Page,"Escape",27);await Until(()=>!Shown,"收起");
         await OpenRoom();
         Put(Around,0,0,1366,728);
-        await Reach(Site,In("#resume button"),"继续阅读");
-        await Eval(Site,In("#resume button")+".click()");
-        await Reach(Site,In("#text h1"),"工作台打开正文");
+        await Reach(Reading,In("#resume button"),"继续阅读");
+        await Eval(Reading,In("#resume button")+".click()");
+        await Reach(Reading,In("#text h1"),"工作台打开正文");
         await Task.Delay(800);
-        var room=await Eval(Site,"(()=>{const root="+Room+",all=[...root.querySelectorAll('#reader .controls>*')].filter(b=>b.offsetWidth).map(b=>b.getBoundingClientRect()).sort((a,b)=>a.top-b.top||a.left-b.left);"+
+        var room=await Eval(Reading,"(()=>{const root="+Room+",all=[...root.querySelectorAll('#reader .controls>*')].filter(b=>b.offsetWidth).map(b=>b.getBoundingClientRect()).sort((a,b)=>a.top-b.top||a.left-b.left);"+
             "return {rail:root.querySelector('#reader').hasAttribute('data-rail'),n:all.length,entry:!!root.querySelector('#reader [data-desktop-reading]')?.offsetWidth,width:root.querySelector('#reader').clientWidth,"+
             "fits:all.every((b,i)=>b.top>=0&&b.bottom<=innerHeight&&b.right<=innerWidth&&(!i||all[i-1].bottom<=b.top+.5||all[i-1].right<=b.left+.5))}})()");
         Mark("工作台书房 "+room);
