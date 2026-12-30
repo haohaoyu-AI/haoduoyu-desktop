@@ -155,7 +155,10 @@
   });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
-      near = kept = pressed = edge = strip = false;
+      near = kept = pressed = edge = strip = keys = false;
+      // 键盘还停在工具上的话，再打开时浏览器会把焦点还给它，工具会跟着亮一下。先放回正文。
+      const tool = document.activeElement?.closest?.('#reader>.reader-bar') && document.activeElement;
+      if (tool) { tool.blur(); $('viewport')?.focus({preventScroll: true}); }
       root().setAttribute('data-reading-still', '');
       tools();
     } else requestAnimationFrame(() => requestAnimationFrame(() => root().removeAttribute('data-reading-still')));
