@@ -317,6 +317,8 @@ internal static partial class ReadingEvidence
         await Reach(Page,"document.querySelector('#text h1')?.textContent.includes('雨后小院')","旧版小窗接着读到第二回");
         Moved(Widget!,700,40,430,620);await Task.Delay(500);
         await Eval(Page,"document.querySelector('#viewport').scrollTop=300");await Task.Delay(1500);
+        await Eval(Page,BarsScript);
+        File.WriteAllText(Path.Combine(data,"line.txt"),(await Eval(Page,"__word()")).ToString());
         Find<Slider>(Widget!).Single().Value=60;await Task.Delay(300);
         await Press(Page,"Escape",27);await Until(()=>!Shown,"收起");
         Check(Stored(data,ReadingPlace).Contains("\"Left\":700") && Stored(data,ReadingPlace).Contains("\"Right\":1130"),"旧版记下了小窗的位置");
@@ -371,7 +373,13 @@ internal static partial class ReadingEvidence
                     Check(Find<Slider>(Widget!).Single().Value==60,"升级后，旧版调的 60% 还在，现在只管背景");
                     Find<Slider>(Widget!).Single().Value=100;
                     Check(Text(Rect(Widget!))==LeftAt,"升级后，小窗还在旧版放的位置，大小没变 "+LeftAt);
-                    Check(Math.Abs(await At()-300)<=5,"升级后，停在旧版读到的那一行");
+                    // 新小窗没有滚动条，正文宽一点，换行会变，所以认字不认像素。
+                    await Eval(Page,BarsScript);
+                    var now=await Eval(Page,"__word()");
+                    using(var then=JsonDocument.Parse(File.ReadAllText(Path.Combine(data,"line.txt")))){
+                        Mark("旧版最上面是 "+then.RootElement+"，升级后 "+now+"，滚到 "+await At());
+                        Check(now.GetProperty("p").GetInt32()==then.RootElement.GetProperty("p").GetInt32() && Math.Abs(now.GetProperty("k").GetInt32()-then.RootElement.GetProperty("k").GetInt32())<=20,"升级后，停在旧版读到的那一句");
+                    }
                     await Eval(Page,"document.querySelector('#viewport').scrollTop=0");await Task.Delay(1200);
                 }
             }
