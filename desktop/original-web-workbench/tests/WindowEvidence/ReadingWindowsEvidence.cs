@@ -377,6 +377,7 @@ internal static partial class ReadingEvidence
             Aside();await Task.Delay(2200);
             Check(!await Hidden(),"键盘正在操作时不隐去");
             desk.Activate();SetForegroundWindow(Hwnd(desk));
+            SetWindowPos(Hwnd(desk),Hwnd(Widget!),0,0,0,0,0x13); // 键盘交出去，但不盖住小窗
             await Reach(Page,"document.documentElement.hasAttribute('data-reading-away')","键盘离开后才隐去",5);
             await Into();
             var look=Find<Button>(Widget!).Single(b=>b.Content is "字");
