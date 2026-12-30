@@ -7,6 +7,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Markup;
@@ -57,7 +58,7 @@ internal sealed class ReadingWidgetWindow : Window, IReadingPane
 
     private readonly WebView2 browser = new() { AllowExternalDrop = false, AllowDrop = false };
     private readonly Border strip;
-    private readonly DockPanel tools;
+    private readonly AdornerDecorator tools;
     private readonly ToggleButton pin;
     private readonly Slider opacity;
     private readonly StackPanel problem;
@@ -132,11 +133,13 @@ internal sealed class ReadingWidgetWindow : Window, IReadingPane
             DescribeOpacity(); ApplyPaper(); Save();
         };
         DescribeOpacity();
-        tools = new DockPanel { Opacity = 0, LastChildFill = false };
+        var row = new DockPanel { LastChildFill = false };
         foreach (var (item, side) in new (UIElement, Dock)[] { (home, Dock.Left), (opacity, Dock.Left), (look, Dock.Left), (fold, Dock.Right), (pin, Dock.Right) }) {
             DockPanel.SetDock(item, side);
-            tools.Children.Add(item);
+            row.Children.Add(item);
         }
+        // 键盘焦点的虚线框也画在这一层里，才会跟着钮一起隐去。
+        tools = new AdornerDecorator { Opacity = 0, Child = row };
         strip = new Border { Height = StripHeight, Child = tools };
         strip.MouseEnter += (_, _) => { ShowTools(); Tell(new { kind = "reading-strip", on = true }); };
         strip.MouseLeave += (_, _) => { if (!strip.IsMouseCaptureWithin) LeaveStrip(); };
