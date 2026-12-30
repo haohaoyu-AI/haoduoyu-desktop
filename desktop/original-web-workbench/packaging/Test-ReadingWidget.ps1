@@ -1,8 +1,8 @@
 param([Parameter(Mandatory)][string]$Package,[Parameter(Mandatory)][string]$Website,[Parameter(Mandatory)][string]$Evidence,
-    [ValidateSet('3.12.3','3.11.10')][string]$From='3.12.3',[ValidateSet('widget','windows')][string]$Part='widget')
+    [ValidateSet('3.12.3','3.11.10')][string]$From='3.12.3',[ValidateSet('widget','room','quiet')][string]$Part='widget')
 # 阅读小窗验收：全新安装一遍；再从正式发布的 3.12.3 升级一遍，书、进度和小窗的位置都要在；重启核对位置；最后退回 3.12.3，照样接着读。另外核对它和桌面挂件互不影响。
 # -From 3.11.10 只走跨版本升级那一段。
-# -Part windows 走书房独立窗口和隐蔽小窗：同样是全新安装、从 3.12.3 升级、退回各一遍。
+# -Part room 走书房独立窗口：全新安装一遍，从 3.12.3 升级再一遍。-Part quiet 走隐蔽小窗，系统缩放 100% 和 150% 各一遍。
 # 只在一次性的 Windows runner 上跑，网站是 127.0.0.1 上的隔离副本，书和回答都是合成的。
 $ErrorActionPreference='Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows') {throw 'Temporary Windows runner required'}
@@ -52,9 +52,9 @@ function Invoke-Phase($phase) {
     }
 }
 $failed=@()
-if ($Part -eq 'windows') {
+if ($Part -ne 'widget') {
     Invoke-Installer i $candidate
-    foreach ($phase in 'reading-quiet','reading-quiet-150','reading-room') {try {Invoke-Phase $phase} catch {Write-Warning $_; $failed+=$phase}}
+    foreach ($phase in $(if ($Part -eq 'quiet') {'reading-quiet','reading-quiet-150'} else {'reading-room'})) {try {Invoke-Phase $phase} catch {Write-Warning $_; $failed+=$phase}}
     Invoke-Installer x $candidate
 } elseif ($From -eq '3.12.3') {
     Invoke-Installer i $candidate
@@ -69,10 +69,14 @@ if ($Part -eq 'windows') {
     } catch {Write-Warning $_; $failed+='reading-two'}
     Invoke-Installer x $candidate
 }
+if ($Part -eq 'quiet') {
+    if ($failed.Count) {throw ('Reading widget failed in '+($failed -join ', '))}
+    return
+}
 Invoke-Installer i $previous
 Invoke-Phase 'reading-before'
 Invoke-Installer i $candidate
-$upgraded=if ($Part -eq 'windows') {,'reading-room-upgraded'} else {'reading-upgrade','reading-reopen'}
+$upgraded=if ($Part -eq 'room') {,'reading-room-upgraded'} else {'reading-upgrade','reading-reopen'}
 foreach ($phase in $upgraded) {try {Invoke-Phase $phase} catch {Write-Warning $_; $failed+=$phase; break}}
 Invoke-Installer x $candidate
 # 退回：卸掉新版，装回公开的 3.12.3，书、进度和小窗都还能用。

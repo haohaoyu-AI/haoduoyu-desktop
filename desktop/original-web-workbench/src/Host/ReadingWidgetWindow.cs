@@ -79,7 +79,8 @@ internal sealed class ReadingWidgetWindow : Window, IReadingPane
     /// <summary>指针刚移进来，或键盘刚交过来。</summary>
     internal event Action? Entered;
     internal CoreWebView2? Core => browser.CoreWebView2;
-    internal WebView2 Browser => browser;
+    public WebView2 Browser => browser;
+    public bool Behind { get; set; }
     internal bool ToolsShown => tools.Opacity > 0;
 
     /// <param name="folder">和待办挂件的位置文件放在一起。</param>

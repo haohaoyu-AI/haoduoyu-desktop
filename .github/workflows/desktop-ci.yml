@@ -335,7 +335,7 @@ jobs:
             ${{ runner.temp }}/release-assets/notes.md
           if-no-files-found: error
   # 阅读小窗：装好的程序配隔离的真网站书房，全新安装、从 3.12.3 升级、退回 3.12.3 各走一遍，另走一遍从 3.11.10 直接升级，截图留在产物里。
-  # windows 那两份走书房独立窗口和隐蔽小窗，配网站当时的 main 和最早的书房各一遍：网站没更新时也要能分窗口。
+  # room、quiet 那几份走书房独立窗口和隐蔽小窗，配网站当时的 main 和最早的书房各一遍：网站没更新时也要能分窗口。
   # 网站书房有三版：最早上线的、新书架（网站 336，PR #575）、新阅读页（网站 348，PR #590）。各走一遍，网站往前走或退回都能用。
   reading-widget:
     needs: scope
@@ -362,10 +362,16 @@ jobs:
             from: '3.11.10' # Skipping later releases, only the upgrade part
           - site: now
             ref: c6368b3b51f3bf504f8db2a63e3be9796d81ecbb # Website main on 2026-12-30, the desk only hides the reading room
-            part: windows
+            part: room
+          - site: now
+            ref: c6368b3b51f3bf504f8db2a63e3be9796d81ecbb # Website main on 2026-12-30, the desk only hides the reading room
+            part: quiet
           - site: live
             ref: 066dc37bfc9ec60eb2574a18d73577c78ac875fb
-            part: windows
+            part: room
+          - site: live
+            ref: 066dc37bfc9ec60eb2574a18d73577c78ac875fb
+            part: quiet
     steps:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
