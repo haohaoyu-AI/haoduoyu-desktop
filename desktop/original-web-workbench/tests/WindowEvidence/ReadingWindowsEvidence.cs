@@ -414,9 +414,9 @@ internal static partial class ReadingEvidence
             // 8 缩到两三行高，还能滚、能拖、能拉大小，全透明处也点得到。
             Put(Widget!,760,300,420,60);await Task.Delay(700);
             var box=Rect(Widget!);double scale=GetDpiForWindow(Hwnd(Widget!))/96d;
-            int lines=(await Eval(Page,"(()=>{const seen=new Set(),r=document.createRange();r.selectNodeContents(document.querySelector('#text'));for(const b of r.getClientRects())if(b.height<40&&b.top>=0&&b.bottom<=innerHeight)seen.add(Math.round(b.top));return seen.size})()")).GetInt32();
-            Mark("最矮 "+(box.Bottom-box.Top)/scale+"，整行看得见的有 "+lines+" 行");
-            Check((box.Bottom-box.Top)/scale<=130 && lines is >=2 and <=4,"小窗能矮到两三行字");
+            double lines=(await Eval(Page,"(()=>innerHeight/parseFloat(getComputedStyle(document.querySelector('#text p')).lineHeight))()")).GetDouble();
+            Mark("最矮 "+(box.Bottom-box.Top)/scale+"，放得下 "+lines.ToString("0.0")+" 行");
+            Check((box.Bottom-box.Top)/scale<=130 && lines is >=2 and <4,"小窗能矮到两三行字");
             await Into();Screen("quiet-09-small");await Shot("quiet-09-small-close");
             seen=Look(ink);
             Check(seen.ink>=20,"矮的时候字也是原色");
@@ -432,7 +432,7 @@ internal static partial class ReadingEvidence
             var pulled=Rect(Widget!);
             Check(Math.Abs(pulled.Right-dragged.Right-40)<=3 && Math.Abs(pulled.Bottom-dragged.Bottom-160)<=3,"抓着右下角能拉大");
             // 真的拖选一句。
-            var first=await Eval(Page,"(()=>{const p=[...document.querySelectorAll('#text p')].find(p=>p.getBoundingClientRect().top>4&&p.getBoundingClientRect().bottom<innerHeight-4),r=document.createRange();r.selectNodeContents(p);const b=r.getClientRects()[0];return {x:b.left+2,y:b.top+b.height/2,to:b.left+110}})()");
+            var first=await Eval(Page,"(()=>{const r=document.createRange();r.selectNodeContents(document.querySelector('#text'));const b=[...r.getClientRects()].find(b=>b.width>150&&b.height<40&&b.top>10&&b.bottom<innerHeight-10);return {x:b.left+2,y:b.top+b.height/2,to:b.left+110}})()");
             var a=View.PointToScreen(new Point(first.GetProperty("x").GetDouble(),first.GetProperty("y").GetDouble()));
             var b=View.PointToScreen(new Point(first.GetProperty("to").GetDouble(),first.GetProperty("y").GetDouble()));
             await Drag((int)a.X,(int)a.Y,(int)b.X,(int)b.Y);
@@ -451,8 +451,11 @@ internal static partial class ReadingEvidence
             try{
                 await Until(()=>SystemParameters.HighContrast,"系统换成高对比度",15);
                 await Task.Delay(2500);
+                Mark("换主题以后，垫板"+(GetForegroundWindow()==Hwnd(desk)?"":"没")+"到前面；小窗底色 "+Widget!.Background+"，系统说高对比度 "+SystemParameters.HighContrast);
+                SetWindowPos(Hwnd(desk),Hwnd(Widget!),0,0,0,0,0x13);
                 await Into();Aside();await Task.Delay(2200);
                 bool there=!await Hidden();
+                Mark("字隐去了 "+!there+"，小窗开着 "+Shown+"，网页字色 "+await Ink());
                 Screen("quiet-11-high-contrast");
                 var spot=View.PointToScreen(new Point(4,View.ActualHeight/2));
                 var under=Pixel((int)spot.X,(int)spot.Y);var window=SystemColors.WindowColor;

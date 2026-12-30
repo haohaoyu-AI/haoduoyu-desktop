@@ -211,7 +211,13 @@ internal static partial class ReadingEvidence
         }
         await Reach(main.Core,"!document.querySelector('dialog.reading-room')","离开书房");
     }
-    static Task Back()=>Eval(Reading,Apart?"history.back()":"window.__haoduoyuBack()");
+    static Task Back()=>Eval(Reading,Apart?"document.querySelector('#panel')?.open?document.querySelector('#close').click():history.back()":"window.__haoduoyuBack()");
+    // 书房还开着时停在原书原处；从书架上来的，点「继续阅读」。
+    static async Task Resume(){
+        if(Apart && (await Eval(Reading,"!document.querySelector('#reader').hidden")).GetBoolean())return;
+        await Reach(Reading,In("#resume button"),"继续阅读");
+        await Eval(Reading,In("#resume button")+".click()");
+    }
     static async Task Import(){
         var chapters=new[]{("第一回　纸船出发","小枚折好一只纸船，放到水面。"),("第二回　雨后小院","霁，是雨停以后天色转晴。檐下的水滴慢慢停了。"),("第三回　灯下","灯下只剩翻书的声音。")};
         var text=new StringBuilder();
@@ -499,8 +505,7 @@ internal static partial class ReadingEvidence
             Check(saved.GetArrayLength()>0 && saved[saved.GetArrayLength()-1].GetProperty("chapter").GetInt32()==2,"网站收到小窗的进度");
             await OpenRoom();
             await Until(()=>Widget is null,"打开书房后，收着的小窗让位",5);
-            await Reach(Reading,In("#resume button"),"继续阅读");
-            await Eval(Reading,In("#resume button")+".click()");
+            await Resume();
             await Reach(Reading,In("#text h1")+"?.textContent.includes('灯下')","工作台书房接着第三回");
             Mark("通过 工作台书房和小窗是同一份进度");
             await LeaveRoom();
@@ -642,8 +647,7 @@ internal static partial class ReadingEvidence
         foreach(var (open,dialog,turn,chapter) in new[]{("#toc","#panel[open]","#next","灯下"),("#reader-notes,#reader-companion","dialog.companion[open]","#prev","雨后小院")}){
             await Press(Page,"Escape",27);await Until(()=>!Shown,"收起");
             await OpenRoom();
-            await Reach(Reading,In("#resume button"),"继续阅读");
-            await Eval(Reading,In("#resume button")+".click()");
+            await Resume();
             await Reach(Reading,In("#text h1"),"工作台打开正文");
             await Task.Delay(300);
             await Eval(Reading,In(open)+".click()");
@@ -731,8 +735,7 @@ internal static partial class ReadingEvidence
         await Press(Page,"Escape",27);await Until(()=>!Shown,"收起");
 
         await OpenRoom();
-        await Reach(Reading,In("#resume button"),"继续阅读");
-        await Eval(Reading,In("#resume button")+".click()");
+        await Resume();
         await Reach(Reading,In("#text h1"),"工作台打开正文");
         await Task.Delay(300);
         await Again(Reading,Room,side);
