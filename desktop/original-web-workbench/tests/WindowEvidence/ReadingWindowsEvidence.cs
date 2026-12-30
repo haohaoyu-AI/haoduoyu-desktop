@@ -193,6 +193,11 @@ internal static partial class ReadingEvidence
         // 反过来：书房往回翻，小窗还开着。小窗上的第一下滚轮不能把旧位置写回去。
         await Press(Reading,"ArrowLeft",37);await InRoom("雨后小院");
         await Until(()=>(bool)Get(Widget!,"Behind")!,"小窗知道自己的位置旧了",5);
+        // 这时小窗里正开着笔记：打的字照常进去，不等也不丢。
+        await Eval(Page,"(()=>{const d=document.createElement('dialog');d.id='__note';d.innerHTML='<textarea></textarea>';document.body.append(d);d.show();const t=d.firstChild;window.__typed=0;t.addEventListener('keydown',()=>__typed++);t.focus()})()");
+        await Press(Page,"a",65);await Press(Page,"b",66);
+        Check((bool)Get(Widget!,"Behind")! && (await Eval(Page,"__typed")).GetInt32()==2,"位置旧了时，开着的笔记里打字没有被吞掉");
+        await Eval(Page,"document.querySelector('#__note').remove()");
         await Send(Page,"Input.dispatchMouseEvent",new{type="mouseWheel",x=150,y=200,deltaX=0,deltaY=120});
         await InWidget("雨后小院");
         await Task.Delay(1500);
@@ -300,9 +305,45 @@ internal static partial class ReadingEvidence
         return Drawing.Color.FromArgb(rgb[0].GetInt32(),rgb[1].GetInt32(),rgb[2].GetInt32());
     }
     static Task<bool> Hidden()=>Eval(Page,"document.documentElement.hasAttribute('data-reading-away')").ContinueWith(t=>t.Result.GetBoolean(),TaskScheduler.FromCurrentSynchronizationContext());
-    static async Task Into(){ // 真的把指针移到正文上
+    // 像手拿着鼠标那样一小步一小步移过去，路上经过的窗口都收得到移动。
+    static async Task Glide(int toX,int toY){
+        var from=System.Windows.Forms.Cursor.Position;var area=System.Windows.Forms.Screen.PrimaryScreen!.Bounds;
+        int steps=Math.Max(1,(int)Math.Ceiling(Math.Max(Math.Abs(toX-from.X),Math.Abs(toY-from.Y))/14d));
+        for(int i=1;i<=steps;i++){
+            int x=from.X+(toX-from.X)*i/steps,y=from.Y+(toY-from.Y)*i/steps;
+            mouse_event(0x8001,(uint)((x*65536L+area.Width-1)/area.Width),(uint)((y*65536L+area.Height-1)/area.Height),0,UIntPtr.Zero);
+            await Task.Delay(8);
+        }
+        var at=System.Windows.Forms.Cursor.Position;
+        if(Math.Abs(at.X-toX)>2 || Math.Abs(at.Y-toY)>2)throw new IOException("鼠标没有移到 "+toX+","+toY+"，停在 "+at);
+    }
+    static async Task Into(){
         var spot=View.PointToScreen(new Point(View.ActualWidth/2,View.ActualHeight/2));
-        await Point((int)spot.X,(int)spot.Y);
+        await Glide((int)spot.X,(int)spot.Y);
+        await Task.Delay(200);
+    }
+    // 从小窗里面真的移出去，出了窗口开始计时。up 是从上边经过顶条出去。
+    static async Task<Stopwatch> Out(bool up=false){
+        var box=Rect(Widget!);var at=System.Windows.Forms.Cursor.Position;
+        if(at.X<=box.Left || at.X>=box.Right || at.Y<=box.Top || at.Y>=box.Bottom)throw new IOException("鼠标本来就不在小窗里 "+at);
+        if(up)await Glide(at.X,box.Top-24);else await Glide(box.Left-24,at.Y);
+        return Stopwatch.StartNew();
+    }
+    static async Task<long> Fades(Stopwatch watch,string what){
+        while(!await Hidden()){if(watch.ElapsedMilliseconds>5000)throw new IOException("字没有隐去："+what);await Task.Delay(40);}
+        long gone=watch.ElapsedMilliseconds;
+        Check(gone is >=800 and <=1900,what+"（"+gone+" 毫秒）");
+        await Task.Delay(350);
+        return gone;
+    }
+    // 顶条那一条里，不是后面窗口颜色的像素。
+    static int StripPixels(){
+        var box=Rect(Widget!);double scale=GetDpiForWindow(Hwnd(Widget!))/96d;
+        using var image=new Drawing.Bitmap(box.Right-box.Left-(int)(12*scale),(int)(18*scale));
+        using(var g=Drawing.Graphics.FromImage(image))g.CopyFromScreen(box.Left+(int)(6*scale),box.Top+(int)(4*scale),0,0,image.Size);
+        int found=0;
+        for(int y=0;y<image.Height;y+=2)for(int x=0;x<image.Width;x+=2){var c=image.GetPixel(x,y);if(!Same(c,Up)&&!Same(c,Down))found++;}
+        return found;
     }
 
     static async Task Quiet(string data)
@@ -348,7 +389,12 @@ internal static partial class ReadingEvidence
             Mark("背景 50%，空白处 "+half.R+","+half.G+","+half.B+"，应约 "+Mix(0,Up.R)+","+Mix(2,Up.G)+","+Mix(4,Up.B)+"，正好是字色的像素 "+Look(ink).ink);
             Check(Math.Abs(half.R-Mix(0,Up.R))<=3 && Math.Abs(half.G-Mix(2,Up.G))<=3 && Math.Abs(half.B-Mix(4,Up.B))<=3 && Look(ink).ink>=60,"背景 50% 时透出一半，字还是原色");
             Screen("quiet-03-half");
-            slider.Value=0;
+            slider.Value=100;await Task.Delay(500);
+            var full=Pixel((int)blank.X,(int)blank.Y);
+            var surface=(await Eval(Page,"getComputedStyle(document.querySelector('.reading-surface')).backgroundColor")).GetString();
+            Check(View.DefaultBackgroundColor.A==255 && surface!="rgba(0, 0, 0, 0)" && full.R==Convert.ToInt32(paper.Substring(0,2),16) && full.G==Convert.ToInt32(paper.Substring(2,2),16) && full.B==Convert.ToInt32(paper.Substring(4,2),16),"背景拉回 100%，网页自己也垫实，正好是纸色 "+surface);
+            slider.Value=0;await Task.Delay(500);
+            Check(View.DefaultBackgroundColor.A==0 && Look(ink).edge==0,"再调到 0%，又是全透明");
 
             // 3 字色几档。
             foreach(var (name,hex) in new[]{("黑","111418"),("深灰","4A4F55"),("中灰","808489"),("浅灰","C4C8CC"),("白","FFFFFF")}){
@@ -368,13 +414,11 @@ internal static partial class ReadingEvidence
             if(line<50){Mark("系统滚轮没有送到");await Wheel(200,1);line=await At();}
             Check(line>50,"全透明的空白处也收得到滚轮，正文往下走了 "+line);
             await Into();Check(!await Hidden(),"鼠标在小窗上，字在");
-            Aside();var watch=Stopwatch.StartNew();
-            while(!await Hidden()){if(watch.ElapsedMilliseconds>4000)throw new IOException("鼠标移开后字没有隐去");await Task.Delay(40);}
-            long gone=watch.ElapsedMilliseconds;
-            await Task.Delay(350);
+            var watch=await Out();
+            long gone=await Fades(watch,"鼠标从小窗里慢慢移出，约一秒后字隐去");
             seen=Look(ink);
             Mark("鼠标移开 "+gone+" 毫秒后隐去，全窗不是后面颜色的像素 "+seen.other);
-            Check(gone is >=800 and <=1900 && seen.other==0,"字隐去后，小窗的地方和后面的窗口一模一样");
+            Check(seen.other==0,"字隐去后，小窗的地方和后面的窗口一模一样");
             Screen("quiet-05-away");
             await Into();watch.Restart();
             while(await Hidden()){if(watch.ElapsedMilliseconds>1500)throw new IOException("鼠标移回来字没有出现");await Task.Delay(20);}
@@ -383,18 +427,100 @@ internal static partial class ReadingEvidence
             Check(await At()==line && Look(ink).ink>=60,"移回来字就在，还在原来那行 "+line);
             Screen("quiet-06-back");
 
-            // 5 键盘在用、菜单开着、面板或小书童开着时不隐去。
+            // 5 刚用键盘翻过页，鼠标真的移出去也照样隐去。外人来时，移开鼠标就是藏字。
+            void Desk(){ // 键盘交给垫板，但不盖住小窗
+                desk.Activate();SetForegroundWindow(Hwnd(desk));
+                SetWindowPos(Hwnd(desk),Hwnd(Widget!),0,0,0,0,0x13);
+            }
             Run(Widget!,"TakeFocus");await Reach(Page,"document.hasFocus()","键盘在小窗",5);
-            await Press(Page,"ArrowDown",40);
-            Aside();await Task.Delay(2200);
-            Check(!await Hidden(),"键盘正在操作时不隐去");
-            desk.Activate();SetForegroundWindow(Hwnd(desk));
-            SetWindowPos(Hwnd(desk),Hwnd(Widget!),0,0,0,0,0x13); // 键盘交出去，但不盖住小窗
-            await Reach(Page,"document.documentElement.hasAttribute('data-reading-away')","键盘离开后才隐去",5);
+            await Into();await Press(Page,"ArrowDown",40);
+            await Fades(await Out(),"刚用方向键翻过页，鼠标从小窗里移出，照样约一秒隐去");
+            Check(Look(ink).other==0,"隐去后什么也没留下");
+
+            // 鼠标在外面时按翻页键：第一下只把字叫出来，之后一直留着，照常翻页。
+            double was=await At();
+            await Press(Page,"ArrowRight",39);await Task.Delay(250);
+            Check(!await Hidden() && Look(ink).ink>=60,"字隐去时按翻页键，字马上出来");
+            Screen("quiet-06b-key");
+            await Task.Delay(2500);
+            Check(!await Hidden() && await At()==was && (await Eval(Page,"document.querySelector('#text h1').textContent.includes('雨后小院')")).GetBoolean(),"叫出字的那一下没有翻页，字一直留着");
+            await Press(Page,"ArrowRight",39);await InWidget("灯下");
+            await Task.Delay(2500);
+            Check(!await Hidden(),"第二下才翻页，鼠标没动，字一直在");
+            await Press(Page,"ArrowLeft",37);await InWidget("雨后小院");await Task.Delay(500);
+            await Eval(Page,"document.querySelector('#viewport').scrollTop="+line.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            await Task.Delay(1200);
+            await Into();await Fades(await Out(),"鼠标再进出一次，又照常隐去");
+
+            // 键盘停在看不见的钮上，按空格也只是把字叫出来。
+            await Eval(Page,"document.querySelector('#toc').focus({focusVisible:true})");await Task.Delay(400);
+            Check(await Hidden() && Look(ink).other==0,"键盘停在工具上，字和工具仍然隐着");
+            await Press(Page," ",32);await Task.Delay(400);
+            Check(!await Hidden() && !(await Eval(Page,"document.querySelector('#panel').open")).GetBoolean(),"叫出字的那一下空格，没有按到「目录」");
+            await Press(Page," ",32);
+            await Reach(Page,"document.querySelector('#panel').open","第二下空格才打开目录",5);
+            await Eval(Page,"document.querySelector('#close').click()");
+            await Eval(Page,"document.querySelector('#viewport').focus()");
+            await Into();await Fades(await Out(),"关掉目录，鼠标移出后隐去");
+
+            // Ctrl+Alt+Shift+B 把键盘交过来，字立刻看得见。键盘再交给别的窗口才隐去。
+            Desk();await Task.Delay(1500);
+            Check(await Hidden(),"键盘在别的窗口，字还隐着");
+            await Hotkey(shift:true);
+            await Reach(Page,"document.hasFocus() && !document.documentElement.hasAttribute('data-reading-away')","按 Ctrl+Alt+Shift+B，字马上出来",3);
+            await Task.Delay(2500);
+            Check(Widget!.IsActive && !await Hidden() && Look(ink).ink>=60,"按 Ctrl+Alt+Shift+B 交过键盘，字一直看得见");
+            Screen("quiet-06c-focused");
+            watch=Stopwatch.StartNew();Desk();
+            await Fades(watch,"键盘交给别的窗口后隐去");
+
+            // Tab 走到顶条，字也立刻看得见。
+            await Hotkey(shift:true);await Reach(Page,"document.hasFocus()","键盘在小窗",5);
+            await Eval(Page,"document.querySelector('#viewport').focus()");
+            await Into();await Fades(await Out(),"鼠标移出后隐去");
+            var strip=(Border)Get(Widget!,"strip")!;
+            await Press(Page,"Tab",9,8);await Task.Delay(300);
+            Check(!await Hidden(),"字隐去时按 Tab，字马上出来");
+            for(int i=0;i<20 && !strip.IsKeyboardFocusWithin;i++){await Press(Page,"Tab",9,8);await Task.Delay(250);}
+            Check(strip.IsKeyboardFocusWithin,"用 Tab 走到了顶条");
+            await Task.Delay(2500);
+            Check(!await Hidden() && Tools,"键盘在顶条上，字和顶条一直看得见");
+            Screen("quiet-06d-strip");
+            await Into();await Fades(await Out(up:true),"键盘停在顶条上，鼠标从上边移出，照样隐去");
+            Check(Look(ink).other==0,"顶条也跟着隐去，什么也没留下");
+            var pin=Find<ToggleButton>(Widget!).Single(b=>b.Content is "置顶");
+            pin.Focus();
+            int heard=0;
+            System.Windows.Input.KeyEventHandler listen=(_,e)=>{if(e.Key==System.Windows.Input.Key.Space)heard++;};
+            Widget!.AddHandler(System.Windows.Input.Keyboard.PreviewKeyUpEvent,listen,true);
+            async Task Space(){
+                int before=heard;
+                Tap(0x20);await Task.Delay(500);
+                if(heard>before)return;
+                Mark("系统按键没有送到，改发窗口键盘消息");
+                PostMessage(Hwnd(Widget!),0x0100,(IntPtr)0x20,(IntPtr)0x00390001);PostMessage(Hwnd(Widget!),0x0101,(IntPtr)0x20,unchecked((IntPtr)(int)0xC0390001));
+                await Until(()=>heard>before,"顶条收到空格",5);await Task.Delay(300);
+            }
+            await Space();
+            Check(!await Hidden() && Tools && pin.IsChecked==false,"字隐去时在顶条上按空格，字出来，「置顶」没有被按到");
+            await Space();
+            Check(pin.IsChecked==true,"第二下空格才按到「置顶」");
+            Widget!.RemoveHandler(System.Windows.Input.Keyboard.PreviewKeyUpEvent,listen);
+            pin.IsChecked=false;
+
+            // 正在打字、菜单开着、面板开着时，鼠标移出也不隐去。
+            Run(Widget!,"TakeFocus");await Reach(Page,"document.hasFocus()","键盘在小窗",5);
+            await Into();
+            await Eval(Page,"(()=>{const i=document.createElement('input');i.id='__typing';i.style.cssText='position:fixed;left:40px;top:45%;width:120px';document.body.append(i);i.focus()})()");
+            await Press(Page,"a",65);
+            await Out();await Task.Delay(2500);
+            Check(!await Hidden(),"正在打字时，鼠标移出也不隐去");
+            await Eval(Page,"document.querySelector('#__typing').remove()");
+            await Reach(Page,"document.documentElement.hasAttribute('data-reading-away')","不打字了才隐去",5);
             await Into();
             var look=Find<Button>(Widget!).Single(b=>b.Content is "字");
             look.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
-            await Task.Delay(300);Aside();await Task.Delay(2200);
+            await Task.Delay(300);await Out();await Task.Delay(2200);
             Check(!await Hidden() && Get(Widget!,"lookMenu") is ContextMenu {IsOpen:true},"文字设置的菜单开着时不隐去");
             Screen("quiet-07-menu");
             var menu=(ContextMenu)Get(Widget!,"lookMenu")!;
@@ -402,13 +528,38 @@ internal static partial class ReadingEvidence
             menu.IsOpen=false;
             await Reach(Page,"document.documentElement.hasAttribute('data-reading-away')","菜单关掉后隐去",5);
             await Into();
+            await Eval(Page,"window.__ticks=0;{const real=window.setTimeout;window.setTimeout=(f,ms,...a)=>{if(ms===700)__ticks++;return real(f,ms,...a)}};true");
             await Eval(Page,"document.querySelector('#toc').click()");
             await Reach(Page,"document.querySelector('#panel').open","目录打开",5);
-            Aside();await Task.Delay(2200);
+            await Out();await Task.Delay(3000);
             Check(!await Hidden(),"面板开着时不隐去");
             Screen("quiet-08-panel");
+            // 小窗收起以后，不再每隔一会儿查一次。
+            int ticks=(await Eval(Page,"__ticks")).GetInt32();
+            Check(ticks>0,"小窗看得见、面板开着时，隔一会儿看一次面板关了没有（"+ticks+" 次）");
+            await Press(Page,"Escape",27);await Until(()=>!Shown,"面板开着时收起");await Task.Delay(600);
+            ticks=(await Eval(Page,"__ticks")).GetInt32();await Task.Delay(3000);
+            Check((await Eval(Page,"__ticks")).GetInt32()==ticks,"小窗收起后，3 秒里一次也没有再查");
+            await Hotkey();await Ready();
+            await Reach(Page,"!document.querySelector('.reading-surface').dataset.checking","重新核对登录");
+            Check((await Eval(Page,"document.querySelector('#panel').open")).GetBoolean(),"再打开，面板还开着");
             await Eval(Page,"document.querySelector('#close').click()");
-            await Reach(Page,"document.documentElement.hasAttribute('data-reading-away')","面板关掉后隐去",5);
+            await Into();await Fades(await Out(),"面板关掉后，鼠标移出就隐去");
+
+            // 工具亮着时收起，马上重开，顶条不闪出实底。
+            Run(Widget!,"TakeFocus");await Reach(Page,"document.hasFocus()","键盘在小窗",5);
+            await Eval(Page,"document.querySelector('#toc').focus({focusVisible:true})");
+            await Until(()=>Tools,"工具亮着",5);await Task.Delay(200);
+            Check(StripPixels()>200,"收起前，顶条垫着实底");
+            await Press(Page,"Escape",27);await Until(()=>!Shown,"收起");
+            await Hotkey();
+            int flash=0,looks=0;
+            for(var since=Stopwatch.StartNew();since.ElapsedMilliseconds<900;looks++){if(Shown)flash=Math.Max(flash,StripPixels());await Task.Delay(15);}
+            Check(Shown && looks>8 && flash==0,"马上重开，看了 "+looks+" 次，顶条没有闪出实底");
+            await Ready();
+            await Reach(Page,"!document.querySelector('.reading-surface').dataset.checking","重新核对登录");
+            await Eval(Page,"document.querySelector('#viewport').focus()");
+            await Into();await Fades(await Out(),"鼠标移出后隐去");
 
             // 6 隐去以后快捷键照样管用：先收起，再按出来字就在。
             await Hotkey();await Until(()=>!Shown,"字隐去时按 Ctrl+Alt+B，小窗收起");
@@ -418,7 +569,7 @@ internal static partial class ReadingEvidence
             Check(!await Hidden() && Math.Abs(await At()-line)<60,"再按一次，字直接看得见");
 
             // 7 可以关掉「隐去」。
-            Set("Fade",false);await Into();Aside();await Task.Delay(2500);
+            Set("Fade",false);await Into();await Out();await Task.Delay(2500);
             Check(!await Hidden(),"关掉以后，鼠标移开字也在");
             Check(Stored(data,ReadingPlace).Contains("\"Fade\":false") && Stored(data,ReadingPlace).Contains("\"Opacity\":0"),"选择记在这台电脑上");
             Set("Fade",true);
@@ -450,7 +601,7 @@ internal static partial class ReadingEvidence
             await Drag((int)a.X,(int)a.Y,(int)b.X,(int)b.Y);
             var picked=(await Eval(Page,"String(getSelection())")).GetString()!;
             Check(picked.Length>=3,"能拖着选字「"+picked+"」");
-            Aside();await Task.Delay(2000);
+            await Out();await Task.Delay(2000);
             Check(!await Hidden(),"选着字的时候不隐去");
             Screen("quiet-10-select");
             await Eval(Page,"getSelection().removeAllRanges()");await Press(Page,"Escape",27);await Until(()=>!Shown,"Esc 收起");
@@ -465,7 +616,7 @@ internal static partial class ReadingEvidence
                 await Task.Delay(2500);
                 Mark("换主题以后，垫板"+(GetForegroundWindow()==Hwnd(desk)?"":"没")+"到前面；小窗底色 "+Widget!.Background+"，系统说高对比度 "+SystemParameters.HighContrast);
                 SetWindowPos(Hwnd(desk),Hwnd(Widget!),0,0,0,0,0x13);
-                await Into();Aside();await Task.Delay(2200);
+                await Into();await Out();await Task.Delay(2200);
                 bool there=!await Hidden();
                 Mark("字隐去了 "+!there+"，小窗开着 "+Shown+"，网页字色 "+await Ink());
                 Screen("quiet-11-high-contrast");

@@ -65,7 +65,8 @@ internal sealed class ReadingWidgetWindow : Window, IReadingPane
     private readonly string file;
     private readonly IntPtr nearby;
     private Saved saved;
-    private bool placed, displaced, final, pageTools, moving, menuOpen, over, held;
+    private bool placed, displaced, final, pageTools, moving, menuOpen, over, held, away;
+    private Key woke;
     private ContextMenu? lookMenu;
     private string openTitle = "";
 
@@ -141,6 +142,19 @@ internal sealed class ReadingWidgetWindow : Window, IReadingPane
         strip.MouseLeave += (_, _) => { if (!strip.IsMouseCaptureWithin) LeaveStrip(); };
         strip.LostMouseCapture += (_, _) => { if (!strip.IsMouseOver) LeaveStrip(); };
         strip.IsKeyboardFocusWithinChanged += (_, _) => ShowTools();
+        // 键盘走在顶条上也算在用。字隐去时按的第一下只把字叫出来，不按到看不见的钮。
+        strip.PreviewKeyDown += (_, e) => {
+            if (e.Key is Key.Escape or Key.System or Key.LeftCtrl or Key.RightCtrl or Key.LeftShift or Key.RightShift
+                or Key.LeftAlt or Key.RightAlt or Key.LWin or Key.RWin or Key.CapsLock) return;
+            if (away && e.Key != Key.Tab || e.IsRepeat && e.Key == woke) { woke = e.Key; e.Handled = true; }
+            else woke = Key.None;
+            Tell(new { kind = "reading-key" });
+        };
+        strip.PreviewKeyUp += (_, e) => {
+            if (woke == Key.None || e.Key != woke) return;
+            woke = Key.None;
+            e.Handled = true;
+        };
         strip.MouseLeftButtonDown += (_, e) => {
             if (e.ButtonState != MouseButtonState.Pressed) return;
             DragMove();
@@ -177,6 +191,7 @@ internal sealed class ReadingWidgetWindow : Window, IReadingPane
             ApplyPaper();
         };
         Activated += (_, _) => Entered?.Invoke();
+        Deactivated += (_, _) => { woke = Key.None; Tell(new { kind = "reading-left" }); };
         StateChanged += (_, _) => { if (WindowState != WindowState.Normal) WindowState = WindowState.Normal; };
         PreviewKeyDown += (_, e) => {
             if (e.Key != Key.Escape) return;
@@ -244,6 +259,8 @@ internal sealed class ReadingWidgetWindow : Window, IReadingPane
     {
         Activate();
         browser.Focus();
+        // 字正隐着时，键盘一交过来就要看得见。
+        Tell(new { kind = "reading-show" });
     }
 
     internal void HideQuietly()
@@ -300,6 +317,7 @@ internal sealed class ReadingWidgetWindow : Window, IReadingPane
         switch (message) {
             case "reading:hide": HideQuietly(); return;
             case "reading:ready":
+                Away(false);
                 TellLook();
                 Tell(new { kind = "reading-open", title = openTitle });
                 Tell(new { kind = "reading-near", on = over });
@@ -310,6 +328,10 @@ internal sealed class ReadingWidgetWindow : Window, IReadingPane
             case "open-workbench": WorkbenchRequested?.Invoke(); return;
             case "reading:moved": Moved?.Invoke(); return;
             case "reading:entered": Entered?.Invoke(); return;
+            // 网页比小窗先看见指针。记下来，下次看时指针已经走了，才会告诉网页。
+            case "reading:near": if (IsVisible && !over) { over = true; Entered?.Invoke(); } return;
+            case "reading:away:1": Away(true); return;
+            case "reading:away:0": Away(false); return;
             case "reading:tools:1": pageTools = true; ShowTools(); return;
             case "reading:tools:0": pageTools = false; ShowTools(); return;
             case "reading:zoom:in": Zoom(1); return;
@@ -347,6 +369,7 @@ internal sealed class ReadingWidgetWindow : Window, IReadingPane
         if (final) return;
         problem.Visibility = failed ? Visibility.Visible : Visibility.Collapsed;
         browser.Visibility = failed ? Visibility.Hidden : Visibility.Visible;
+        if (failed) Away(false);
     }
 
     private void Tell(object message) => ReadingPage.Tell(Core, message);
@@ -364,16 +387,22 @@ internal sealed class ReadingWidgetWindow : Window, IReadingPane
 
     private void ShowTools()
     {
-        var on = pageTools || strip.IsMouseOver || strip.IsMouseCaptureWithin || strip.IsKeyboardFocusWithin || menuOpen;
+        // 字隐去时，只剩键盘停在工具上不算，顶条要跟着字一起隐去。
+        var on = strip.IsMouseOver || strip.IsMouseCaptureWithin || menuOpen || !away && (pageTools || strip.IsKeyboardFocusWithin);
         tools.Opacity = on ? 1 : 0;
         // 钮出来时垫上纸色才看得清；平时顶条什么也不画，但仍要接得住鼠标。
         strip.Background = on ? Solid : Brushes.Transparent;
         Hold();
     }
-    /// <summary>键盘在顶条上、菜单开着、正在拖窗口时，页面别把字隐去。</summary>
+    private void Away(bool now)
+    {
+        away = now;
+        ShowTools();
+    }
+    /// <summary>菜单开着、正在拖窗口或拖滑块时，页面别把字隐去。</summary>
     private void Hold()
     {
-        var now = menuOpen || moving || strip.IsKeyboardFocusWithin || strip.IsMouseCaptureWithin;
+        var now = menuOpen || moving || strip.IsMouseCaptureWithin;
         if (now == held) return;
         held = now;
         Tell(new { kind = "reading-hold", on = now });
@@ -404,19 +433,21 @@ internal sealed class ReadingWidgetWindow : Window, IReadingPane
     {
         pageTools = false;
         tools.Opacity = 0;
+        strip.Background = Brushes.Transparent;
         Tell(new { kind = "reading-rest" });
     }
     /// <summary>指针很快移出小窗时，网页不一定收得到离开的通知，工具会一直留着。看一眼指针在不在窗口里。</summary>
     private void WatchPointer()
     {
         // 顶条、网页和四边都算在小窗上；被别的窗口盖住的地方不算。
-        var now = menuOpen || moving || GetCursorPos(out var at) && GetAncestor(WindowFromPoint(at), 2) == Handle;
+        // 从小窗上打开的菜单、拖着的窗口，指针还算在小窗上。
+        var now = over && (menuOpen || moving) || GetCursorPos(out var at) && GetAncestor(WindowFromPoint(at), 2) == Handle;
         if (now != over) {
             over = now;
             Tell(new { kind = "reading-near", on = now });
             if (now) Entered?.Invoke();
         }
-        if (!now && ToolsShown && !strip.IsKeyboardFocusWithin) Tell(new { kind = "reading-rest" });
+        if (!now && ToolsShown && !menuOpen && !strip.IsKeyboardFocusWithin) Tell(new { kind = "reading-rest" });
     }
 
     // ---- 样子 ----
@@ -436,7 +467,9 @@ internal sealed class ReadingWidgetWindow : Window, IReadingPane
             : new SolidColorBrush(Dark(paper) ? Color.FromRgb(0xC4, 0xCC, 0xC4) : Color.FromRgb(0x5B, 0x60, 0x56));
         Background = Clear ? new SolidColorBrush(Color.FromArgb((byte)Math.Round(255 * saved.Opacity / 100d), paper.R, paper.G, paper.B)) : Solid;
         problem.Background = Solid;
-        browser.DefaultBackgroundColor = System.Drawing.Color.Transparent;
+        // 100% 和高对比度时网页自己也垫实，不靠透明合成，哪台电脑上都不会透。
+        var under = SystemParameters.HighContrast ? SystemColors.WindowColor : paper;
+        browser.DefaultBackgroundColor = Clear ? System.Drawing.Color.Transparent : System.Drawing.Color.FromArgb(255, under.R, under.G, under.B);
         ShowTools();
         var hwnd = Handle;
         if (hwnd != IntPtr.Zero && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)) {

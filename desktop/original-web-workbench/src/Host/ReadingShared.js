@@ -39,13 +39,16 @@
     checking = still < 4 ? setTimeout(check, 250) : 0;
   }
   // 反过来，那一边读过去了，这里的位置就旧了。旧的不能再写，所以第一下操作先不算数，等程序重新载入到最新的地方。
-  let behind = false;
+  // 在面板、笔记、小书童里打字和点击不碰正文的位置，照常算数。
+  let behind = false, blocked = () => {};
+  const inside = e => !!e.target.closest?.('dialog,.tutor,.pick-menu,[role=menu],[role=dialog],textarea');
   const hand = e => {
     if (!e.isTrusted) return;
-    if (behind && e.key !== 'Escape' && !['Control', 'Alt', 'Shift', 'Meta'].includes(e.key)) {
+    if (behind && !inside(e) && e.key !== 'Escape' && !['Control', 'Alt', 'Shift', 'Meta'].includes(e.key)) {
       e.preventDefault();
       e.stopImmediatePropagation();
       post('reading:entered');
+      blocked(e);
       return;
     }
     still = 0;
