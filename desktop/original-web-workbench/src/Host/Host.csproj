@@ -8,6 +8,8 @@
   <AssemblyMetadata Include="BeijingBuildMinute" Value="$(DesktopBuildMinute)"/>
   <EmbeddedResource Include="DesktopWorkbench.css" LogicalName="DesktopWorkbenchCss"/>
   <EmbeddedResource Include="ReadingWidget.js" LogicalName="ReadingWidgetJs"/>
+  <EmbeddedResource Include="ReadingShared.js" LogicalName="ReadingSharedJs"/>
+  <EmbeddedResource Include="ReadingRoom.js" LogicalName="ReadingRoomJs"/>
 </ItemGroup>
 <PropertyGroup><DesktopImportAddonPath Condition="'$(DesktopImportAddonPath)' == ''">../../bundle/desktop-import.js</DesktopImportAddonPath></PropertyGroup>
 <PropertyGroup Condition="'$(DesktopProduction)' == 'true'">

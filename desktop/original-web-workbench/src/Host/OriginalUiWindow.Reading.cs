@@ -1,7 +1,6 @@
 #if DESKTOP_PRODUCTION && DESKTOP_NATIVE_STICKY_CANDIDATE
 using System.IO;
 using System.Runtime.InteropServices;
-using System.Text.Json;
 using System.Windows;
 using System.Windows.Interop;
 using Microsoft.Web.WebView2.Core;
@@ -9,97 +8,49 @@ using Microsoft.Web.WebView2.Core;
 namespace Haoduoyu.OriginalUi;
 
 /// <summary>
-/// 阅读小窗的入口和去留。入口有三个：工作台书房里的「小窗」、托盘菜单、Ctrl+Alt+B。
-/// 小窗和主窗口用同一个 WebView2 环境，登录和本机阅读进度本来就是同一份，不另存凭据。
+/// 三样东西分得开：主窗口是工作台，书房是另一扇普通窗口，阅读小窗挂在桌面上。
+/// 工作台里点「书房」打开或叫回书房，书房里点「工作台」只把主窗口叫到前面，谁也不关谁。
+/// 三个窗口用同一个 WebView2 环境，登录和本机阅读进度本来就是同一份，不另存凭据。
 /// </summary>
 internal sealed partial class OriginalUiWindow
 {
     private const int ReadingId = 0x41d4, ReadingFocusId = 0x41d5;
     private CoreWebView2Environment? websiteEnvironment;
     private ReadingWidgetWindow? readingWindow;
-    // readingStale：小窗收起后，主窗口的书房又被打开过，小窗里的位置可能旧了。
-    // readingKept：关主窗口时是小窗让程序留下来的，这段时间托盘图标一直在，不会找不到程序。
-    private bool readingBusy, readingStale, readingKept, readingTaken;
+    private ReadingRoomWindow? roomWindow;
+    // readingKept：关主窗口时是书房或小窗让程序留下来的，这段时间托盘图标一直在，不会找不到程序。
+    // closeWhenRoomCloses：主窗口已经点了关闭，书房还开着，等书房也关了再接着关。
+    private bool readingBusy, readingKept, readingTaken, closeWhenRoomCloses;
+    private DateTime movedAt;
     internal ReadingWidgetWindow? ReadingWidget => readingWindow;
+    internal ReadingRoomWindow? ReadingRoom => roomWindow;
 
-    // 书房在工作台里是 dialog.reading-room 下面的 open shadowRoot。按钮放在它自己的两条工具栏里。
-    private const string ReadingEntryScript = """
+    // 先向网页报到：这个程序会分窗口。新网页听到就只发消息，不在页面里开书房。
+    // 网页自己还不会时（<html> 上没有 data-reading-windows），替它接住「书房」这一下点击。
+    private const string DeskScript = """
         if(self===top && location.origin==='https://haoduoyu.xyz'){
-          const open=chrome.webview.postMessage.bind(chrome.webview,'reading-widget');
-          const icon='<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M13 12h5v5h-5z"/></svg>';
-          function add(shadow){
-            for(const [bar,before] of [[shadow.querySelector('#reader .controls'),null],[shadow.querySelector('.mast .top'),'#import']]){
-              if(!bar || bar.querySelector('[data-desktop-reading]'))continue;
-              const button=document.createElement('button');
-              button.type='button';button.className='control';button.dataset.desktopReading='';
-              button.title='小窗阅读 · Ctrl+Alt+B';button.setAttribute('aria-label','小窗阅读');
-              button.innerHTML=icon;
-              button.onclick=e=>{if(e.isTrusted)open();};
-              bar.insertBefore(button,before && bar.querySelector(':scope>'+before) || (before?null:bar.firstChild));
-            }
-          }
-          let current=null;
-          function look(){
-            const room=document.querySelector('dialog.reading-room');
-            if(room!==current){
-              current=room;
-              if(room)chrome.webview.postMessage('reading-room');
-            }
-            const shadow=room?.querySelector('.reading-host')?.shadowRoot;
-            if(!shadow || shadow.desktopReading)return;
-            shadow.desktopReading=true;
-            // 多了一个钮，窄窗口里别把「Aa」挤成两行。
-            const sheet=new CSSStyleSheet();
-            sheet.replaceSync('#reader .controls>*{flex:none;white-space:nowrap}');
-            shadow.adoptedStyleSheets.push(sheet);
-            add(shadow);
-            new MutationObserver(()=>add(shadow)).observe(shadow,{childList:true});
-          }
-          document.addEventListener('DOMContentLoaded',()=>{
-            new MutationObserver(look).observe(document.body,{childList:true});
-            // 书房本体晚一步才挂到弹层里。
-            new MutationObserver(changes=>{if(changes.some(c=>c.target.matches?.('dialog.reading-room')))look();})
-              .observe(document.body,{childList:true,subtree:true});
-          },{once:true});
+          Object.defineProperty(window,'__haoduoyuWindows',{value:Object.freeze({version:1,kind:'desk'})});
+          const post=chrome.webview.postMessage.bind(chrome.webview);
+          addEventListener('click',e=>{
+            if(document.documentElement.dataset.readingWindows==='1' || !e.target.closest?.('[data-action="open-reading"]'))return;
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            post('open-reading-room');
+          },true);
         }
-        """;
-
-    // 退出工作台里的书房：和按返回键走同一条路，让书房自己存好进度。
-    // 返回 null 表示没开着；开着但有没写完的面板时不动它，只报 kept。
-    private const string LeaveReadingRoom = """
-        (async()=>{
-          const room=()=>document.querySelector('dialog.reading-room');
-          const first=room();
-          if(!first)return null;
-          const shadow=first.querySelector('.reading-host')?.shadowRoot;
-          const reader=shadow?.querySelector('#reader');
-          const title=reader && !reader.hidden?shadow.querySelector('#current')?.textContent||'':'';
-          const typing=[...shadow?.querySelectorAll('.tutor:not([hidden]) textarea')||[]].some(box=>box.value.trim());
-          if(typing || shadow?.querySelector('dialog[open]') || first.querySelector('dialog[open]'))return {title,kept:true};
-          for(let i=0;i<30 && room()===first;i++){
-            window.__haoduoyuBack?.();
-            await new Promise(done=>setTimeout(done,70));
-          }
-          return {title,kept:room()===first};
-        })()
         """;
 
     private async Task InstallReadingEntryAsync(CoreWebView2 core, CoreWebView2Environment environment)
     {
         websiteEnvironment = environment;
-        await core.AddScriptToExecuteOnDocumentCreatedAsync(ReadingEntryScript);
+        await core.AddScriptToExecuteOnDocumentCreatedAsync(DeskScript);
         core.WebMessageReceived += (_, e) => {
-            if (!IsWebsite(e.Source) || core.Source != e.Source) return;
-            if (e.WebMessageAsJson == "\"reading-widget\"") _ = ShowReadingAsync(false);
-            else if (e.WebMessageAsJson == "\"reading-room\"") {
-                // 主窗口开始用书房了。收着的小窗把同一本书也开着，两边会互相抢进度，先放掉它。
-                readingStale = true;
-                if (readingWindow is { IsVisible: false }) CloseReading();
-            }
+            if (IsWebsite(e.Source) && core.Source == e.Source && e.WebMessageAsJson == "\"open-reading-room\"") _ = OpenRoomAsync();
         };
         IsVisibleChanged += (_, _) => UpdateTrayPresence();
         Closed += (_, _) => {
             foreach (var window in Application.Current.Windows.OfType<ReadingWidgetWindow>().ToArray()) window.CloseForGood();
+            foreach (var window in Application.Current.Windows.OfType<ReadingRoomWindow>().ToArray()) window.CloseForGood();
         };
         if (captureSource is null) return;
         readingTaken = !RegisterHotKey(captureSource.Handle, ReadingId, 0x4003, 0x42);
@@ -120,6 +71,100 @@ internal sealed partial class OriginalUiWindow
         return IntPtr.Zero;
     }
 
+    // ---- 书房大窗口 ----
+
+    /// <summary>有就叫到前面，停在原书原处；没有就开一个。连点几下也只有一个。</summary>
+    internal async Task OpenRoomAsync()
+    {
+        if (failed || surfaceClosed || flushingClose || websiteEnvironment is not { } environment) return;
+        if (roomWindow is { } open) { open.BringForward(); return; }
+        // 没登录，或页面还没准备好：回主窗口去登录。书房不收集账号密码。
+        if (loginPage || !websiteReady) { ShowWorkspace(); return; }
+        // 收着的小窗把同一本书也开着，两边会互相抢进度，先放掉它。再打开小窗时接最新的位置。
+        if (readingWindow is { IsVisible: false }) CloseReading();
+        var window = new ReadingRoomWindow(Path.GetDirectoryName(profileDirectory)!);
+        window.WorkbenchRequested += ShowWorkspace;
+        window.WidgetRequested += () => _ = ShowReadingAsync(false, true);
+        window.ExternalRequested += OpenExternal;
+        window.FocusChanged += () => { if (websiteReady && !loginPage) ScheduleFocusRefresh(); PassFocus(window.Core); };
+        window.Moved += () => _ = MovedAsync(window);
+        window.Entered += () => _ = CatchUpAsync(window);
+        window.Gone += () => {
+            if (roomWindow != window) return;
+            roomWindow = null;
+            UpdateTrayPresence();
+            // 主窗口早就点过关闭了，这时照平时那样接着关：挂件或小窗该留的还会留着。
+            if (IsVisible || !closeWhenRoomCloses && !(closeWhenWidgetCloses && stickyWindow is null)) return;
+            closeWhenRoomCloses = readingKept = false;
+            _ = Dispatcher.InvokeAsync(Close);
+        };
+        roomWindow = window;
+        window.Show();
+        window.BringForward();
+        UpdateTrayPresence();
+        try {
+            var fresh = await Core.ExecuteScriptAsync("document.documentElement.dataset.readingWindows==='1'") == "true";
+            if (roomWindow == window) await window.StartAsync(environment, !fresh);
+        } catch (Exception ex) when (ex is InvalidOperationException or COMException) {
+            System.Diagnostics.Trace.TraceWarning("书房没有打开：" + ex.Message);
+            if (roomWindow != window || surfaceClosed) return;
+            CloseRoom();
+            ShowWorkspace();
+            SetWebsiteSyncStatus("书房暂时打不开，请稍后再试。");
+        }
+    }
+
+    /// <summary>立刻关掉书房，不等。退出登录、换账号时用，屏幕上不留正文。</summary>
+    private void CloseRoom()
+    {
+        var window = roomWindow;
+        roomWindow = null;
+        window?.CloseForGood();
+        UpdateTrayPresence();
+    }
+
+    // ---- 同一本书在两个窗口里 ----
+
+    /// <summary>在一个窗口里往下读了：收着的小窗直接放掉，开着的那个记下「位置旧了」，用它之前先跟上。</summary>
+    private async Task MovedAsync(IReadingPane from)
+    {
+        movedAt = DateTime.UtcNow;
+        IReadingPane? other = from == readingWindow ? roomWindow : readingWindow;
+        if (other is null || other.Behind) return;
+        if (other is ReadingWidgetWindow { IsVisible: false }) { CloseReading(); return; }
+        var title = await ReadingPage.TitleAsync(from.Browser);
+        if (title.Length == 0 || await ReadingPage.TitleAsync(other.Browser) != title || other != roomWindow && other != readingWindow) return;
+        other.Behind = true;
+        ReadingPage.Tell(other.Browser.CoreWebView2, new { kind = "reading-behind", on = true });
+    }
+
+    private async Task CatchUpAsync(IReadingPane pane)
+    {
+        if (!pane.Behind) return;
+        pane.Behind = false;
+        await SavedAsync();
+        if (pane != roomWindow && pane != readingWindow) return;
+        var title = await ReadingPage.TitleAsync(pane.Browser);
+        // 有没写完的话或开着面板就不动它，免得丢字。位置不一样时，网页下次打开会问。
+        if (title.Length > 0 && !await ReadingPage.BusyAsync(pane.Browser)) pane.Reload(title);
+        else ReadingPage.Tell(pane.Browser.CoreWebView2, new { kind = "reading-behind", on = false });
+    }
+
+    /// <summary>网页在停下来 850 毫秒后才存位置，等它存好。</summary>
+    private async Task SavedAsync()
+    {
+        while (TimeSpan.FromMilliseconds(1100) - (DateTime.UtcNow - movedAt) is { Ticks: > 0 } rest) await Task.Delay(rest);
+    }
+
+    /// <summary>专注计时在一个窗口里变了，告诉其余几个。</summary>
+    private void PassFocus(CoreWebView2? from)
+    {
+        foreach (var core in new[] { websiteReady ? Core : null, roomWindow?.Core, readingWindow?.Core })
+            if (core is not null && core != from) ReadingPage.Pass(core, "focus-changed");
+    }
+
+    // ---- 阅读小窗 ----
+
     /// <summary>Ctrl+Alt+B 和托盘：开着就收起，收着就在原处打开。加 Shift 时把键盘也交给正文。</summary>
     internal Task ToggleReadingAsync(bool focus)
     {
@@ -128,47 +173,38 @@ internal sealed partial class OriginalUiWindow
         return Task.CompletedTask;
     }
 
-    internal async Task ShowReadingAsync(bool focus)
+    /// <param name="move">从书房里点的「小窗」：把正在读的书搬过去，书房最小化。</param>
+    internal async Task ShowReadingAsync(bool focus, bool move = false)
     {
         if (readingBusy || failed || surfaceClosed || flushingClose || websiteEnvironment is not { } environment) return;
         // 没登录，或页面还没准备好：回主窗口去登录。小窗不收集账号密码。
         if (loginPage || !websiteReady && readingWindow is null) { ShowWorkspace(); return; }
         readingBusy = true;
         try {
-            var title = "";
-            var left = false;
-            // 工作台的书房还开着，或没问清楚：它可能接着往下读。小窗这一页只算临时的，下次打开重新接进度。
-            var shared = true;
-            if (websiteReady) {
-                try {
-                    if (await EvaluateWebsiteAsync(LeaveReadingRoom) is { ValueKind: JsonValueKind.Object } room) {
-                        title = room.GetProperty("title").GetString() ?? "";
-                        left = true;
-                        shared = room.GetProperty("kept").GetBoolean();
-                    } else shared = false;
-                } catch (Exception ex) when (ex is InvalidOperationException or COMException or JsonException) { }
-                if (surfaceClosed || loginPage || flushingClose) return;
-            }
+            var title = roomWindow is { } room ? await ReadingPage.TitleAsync(room.Browser) : "";
             if (readingWindow is { } old) {
-                if (!left && !readingStale) {
+                if (!move || title.Length == 0 || await ReadingPage.TitleAsync(old.Browser) == title) {
                     old.ShowQuietly(focus);
-                    if (await old.NeedsReloadAsync() && old == readingWindow) old.Reload();
+                    if (move) roomWindow?.StepAside();
+                    if (await old.NeedsReloadAsync() && old == readingWindow) old.Reload("");
+                    else await CatchUpAsync(old);
                     return;
                 }
                 CloseReading();
             }
-            readingStale = shared;
+            // 书房那边刚翻过的，等它存好再打开，才接得上。
+            if (title.Length > 0) await SavedAsync();
+            if (surfaceClosed || loginPage || flushingClose) return;
             var window = new ReadingWidgetWindow(Path.GetDirectoryName(profileDirectory)!, new WindowInteropHelper(this).Handle);
-            window.WorkbenchRequested += () => {
-                if (readingWindow != window) return;
-                readingWindow = null;
-                _ = window.RetireAsync();
-                ShowWorkspace();
-            };
+            window.WorkbenchRequested += ShowWorkspace;
             window.ExternalRequested += OpenExternal;
+            window.FocusChanged += () => { if (websiteReady && !loginPage) ScheduleFocusRefresh(); PassFocus(window.Core); };
+            window.Moved += () => _ = MovedAsync(window);
+            window.Entered += () => _ = CatchUpAsync(window);
             window.IsVisibleChanged += (_, _) => UpdateTrayPresence();
             readingWindow = window;
             window.ShowQuietly(focus);
+            if (move) roomWindow?.StepAside();
             try { await window.StartAsync(environment, title); }
             catch (Exception ex) when (ex is InvalidOperationException or COMException) {
                 if (readingWindow == window) CloseReading();
@@ -187,19 +223,20 @@ internal sealed partial class OriginalUiWindow
         UpdateTrayPresence();
     }
 
-    /// <summary>退出程序前先收起小窗，给书房一点时间把最后的位置写完。</summary>
+    /// <summary>退出程序前先收起书房和小窗，给网页一点时间把最后的位置写完。</summary>
     private async Task SettleReadingAsync()
     {
-        if (readingWindow is not { IsVisible: true } window) return;
-        window.HideQuietly();
-        await Task.Delay(400);
+        var open = Application.Current.Windows.OfType<IReadingPane>().Cast<Window>().Where(window => window.IsVisible).ToArray();
+        foreach (var window in open) window.Hide();
+        // 刚刚自己关掉的书房也还在存。
+        if (open.Length > 0 || Application.Current.Windows.OfType<ReadingRoomWindow>().Any()) await Task.Delay(400);
     }
 
-    /// <summary>主窗口不在、只剩小窗时，托盘图标要在，否则收起小窗后就没有地方点开它了。</summary>
+    /// <summary>主窗口不在、只剩书房或小窗时，托盘图标要在，否则就没有地方找回工作台了。</summary>
     private void UpdateTrayPresence()
     {
         if (tray is null || surfaceClosed) return;
-        tray.Visible = preferences.Resident || !IsVisible && (readingWindow is not null || readingKept);
+        tray.Visible = preferences.Resident || !IsVisible && (readingWindow is not null || roomWindow is not null || readingKept);
     }
 }
 #endif

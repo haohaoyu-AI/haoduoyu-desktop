@@ -153,6 +153,7 @@ internal sealed partial class OriginalUiWindow
             }
             if(raw=="\"focus-changed\""){
                 if(websiteReady && !loginPage)ScheduleFocusRefresh();
+                PassFocus(core);
                 return;
             }
             if (raw == JsonSerializer.Serialize(toggleToken)) {
@@ -578,9 +579,10 @@ internal sealed partial class OriginalUiWindow
         websiteFocusSession=default;websiteFocusKnown=false;focusReadAt=default;
         caption.Widget.IsEnabled=false;
         if(stickyWindow?.Content is Haoduoyu.NativeSticky.GlassTodoView view)view.RequireLogin(true);
-        // 只剩小窗在屏幕上时，关掉它就什么都看不到了，把登录页拿出来。
-        bool onlyReading=readingWindow is {IsVisible:true} && !IsVisible;
+        // 只剩书房或小窗在屏幕上时，关掉它就什么都看不到了，把登录页拿出来。
+        bool onlyReading=!IsVisible && (readingWindow is {IsVisible:true} || roomWindow is not null || closeWhenRoomCloses);
         CloseReading();
+        CloseRoom();
         if(onlyReading)ShowWorkspace();
 #endif
         ClearWebsiteRecovery();
@@ -614,6 +616,7 @@ internal sealed partial class OriginalUiWindow
         caption.Widget.IsEnabled=false;
         if(stickyWindow?.Content is Haoduoyu.NativeSticky.GlassTodoView pane)pane.RequireLogin(true);
         CloseReading();
+        CloseRoom();
     }
 
     private bool nativeQueuesReady;

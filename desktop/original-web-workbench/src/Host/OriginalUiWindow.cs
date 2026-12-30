@@ -377,6 +377,10 @@ internal sealed partial class OriginalUiWindow : Window
             MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes) {args.Cancel=true;return;}
         if (tray is not null && preferences.Resident && !exiting && !failed && !closeAuthorized) { args.Cancel=true; Hide(); return; }
 #if DESKTOP_NATIVE_STICKY_CANDIDATE
+        // 书房还开着：主窗口先收起，书房接着读。等书房也关了，再照平时那样关。
+        if (roomWindow is not null && tray is not null && !closeAuthorized && !failed && !exiting) {
+            args.Cancel=true; closeWhenRoomCloses=readingKept=true; Hide(); return;
+        }
         // The tray's 「退出」 sets exiting and always exits, even when the widget is kept.
         // 阅读小窗开着时也算挂件：主窗口收起，托盘图标在，小窗接着读。
         bool keepReading=readingWindow is {IsVisible:true} && tray is not null;
