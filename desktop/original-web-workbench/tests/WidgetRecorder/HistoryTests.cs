@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Text.Json;
 using Haoduoyu.OriginalUi;
 using Haoduoyu.OriginalUi.Recorder;
+using Haoduoyu.OriginalUi.Policy;
 
 internal sealed class HistoryTests : HttpMessageHandler
 {
@@ -113,6 +114,11 @@ internal sealed class HistoryTests : HttpMessageHandler
             Expect(page.Version==1 && page.Items[0] is {DetailId:Detail,Title:"保留的手改名",OriginalTitle:"原题",SaveName:"下载原名 2018-03-04.mp3"}
                 && page.Items.Skip(1).All(row=>row.DetailId==null) && !JsonSerializer.Serialize(page).Contains("transcript")
                 && !JsonSerializer.Serialize(page).Contains("ai_summary") && site.details==0 && site.parts==0,"no body in index");
+            const string day="2026-12-31";
+            Expect(DownloadPolicy.AudioName(new string('甲',100)+day,day,".mp3")==new string('甲',88)+" "+day+".mp3",
+                "keep dated suffix after trimming lengthy titles");
+            Expect(DownloadPolicy.AudioName(day+new string('甲',100),day,".mp3")==day+new string('甲',90)+".mp3",
+                "do not repeat an existing date");
             var detail=await reader.ReadDetail(Detail,default);
             Expect(site.details==1 && detail.Summary=="摘要\n第二段" && detail.Transcript.Length==120002 &&
                 detail.Transcript.EndsWith("\n尾") && site.parts==0,"single complete detail");

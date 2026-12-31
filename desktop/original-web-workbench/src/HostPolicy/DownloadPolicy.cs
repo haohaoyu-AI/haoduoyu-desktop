@@ -21,7 +21,8 @@ public static class DownloadPolicy
     public static string AudioName(string title, string? date, string extension)
     {
         var name = title.Replace('/', '_').Replace('\\', '_');
-        if (date != null && DateOnly.TryParseExact(date, "yyyy-MM-dd", out _) && !name.Contains(date))
+        if (date != null && DateOnly.TryParseExact(date, "yyyy-MM-dd", out _) &&
+            !name[..Math.Min(name.Length, 100)].Contains(date, StringComparison.Ordinal))
         {
             // 留出日期的位置，避免长标题把日期挤掉。
             if (name.Length > 88) name = name[..(char.IsHighSurrogate(name[87]) ? 87 : 88)];
