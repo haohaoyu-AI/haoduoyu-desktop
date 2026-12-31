@@ -17,7 +17,7 @@ internal sealed partial class OriginalUiWindow
     // 点链接下载时，网页会先当成换页再变成下载。记下是哪一次，页面其实还在，不当成打不开。
     private int downloadGeneration = -1;
 
-    // 一段长录音会分成几个文件，一个一个问，不叠着弹。
+    // 网站、本机和历史原件共用一个另存为队列。
     private readonly SemaphoreSlim savePrompt = new(1);
 
     /// <summary>网站自己的文件先问存到哪里，再下载；别的来源一律拦下。存好以后不自动打开。</summary>

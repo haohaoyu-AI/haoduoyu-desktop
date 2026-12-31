@@ -9,11 +9,12 @@ internal sealed class HistoryTests : HttpMessageHandler
     private const string Play="abcde123-0000-4111-8111-000000000001";
     private const string Detail="abcde123-0000-4111-8111-000000000002";
     private static readonly string Owner=ModeTests.Session.Owner;
-    private readonly byte[] audio=new byte[512*1024+27];
+    private byte[] audio=new byte[512*1024+27];
     private string login=Owner;
     private object flag=new {enabled=true};
     private HttpStatusCode? flagError;
     private bool expireOnFlag,expired,denyAudio,damaged;
+    private int disconnectAt;
     private int parts,identityChecks,probes;
     private int details;
     private bool wrongId;
@@ -43,7 +44,7 @@ internal sealed class HistoryTests : HttpMessageHandler
             const string list="?results=1&group=clue&offset=";
             if(uri.Query==list+"0")
                 return Json(new {result_version=1,items=new object[]{
-                    new {title="保留的手改名",original_title="原题",download_title="下载原名",status="normal",play=Play,extension=".mp3",
+                    new {title="保留的手改名",date="2018-03-04",original_title="原题",download_title="下载原名",status="normal",play=Play,extension=".mp3",
                         result_status="ready",detail_id=Detail,transcript="列表不能带到页面",ai_summary="不能出现在目录"},
                     new {title="待听",status="decode_anomaly",result_status="needs_review",detail_id=Play},
                     new {title="缺件",status="missing_audio",result_status="ready",detail_id=Play},
@@ -62,7 +63,7 @@ internal sealed class HistoryTests : HttpMessageHandler
         }
         Expect(uri.AbsolutePath=="/api/v1/history-recordings/audio/"+Play,"unexpected route");
         if(denyAudio)return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden));
-        parts++;
+        if(++parts==disconnectAt)throw new HttpRequestException("Synthetic disconnect");
         var range=request.Headers.Range!.Ranges.Single();
         long start=range.From!.Value,end=Math.Min(Math.Min(audio.Length-1,start+512*1024-1),range.To??long.MaxValue);
         var content=new ByteArrayContent(audio,(int)start,(int)(end-start+1));
@@ -109,7 +110,7 @@ internal sealed class HistoryTests : HttpMessageHandler
             Expect(page.Next==50 && page.Items[0] is {Play:Play,Hint:"某年春季",Duration:1234,DetailId:null,SaveName:"合成异常原件.MP3"} &&
                 page.Items.Skip(1).All(row=>row.Play==null) && site.parts==0,"metadata only");
             page=await reader.List("","","",false,0,default);
-            Expect(page.Version==1 && page.Items[0] is {DetailId:Detail,Title:"保留的手改名",OriginalTitle:"原题",SaveName:"下载原名.mp3"}
+            Expect(page.Version==1 && page.Items[0] is {DetailId:Detail,Title:"保留的手改名",OriginalTitle:"原题",SaveName:"下载原名 2018-03-04.mp3"}
                 && page.Items.Skip(1).All(row=>row.DetailId==null) && !JsonSerializer.Serialize(page).Contains("transcript")
                 && !JsonSerializer.Serialize(page).Contains("ai_summary") && site.details==0 && site.parts==0,"no body in index");
             var detail=await reader.ReadDetail(Detail,default);
@@ -153,6 +154,18 @@ internal sealed class HistoryTests : HttpMessageHandler
             try{await reader.ReadDetail(Detail,default);throw new Exception("detail after revocation");}
             catch(HttpRequestException ex) when(ex.StatusCode==HttpStatusCode.Forbidden){}
             Expect(site.details==5 && rejections==6,"revoked detail access was retried or ignored");
+            // 历史库是一份原件，按 Range 取回。第 11 个响应中断不能拿前 10 个冒充原件。
+            site.damaged=false;
+            site.parts=0;
+            site.audio=new byte[14*512*1024-123];
+            new Random(43).NextBytes(site.audio);
+            site.disconnectAt=11;
+            try{await reader.Save(Play,dest,default);throw new Exception("Partial download accepted");}
+            catch(HttpRequestException){}
+            Expect(site.parts==11 && File.ReadAllText(dest)=="already here" && !Directory.EnumerateFiles(dir,"*.part").Any(),"disconnect lost old file");
+            site.disconnectAt=site.parts=0;
+            await reader.Save(Play,dest,default);
+            Expect(site.parts==14 && File.ReadAllBytes(dest).SequenceEqual(site.audio),"retry skipped ranges");
             File.Delete(dest);
         }finally{SiteLogin.Cookies=old;SiteLogin.RecordingRejected=rejected;}
     }

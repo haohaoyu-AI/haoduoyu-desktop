@@ -18,6 +18,18 @@ public static class DownloadPolicy
     private static bool IsSite(string? url) => Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == "https" &&
         uri.IdnHost == "haoduoyu.xyz" && uri.IsDefaultPort && uri.UserInfo.Length == 0;
 
+    public static string AudioName(string title, string? date, string extension)
+    {
+        var name = title.Replace('/', '_').Replace('\\', '_');
+        if (date != null && DateOnly.TryParseExact(date, "yyyy-MM-dd", out _) && !name.Contains(date))
+        {
+            // 留出日期的位置，避免长标题把日期挤掉。
+            if (name.Length > 88) name = name[..(char.IsHighSurrogate(name[87]) ? 87 : 88)];
+            name += " " + date;
+        }
+        return FileName(name + extension);
+    }
+
     /// <summary>只留文件名，去掉 Windows 不收的字符、保留名字和看不见的控制字符，太长就截短，后缀保留。</summary>
     public static string FileName(string? suggested)
     {

@@ -27,8 +27,8 @@
 <section class="card"><p id="empty">还没有录音。</p><div id="detail" hidden>
 <div class="topline"><div class="meta-line"><span id="modeChip" class="chip" hidden></span><small id="meta"></small></div><button id="drive" class="text">在云端硬盘打开 ↗</button></div>
 <h2 id="title"></h2><p id="historyOriginal" hidden></p><p id="status" class="status-chip" role="status"></p><div id="places" class="places"></div><div id="labels" class="labels" role="group" aria-label="这条录音的标签" hidden></div>
-<div class="row-actions"><button id="historySave" class="primary" hidden>下载原件</button><button id="remote" hidden>回听、整理稿与重试</button><button id="classify" class="primary" hidden>选择分类</button><button id="retry" class="primary" hidden>重试</button><button id="delete" class="danger">删除</button><button id="download" hidden>从 Drive 取回原音</button></div>
-<audio id="player" controls preload="metadata" aria-label="录音播放进度"></audio>
+<div class="row-actions"><button id="historySave" class="primary" hidden>下载原件</button><button id="saveAudio" class="primary" hidden>下载音频</button><button id="remote" hidden>回听、整理稿与重试</button><button id="classify" class="primary" hidden>选择分类</button><button id="retry" class="primary" hidden>重试</button><button id="delete" class="danger">删除</button><button id="download" hidden>从 Drive 取回原音</button></div>
+<audio id="player" controls controlslist="nodownload" preload="metadata" aria-label="录音播放进度"></audio>
 <div id="historyReading" hidden>
   <p id="historyMessage" role="status"></p><button id="historyRetry" hidden>重试</button>
   <article id="historyText" hidden>

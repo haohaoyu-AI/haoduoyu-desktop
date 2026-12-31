@@ -153,14 +153,14 @@ internal static class RecordingFiles
 
     // Every chunk starts on an MPEG-1 Layer III frame, so the model receives playable MP3 data.
     // The Windows encoder is configured for 44.1 kHz mono at 64 kbps.
-    internal static List<ArraySegment<byte>> Chunks(byte[] bytes)
+    internal static List<ArraySegment<byte>> Chunks(byte[] bytes,double? exportSeconds=null)
     {
         const int framesPerChunk=18375; // 8 min * 44100 / 1152
         int pos=0;
         if(bytes.AsSpan().StartsWith("ID3"u8) && bytes.Length>=10)
             pos=10+((bytes[6]&127)<<21)+((bytes[7]&127)<<14)+((bytes[8]&127)<<7)+(bytes[9]&127);
         var chunks=new List<ArraySegment<byte>>();
-        int start=pos,count=0;
+        int start=pos,count=0,frames=0;
         while(pos+4<=bytes.Length)
         {
             int rateIndex=bytes[pos+2]>>4;
@@ -169,6 +169,7 @@ internal static class RecordingFiles
             int size=144000*rates[rateIndex]/44100+((bytes[pos+2]>>1)&1);
             if(pos+size>bytes.Length) break;
             pos+=size;
+            frames++;
             if(++count==framesPerChunk)
             {
                 chunks.Add(new(bytes,start,pos-start));
@@ -179,6 +180,14 @@ internal static class RecordingFiles
         if(pos>start) chunks.Add(new(bytes,start,pos-start));
         if(chunks.Count==0) throw new RecordingIssue("MP3 编码异常，请保留本机原音");
         if(bytes.Length-pos>128) throw new RecordingIssue("MP3 帧不完整，请保留本机原音");
+        if(exportSeconds is double expected){
+            // 录音计时器与编码器起停有偏差。仅导出时检查尾帧及明显短于计时的截断文件。
+            if(pos!=bytes.Length && !(bytes.Length-pos==128 && bytes.AsSpan(pos).StartsWith("TAG"u8)))
+                throw new RecordingIssue("MP3 尾帧不完整，未下载。请核对本机原声。");
+            double seconds=frames*1152.0/44100;
+            if(seconds+2<expected)
+                throw new RecordingIssue($"本机原声只有约 {seconds:F0} 秒，录音记录为 {expected:F0} 秒。未下载，请核对备份。");
+        }
         return chunks;
     }
 }

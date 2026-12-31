@@ -80,8 +80,8 @@ if (Test-Path "$cache/install.log.error"){
 }
 if (!$p) {throw 'Updater did not restart the installed application'}
 $stable=@($installer.RelatedProducts('{C5979D93-B039-5389-8F05-872676F842A3}'))
-if ($stable.Count -ne 1 -or $installer.ProductInfo($stable[0],'VersionString') -ne '3.13.0' -or @($installer.RelatedProducts($previewCode)).Count) {
-    throw 'Expected only stable 3.13.0 after the in-place upgrade'
+if ($stable.Count -ne 1 -or $installer.ProductInfo($stable[0],'VersionString') -ne '3.13.1' -or @($installer.RelatedProducts($previewCode)).Count) {
+    throw 'Expected only stable 3.13.1 after the in-place upgrade'
 }
 $programs=[Environment]::GetFolderPath('Programs')
 $link=Join-Path $programs '好多鱼工作台/好多鱼工作台.lnk'
@@ -120,7 +120,7 @@ try {
                 $pattern=$null
                 $_.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern,[ref]$pattern) -and $pattern.Current.Value -ceq 'retained-offline-draft-38'
             }
-            $caption=$names | Where-Object {$_ -match '3\.13\.0 · \d{4}-\d{2}-\d{2} \d{2}:\d{2}$'}
+            $caption=$names | Where-Object {$_ -match '3\.13\.1 · \d{4}-\d{2}-\d{2} \d{2}:\d{2}$'}
             if ($oldDraftShown -and $caption -and (!$env:HAODUOYU_RELEASE_MINUTE -or $caption -like "*$env:HAODUOYU_RELEASE_MINUTE") -and $window.Current.Name -ceq '好多鱼工作台') {Write-Output $caption; exit 0}
         } while ([DateTime]::UtcNow -lt $deadline)
         throw "Expected formal release caption and retained offline draft, visible controls: $names"
@@ -155,4 +155,4 @@ foreach ($id in $finished,$interrupted,$unreported) {
     Remove-Item -LiteralPath $rescued
 }
 '3.12.3 原声、中断件、旧待传、待删回执保留。错误凭据被拒，按独立音轨逐条导出后逐字节校验并撤销副本。' | Set-Content "$evidence/legacy-rescue.txt"
-Write-Output '3.12.3 -> 3.13.0 passed: one installed product, stable title and release time, original workspace, retained draft and widget startup.'
+Write-Output '3.12.3 -> 3.13.1 passed: one installed product, stable title and release time, original workspace, retained draft and widget startup.'

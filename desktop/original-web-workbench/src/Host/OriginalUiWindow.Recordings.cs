@@ -343,9 +343,13 @@ internal sealed partial class OriginalUiWindow
             await RefreshRecordingIndex();
             return;
         }
-        if(action=="remote" || action=="history" && siteRecordingIds!=null){
-            if(action=="remote" && siteRecordingIds?.Contains(id)!=true)return;
-            var result=await WebsiteCallAsync(action=="remote"?"openRecording":"openRecordingTools",new {id});
+        bool remote=action is "remote" or "remoteDownload";
+        if(remote || action=="history" && siteRecordingIds!=null){
+            if(remote && siteRecordingIds?.Contains(id)!=true)return;
+            // 同一次点击交给网站详情，沿用网站的缺段检查、拼接和分段入口。旧网站只打开详情。
+            bool download=action=="remoteDownload";
+            var result=remote ? await WebsiteCallAsync("openRecording",new {id,download},download)
+                              : await WebsiteCallAsync("openRecordingTools",new {id});
             cancel.ThrowIfCancellationRequested();
             if(result.TryGetProperty("opened",out var ok) && ok.ValueKind==JsonValueKind.True)CloseRecordings();
             else PostRecording(new {notice="暂时打不开，重新打开录音库后再试。"});
@@ -417,6 +421,9 @@ internal sealed partial class OriginalUiWindow
         var dir=library.DirectoryFor(id);
         switch(action)
         {
+            case "saveAudio":
+                await SaveLocalAudio(library,job,cancel);
+                break;
             case "retry":
                 if(!widgetRecorder!.Connected)throw new RecordingIssue("还没连上网站，原音还在这台电脑。连上后再点一次。");
                 if(job.Paused && job.Status.Contains("计费") &&
@@ -458,6 +465,24 @@ internal sealed partial class OriginalUiWindow
                 await RestoreRecording(job,action=="download"?[RecordingFiles.Audio]:[RecordingFiles.Analysis,RecordingFiles.Transcript]);
                 await RefreshRecordingIndex();cancel.ThrowIfCancellationRequested();PostRecording(new {notice="已缓存到本机",forId=id});break;
         }
+    }
+
+    private async Task SaveLocalAudio(RecordingLibrary library,RecordingJob job,CancellationToken cancel)
+    {
+        if(job.Phase=="capturing")throw new RecordingIssue("请先停止录音。");
+        await System.Windows.Threading.Dispatcher.Yield();
+        await savePrompt.WaitAsync(cancel);
+        try{
+            cancel.ThrowIfCancellationRequested();
+            var dialog=new Microsoft.Win32.SaveFileDialog{
+                Title="下载音频",FileName=library.AudioName(job),InitialDirectory=DownloadsFolder(),
+                DefaultExt=".mp3",Filter="MP3 音频|*.mp3",AddToRecent=false,OverwritePrompt=false
+            };
+            if(dialog.ShowDialog(this)!=true)return;
+            cancel.ThrowIfCancellationRequested();
+            await library.SaveAudio(job.Id,dialog.FileName,cancel);
+            PostRecording(new {notice="已下载音频",forId=job.Id});
+        }finally{savePrompt.Release();}
     }
 
     private async Task RestoreRecording(RecordingJob job,string[] files)

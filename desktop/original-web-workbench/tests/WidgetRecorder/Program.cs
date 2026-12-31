@@ -32,6 +32,34 @@ try
     await prepared.TranscodeAsync();
 
     var job=new RecordingJob{RecordingScope=ModeTests.Session.Owner,Started=new DateTimeOffset(2026,12,3,23,59,59,TimeSpan.FromHours(8)),Seconds=1,Phase="queued"};
+    // 导出只读已经停止的本机 MP3，即使未归档、未转写也可用。
+    var exportStore=Directory.CreateDirectory(Path.Combine(dir,"export")).FullName;
+    var libraryForExport=new RecordingLibrary(exportStore,ModeTests.Session);
+    var exportJob=new RecordingJob{RecordingScope=ModeTests.Session.Owner,Started=DateTimeOffset.Parse("2026-12-30T17:00:00Z"),
+        Seconds=1,Phase="queued",Mode="long",Title="合成/原声"};
+    var exportDir=Directory.CreateDirectory(libraryForExport.DirectoryFor(exportJob.Id)).FullName;
+    var sourceMp3=Path.Combine(exportDir,RecordingFiles.Audio);
+    File.Copy(audio.Path,sourceMp3);
+    exportJob.Save(exportDir);
+    var copyMp3=Path.Combine(exportStore,libraryForExport.AudioName(exportJob));
+    await libraryForExport.SaveAudio(exportJob.Id,copyMp3,default);
+    if(Path.GetFileName(copyMp3)!="合成_原声 2026-12-31.mp3" ||
+        !File.ReadAllBytes(copyMp3).SequenceEqual(File.ReadAllBytes(audio.Path)))throw new Exception("Local download changed MP3 or Beijing date");
+    async Task RejectCopy(string path){
+        try{await libraryForExport.SaveAudio(exportJob.Id,path,default);throw new Exception("Accepted unsafe or incomplete MP3");}
+        catch(RecordingIssue){}
+    }
+    await RejectCopy(sourceMp3);
+    var rejectedCopy=Path.Combine(exportStore,"missing.mp3");
+    exportJob.Seconds=300;
+    exportJob.Save(exportDir);
+    await RejectCopy(rejectedCopy);
+    exportJob.Phase="capturing";
+    exportJob.Seconds=1;
+    exportJob.Save(exportDir);
+    await RejectCopy(rejectedCopy);
+    if(File.Exists(rejectedCopy) || !File.ReadAllBytes(sourceMp3).SequenceEqual(File.ReadAllBytes(audio.Path)))throw new Exception("Export modified source");
+    Directory.Delete(exportStore,true);
     var fake=new GoogleFixture(); using var http=new HttpClient(fake);
     var drive=new RecordingDrive(http,"synthetic-token",dir);
     await drive.Archive(job,dir,false,default);

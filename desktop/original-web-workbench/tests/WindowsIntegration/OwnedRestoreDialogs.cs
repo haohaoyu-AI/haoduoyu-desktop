@@ -36,6 +36,14 @@ internal static class OwnedRestoreDialogs
         ChoosePath(owner, "保存并校验本机备份", "将导入前备份保存到独立的本地位置", syntheticFile,
             saveDefaultPrefix: "Haoduoyu-import-backup-", byCaption: true, privateDesktop: privateDesktop);
 
+    internal static Task SaveLocalRecording(Window owner, Func<Task> click, string syntheticFile) =>
+        ChoosePath(owner, "", "下载音频", syntheticFile, saveDefaultPrefix: "录音 ",
+            privateDesktop: true, click: click, extension: ".mp3");
+
+    internal static Task SaveRecordingBlob(Window owner, Func<Task> click, string syntheticFile) =>
+        ChoosePath(owner, "", "另存为", syntheticFile, saveDefaultPrefix: "合成手机长录音 2026-12-15",
+            privateDesktop: true, click: click, extension: ".wav");
+
     // overwrite: null = the target is new and no confirmation may be needed; true / false = the target exists,
     // Windows must ask, and the test answers Yes / No on that question. No leaves the picker open, then cancels it.
     internal static Task SaveHistory(Window owner, Func<Task> click, string? syntheticFile, bool? overwrite = null,

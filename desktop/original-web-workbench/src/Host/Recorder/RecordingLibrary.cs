@@ -38,6 +38,35 @@ internal sealed class RecordingLibrary(string store,RecordingIdentity? identity)
         return text.Length==0 ? $"录音 {job.Started:MM-dd HH:mm}" : text;
     }
 
+    internal string AudioName(RecordingJob job)
+    {
+        var analysis=Path.Combine(DirectoryFor(job.Id),RecordingFiles.Analysis);
+        var title=Title(job,File.Exists(analysis)?File.ReadAllText(analysis):"");
+        return Policy.DownloadPolicy.AudioName(title,job.Started.ToOffset(TimeSpan.FromHours(8)).ToString("yyyy-MM-dd"),".mp3");
+    }
+
+    internal async Task SaveAudio(string id,string path,CancellationToken cancel)
+    {
+        var job=Read(id);
+        if(job.Phase=="capturing")throw new RecordingIssue("请先停止录音。");
+        if(!Path.GetExtension(path).Equals(".mp3",StringComparison.OrdinalIgnoreCase))
+            throw new RecordingIssue("请保留 .mp3 扩展名。");
+        // 只新建副本，连另一个录音目录里的原声也不能覆盖。
+        if(File.Exists(path))throw new RecordingIssue("已有同名文件，请换个名字下载。");
+        var source=Path.Combine(DirectoryFor(id),RecordingFiles.Audio);
+        Policy.FileSystemTrust.RejectLinksInExistingPath(source);
+        if(!File.Exists(source))throw new RecordingIssue("本机缺少原声，请刷新录音库后从备份取回。");
+        var bytes=await File.ReadAllBytesAsync(source,cancel);
+        RecordingFiles.Chunks(bytes,job.Seconds);
+        var temp=Path.Combine(Path.GetDirectoryName(path)!,Guid.NewGuid().ToString("N")+".part");
+        try{
+            await using(var output=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None,81920,true))
+                await output.WriteAsync(bytes,cancel);
+            cancel.ThrowIfCancellationRequested();
+            File.Move(temp,path);
+        }finally{File.Delete(temp);}
+    }
+
     private static string Day(string day)=>DateOnly.TryParseExact(day,"yyyy-MM-dd",out var d)?$"{d.Month}月{d.Day}日":day;
 
     internal static RecordingPlace[] Places(RecordingJob job)
