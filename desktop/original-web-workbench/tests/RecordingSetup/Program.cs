@@ -295,6 +295,13 @@ internal static class Program
                     if(await freshPage.ExecuteScriptAsync("document.querySelector('#status').textContent==='"+RecordingFolder.Earlier+"' && !document.querySelector('#retry').hidden && document.querySelector('#retry').textContent==='转成文字' && document.querySelector('#list .list-retry').textContent==='转成文字' && !document.querySelector('#status').classList.contains('failed')")!="true" || model.Processing)
                         throw new IOException("以前的录音没有「转成文字」按钮，或自己开始转写了");
                     await PageShot(freshPage,"05-earlier-recording");
+                    var savedLocal=Path.Combine(root,"unfiled.mp3");
+                    if(await freshPage.ExecuteScriptAsync("!document.querySelector('#saveAudio').hidden")!="true")
+                        throw new IOException("未归档时缺少下载入口");
+                    await OwnedRestoreDialogs.SaveLocalRecording(owner,()=>freshPage.ExecuteScriptAsync("document.querySelector('#saveAudio').click()"),savedLocal);
+                    await Wait(()=>File.Exists(savedLocal),15,"未保存本机录音");
+                    if(model.Processing || !File.ReadAllBytes(savedLocal).SequenceEqual(File.ReadAllBytes(tone)))
+                        throw new IOException("下载触发了整理或 MP3 不一致");
                     await recorder.Delete(earlier.Id,false);
                     await freshPage.ExecuteScriptAsync("document.querySelector('#back').click()");
                     await RealMicrophone.CheckSpeech(owner,recorder,evidence);
@@ -311,7 +318,30 @@ internal static class Program
                                   {id:'import-demo',source:'web',mode:'long',title:'合成导入的课',business_day:'2026-12-16',status_label:'已整理',origin:'import',labels,can_label:true},
                                   {id:'plain-demo',source:'app',mode:'long',title:'合成手机长录音',business_day:'2026-12-15',status_label:'已整理',origin:'haoduoyu',labels:[],can_label:true}],
                                 labels:'ready',label_choices:['上课','会议'],import:true,transfers:{sending:1,sent:0,attention:0,percent:40}});
-                              o.openRecording=async()=>({opened:false});
+                              // 模拟网站交给 WebView2 的一次同源 blob 下载，实际拼接算法由网站仓库验收。
+                              o.openRecording=async({id,download})=>{
+                                if(id!=='plain-demo' || download!==true)return {opened:false};
+                                calls.push(['download',id,navigator.userActivation?.isActive===true]);
+                                const rate=8000, frames=4116*rate, header=new DataView(new ArrayBuffer(44));
+                                header.setUint32(0,0x52494646); header.setUint32(4,36+frames,true);
+                                header.setUint32(8,0x57415645); header.setUint32(12,0x666d7420);
+                                header.setUint32(16,16,true); header.setUint16(20,1,true); header.setUint16(22,1,true);
+                                header.setUint32(24,rate,true); header.setUint32(28,rate,true);
+                                header.setUint16(32,1,true); header.setUint16(34,8,true);
+                                header.setUint32(36,0x64617461); header.setUint32(40,frames,true);
+                                const parts=[header];
+                                for(let n=0;n<14;n++){
+                                  const pcm=new Uint8Array((n===13?216:300)*rate);
+                                  for(let i=0;i<pcm.length;i++)pcm[i]=128+(n+1)*(8-Math.abs(16-i%32));
+                                  parts.push(pcm);
+                                }
+                                const a=document.createElement('a');
+                                a.href=URL.createObjectURL(new Blob(parts,{type:'audio/wav'}));
+                                a.download='合成手机长录音 2026-12-15.wav';
+                                document.body.append(a);a.click();a.remove();
+                                setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+                                return {opened:true};
+                              };
                               o.openRecordingTools=async(input={})=>{
                                 calls.push(['tools',input.transfers===true,input.pick===true,navigator.userActivation?.isActive===true]);
                                 return {opened:true,transfers:true,picker:false};
@@ -400,12 +430,20 @@ internal static class Program
                     sitePage=await OpenLibrary();
                     await sitePage.ExecuteScriptAsync("document.querySelector('#import').click()");
                     await Wait(()=>SitePage()==null,30,"点了导入录音，录音页没有让位给网站");
+                    sitePage=await OpenLibrary();
+                    await sitePage.ExecuteScriptAsync("""document.querySelector('[data-recording-id="site:plain-demo"]').click()""");
+                    await Reach(sitePage,"!q('#saveAudio').hidden && q('#title').textContent==='合成手机长录音'","手机原声没有下载入口");
+                    var savedWave=Path.Combine(root,"joined.wav");
+                    await OwnedRestoreDialogs.SaveRecordingBlob(owner,()=>sitePage.ExecuteScriptAsync("document.querySelector('#saveAudio').click()"),savedWave);
+                    await Wait(()=>SitePage()==null && File.Exists(savedWave) && new FileInfo(savedWave).Length==44+4116*8000,30,"下载的 WAV 长度不符");
+                    HistoryFixture.CheckLongDownload(savedWave);
                     var rawCalls=await SiteCalls();
                     var siteCalls=JsonSerializer.Deserialize<JsonElement[][]>(rawCalls.StartsWith('"')?JsonSerializer.Deserialize<string>(rawCalls)!:"[]")!;
                     string Shape(JsonElement[] call)=>string.Join(",",call.Select(part=>part.ToString()));
                     var seen=siteCalls.Select(Shape).ToArray();
                     Console.WriteLine("Site bridge calls: "+string.Join(" | ",seen));
-                    if(!seen.Contains("labels,import-demo,合成新标签,") || !seen.Contains("labels,import-demo,合成存不上,") || !seen.Contains("transfers") ||
+                    if(seen.Count(call=>call.StartsWith("download,"))!=1 || !seen.Contains("download,plain-demo,True") ||
+                        !seen.Contains("labels,import-demo,合成新标签,") || !seen.Contains("labels,import-demo,合成存不上,") || !seen.Contains("transfers") ||
                         !seen.Any(call=>call.StartsWith("tools,True,False,")) || !seen.Contains("tools,True,True,True") || seen.Count(call=>call.StartsWith("tools,"))!=2)
                         throw new IOException("Unexpected site bridge calls: "+string.Join(" | ",seen));
                     // 真正的 Windows 安装版、系统另存为对话框和 WebView2，声音及网站响应均为合成数据。

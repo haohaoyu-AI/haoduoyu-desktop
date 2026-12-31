@@ -296,8 +296,6 @@ function render() {
     el('player').pause();
     source = next;
     el('player').preload = historical ? 'none' : 'metadata';
-    // The embedded browser's own download is blocked. Use the native save dialog.
-    el('player').controlsList.toggle('nodownload', historical);
     el('player').onerror = historical && next ? () => {
       if (source === next) el('notice').textContent = el('player').error?.code === 3
         ? '解码失败，可下载原件后尝试其他播放器。'
@@ -314,6 +312,9 @@ function render() {
   el('empty').textContent=historical ? archive.empty : query || filter || from || label?'没有找到匹配的录音。':recovery.length?'展开录音管理可处理未完成的录音。':'还没有录音。';
   paintLabels(row);
   if (!row) return;
+  // 本机原声是一份 MP3。跨设备录音由网站核对分段并合并，历史原件走原有下载。
+  el('saveAudio').hidden=historical || !(row.hasAudio || row.remote);
+  el('saveAudio').onclick=()=>row.hasAudio ? send('saveAudio',row.id) : send('remoteDownload',row.remote);
   el('remote').hidden=!row.remote;
   el('remote').onclick=()=>send('remote',row.remote);
   el('delete').hidden=!!row.siteOnly;
@@ -327,8 +328,9 @@ function render() {
     tag.append(icon(place.done ? 'ok' : 'wait', 13), place.text);
     return tag;
   }));
-  el('status').textContent=row.status;
-  el('status').classList.toggle('warning', !!row.warning);
+  const missing=!row.siteOnly && !row.hasAudio && !row.hasFolder && !row.remote;
+  el('status').textContent=row.status+(missing?' · 本机缺少原声，请核对备份':'');
+  el('status').classList.toggle('warning', missing || !!row.warning);
   el('status').classList.toggle('failed',!!row.failed);
   el('drive').hidden=!row.hasFolder;
   el('retry').hidden=!row.canRetry;
@@ -345,7 +347,7 @@ function render() {
   document.querySelector('.tabs').hidden=row.siteOnly || row.unclassified || row.failed || row.needsStart || !!row.setupHint;
   if(historical)el('body').textContent=row.modern ? '' : '当前网站尚未提供历史录音的文字。有原声的录音仍可回听和下载。';
   else if(row.siteOnly)el('body').textContent=row.analysis || '打开详情查看原声和整理进度。';
-  else if(row.unclassified)el('body').textContent='原音已存本机，可以先回听，再选择分类。';
+  else if(row.unclassified)el('body').textContent=row.hasAudio?'原音已存本机，可以先回听，再选择分类。':'本机没有可回听的原声。';
   else if(row.failed)el('body').textContent='这条没整理成功：'+row.status.replace(/^失败 · /,'')+' 可以'+(row.canRetry?'点「重试」再试一次，或':'在保留原音后')+'删除它。';
   else if(row.needsStart)el('body').textContent='这条是更新前录的，还没转成文字。点「转成文字」只整理这一条，会用网站上的 API 额度。';
   else if(row.setupHint)el('body').textContent=row.setupHint;

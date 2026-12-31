@@ -76,6 +76,16 @@ try {
   assert.equal(await page.isVisible('#import'), true);
   assert.equal(await page.isVisible('#transfers'), false);
   await shot('import-idle');
+  await page.click('[data-recording-id="site:' + SITE_ID + '"]');
+  await page.click('#saveAudio');
+  assert.deepEqual(await sent('remoteDownload'), [{action:'remoteDownload',id:SITE_ID}]);
+  await page.click('[data-recording-id="' + local[0].id + '"]');
+  assert.equal(await page.isVisible('#saveAudio'),false);
+  assert.match(await page.textContent('#status'),/本机缺少原声/);
+  await host({rows:[{...local[0],hasAudio:true,archived:false}]});
+  await page.click('#saveAudio');
+  assert.deepEqual(await sent('saveAudio'), [{action:'saveAudio',id:local[0].id}]);
+  await host({rows:local});
   await page.selectOption('#origin','import');
   assert.equal(await page.getByRole('button',{name:'导入记录'}).isVisible(),true);
   await page.selectOption('#origin','');

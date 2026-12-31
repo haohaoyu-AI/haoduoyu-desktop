@@ -54,7 +54,7 @@ export async function checkHistory({page, host, sent, shot}) {
     {...first, title: '合成音轨 · 晨间观察', date: '2016-11-05', status: 'decode_anomaly', review: 'legacy_md5', play: play.slice(0, -1) + '2'},
     missing]);
   assert.deepEqual(await headings(), ['2018年3月', '2016年11月', '日期待核']);
-  assert.equal(await page.locator('#detail :is(.tabs,#labelEdit,#delete,#classify,#remote,#retry,#download,#restore):visible').count(), 0);
+  assert.equal(await page.locator('#detail :is(.tabs,#labelEdit,#delete,#classify,#remote,#saveAudio,#retry,#download,#restore):visible').count(), 0);
   assert.equal(await page.getAttribute('#player', 'preload'), 'none');
   assert.equal(await page.getAttribute('#player', 'src'), 'https://audio.recordings.invalid/history/' + play);
   assert.equal(await page.locator('#player').evaluate(p => Number.isNaN(p.duration)), true);
