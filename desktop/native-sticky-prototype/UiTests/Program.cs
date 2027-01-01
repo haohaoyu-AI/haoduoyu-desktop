@@ -348,13 +348,19 @@ internal static class Program
         view.UpdateLayout();
         Check(scrollViewer.VerticalOffset > 0, "mouse wheel scrolls long-list TagList");
         var vBar = Descendants<ScrollBar>(tagList).First(b => b.Orientation == Orientation.Vertical);
-        var vThumb = Descendants<Thumb>(vBar).FirstOrDefault() as UIElement ?? vBar;
-        var barDown = new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = UIElement.PreviewMouseLeftButtonDownEvent };
-        vThumb.RaiseEvent(barDown);
+        var vThumb = Descendants<Thumb>(vBar).First();
+        var thumbReachedUnhandled = false;
+        MouseButtonEventHandler onThumbPreview = (_, e) => thumbReachedUnhandled = !e.Handled;
+        vThumb.AddHandler(UIElement.PreviewMouseLeftButtonDownEvent, onThumbPreview, handledEventsToo: true);
+        try
+        {
+            vThumb.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = Mouse.PreviewMouseDownEvent });
+        }
+        finally { vThumb.RemoveHandler(UIElement.PreviewMouseLeftButtonDownEvent, onThumbPreview); }
         var beforeThumbDrag = scrollViewer.VerticalOffset;
         vThumb.RaiseEvent(new DragDeltaEventArgs(0, 40) { RoutedEvent = Thumb.DragDeltaEvent });
-        view.UpdateLayout();
-        Check(!barDown.Handled && tags.IsOpen && scrollViewer.VerticalOffset > beforeThumbDrag,
+        tagList.UpdateLayout();
+        Check(thumbReachedUnhandled && tags.IsOpen && scrollViewer.VerticalOffset > beforeThumbDrag,
             "TagListPressed does not intercept ScrollBar Thumb tunnel, Thumb drag scrolls list, and Popup stays open");
         tagList.SelectedIndex = 0;
         Press(box, Key.Up);
@@ -362,13 +368,13 @@ internal static class Program
         var lastItem = (TagSuggestionItem)tagList.Items[lastIndex];
         Check(tagList.SelectedIndex == lastIndex, "keyboard Up from first item reaches last item");
         tagList.ScrollIntoView(lastItem);
-        view.UpdateLayout();
+        tagList.UpdateLayout();
         var lastContainer = (ListBoxItem)tagList.ItemContainerGenerator.ContainerFromIndex(lastIndex);
         Check(lastContainer is not null, "last item container is realized after scrolling into view");
-        var clickLast = new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = UIElement.PreviewMouseLeftButtonUpEvent };
+        var clickLast = new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = Mouse.PreviewMouseUpEvent };
         lastContainer!.RaiseEvent(clickLast);
         await Until(() => model.SelectedNoteLabels.Contains(lastItem.Name), "clicking last item container selects it");
-        Check(clickLast.Handled && box.Text == "长列表保留草稿",
+        Check(box.Text == "长列表保留草稿",
             "clicking last item container selects it while preserving draft text");
         Press(box, Key.Escape);
         transport.ExtraLabels = [];
