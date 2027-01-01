@@ -239,12 +239,15 @@ internal static partial class ReadingEvidence
         await Until(()=>main.IsActive,"书架上点「工作台」，工作台到前面",8);
         Check(RoomWindow is {IsVisible:true} && (await Eval(Reading,"location.pathname==='/reading/'")).GetBoolean(),"书房还开着，停在书架");
 
-        // 8 关掉书房不影响工作台：验证 900ms 延迟关窗后立即退出（SettleReadingAsync）仍等待落盘完成，且只触发一次不重复计；同时验证失败区分与隐藏小窗覆盖。
+        // 8 关掉书房不影响工作台：验证 pending/idle/reject 返回契约，以及 900ms 延迟关窗（返回 finished）后立即退出（SettleReadingAsync）仍等待落盘完成且只触发一次。
         var closePageMethod=typeof(Haoduoyu.OriginalUi.OriginalUiWindow).Assembly.GetType("Haoduoyu.OriginalUi.ReadingPage")!.GetMethod("CloseAsync",Members)!;
+        await Eval(Reading,"(()=>{window.__haoduoyuClosingSent=false;window.readingClose=()=>Promise.resolve('pending');return true})()");
+        Check(!await (Task<bool>)closePageMethod.Invoke(null,new object[]{Reading,600})!,"readingClose 返回 pending（如断网 send 返回 null）时 CloseAsync 返回 false");
+        await Eval(Reading,"(()=>{window.__haoduoyuClosingSent=false;window.readingClose=()=>Promise.resolve('idle');return true})()");
+        Check(await (Task<bool>)closePageMethod.Invoke(null,new object[]{Reading,600})!,"readingClose 返回 idle 时 CloseAsync 返回 true");
         await Eval(Reading,"(()=>{window.__haoduoyuClosingSent=false;window.readingClose=()=>Promise.reject(new Error('save-fail'));return true})()");
-        bool rejectResult=await (Task<bool>)closePageMethod.Invoke(null,new object[]{Reading,600})!;
-        Check(!rejectResult,"readingClose reject 时 CloseAsync 返回 false（区分成功与失败）");
-        await Eval(Reading,"(()=>{window.__haoduoyuClosingSent=false;localStorage.removeItem('hdy_close_test');let ev=0,fn=0,saves=0;const t0=Date.now();window.addEventListener('reading-close',()=>{ev++});window.readingClose=()=>{fn++;return new Promise(r=>setTimeout(()=>{saves++;localStorage.setItem('hdy_close_test',ev+':'+fn+':'+saves+':'+(Date.now()-t0)+':done');r();},900));};return true})()");
+        Check(!await (Task<bool>)closePageMethod.Invoke(null,new object[]{Reading,600})!,"readingClose reject 时 CloseAsync 返回 false");
+        await Eval(Reading,"(()=>{window.__haoduoyuClosingSent=false;localStorage.removeItem('hdy_close_test');let ev=0,fn=0,saves=0;const t0=Date.now();window.addEventListener('reading-close',()=>{ev++});window.readingClose=()=>{fn++;return new Promise(r=>setTimeout(()=>{saves++;localStorage.setItem('hdy_close_test',ev+':'+fn+':'+saves+':'+(Date.now()-t0)+':done');r('finished');},900));};return true})()");
         SetWindowPos(Hwnd(RoomWindow!),IntPtr.Zero,200,60,1000,620,0x14);await Task.Delay(300);
         var place=Text(Rect(RoomWindow!));
         var closeWatch=Stopwatch.StartNew();

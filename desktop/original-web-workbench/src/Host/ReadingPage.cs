@@ -123,7 +123,7 @@ internal static class ReadingPage
     /// <summary>有没写完的字、开着的面板或正在问书童。这时不去动它。</summary>
     internal static Task<bool> BusyAsync(WebView2 browser) => AskAsync(browser, "window.__readingBusy?.()===true", true);
 
-    /// <summary>关窗前触发网页 reading-close 事件并等待 window.readingClose() 返回的 Promise 完成（含 ExecuteScriptAsync 全程超时控制，区分成功与失败）。</summary>
+    /// <summary>关窗前触发网页 reading-close 事件并等待 window.readingClose() 返回 Promise&lt;string&gt;（finished/idle/pending，含 ExecuteScriptAsync 全程超时控制）。</summary>
     internal static async Task<bool> CloseAsync(CoreWebView2? core, int timeoutMs = 1500)
     {
         if (core is null || !IsReading(core.Source)) return false;
@@ -133,7 +133,7 @@ internal static class ReadingPage
             if (!IsReading(e.Source) || core.Source != e.Source || e.WebMessageAsJson.Length > 60) return;
             try {
                 var msg = e.TryGetWebMessageAsString();
-                if (msg is "reading:closed:hook" or "reading:closed:failed" or "reading:closed:plain") done.TrySetResult(msg);
+                if (msg is "reading:closed:finished" or "reading:closed:idle" or "reading:closed:pending" or "reading:closed:plain") done.TrySetResult(msg);
             } catch (ArgumentException) { }
         }
         core.WebMessageReceived += OnMessage;
@@ -153,8 +153,11 @@ internal static class ReadingPage
                   Promise.resolve()
                     .then(()=>window.readingClose())
                     .then(
-                      ()=>{try{chrome.webview?.postMessage('reading:closed:hook');}catch{}},
-                      ()=>{try{chrome.webview?.postMessage('reading:closed:failed');}catch{}}
+                      res=>{
+                        const tag=res==='finished'?'reading:closed:finished':res==='idle'?'reading:closed:idle':'reading:closed:pending';
+                        try{chrome.webview?.postMessage(tag);}catch{}
+                      },
+                      ()=>{try{chrome.webview?.postMessage('reading:closed:pending');}catch{}}
                     );
                 })()
                 """;
@@ -163,7 +166,7 @@ internal static class ReadingPage
             if (await Task.WhenAny(exec, deadline) != exec) return false;
             await exec;
             var completed = await Task.WhenAny(done.Task, deadline);
-            return completed == done.Task && done.Task.Result == "reading:closed:hook";
+            return completed == done.Task && done.Task.Result is "reading:closed:finished" or "reading:closed:idle";
         } catch (Exception ex) when (ex is InvalidOperationException or COMException) {
             return false;
         } finally {
