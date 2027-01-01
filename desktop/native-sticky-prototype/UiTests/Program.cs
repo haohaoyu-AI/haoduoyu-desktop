@@ -351,7 +351,11 @@ internal static class Program
         var vThumb = Descendants<Thumb>(vBar).FirstOrDefault() as UIElement ?? vBar;
         var barDown = new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = UIElement.PreviewMouseLeftButtonDownEvent };
         vThumb.RaiseEvent(barDown);
-        Check(!barDown.Handled && tags.IsOpen, "TagListPressed does not intercept ScrollBar Thumb tunnel and keeps Popup open");
+        var beforeThumbDrag = scrollViewer.VerticalOffset;
+        vThumb.RaiseEvent(new DragDeltaEventArgs(0, 40) { RoutedEvent = Thumb.DragDeltaEvent });
+        view.UpdateLayout();
+        Check(!barDown.Handled && tags.IsOpen && scrollViewer.VerticalOffset > beforeThumbDrag,
+            "TagListPressed does not intercept ScrollBar Thumb tunnel, Thumb drag scrolls list, and Popup stays open");
         tagList.SelectedIndex = 0;
         Press(box, Key.Up);
         var lastIndex = tagList.Items.Count - 1;
