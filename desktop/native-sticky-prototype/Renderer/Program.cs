@@ -53,9 +53,7 @@ internal static class Program
                 if (!baselineMode) throw new InvalidOperationException("Missing StickyViewModel.ToggleNoteLabel");
             }
             else toggle.Invoke(model, ["想法池"]);
-            var box = (TextBox)view.FindName("DraftBox");
-            box.Text = "选题会上想到的 #想";
-            box.CaretIndex = box.Text.Length;
+            model.Draft = "选题会上想到的 #想";
         }), dark: false, Tags));
         Keep("7-离线图标悬停.png", "离线：小图标，悬停才出说明", Render(View(dark: false, setup: (model, _) => model.SetOffline(true)), dark: false, OfflineTip));
         Keep("8-深色-碎碎念.png", "深色 · 碎碎念（工作）", Render(View(dark: true, setup: (model, view) => { view.ShowNotes(true); model.NoteWork = true; }), dark: true));

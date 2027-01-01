@@ -265,7 +265,8 @@ internal static class Program
                 $"{label} increments edit revision so stale callback does not alter text or selection");
         }
 
-        // 3) Unmodified draft + Esc while focused: Labels update must NOT reopen popup; next real typing # reopens it
+        // 3) Unmodified draft + Esc while focused: Labels update must NOT reopen popup;
+        //    next normal input event (#独新) without manual UpdateTagSuggestions or CaretIndex reset reopens it with IsCreate
         box.Focus();
         box.Text = "草稿 #乙慢速";
         box.CaretIndex = box.Text.Length;
@@ -284,10 +285,14 @@ internal static class Program
         await Until(() => model.SelectedNoteLabels.Contains("乙慢速"), "unmodified slow label settled while focused");
         Check(!tags.IsOpen && box.Text == "草稿 ",
             "Labels update after Esc does not reopen closed popup even while DraftBox stays focused");
-        box.CaretIndex = box.Text.Length;
-        box.SelectedText = "#想";
-        box.CaretIndex = box.Text.Length;
-        await Until(() => tags.IsOpen, "next typed # input reopens tag picker after Esc");
+        TextCompositionManager.StartComposition(new TextComposition(InputManager.Current, box, "#独新"));
+        await Until(() => tags.IsOpen, "normal text input event (#独新) reopens tag picker after Esc without manual refresh");
+        Check(tagList.Items.Cast<TagSuggestionItem>().Single() is { Name: "独新", IsCreate: true },
+            "normal text input after Esc shows visible IsCreate item for 独新");
+        // Verify IME composition guard: Key.ImeProcessed is ignored while popup is open, and composition end restores normal input.
+        Press(box, Key.ImeProcessed);
+        Check(tags.IsOpen && !model.SelectedNoteLabels.Contains("独新"),
+            "Key.ImeProcessed during composition does not prematurely trigger tag create or submit");
         Press(box, Key.Escape);
 
         // 4) Create failure keeps #丙失败 in draft and does not select it
