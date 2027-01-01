@@ -18,6 +18,7 @@ public partial class GlassTodoView : UserControl
     private bool strippingHashToken;
     private bool tagPickerDismissed;
     private long noteDraftEpoch;
+    private long draftEditRevision;
     private readonly HashSet<string> creatingLabels = new(StringComparer.OrdinalIgnoreCase);
     private Window? hostWindow;
     public StickyViewModel Model { get; }
@@ -67,8 +68,12 @@ public partial class GlassTodoView : UserControl
         TextCompositionManager.AddPreviewTextInputHandler(DraftBox, (_, _) => imeComposing = false);
         DraftBox.TextChanged += (_, _) => {
             UpdateHints();
-            if (Model.NotesTab && !strippingHashToken && string.IsNullOrEmpty(DraftBox.Text))
-                noteDraftEpoch++;
+            if (!strippingHashToken)
+            {
+                draftEditRevision++;
+                if (Model.NotesTab && string.IsNullOrEmpty(DraftBox.Text))
+                    noteDraftEpoch++;
+            }
             if (!imeComposing)
             {
                 var hasHash = NoteTags.ActiveQuery(DraftBox.Text, DraftBox.CaretIndex) is not null;
@@ -550,6 +555,7 @@ public partial class GlassTodoView : UserControl
     public async Task PickTagItemAsync(TagSuggestionItem item)
     {
         var epoch = noteDraftEpoch;
+        var revision = draftEditRevision;
         var hash = NoteTags.ActiveQuery(DraftBox.Text, DraftBox.CaretIndex);
         var hashStart = hash?.Start ?? -1;
         var hashEnd = hash is not null ? DraftBox.CaretIndex : -1;
@@ -566,9 +572,9 @@ public partial class GlassTodoView : UserControl
                 if (Model.Status.Length > 0) Feedback(Model.Status, transient: true);
                 return;
             }
-            // Validate draft epoch, active tab, AND that the original #query token is still intact
-            // BEFORE selecting the label or editing text (protects Ctrl+A paste / undo / clear).
-            if (epoch != noteDraftEpoch || !Model.NotesTab) return;
+            // Any text edit (typing, paste, undo, expand, replace) or draft/tab change while awaiting
+            // forbids the stale callback from altering text, selection, focus, or popup state.
+            if (epoch != noteDraftEpoch || revision != draftEditRevision || !Model.NotesTab) return;
             if (expectedToken is not null && !MatchesOriginalHashToken(hashStart, hashEnd, expectedToken)) return;
             Model.SelectNoteLabel(created);
             StripOriginalHashToken(hashStart, hashEnd, expectedToken);

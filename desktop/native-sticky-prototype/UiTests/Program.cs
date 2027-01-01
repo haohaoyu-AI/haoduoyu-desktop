@@ -208,7 +208,7 @@ internal static class Program
         Check(!tags.IsOpen, "clicking blank area closes TagPopup");
 
         // Controllable-delay async label creation (each case uses a unique non-prefix-matching name):
-        // 1) continuing to type after #甲异步, moving caret, and duplicate confirmation
+        // 1) continuing to type after #甲异步 & duplicate confirmation: edit revision blocks stale callback
         box.Focus();
         box.Text = "正文 #甲异步";
         box.CaretIndex = box.Text.Length;
@@ -224,15 +224,43 @@ internal static class Program
         await Until(() => entered1.Task.IsCompleted, "create POST for 甲异步 is in-flight");
         Press(box, Key.Return); // duplicate confirmation while in-flight
         box.Text = "正文 #甲异步 后续正文";
-        box.CaretIndex = 1; // move caret to earlier position
+        box.CaretIndex = box.Text.Length;
         gate1.SetResult(true);
-        await Until(() => model.SelectedNoteLabels.Contains("甲异步"), "async label created while typing");
+        await Until(() => model.Labels.Contains("甲异步"), "async label created on server");
         Check(transport.Calls.Count(c => c.Method == "POST" && c.Path == "/note-entries/labels") == beforeCreateCalls + 1,
             "duplicate Enter while create is in-flight sends only one POST");
-        Check(box.Text == "正文 后续正文" && box.CaretIndex == 1,
-            "continuing to type and moving caret preserves text and strips only the original #甲异步 range");
+        Check(box.Text == "正文 #甲异步 后续正文" && !model.SelectedNoteLabels.Contains("甲异步"),
+            "continuing to type increments edit revision so stale callback does not alter text or selection");
 
-        // 2) Esc while still focused: receiving Labels notification must NOT reopen popup; next active # input reopens it
+        // 2) Expanding #甲扩 to #甲扩乙, same-position replacement with same token, and undo: all blocked by edit revision
+        foreach (var (name, initial, mutation, label) in new (string, string, Action, string)[]
+        {
+            ("甲扩", "旧稿 #甲扩", () => { box.Text = "旧稿 #甲扩乙"; box.CaretIndex = box.Text.Length; }, "expanding #甲扩 to #甲扩乙"),
+            ("甲同位", "旧稿 #甲同位", () => { box.SelectAll(); box.SelectedText = "新稿 #甲同位 说明"; }, "same-position same-token replacement"),
+            ("甲撤销", "旧稿 #甲撤销", () => { box.Text = "旧稿 #甲撤销 改"; box.Undo(); }, "undo restoring text")
+        })
+        {
+            box.Focus();
+            box.Text = initial;
+            box.CaretIndex = box.Text.Length;
+            view.UpdateTagSuggestions();
+            Check(tagList.Items.Cast<TagSuggestionItem>().Single() is { IsCreate: true } c && c.Name == name,
+                $"unique #{name} offers only IsCreate item");
+            var g = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var en = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            transport.LabelCreateGate = g;
+            transport.LabelCreateEntered = en;
+            Press(box, Key.Return);
+            await Until(() => en.Task.IsCompleted, $"create POST for {name} is in-flight");
+            mutation();
+            var expectedText = box.Text;
+            g.SetResult(true);
+            await Until(() => model.Labels.Contains(name), $"{name} created on server");
+            Check(box.Text == expectedText && !model.SelectedNoteLabels.Contains(name),
+                $"{label} increments edit revision so stale callback does not alter text or selection");
+        }
+
+        // 3) Unmodified draft + Esc while focused: Labels update must NOT reopen popup; next real typing # reopens it
         box.Focus();
         box.Text = "草稿 #乙慢速";
         box.CaretIndex = box.Text.Length;
@@ -248,15 +276,16 @@ internal static class Program
         Press(box, Key.Escape);
         Check(!tags.IsOpen && box.IsKeyboardFocusWithin, "Esc closes popup while keeping DraftBox focused");
         gate2.SetResult(true);
-        await Until(() => model.SelectedNoteLabels.Contains("乙慢速"), "slow label settled while focused");
+        await Until(() => model.SelectedNoteLabels.Contains("乙慢速"), "unmodified slow label settled while focused");
         Check(!tags.IsOpen && box.Text == "草稿 ",
             "Labels update after Esc does not reopen closed popup even while DraftBox stays focused");
-        box.Text = "草稿 #想";
         box.CaretIndex = box.Text.Length;
-        await Until(() => tags.IsOpen, "next active # input reopens tag picker after Esc");
+        box.SelectedText = "#想";
+        box.CaretIndex = box.Text.Length;
+        await Until(() => tags.IsOpen, "next typed # input reopens tag picker after Esc");
         Press(box, Key.Escape);
 
-        // 3) Create failure keeps #丙失败 in draft and does not select it
+        // 4) Create failure keeps #丙失败 in draft and does not select it
         box.Focus();
         box.Text = "保留 #丙失败";
         box.CaretIndex = box.Text.Length;
@@ -268,46 +297,6 @@ internal static class Program
         await Until(() => !model.Writing && model.Status.Length > 0, "failed label create reported");
         Check(box.Text == "保留 #丙失败" && !model.SelectedNoteLabels.Contains("丙失败"),
             "failed label creation preserves #丙失败 in draft and does not select it");
-
-        // 4) Same-page clear and retype while create is in-flight must not pollute the new draft
-        box.Text = "旧稿 #丁清空";
-        box.CaretIndex = box.Text.Length;
-        view.UpdateTagSuggestions();
-        Check(tagList.Items.Cast<TagSuggestionItem>().Single() is { Name: "丁清空", IsCreate: true },
-            "unique #丁清空 offers only IsCreate item");
-        var gate3 = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var entered3 = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        transport.LabelCreateGate = gate3;
-        transport.LabelCreateEntered = entered3;
-        Press(box, Key.Return);
-        await Until(() => entered3.Task.IsCompleted, "create POST for 丁清空 is in-flight");
-        model.ClearSelectedNoteLabels();
-        box.Text = "";
-        box.Text = "同页新草稿";
-        gate3.SetResult(true);
-        await Until(() => model.Labels.Contains("丁清空"), "same-page cleared label created on server");
-        Check(box.Text == "同页新草稿" && !model.SelectedNoteLabels.Contains("丁清空"),
-            "late create settling after same-page clear does not select into the new draft");
-
-        // 5) Non-empty full-text replacement (Ctrl+A + paste) while create is in-flight must not select old label
-        box.Text = "旧稿 #戊替换";
-        box.CaretIndex = box.Text.Length;
-        view.UpdateTagSuggestions();
-        Check(tagList.Items.Cast<TagSuggestionItem>().Single() is { Name: "戊替换", IsCreate: true },
-            "unique #戊替换 offers only IsCreate item");
-        var gate4 = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var entered4 = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        transport.LabelCreateGate = gate4;
-        transport.LabelCreateEntered = entered4;
-        Press(box, Key.Return);
-        await Until(() => entered4.Task.IsCompleted, "create POST for 戊替换 is in-flight");
-        model.ClearSelectedNoteLabels();
-        box.SelectAll();
-        box.SelectedText = "直接粘贴的非空新稿";
-        gate4.SetResult(true);
-        await Until(() => model.Labels.Contains("戊替换"), "replaced-draft label created on server");
-        Check(box.Text == "直接粘贴的非空新稿" && !model.SelectedNoteLabels.Contains("戊替换"),
-            "late create settling after Ctrl+A non-empty replacement does not select old label");
 
         box.Text = "";
         model.ClearSelectedNoteLabels();
