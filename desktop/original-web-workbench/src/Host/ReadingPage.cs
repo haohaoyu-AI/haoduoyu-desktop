@@ -14,6 +14,8 @@ internal interface IReadingPane
     /// <summary>同一本书在另一个窗口里读过去了，这里的位置旧了。</summary>
     bool Behind { get; set; }
     void Reload(string title);
+    /// <summary>共享每窗进行中的关窗落盘任务，避免重复触发并防止退出竞态提前中断。</summary>
+    Task<bool> ClosePageAsync(int timeoutMs = 1500);
 }
 
 /// <summary>书房页在两种窗口里都要守的规矩：只停在书房，站内别处算回工作台，站外交给系统浏览器。</summary>
@@ -121,35 +123,47 @@ internal static class ReadingPage
     /// <summary>有没写完的字、开着的面板或正在问书童。这时不去动它。</summary>
     internal static Task<bool> BusyAsync(WebView2 browser) => AskAsync(browser, "window.__readingBusy?.()===true", true);
 
-    /// <summary>关窗前触发网页 reading-close 事件并等待 window.readingClose() 返回的 Promise 完成（带超时兜底）。</summary>
+    /// <summary>关窗前触发网页 reading-close 事件并等待 window.readingClose() 返回的 Promise 完成（含 ExecuteScriptAsync 全程超时控制，区分成功与失败）。</summary>
     internal static async Task<bool> CloseAsync(CoreWebView2? core, int timeoutMs = 1500)
     {
         if (core is null || !IsReading(core.Source)) return false;
-        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var done = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         void OnMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
         {
             if (!IsReading(e.Source) || core.Source != e.Source || e.WebMessageAsJson.Length > 60) return;
             try {
                 var msg = e.TryGetWebMessageAsString();
-                if (msg is "reading:closed:hook" or "reading:closed:plain") done.TrySetResult(msg == "reading:closed:hook");
+                if (msg is "reading:closed:hook" or "reading:closed:failed" or "reading:closed:plain") done.TrySetResult(msg);
             } catch (ArgumentException) { }
         }
         core.WebMessageReceived += OnMessage;
         try {
             const string script = """
                 (()=>{
-                  if(window.__haoduoyuClosingSent)return;
+                  if(window.__haoduoyuClosingSent){
+                    try{chrome.webview?.postMessage('reading:closed:plain');}catch{}
+                    return;
+                  }
                   window.__haoduoyuClosingSent=true;
                   try{window.dispatchEvent(new Event('reading-close'));}catch{}
-                  const hasHook=typeof window.readingClose==='function';
-                  Promise.resolve(hasHook?window.readingClose():null)
-                    .catch(()=>{})
-                    .finally(()=>{try{chrome.webview?.postMessage(hasHook?'reading:closed:hook':'reading:closed:plain');}catch{}});
+                  if(typeof window.readingClose!=='function'){
+                    try{chrome.webview?.postMessage('reading:closed:plain');}catch{}
+                    return;
+                  }
+                  Promise.resolve()
+                    .then(()=>window.readingClose())
+                    .then(
+                      ()=>{try{chrome.webview?.postMessage('reading:closed:hook');}catch{}},
+                      ()=>{try{chrome.webview?.postMessage('reading:closed:failed');}catch{}}
+                    );
                 })()
                 """;
-            await core.ExecuteScriptAsync(script);
-            var completed = await Task.WhenAny(done.Task, Task.Delay(timeoutMs));
-            return completed == done.Task && done.Task.Result;
+            var deadline = Task.Delay(timeoutMs);
+            var exec = core.ExecuteScriptAsync(script);
+            if (await Task.WhenAny(exec, deadline) != exec) return false;
+            await exec;
+            var completed = await Task.WhenAny(done.Task, deadline);
+            return completed == done.Task && done.Task.Result == "reading:closed:hook";
         } catch (Exception ex) when (ex is InvalidOperationException or COMException) {
             return false;
         } finally {

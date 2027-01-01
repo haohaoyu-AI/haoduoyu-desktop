@@ -223,15 +223,18 @@ internal sealed partial class OriginalUiWindow
         UpdateTrayPresence();
     }
 
-    /// <summary>退出程序前先收起书房和小窗，触发网页关窗落盘并给网页一点时间把最后的位置写完。</summary>
+    /// <summary>退出程序前先收起书房和小窗，共享并等待每个窗口（含已隐藏的书房与已收起的小窗）的关窗落盘任务。</summary>
     private async Task SettleReadingAsync()
     {
-        var open = Application.Current.Windows.OfType<IReadingPane>().Cast<Window>().Where(window => window.IsVisible).ToArray();
-        foreach (var window in open) window.Hide();
-        var closing = open.Select(window => ReadingPage.CloseAsync(((IReadingPane)window).Browser.CoreWebView2, 1500)).ToArray();
-        if (closing.Length > 0) await Task.WhenAll(closing);
-        // 刚刚自己关掉的书房也还在存。
-        if (open.Length > 0 || Application.Current.Windows.OfType<ReadingRoomWindow>().Any()) await Task.Delay(400);
+        var panes = Application.Current.Windows.OfType<IReadingPane>().ToArray();
+        var hadVisible = false;
+        foreach (var pane in panes) {
+            if (pane is Window { IsVisible: true } window) { window.Hide(); hadVisible = true; }
+        }
+        var closing = panes.Select(pane => pane.ClosePageAsync(1500)).ToArray();
+        var results = closing.Length > 0 ? await Task.WhenAll(closing) : Array.Empty<bool>();
+        // 仍有旧版网页或未确认完成落盘的窗口时，保留兜底等待。
+        if ((hadVisible || panes.Length > 0) && results.Any(ok => !ok)) await Task.Delay(400);
     }
 
     /// <summary>主窗口不在、只剩书房或小窗时，托盘图标要在，否则就没有地方找回工作台了。</summary>

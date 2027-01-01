@@ -381,6 +381,9 @@ internal sealed class ReadingWidgetWindow : Window, IReadingPane
     }
 
     /// <summary>重新载入。给了书名就再打开那一本，停在最新的位置。</summary>
+    private Task<bool>? closingTask;
+    public Task<bool> ClosePageAsync(int timeoutMs = 1500) => closingTask ??= ReadingPage.CloseAsync(Core, timeoutMs);
+
     public void Reload(string title)
     {
         if (Core is not { } core) return;

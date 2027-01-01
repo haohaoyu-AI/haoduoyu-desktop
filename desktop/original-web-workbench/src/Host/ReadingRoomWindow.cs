@@ -2,6 +2,7 @@
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -46,6 +47,7 @@ internal sealed class ReadingRoomWindow : Window, IReadingPane
     private Saved saved;
     private bool final, plain;
     private string openTitle = "";
+    private Task<bool>? closingTask;
 
     internal event Action? WorkbenchRequested;
     internal event Action? WidgetRequested;
@@ -142,19 +144,112 @@ internal sealed class ReadingRoomWindow : Window, IReadingPane
         return image;
     }
 
-    /// <summary>读书时原生窗口标题只保留《短书名》，书架页保持「书房」。</summary>
+    private static readonly Regex PraisePattern = new(
+        @"[89]\.\d分|高分推荐|豆瓣|评分|推荐|力荐|口碑|畅销|热销|热卖|必读|获奖|大奖|得主|原著|同名|附赠|赠送|限量|重磅|销量|万册|万读者|榜首|上榜|年度|评价|盛赞|作序|全新|最新|首次|独家|代表作|神作|力作|作者|读者|感动|入选|茅盾文学奖|诺贝尔",
+        RegexOptions.Compiled);
+    private static readonly Regex VolumeOnlyPattern = new(
+        @"^(?:(?:套装|全套|全|共)*第?\s*[\d〇零一二三四五六七八九十百两]+(?:\s*[-—–~～至]\s*[\d〇零一二三四五六七八九十百两]+)?\s*[卷册部集辑季话編编篇]|(?:卷|vol\.?)\s*[\d〇零一二三四五六七八九十百两]+|(?:套装|全套|共)*[上中下]{1,3}(?:[卷册部篇集编]|$)|全集|合集|选集)$",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex VersionSuffixPattern = new(
+        @"(?:版|版本|单行本|全本|足本|译本|注本|评本|绘本|未删节?|精装|平装|修订|增订|套装)$",
+        RegexOptions.Compiled);
+    private static readonly Regex PieceSplitPattern = new(@"[，,、。；;：:·・|｜/！!？?\s]+", RegexOptions.Compiled);
+    private static readonly Regex ColonPattern = new(@"[：:]|——", RegexOptions.Compiled);
+    private static readonly Regex GapPattern = new(@"[\s，,。！!|｜]+", RegexOptions.Compiled);
+    private static readonly Regex TrailingPunctPattern = new(@"[\s，,。；;：:、·—–-]+$", RegexOptions.Compiled);
+    private static readonly Regex UnwrapBracketsPattern = new(@"^\[[^\[\]]+\]\s*\[([^\[\]]+)\]\s*(.*)$", RegexOptions.Compiled | RegexOptions.Singleline);
+
+    private static bool IsVersionOnly(string text) => text.Length <= 10 && !PraisePattern.IsMatch(text) && VersionSuffixPattern.IsMatch(text);
+    private static List<string> KeptParts(string text) =>
+        PieceSplitPattern.Split(text).Where(p => p.Length > 0 && (VolumeOnlyPattern.IsMatch(p) || IsVersionOnly(p))).ToList();
+
+    /// <summary>与网页 shelf.mjs shortTitle 对齐：只去掉含评分营销的括号、冒号和空格后缀，保留正常冒号副标题、版次与卷号。</summary>
+    internal static string ShortTitle(string? title)
+    {
+        var whole = (title ?? "").Trim();
+        if (whole.Length == 0) return whole;
+        const string openChars = "（(【[〔", shutChars = "）)】]〕";
+        if (openChars.Contains(whole[0])) {
+            var m = UnwrapBracketsPattern.Match(whole);
+            if (!m.Success) return whole;
+            var name = m.Groups[1].Value;
+            var tail = m.Groups[2].Value;
+            if (name.Length == 0 || !Regex.IsMatch(name, @"[^\d卷第册部集话vol\s]", RegexOptions.IgnoreCase) || IsVersionOnly(name) || VolumeOnlyPattern.IsMatch(name))
+                return whole;
+            return Regex.Replace(name.Trim() + " " + Regex.Replace(tail, @"[\[\]]+", " "), @"\s+", " ").Trim();
+        }
+        var output = "";
+        var plainText = "";
+        var done = false;
+        var spare = new List<string>();
+        void Flush()
+        {
+            var text = plainText;
+            plainText = "";
+            if (done) { spare.AddRange(KeptParts(text)); return; }
+            var first = output.Length > 0 ? 0 : Math.Min(1, text.Length);
+            var colon = ColonPattern.Match(text, first);
+            if (colon.Success) {
+                var tail = text[(colon.Index + colon.Length)..];
+                if (PraisePattern.IsMatch(tail)) {
+                    spare.AddRange(KeptParts(tail));
+                    text = text[..colon.Index];
+                    done = true;
+                }
+            }
+            foreach (Match gap in GapPattern.Matches(text)) {
+                var head = text[..gap.Index];
+                var tail = text[(gap.Index + gap.Length)..];
+                if ((output.Length > 0 || head.Length > 0) && PraisePattern.IsMatch(tail) && !PraisePattern.IsMatch(head)) {
+                    var nextToken = GapPattern.Split(tail).FirstOrDefault() ?? "";
+                    if (!PraisePattern.IsMatch(nextToken) && !Regex.IsMatch(gap.Value, @"[，,。！!]")) continue;
+                    spare.AddRange(KeptParts(tail));
+                    text = head;
+                    done = true;
+                    break;
+                }
+            }
+            output += text;
+        }
+        for (int i = 0; i < whole.Length; i++) {
+            if (!openChars.Contains(whole[i])) { plainText += whole[i]; continue; }
+            int depth = 1, end = i + 1;
+            while (end < whole.Length && depth > 0) {
+                if (openChars.Contains(whole[end])) depth++;
+                else if (shutChars.Contains(whole[end])) depth--;
+                end++;
+            }
+            var inside = whole.Substring(i + 1, (depth > 0 ? end : end - 1) - (i + 1)).Trim();
+            Flush();
+            if (!done && inside.Length <= 16 && !PraisePattern.IsMatch(inside) && depth == 0) output += whole[i..end];
+            else {
+                var parts = KeptParts(inside);
+                if (!done && parts.Count > 0) output += "（" + string.Join("，", parts) + "）";
+                else spare.AddRange(parts);
+            }
+            i = end - 1;
+        }
+        Flush();
+        output = TrailingPunctPattern.Replace(output, "");
+        var extra = spare.Distinct(StringComparer.Ordinal).Where(p => !output.Contains(p, StringComparison.Ordinal)).ToList();
+        return (output.Length > 0 ? output : whole) + (output.Length > 0 && extra.Count > 0 ? "（" + string.Join("，", extra) + "）" : "");
+    }
+
+    /// <summary>读书时原生窗口标题只保留《短书名》，书架页（含「书房 · 好多鱼」）保持「书房」。</summary>
     internal static string NormalizeWindowTitle(string? raw)
     {
         var text = (raw ?? "").Trim();
-        if (text.Length == 0 || text is "书房" or "好多鱼书房") return "书房";
-        foreach (var suffix in new[] { " — 好多鱼书房", " - 好多鱼书房", " · 好多鱼书房", " | 好多鱼书房", "—好多鱼书房", "-好多鱼书房" }) {
+        if (text.Length == 0) return "书房";
+        foreach (var suffix in new[] { " · 好多鱼书房", " — 好多鱼书房", " - 好多鱼书房", " | 好多鱼书房", "—好多鱼书房", "-好多鱼书房", " · 好多鱼", " — 好多鱼", " - 好多鱼", " | 好多鱼" }) {
             if (text.EndsWith(suffix, StringComparison.Ordinal)) {
                 text = text[..^suffix.Length].Trim();
                 break;
             }
         }
         if (text.Length == 0 || text is "书房" or "好多鱼书房") return "书房";
-        return text.StartsWith('《') && text.EndsWith('》') ? text : $"《{text}》";
+        var inner = text.StartsWith('《') && text.EndsWith('》') && text.Length >= 2 ? text[1..^1].Trim() : text;
+        if (inner.Length == 0 || inner is "书房" or "好多鱼书房") return "书房";
+        return $"《{ShortTitle(inner)}》";
     }
 
     /// <summary>叫到最前面。最小化了就还原，最大化的仍是最大化，页面不重新载入。</summary>
@@ -237,12 +332,14 @@ internal sealed class ReadingRoomWindow : Window, IReadingPane
         browser.ZoomFactor = next / 100d;
     }
 
+    public Task<bool> ClosePageAsync(int timeoutMs = 1500) => closingTask ??= ReadingPage.CloseAsync(Core, timeoutMs);
+
     private async Task RetireAsync()
     {
         if (!IsVisible) return;
         Hide();
         Gone?.Invoke();
-        var handled = await ReadingPage.CloseAsync(Core, 1500);
+        var handled = await ClosePageAsync(1500);
         await Task.Delay(handled ? 150 : 1000);
         CloseForGood();
     }

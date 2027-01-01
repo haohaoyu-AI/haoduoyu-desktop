@@ -144,6 +144,11 @@ internal static partial class ReadingEvidence
         Check(main.IsVisible && (await Eval(main.Core,"!document.querySelector('dialog.reading-room') && window.__desk===1 && history.length==="+history)).GetBoolean(),"工作台还开着，页面没有动，也没有在里面再开一个书房");
         Check(RoomWindow!.ShowInTaskbar && main.ShowInTaskbar && AppId(RoomWindow)!=AppId(main) && AppId(RoomWindow).EndsWith(".Reading",StringComparison.Ordinal),"书房有自己的任务栏图标，不和工作台归成一堆："+AppId(RoomWindow));
         Check(RoomWindow.Icon is System.Windows.Media.Imaging.BitmapSource roomIcon && IconMatchesBookSvg(roomIcon),"书房窗口图标符合新版 book.svg（米白圆角底+橙色书签）");
+        var norm=RoomWindow.GetType().GetMethod("NormalizeWindowTitle",Members)!;
+        Check((string)norm.Invoke(null,new object[]{"书房 · 好多鱼"})! =="书房","书架标题「书房 · 好多鱼」保持「书房」");
+        Check((string)norm.Invoke(null,new object[]{"苏东坡新传：宋代文人的精神世界 · 好多鱼书房"})! =="《苏东坡新传：宋代文人的精神世界》","旧404长标题保留正常副标题");
+        Check((string)norm.Invoke(null,new object[]{"苏东坡新传（豆瓣9.5高分推荐 畅销万册 修订版） · 好多鱼书房"})! =="《苏东坡新传（修订版）》","旧404长标题去评分营销保留版次");
+        Check((string)norm.Invoke(null,new object[]{"《苏东坡新传》"})! =="《苏东坡新传》","新版短书名标题幂等保持");
         Mark("书房标题「"+RoomWindow.Title+"」");
 
         // 2 导入一本，读到第二回中间。
@@ -234,11 +239,19 @@ internal static partial class ReadingEvidence
         await Until(()=>main.IsActive,"书架上点「工作台」，工作台到前面",8);
         Check(RoomWindow is {IsVisible:true} && (await Eval(Reading,"location.pathname==='/reading/'")).GetBoolean(),"书房还开着，停在书架");
 
-        // 8 关掉书房不影响工作台，触发 reading-close 与 window.readingClose() 落盘一次后再关闭，再开时位置大小不变，从书架接着读。
-        await Eval(Reading,"(()=>{localStorage.removeItem('hdy_close_test');let ev=0,fn=0;window.addEventListener('reading-close',()=>{ev++});window.readingClose=()=>{fn++;return new Promise(r=>setTimeout(()=>{localStorage.setItem('hdy_close_test',ev+':'+fn+':done');r();},200));};return true})()");
+        // 8 关掉书房不影响工作台：验证 900ms 延迟关窗后立即退出（SettleReadingAsync）仍等待落盘完成，且只触发一次不重复计；同时验证失败区分与隐藏小窗覆盖。
+        var closePageMethod=typeof(Haoduoyu.OriginalUi.OriginalUiWindow).Assembly.GetType("Haoduoyu.OriginalUi.ReadingPage")!.GetMethod("CloseAsync",Members)!;
+        await Eval(Reading,"(()=>{window.__haoduoyuClosingSent=false;window.readingClose=()=>Promise.reject(new Error('save-fail'));return true})()");
+        bool rejectResult=await (Task<bool>)closePageMethod.Invoke(null,new object[]{Reading,600})!;
+        Check(!rejectResult,"readingClose reject 时 CloseAsync 返回 false（区分成功与失败）");
+        await Eval(Reading,"(()=>{window.__haoduoyuClosingSent=false;localStorage.removeItem('hdy_close_test');let ev=0,fn=0,saves=0;const t0=Date.now();window.addEventListener('reading-close',()=>{ev++});window.readingClose=()=>{fn++;return new Promise(r=>setTimeout(()=>{saves++;localStorage.setItem('hdy_close_test',ev+':'+fn+':'+saves+':'+(Date.now()-t0)+':done');r();},900));};return true})()");
         SetWindowPos(Hwnd(RoomWindow!),IntPtr.Zero,200,60,1000,620,0x14);await Task.Delay(300);
         var place=Text(Rect(RoomWindow!));
+        var closeWatch=Stopwatch.StartNew();
         RoomWindow!.Close();
+        await (Task)Run(main,"SettleReadingAsync")!;
+        closeWatch.Stop();
+        Check(closeWatch.ElapsedMilliseconds>=800,"900ms 关窗后立即退出仍等待共享关闭任务完成（耗时 "+closeWatch.ElapsedMilliseconds+"ms）");
         await Until(()=>RoomWindow is null,"书房关掉",5);
         await Task.Delay(1500);
         Check(main.IsVisible && (await Eval(main.Core,"window.__desk===1")).GetBoolean(),"关掉书房，工作台照常");
@@ -250,7 +263,8 @@ internal static partial class ReadingEvidence
         await Eval(main.Core,"chrome.webview.postMessage('open-reading-room');chrome.webview.postMessage('open-reading-room')");
         await Until(()=>RoomWindow is {IsVisible:true} && ((Microsoft.Web.WebView2.Wpf.WebView2)Get(RoomWindow!,"Browser")!).CoreWebView2 is not null,"网页发消息，书房打开");
         await Reach(Reading,"window.__haoduoyuWindows?.kind==='room' && document.querySelector('#import') && !document.querySelector('#import').disabled","新开的书房报到为 room");
-        Check((await Eval(Reading,"localStorage.getItem('hdy_close_test')")).GetString()=="1:1:done","关窗时触发 reading-close 并等待 window.readingClose() 落盘一次");
+        var closeLog=(await Eval(Reading,"localStorage.getItem('hdy_close_test')")).GetString()??"";
+        Check(closeLog.StartsWith("1:1:1:",StringComparison.Ordinal) && closeLog.EndsWith(":done",StringComparison.Ordinal),"900ms 关窗即退出触发 reading-close 与 readingClose 各一次并落盘一次："+closeLog);
         Check(app_windows().Count(w=>w.GetType().Name=="ReadingRoomWindow")==1,"连发两次也只有一个书房");
         await Eval(Reading,"chrome.webview.postMessage('open-workbench')");
         await Until(()=>main.IsActive && RoomWindow is {IsVisible:true},"书房发 open-workbench，工作台到前面，书房还在",8);
