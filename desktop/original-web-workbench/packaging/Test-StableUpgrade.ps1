@@ -80,8 +80,8 @@ if (Test-Path "$cache/install.log.error"){
 }
 if (!$p) {throw 'Updater did not restart the installed application'}
 $stable=@($installer.RelatedProducts('{C5979D93-B039-5389-8F05-872676F842A3}'))
-if ($stable.Count -ne 1 -or $installer.ProductInfo($stable[0],'VersionString') -ne '3.13.2' -or @($installer.RelatedProducts($previewCode)).Count) {
-    throw 'Expected only stable 3.13.2 after the in-place upgrade'
+if ($stable.Count -ne 1 -or $installer.ProductInfo($stable[0],'VersionString') -ne '3.13.3' -or @($installer.RelatedProducts($previewCode)).Count) {
+    throw 'Expected only stable 3.13.3 after the in-place upgrade'
 }
 $programs=[Environment]::GetFolderPath('Programs')
 $link=Join-Path $programs '好多鱼工作台/好多鱼工作台.lnk'
@@ -120,7 +120,7 @@ try {
                 $pattern=$null
                 $_.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern,[ref]$pattern) -and $pattern.Current.Value -ceq 'retained-offline-draft-38'
             }
-            $caption=$names | Where-Object {$_ -match '3\.13\.2 · \d{4}-\d{2}-\d{2} \d{2}:\d{2}$'}
+            $caption=$names | Where-Object {$_ -match '3\.13\.3 · \d{4}-\d{2}-\d{2} \d{2}:\d{2}$'}
             if ($oldDraftShown -and $caption -and (!$env:HAODUOYU_RELEASE_MINUTE -or $caption -like "*$env:HAODUOYU_RELEASE_MINUTE") -and $window.Current.Name -ceq '好多鱼工作台') {Write-Output $caption; exit 0}
         } while ([DateTime]::UtcNow -lt $deadline)
         throw "Expected formal release caption and retained offline draft, visible controls: $names"
@@ -155,11 +155,11 @@ foreach ($id in $finished,$interrupted,$unreported) {
     Remove-Item -LiteralPath $rescued
 }
 '3.12.3 原声、中断件、旧待传、待删回执保留。错误凭据被拒，按独立音轨逐条导出后逐字节校验并撤销副本。' | Set-Content "$evidence/legacy-rescue.txt"
-Write-Output '3.12.3 -> 3.13.2 passed: one installed product, stable title and release time, original workspace, retained draft and widget startup.'
+Write-Output '3.12.3 -> 3.13.3 passed: one installed product, stable title and release time, original workspace, retained draft and widget startup.'
 
-# Independent 3.13.1 -> 3.13.2 in-place upgrade check (preserving 3.12.3 path above).
+# Independent 3.13.1 -> 3.13.3 in-place upgrade check (preserving 3.12.3 path above).
 $p=Start-Process msiexec -ArgumentList "/x `"$($stable[0])`" /qn /norestart" -Wait -PassThru
-if ($p.ExitCode) {throw "Could not uninstall 3.13.2 before 3.13.1 upgrade check: $($p.ExitCode)"}
+if ($p.ExitCode) {throw "Could not uninstall 3.13.3 before 3.13.1 upgrade check: $($p.ExitCode)"}
 $prev3131='Haoduoyu.Desktop-3.13.1-win-x64.msi'
 gh release download v3.13.1 --repo $env:GITHUB_REPOSITORY --pattern $prev3131 --dir $env:RUNNER_TEMP
 if ($LASTEXITCODE) {throw 'Could not download the released 3.13.1 installer'}
@@ -171,8 +171,28 @@ if ($installed3131.Count -ne 1 -or $installer.ProductInfo($installed3131[0],'Ver
 [IO.File]::WriteAllText($draft,'upgrade-draft-3131')
 Install $current
 $upgraded=@($installer.RelatedProducts('{C5979D93-B039-5389-8F05-872676F842A3}'))
-if ($upgraded.Count -ne 1 -or $installer.ProductInfo($upgraded[0],'VersionString') -ne '3.13.2' -or @($installer.RelatedProducts($previewCode)).Count) {
-    throw 'Expected only stable 3.13.2 after 3.13.1 in-place upgrade'
+if ($upgraded.Count -ne 1 -or $installer.ProductInfo($upgraded[0],'VersionString') -ne '3.13.3' -or @($installer.RelatedProducts($previewCode)).Count) {
+    throw 'Expected only stable 3.13.3 after 3.13.1 in-place upgrade'
 }
-if ([IO.File]::ReadAllText($draft) -ne 'upgrade-draft-3131') {throw '3.13.1 draft not retained after upgrade to 3.13.2'}
-Write-Output '3.13.1 -> 3.13.2 passed: one installed product and retained draft.'
+if ([IO.File]::ReadAllText($draft) -ne 'upgrade-draft-3131') {throw '3.13.1 draft not retained after upgrade to 3.13.3'}
+Write-Output '3.13.1 -> 3.13.3 passed: one installed product and retained draft.'
+
+# Independent 3.13.2 -> 3.13.3 in-place upgrade check.
+$p=Start-Process msiexec -ArgumentList "/x `"$($upgraded[0])`" /qn /norestart" -Wait -PassThru
+if ($p.ExitCode) {throw "Could not uninstall 3.13.3 before 3.13.2 upgrade check: $($p.ExitCode)"}
+$prev3132='Haoduoyu.Desktop-3.13.2-win-x64.msi'
+gh release download v3.13.2 --repo $env:GITHUB_REPOSITORY --pattern $prev3132 --dir $env:RUNNER_TEMP
+if ($LASTEXITCODE) {throw 'Could not download the released 3.13.2 installer'}
+$prev3132=Join-Path $env:RUNNER_TEMP $prev3132
+if ((Get-FileHash $prev3132).Hash -ine '0f4d3506b8c3787691a7fa107b48a4889d9b5055274d9d36f02b5eaff3526720') {throw 'Unexpected 3.13.2 installer'}
+Install $prev3132
+$installed3132=@($installer.RelatedProducts('{C5979D93-B039-5389-8F05-872676F842A3}'))
+if ($installed3132.Count -ne 1 -or $installer.ProductInfo($installed3132[0],'VersionString') -ne '3.13.2') {throw 'Expected stable 3.13.2 before in-place upgrade'}
+[IO.File]::WriteAllText($draft,'upgrade-draft-3132')
+Install $current
+$upgraded3132=@($installer.RelatedProducts('{C5979D93-B039-5389-8F05-872676F842A3}'))
+if ($upgraded3132.Count -ne 1 -or $installer.ProductInfo($upgraded3132[0],'VersionString') -ne '3.13.3' -or @($installer.RelatedProducts($previewCode)).Count) {
+    throw 'Expected only stable 3.13.3 after 3.13.2 in-place upgrade'
+}
+if ([IO.File]::ReadAllText($draft) -ne 'upgrade-draft-3132') {throw '3.13.2 draft not retained after upgrade to 3.13.3'}
+Write-Output '3.13.2 -> 3.13.3 passed: one installed product and retained draft.'
