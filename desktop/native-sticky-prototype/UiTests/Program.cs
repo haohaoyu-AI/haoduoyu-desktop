@@ -196,7 +196,84 @@ internal static class Program
             put.GetProperty("labels").EnumerateArray().Select(label => label.GetString()).SequenceEqual(new[] { "生活", "想法池", "新标签" }),
             "all selected tags are saved as labels and cleared after save");
         await Until(() => box.Text.Length == 0 && !model.HasSelectedNoteLabels && Find<ItemsControl>("NoteRows").Items.Count == 3, "note joins today's list");
+        // Real mouse press on TagList keeps DraftBox focused and TagPopup open; clicking blank area closes TagPopup.
+        box.Focus();
+        view.OpenTagPicker();
+        await Until(() => tags.IsOpen, "tag picker reopened for mouse/blur check");
+        var downEvent = new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = UIElement.PreviewMouseLeftButtonDownEvent };
+        tagList.RaiseEvent(downEvent);
+        Check(downEvent.Handled && tags.IsOpen, "clicking inside TagList handles press without dismissing TagPopup");
+        var blankDown = new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = UIElement.PreviewMouseDownEvent };
+        Find<Border>("Surface").RaiseEvent(blankDown);
+        Check(!tags.IsOpen, "clicking blank area closes TagPopup");
+
+        // Controllable-delay async label creation:
+        // 1) continuing to type after #新, moving caret, and duplicate confirmation
+        box.Focus();
+        box.Text = "正文 #新";
+        box.CaretIndex = box.Text.Length;
+        view.UpdateTagSuggestions();
+        var gate1 = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        transport.LabelCreateGate = gate1;
+        var beforeCreateCalls = transport.Calls.Count(c => c.Method == "POST" && c.Path == "/note-entries/labels");
+        Press(box, Key.Return);
+        Press(box, Key.Return); // duplicate confirmation while in-flight
+        box.Text = "正文 #新 后续正文";
+        box.CaretIndex = 1; // move caret to earlier position
+        gate1.SetResult(true);
+        await Until(() => model.SelectedNoteLabels.Contains("新"), "async label created while typing");
+        Check(transport.Calls.Count(c => c.Method == "POST" && c.Path == "/note-entries/labels") == beforeCreateCalls + 1,
+            "duplicate Enter while create is in-flight sends only one POST");
+        Check(box.Text == "正文 后续正文" && box.CaretIndex == 1,
+            "continuing to type and moving caret preserves text and strips only the original #新 range");
+
+        // 2) Esc / blur while create is in-flight: must not steal focus or reopen closed popup
+        box.Text = "草稿 #慢";
+        box.CaretIndex = box.Text.Length;
+        view.UpdateTagSuggestions();
+        var gate2 = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        transport.LabelCreateGate = gate2;
+        Press(box, Key.Tab);
+        Press(box, Key.Escape);
+        Find<Button>("Pin").Focus();
+        Check(!tags.IsOpen && !box.IsKeyboardFocusWithin, "popup closed and focus moved away before create settles");
+        gate2.SetResult(true);
+        await Until(() => model.SelectedNoteLabels.Contains("慢"), "slow label settled");
+        Check(!tags.IsOpen && !box.IsKeyboardFocusWithin && box.Text == "草稿 ",
+            "settling after Esc/blur does not steal focus or reopen closed popup");
+
+        // 3) Create failure keeps #失败 in draft and does not select it
+        box.Focus();
+        box.Text = "保留 #失败";
+        box.CaretIndex = box.Text.Length;
+        view.UpdateTagSuggestions();
+        transport.FailNextLabelCreate = true;
+        Press(box, Key.Return);
+        await Until(() => !model.Writing && model.Status.Length > 0, "failed label create reported");
+        Check(box.Text == "保留 #失败" && !model.SelectedNoteLabels.Contains("失败"),
+            "failed label creation preserves #失败 in draft and does not select it");
+
+        // 4) Submitting/changing draft while create is in-flight must not pollute the next draft
+        box.Text = "第一条 #跨稿";
+        box.CaretIndex = box.Text.Length;
+        view.UpdateTagSuggestions();
+        var gate3 = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        transport.LabelCreateGate = gate3;
+        Press(box, Key.Return);
+        // Simulate draft epoch advance (tab switch away and back, or note submit)
+        Click(Find<RadioButton>("TodoTab"));
+        await Until(() => todoScroll.IsVisible, "switched to TodoTab while create in-flight");
+        Click(Find<RadioButton>("NoteTab"));
+        await Until(() => noteScroll.IsVisible, "returned to NoteTab");
+        model.ClearSelectedNoteLabels();
+        box.Text = "下一条草稿";
+        gate3.SetResult(true);
+        await Until(() => model.Labels.Contains("跨稿"), "cross-draft label created on server");
+        Check(box.Text == "下一条草稿" && !model.SelectedNoteLabels.Contains("跨稿"),
+            "create settling after draft change does not pollute the next draft");
+
         box.Text = "";
+        model.ClearSelectedNoteLabels();
         Click(Find<RadioButton>("TodoTab"));
         await Until(() => todoScroll.IsVisible, "back to 待办");
 
@@ -391,19 +468,34 @@ internal sealed class UiTransport(DateOnly today) : ILocalTodoTransport
     private long countedVersion = 3;
     public string WorkspaceToken => "synthetic-ui-test";
     public List<(string Path, string Method, JsonElement? Body)> Calls { get; } = [];
+    public TaskCompletionSource<bool>? LabelCreateGate { get; set; }
+    public bool FailNextLabelCreate { get; set; }
 
     private object Row(string id, string text, bool completed, long version, string note) =>
         new { id = "81000000-0000-4000-8000-00000000000" + id, date = day, text, completed, version, deleted_at = (string?)null, note };
     private object Note(string id, string category, string text, string time) =>
         new { id = "83000000-0000-4000-8000-00000000000" + id, category, date = day, text, version = 1, created_at = day + "T" + time + ":00.000Z", deleted_at = (string?)null };
 
-    public Task<JsonElement> CallAsync(string path, string method, JsonElement? body, CancellationToken cancellation)
+    public async Task<JsonElement> CallAsync(string path, string method, JsonElement? body, CancellationToken cancellation)
     {
         Calls.Add((path, method, body));
+        if (method == "POST" && path == "/note-entries/labels")
+        {
+            if (LabelCreateGate is { } gate)
+            {
+                LabelCreateGate = null;
+                await gate.Task;
+            }
+            if (FailNextLabelCreate)
+            {
+                FailNextLabelCreate = false;
+                throw new LocalTodoApiException("NOTES_LIMIT", localNotSaved: true);
+            }
+            return JsonSerializer.SerializeToElement(new { name = body!.Value.GetProperty("name").GetString(), created_at = DateTime.UtcNow.ToString("O") });
+        }
         object reply = (method, path) switch
         {
             ("GET", "/note-entries/labels") => new { labels = new[] { new { name = "想法池", count = 1 }, new { name = "想法", count = 2 }, new { name = "散步", count = 5 } }, archived_labels = Array.Empty<object>() },
-            ("POST", "/note-entries/labels") => new { name = body!.Value.GetProperty("name").GetString(), created_at = DateTime.UtcNow.ToString("O") },
             ("GET", _) when path == "/note-entries?date=" + day + "&category=life" => new { date = day, category = "life", entries = new[] { Note("1", "life", "地铁上读完那篇长文", "00:42") } },
             ("GET", _) when path == "/note-entries?date=" + day + "&category=work" => new { date = day, category = "work", entries = new[] { Note("2", "work", "选题会：下周先做城市骑行", "02:15") } },
             ("GET", _) when path == "/todos?date=" + day => new { date = day, today = day, items = new[] {
@@ -414,7 +506,7 @@ internal sealed class UiTransport(DateOnly today) : ILocalTodoTransport
                 category = body.Value.GetProperty("category").GetString(), created_at = DateTime.UtcNow.ToString("O") },
             _ => throw new InvalidOperationException("Unexpected widget call " + method + " " + path),
         };
-        return Task.FromResult(JsonSerializer.SerializeToElement(reply));
+        return JsonSerializer.SerializeToElement(reply);
     }
 
     private object Count()

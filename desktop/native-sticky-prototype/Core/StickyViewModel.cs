@@ -77,6 +77,14 @@ public sealed class StickyViewModel(LocalTodoClient client, DateOnly date, bool 
             return counts;
         }
     }
+    public void SelectNoteLabel(string label)
+    {
+        if (string.IsNullOrWhiteSpace(label) || label is "生活" or "工作") return;
+        if (selectedNoteLabels.Contains(label, StringComparer.Ordinal)) return;
+        selectedNoteLabels.Add(label);
+        Changed(nameof(SelectedNoteLabels));
+        Changed(nameof(HasSelectedNoteLabels));
+    }
     public void ToggleNoteLabel(string label)
     {
         if (string.IsNullOrWhiteSpace(label) || label is "生活" or "工作") return;
@@ -164,33 +172,29 @@ public sealed class StickyViewModel(LocalTodoClient client, DateOnly date, bool 
         Changed(nameof(Labels));
         Changed(nameof(LabelFrequencies));
     }
-    public async Task<bool> CreateAndSelectNoteLabelAsync(string rawName)
+    public async Task<string?> CreateNoteLabelAsync(string rawName)
     {
         var name = (rawName ?? "").Trim();
-        if (name.Length is 0 or > 64 || name is "生活" or "工作") return false;
+        if (name.Length is 0 or > 64 || name is "生活" or "工作") return null;
         var existing = labels.FirstOrDefault(label => string.Equals(label, name, StringComparison.OrdinalIgnoreCase));
-        if (existing is not null)
-        {
-            if (!selectedNoteLabels.Contains(existing, StringComparer.Ordinal)) ToggleNoteLabel(existing);
-            return true;
-        }
+        if (existing is not null) return existing;
         string? created = null;
         var ok = await RunAsync(async () =>
         {
             created = await client.CreateLabelAsync(name);
             if (!labels.Contains(created, StringComparer.Ordinal))
                 labels = labels.Append(created).ToArray();
-            if (!selectedNoteLabels.Contains(created, StringComparer.Ordinal))
-                selectedNoteLabels.Add(created);
             status = "";
         }, queue: true);
-        if (ok && created is not null)
-        {
-            Changed(nameof(Labels));
-            Changed(nameof(SelectedNoteLabels));
-            Changed(nameof(HasSelectedNoteLabels));
-        }
-        return ok;
+        if (ok && created is not null) Changed(nameof(Labels));
+        return ok ? created : null;
+    }
+    public async Task<bool> CreateAndSelectNoteLabelAsync(string rawName)
+    {
+        var created = await CreateNoteLabelAsync(rawName);
+        if (created is null) return false;
+        SelectNoteLabel(created);
+        return true;
     }
     public Task AddAsync() => day is null ? Task.CompletedTask : RunAsync(async () =>
     {

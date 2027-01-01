@@ -25,11 +25,12 @@ internal static class Program
     private const double Margin = 56; // wallpaper around a 336 x 448 widget: 448 x 560 scenes
     private static readonly DateOnly Day = new(2026, 12, 2);
     private static readonly FontFamily Ui = new("Segoe UI, Microsoft YaHei UI");
+    private static bool baselineMode;
 
     [STAThread]
     private static int Main(string[] args)
     {
-        if(args is ["--baseline",var directory]) { Directory.CreateDirectory(directory); NativeScenes(directory,true); return 0; }
+        if(args is ["--baseline",var directory]) { baselineMode = true; Directory.CreateDirectory(directory); NativeScenes(directory,true); return 0; }
         if (args is ["--check-dwm"]) return CheckDwm();
         if (args.Length != 1 || !Path.IsPathFullyQualified(args[0])) throw new ArgumentException("Provide a fresh absolute output directory.");
         if (Directory.Exists(args[0])) throw new IOException("Output directory already exists; nothing overwritten.");
@@ -45,7 +46,12 @@ internal static class Program
         Keep("5-更多菜单.png", "“⋯”菜单", Render(View(dark: false), dark: false, Menu));
         Keep("6-碎碎念-输入标签.png", "碎碎念下方标签面板（已选可取消、多选、#搜索与新建）", Render(View(dark: false, setup: (model, view) => {
             view.ShowNotes(true);
-            model.GetType().GetMethod("ToggleNoteLabel")?.Invoke(model, ["想法池"]);
+            var toggle = model.GetType().GetMethod("ToggleNoteLabel");
+            if (toggle is null)
+            {
+                if (!baselineMode) throw new InvalidOperationException("Missing StickyViewModel.ToggleNoteLabel");
+            }
+            else toggle.Invoke(model, ["想法池"]);
             model.Draft = "选题会上想到的 #想";
         }), dark: false, Tags));
         Keep("7-离线图标悬停.png", "离线：小图标，悬停才出说明", Render(View(dark: false, setup: (model, _) => model.SetOffline(true)), dark: false, OfflineTip));
@@ -273,15 +279,18 @@ internal static class Program
     {
         var composer = (FrameworkElement)view.FindName("Composer");
         var list = (ListBox)view.FindName("TagList");
-        // Reflection keeps this recorder buildable against the original 3.5 binaries.
+        // Reflection keeps this recorder buildable against the original 3.5 binaries;
+        // outside --baseline, missing new members or an empty rendered list must fail loudly.
         var itemType = typeof(GlassTodoView).Assembly.GetType("Haoduoyu.NativeSticky.TagSuggestionItem");
         if (itemType is not null)
         {
-            var selectedProp = view.Model.GetType().GetProperty("SelectedNoteLabels");
-            var selected = (selectedProp?.GetValue(view.Model) as IEnumerable<string> ?? []).ToHashSet(StringComparer.Ordinal);
+            var selectedProp = view.Model.GetType().GetProperty("SelectedNoteLabels")
+                ?? throw new InvalidOperationException("Missing StickyViewModel.SelectedNoteLabels");
+            var selected = (selectedProp.GetValue(view.Model) as IEnumerable<string> ?? []).ToHashSet(StringComparer.Ordinal);
             var matches = NoteTags.Suggest("想", PreviewTransport.Labels);
             var items = matches.Select(name => Activator.CreateInstance(itemType, name, selected.Contains(name), false)!)
                 .Append(Activator.CreateInstance(itemType, "想", false, true)!).ToArray();
+            if (items.Length == 0) throw new InvalidOperationException("TagList rendered no items");
             list.ItemsSource = items;
             list.SelectedIndex = 0;
             var panel = Lift(view, "TagPopup", "TagPanel");
@@ -289,6 +298,7 @@ internal static class Program
             Place(scene, panel, origin.X - 8, origin.Y - 2);
             return;
         }
+        if (!baselineMode) throw new InvalidOperationException("Missing Haoduoyu.NativeSticky.TagSuggestionItem");
         list.ItemsSource = NoteTags.Suggest("想", PreviewTransport.Labels);
         list.SelectedIndex = 0;
         var legacyPanel = Lift(view, "TagPopup", "TagPanel");

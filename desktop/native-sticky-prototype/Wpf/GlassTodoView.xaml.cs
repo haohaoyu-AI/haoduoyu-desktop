@@ -15,6 +15,8 @@ public sealed record TagSuggestionItem(string Name, bool Selected, bool IsCreate
 public partial class GlassTodoView : UserControl
 {
     private bool imeComposing;
+    private long noteDraftEpoch;
+    private readonly HashSet<string> creatingLabels = new(StringComparer.OrdinalIgnoreCase);
     private Window? hostWindow;
     public StickyViewModel Model { get; }
     /// <summary>「隐藏挂件」 in the ⋯ menu.</summary>
@@ -423,7 +425,7 @@ public partial class GlassTodoView : UserControl
         NoteScroll.Visibility = notes ? Visibility.Visible : Visibility.Collapsed;
         CategoryChip.Visibility = notes ? Visibility.Visible : Visibility.Collapsed;
         UpdateSelectedTagsBar();
-        if (!notes) TagPopup.IsOpen = false;
+        if (!notes) { noteDraftEpoch++; TagPopup.IsOpen = false; }
     }
     private void UpdateSelectedTagsBar()
     {
@@ -463,6 +465,7 @@ public partial class GlassTodoView : UserControl
         if (Model.NotesTab) {
             await Model.AddNoteAsync();
             if(Model.Draft.Length==0){
+                noteDraftEpoch++;
                 NoteScroll.UpdateLayout();
                 NoteScroll.ScrollToEnd();
             }
@@ -483,13 +486,15 @@ public partial class GlassTodoView : UserControl
                 case Key.Down: TagList.SelectedIndex = (TagList.SelectedIndex + 1) % TagList.Items.Count; TagList.ScrollIntoView(TagList.SelectedItem); e.Handled = true; return;
                 case Key.Up: TagList.SelectedIndex = (TagList.SelectedIndex + TagList.Items.Count - 1) % TagList.Items.Count; TagList.ScrollIntoView(TagList.SelectedItem); e.Handled = true; return;
                 case Key.Tab:
+                    e.Handled = true;
                     if (TagList.SelectedItem is TagSuggestionItem tabItem) await PickTagItemAsync(tabItem);
                     else if (TagList.Items[0] is TagSuggestionItem firstTab) await PickTagItemAsync(firstTab);
-                    e.Handled = true; return;
+                    return;
                 case Key.Return when activeHash:
+                    e.Handled = true;
                     if (TagList.SelectedItem is TagSuggestionItem enterItem) await PickTagItemAsync(enterItem);
                     else if (TagList.Items[0] is TagSuggestionItem firstEnter) await PickTagItemAsync(firstEnter);
-                    e.Handled = true; return;
+                    return;
                 case Key.Escape: TagPopup.IsOpen = false; e.Handled = true; return;
             }
         }
@@ -535,29 +540,52 @@ public partial class GlassTodoView : UserControl
     }
     public async Task PickTagItemAsync(TagSuggestionItem item)
     {
-        var active = NoteTags.ActiveQuery(DraftBox.Text, DraftBox.CaretIndex);
+        var epoch = noteDraftEpoch;
+        var hash = NoteTags.ActiveQuery(DraftBox.Text, DraftBox.CaretIndex);
+        var hashStart = hash?.Start ?? -1;
+        var hashEnd = hash is not null ? DraftBox.CaretIndex : -1;
+        var expectedToken = hash is not null && hashStart >= 0 && hashEnd >= hashStart && hashEnd <= DraftBox.Text.Length
+            ? DraftBox.Text[hashStart..hashEnd] : null;
         if (item.IsCreate)
         {
-            var created = await Model.CreateAndSelectNoteLabelAsync(item.Name);
-            if (!created)
+            if (!creatingLabels.Add(item.Name)) return;
+            string? created;
+            try { created = await Model.CreateNoteLabelAsync(item.Name); }
+            finally { creatingLabels.Remove(item.Name); }
+            if (created is null)
             {
                 if (Model.Status.Length > 0) Feedback(Model.Status, transient: true);
                 return;
             }
+            // If the user already submitted/cleared the draft or switched tabs while awaiting,
+            // never pollute the next draft or steal focus / reopen a closed popup.
+            if (epoch != noteDraftEpoch || !Model.NotesTab) return;
+            Model.SelectNoteLabel(created);
+            StripOriginalHashToken(hashStart, hashEnd, expectedToken);
+            UpdateSelectedTagsBar();
+            if (TagPopup.IsOpen && DraftBox.IsKeyboardFocusWithin)
+                UpdateTagSuggestions(openWhenEmpty: true);
+            return;
         }
-        else
-        {
-            Model.ToggleNoteLabel(item.Name);
-        }
-        if (active is { } hash)
-        {
-            var (text, caret) = NoteTags.RemoveActiveQuery(DraftBox.Text, hash.Start, DraftBox.CaretIndex);
-            DraftBox.Text = text;
-            DraftBox.CaretIndex = caret;
-        }
+        Model.ToggleNoteLabel(item.Name);
+        StripOriginalHashToken(hashStart, hashEnd, expectedToken);
         UpdateSelectedTagsBar();
-        DraftBox.Focus();
-        UpdateTagSuggestions(openWhenEmpty: true);
+        if (DraftBox.IsKeyboardFocusWithin)
+            UpdateTagSuggestions(openWhenEmpty: TagPopup.IsOpen);
+    }
+    private void StripOriginalHashToken(int hashStart, int hashEnd, string? expectedToken)
+    {
+        if (expectedToken is null || hashStart < 0 || hashEnd < hashStart) return;
+        var current = DraftBox.Text;
+        if (hashEnd > current.Length || !string.Equals(current[hashStart..hashEnd], expectedToken, StringComparison.Ordinal))
+            return;
+        var currentCaret = DraftBox.CaretIndex;
+        var (nextText, _) = NoteTags.RemoveActiveQuery(current, hashStart, hashEnd);
+        var removed = current.Length - nextText.Length;
+        var nextCaret = currentCaret >= hashEnd ? Math.Max(hashStart, currentCaret - removed)
+            : currentCaret > hashStart ? hashStart : currentCaret;
+        DraftBox.Text = nextText;
+        DraftBox.CaretIndex = Math.Clamp(nextCaret, 0, nextText.Length);
     }
     public void AcceptTag(string label)
     {
