@@ -124,19 +124,37 @@ internal sealed class ReadingRoomWindow : Window, IReadingPane
         }
     }
 
-    /// <summary>一本摊开的书，和工作台的鱼一眼分得开。</summary>
-    private static ImageSource BookIcon()
+    /// <summary>米白圆角底、深色摊开的书与橙色书签，与 book.svg 一致，和工作台的鱼一眼分得开。</summary>
+    internal static ImageSource BookIcon()
     {
         var drawing = new DrawingVisual();
         using (var pen = drawing.RenderOpen()) {
-            pen.DrawRoundedRectangle(new SolidColorBrush(Color.FromRgb(0x25, 0x5C, 0x4C)), null, new Rect(0, 0, 64, 64), 14, 14);
-            var line = new Pen(new SolidColorBrush(Color.FromRgb(0xFA, 0xF7, 0xEF)), 4.6) { LineJoin = PenLineJoin.Round };
-            pen.DrawGeometry(null, line, Geometry.Parse("M32 19 Q20 12 9 16 V46 Q21 42 32 49 Q43 42 55 46 V16 Q44 12 32 19 V49"));
+            pen.PushTransform(new ScaleTransform(64d / 48d, 64d / 48d));
+            pen.DrawRoundedRectangle(new SolidColorBrush(Color.FromRgb(0xFA, 0xF7, 0xEF)), null, new Rect(0, 0, 48, 48), 11, 11);
+            var line = new Pen(new SolidColorBrush(Color.FromRgb(0x28, 0x27, 0x25)), 3.1) { LineJoin = PenLineJoin.Round };
+            pen.DrawGeometry(null, line, Geometry.Parse("M24 15 Q15 10 7.5 13 V35 Q16 32 24 37 Q32 32 40.5 35 V13 Q32 10 24 15 V37"));
+            pen.DrawGeometry(new SolidColorBrush(Color.FromRgb(0xED, 0x75, 0x43)), null, Geometry.Parse("M29 9 H36 V25 L32.5 22 L29 25 Z"));
+            pen.Pop();
         }
         var image = new RenderTargetBitmap(64, 64, 96, 96, PixelFormats.Pbgra32);
         image.Render(drawing);
         image.Freeze();
         return image;
+    }
+
+    /// <summary>读书时原生窗口标题只保留《短书名》，书架页保持「书房」。</summary>
+    internal static string NormalizeWindowTitle(string? raw)
+    {
+        var text = (raw ?? "").Trim();
+        if (text.Length == 0 || text is "书房" or "好多鱼书房") return "书房";
+        foreach (var suffix in new[] { " — 好多鱼书房", " - 好多鱼书房", " · 好多鱼书房", " | 好多鱼书房", "—好多鱼书房", "-好多鱼书房" }) {
+            if (text.EndsWith(suffix, StringComparison.Ordinal)) {
+                text = text[..^suffix.Length].Trim();
+                break;
+            }
+        }
+        if (text.Length == 0 || text is "书房" or "好多鱼书房") return "书房";
+        return text.StartsWith('《') && text.EndsWith('》') ? text : $"《{text}》";
     }
 
     /// <summary>叫到最前面。最小化了就还原，最大化的仍是最大化，页面不重新载入。</summary>
@@ -161,7 +179,7 @@ internal sealed class ReadingRoomWindow : Window, IReadingPane
         ReadingPage.Guard(core, true, () => Dispatcher.InvokeAsync(() => WorkbenchRequested?.Invoke()), uri => ExternalRequested?.Invoke(uri));
         browser.ZoomFactor = saved.Zoom / 100d;
         ReadingPage.Listen(core, OnPage);
-        core.DocumentTitleChanged += (_, _) => { if (ReadingPage.IsReading(core.Source) && core.DocumentTitle is { Length: > 0 } title) Title = title; };
+        core.DocumentTitleChanged += (_, _) => { if (ReadingPage.IsReading(core.Source) && core.DocumentTitle is { Length: > 0 } title) Title = NormalizeWindowTitle(title); };
         core.NavigationCompleted += (_, e) => {
             if (e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled) ShowProblem(!e.IsSuccess);
         };
@@ -224,7 +242,8 @@ internal sealed class ReadingRoomWindow : Window, IReadingPane
         if (!IsVisible) return;
         Hide();
         Gone?.Invoke();
-        await Task.Delay(1000);
+        var handled = await ReadingPage.CloseAsync(Core, 1500);
+        await Task.Delay(handled ? 150 : 1000);
         CloseForGood();
     }
 

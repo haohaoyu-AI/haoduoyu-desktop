@@ -103,6 +103,18 @@ internal static partial class ReadingEvidence
         for(int y=image.Height/5;y<image.Height;y++)for(int x=12;x<image.Width-20;x++){var c=image.GetPixel(x,y);if(c.R+c.G+c.B<best.R+best.G+best.B)best=c;}
         return best.R+","+best.G+","+best.B;
     }
+    static bool IconMatchesBookSvg(System.Windows.Media.Imaging.BitmapSource icon){
+        int w=icon.PixelWidth,h=icon.PixelHeight;
+        if(w<48 || h<48)return false;
+        var px=new byte[w*h*4];
+        icon.CopyPixels(px,w*4,0);
+        (byte r,byte g,byte b) At(int x,int y){int i=(y*w+x)*4;return (px[i+2],px[i+1],px[i]);}
+        // 米白圆角底 (#FAF7EF) 在左上内部区域，橙色书签 (#ED7543) 在右上书签中心 (32.5/48, 15/48)
+        var bg=At(w*8/48,h*6/48);
+        var mark=At(w*32/48,h*15/48);
+        return Math.Abs(bg.r-0xFA)<8 && Math.Abs(bg.g-0xF7)<8 && Math.Abs(bg.b-0xEF)<8 &&
+            Math.Abs(mark.r-0xED)<12 && Math.Abs(mark.g-0x75)<12 && Math.Abs(mark.b-0x43)<12;
+    }
 
     // ---- 书房独立窗口 ----
     static async Task Upgraded(string data)
@@ -131,6 +143,7 @@ internal static partial class ReadingEvidence
         Check(app_windows().Count(w=>w.GetType().Name=="ReadingRoomWindow")==1,"连点两下也只有一个书房窗口");
         Check(main.IsVisible && (await Eval(main.Core,"!document.querySelector('dialog.reading-room') && window.__desk===1 && history.length==="+history)).GetBoolean(),"工作台还开着，页面没有动，也没有在里面再开一个书房");
         Check(RoomWindow!.ShowInTaskbar && main.ShowInTaskbar && AppId(RoomWindow)!=AppId(main) && AppId(RoomWindow).EndsWith(".Reading",StringComparison.Ordinal),"书房有自己的任务栏图标，不和工作台归成一堆："+AppId(RoomWindow));
+        Check(RoomWindow.Icon is System.Windows.Media.Imaging.BitmapSource roomIcon && IconMatchesBookSvg(roomIcon),"书房窗口图标符合新版 book.svg（米白圆角底+橙色书签）");
         Mark("书房标题「"+RoomWindow.Title+"」");
 
         // 2 导入一本，读到第二回中间。
@@ -142,7 +155,7 @@ internal static partial class ReadingEvidence
         await Task.Delay(1500);
         double at=await RoomAt();
         Check(at>100,"书房里往下读了 "+at);
-        Check(RoomWindow!.Title.Contains(Book),"书房标题跟着书名走："+RoomWindow.Title);
+        Check(RoomWindow!.Title.Contains(Book) && RoomWindow.Title.StartsWith('《') && RoomWindow.Title.EndsWith('》') && !RoomWindow.Title.Contains("好多鱼书房"),"书房标题只保留《短书名》："+RoomWindow.Title);
         Screen("room-03-reading");
 
         // 3 书房里点「工作台」：主窗口到前面，书房不关、原书原处。
@@ -221,7 +234,8 @@ internal static partial class ReadingEvidence
         await Until(()=>main.IsActive,"书架上点「工作台」，工作台到前面",8);
         Check(RoomWindow is {IsVisible:true} && (await Eval(Reading,"location.pathname==='/reading/'")).GetBoolean(),"书房还开着，停在书架");
 
-        // 8 关掉书房不影响工作台，再开时位置大小不变，从书架接着读。
+        // 8 关掉书房不影响工作台，触发 reading-close 与 window.readingClose() 落盘一次后再关闭，再开时位置大小不变，从书架接着读。
+        await Eval(Reading,"(()=>{localStorage.removeItem('hdy_close_test');let ev=0,fn=0;window.addEventListener('reading-close',()=>{ev++});window.readingClose=()=>{fn++;return new Promise(r=>setTimeout(()=>{localStorage.setItem('hdy_close_test',ev+':'+fn+':done');r();},200));};return true})()");
         SetWindowPos(Hwnd(RoomWindow!),IntPtr.Zero,200,60,1000,620,0x14);await Task.Delay(300);
         var place=Text(Rect(RoomWindow!));
         RoomWindow!.Close();
@@ -236,6 +250,7 @@ internal static partial class ReadingEvidence
         await Eval(main.Core,"chrome.webview.postMessage('open-reading-room');chrome.webview.postMessage('open-reading-room')");
         await Until(()=>RoomWindow is {IsVisible:true} && ((Microsoft.Web.WebView2.Wpf.WebView2)Get(RoomWindow!,"Browser")!).CoreWebView2 is not null,"网页发消息，书房打开");
         await Reach(Reading,"window.__haoduoyuWindows?.kind==='room' && document.querySelector('#import') && !document.querySelector('#import').disabled","新开的书房报到为 room");
+        Check((await Eval(Reading,"localStorage.getItem('hdy_close_test')")).GetString()=="1:1:done","关窗时触发 reading-close 并等待 window.readingClose() 落盘一次");
         Check(app_windows().Count(w=>w.GetType().Name=="ReadingRoomWindow")==1,"连发两次也只有一个书房");
         await Eval(Reading,"chrome.webview.postMessage('open-workbench')");
         await Until(()=>main.IsActive && RoomWindow is {IsVisible:true},"书房发 open-workbench，工作台到前面，书房还在",8);

@@ -223,11 +223,13 @@ internal sealed partial class OriginalUiWindow
         UpdateTrayPresence();
     }
 
-    /// <summary>退出程序前先收起书房和小窗，给网页一点时间把最后的位置写完。</summary>
+    /// <summary>退出程序前先收起书房和小窗，触发网页关窗落盘并给网页一点时间把最后的位置写完。</summary>
     private async Task SettleReadingAsync()
     {
         var open = Application.Current.Windows.OfType<IReadingPane>().Cast<Window>().Where(window => window.IsVisible).ToArray();
         foreach (var window in open) window.Hide();
+        var closing = open.Select(window => ReadingPage.CloseAsync(((IReadingPane)window).Browser.CoreWebView2, 1500)).ToArray();
+        if (closing.Length > 0) await Task.WhenAll(closing);
         // 刚刚自己关掉的书房也还在存。
         if (open.Length > 0 || Application.Current.Windows.OfType<ReadingRoomWindow>().Any()) await Task.Delay(400);
     }

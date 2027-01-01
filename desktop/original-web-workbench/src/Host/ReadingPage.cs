@@ -121,6 +121,42 @@ internal static class ReadingPage
     /// <summary>有没写完的字、开着的面板或正在问书童。这时不去动它。</summary>
     internal static Task<bool> BusyAsync(WebView2 browser) => AskAsync(browser, "window.__readingBusy?.()===true", true);
 
+    /// <summary>关窗前触发网页 reading-close 事件并等待 window.readingClose() 返回的 Promise 完成（带超时兜底）。</summary>
+    internal static async Task<bool> CloseAsync(CoreWebView2? core, int timeoutMs = 1500)
+    {
+        if (core is null || !IsReading(core.Source)) return false;
+        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
+        {
+            if (!IsReading(e.Source) || core.Source != e.Source || e.WebMessageAsJson.Length > 60) return;
+            try {
+                var msg = e.TryGetWebMessageAsString();
+                if (msg is "reading:closed:hook" or "reading:closed:plain") done.TrySetResult(msg == "reading:closed:hook");
+            } catch (ArgumentException) { }
+        }
+        core.WebMessageReceived += OnMessage;
+        try {
+            const string script = """
+                (()=>{
+                  if(window.__haoduoyuClosingSent)return;
+                  window.__haoduoyuClosingSent=true;
+                  try{window.dispatchEvent(new Event('reading-close'));}catch{}
+                  const hasHook=typeof window.readingClose==='function';
+                  Promise.resolve(hasHook?window.readingClose():null)
+                    .catch(()=>{})
+                    .finally(()=>{try{chrome.webview?.postMessage(hasHook?'reading:closed:hook':'reading:closed:plain');}catch{}});
+                })()
+                """;
+            await core.ExecuteScriptAsync(script);
+            var completed = await Task.WhenAny(done.Task, Task.Delay(timeoutMs));
+            return completed == done.Task && done.Task.Result;
+        } catch (Exception ex) when (ex is InvalidOperationException or COMException) {
+            return false;
+        } finally {
+            core.WebMessageReceived -= OnMessage;
+        }
+    }
+
     private static async Task<T> AskAsync<T>(WebView2 browser, string script, T otherwise)
     {
         try {

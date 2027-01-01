@@ -20,17 +20,18 @@
   // 「小窗」：把正在读的书搬到桌面小窗里。放在书房自己的两条工具栏里。
   const icon = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M13 12h5v5h-5z"/></svg>';
   function addEntry() {
-    for (const [bar, before] of [[document.querySelector('#reader .controls'), null], [document.querySelector('.mast .top'), '#import']]) {
+    for (const [bar, before, fallbackFirst] of [[document.querySelector('#reader .controls'), '#mark-spot', true], [document.querySelector('.mast .top'), '#import', false]]) {
       if (!bar || bar.querySelector('[data-desktop-reading]')) continue;
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'control';
       button.dataset.desktopReading = '';
       button.title = '小窗阅读 · Ctrl+Alt+B';
-      button.setAttribute('aria-label', '小窗阅读');
+      button.setAttribute('aria-label', '小窗');
       button.innerHTML = icon;
       button.onclick = e => { if (e.isTrusted) post('reading:widget'); };
-      bar.insertBefore(button, before && bar.querySelector(':scope>' + before) || (before ? null : bar.firstChild));
+      const anchor = before && bar.querySelector(':scope>' + before);
+      bar.insertBefore(button, anchor || (fallbackFirst ? bar.firstChild : null));
     }
   }
 
