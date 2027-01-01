@@ -165,9 +165,10 @@ internal static class WidgetEvidence
             Click((RadioButton)view.FindName("NoteTab"));
             var notes=(ItemsControl)view.FindName("NoteRows");
             await Wait(()=>notes.IsVisible && notes.Items.Count>0,"website notes in the native widget");
+            var yearPrefix=DateTime.UtcNow.AddHours(8).Year==2026?"":"2026年";
             foreach(var (legacyId,expected) in new[]{
-                ("dada0000-0000-4000-8000-000000000001","【12月2日补记】synthetic-old-note"),
-                ("dada0000-0000-4000-8000-000000000002","【12月3日补记】合成挂件记录")})
+                ("dada0000-0000-4000-8000-000000000001",$"【{yearPrefix}12月2日补记】synthetic-old-note"),
+                ("dada0000-0000-4000-8000-000000000002",$"【{yearPrefix}12月3日补记】合成挂件记录")})
             {
                 await Wait(()=>Item(notes,expected)!=null,"Automatically recovered old note");
                 var day=await evaluate("fetch('/api/v1/note-entries?category=life&date='+new Date(Date.now()+28800000).toISOString().slice(0,10),{cache:'no-store'}).then(r=>r.json()).then(r=>r.data)");
@@ -180,7 +181,7 @@ internal static class WidgetEvidence
             Shot(Path.Combine(directory,"widget-recovered-notes.png"));
             await evaluate("(()=>{const link=document.querySelector('[data-nav=notes][data-notes-category=life]')??document.querySelector('[data-nav=notes]');link.click();return true})()");
             for(int i=0;;i++){
-                var present=await evaluate("(()=>{const list=document.querySelector('#notes-entry-list');return !!list && ['【12月2日补记】synthetic-old-note','【12月3日补记】合成挂件记录'].every(s=>list.innerText.includes(s))})()");
+                var present=await evaluate($"(()=>{{const list=document.querySelector('#notes-entry-list');return !!list && ['【{yearPrefix}12月2日补记】synthetic-old-note','【{yearPrefix}12月3日补记】合成挂件记录'].every(s=>list.innerText.includes(s))}})()");
                 if(present.GetBoolean())break;
                 if(i>=80)throw new IOException("Historical notes did not appear on the website page");
                 await Task.Delay(100);
@@ -191,7 +192,7 @@ internal static class WidgetEvidence
             try{
                 await evaluate("(()=>{const row=[...document.querySelectorAll('#notes-entry-list article')].find(a=>a.innerText.includes('12月2日补记'));row.scrollIntoView({behavior:'instant',block:'center'});return true})()");
                 for(int i=0;;i++){
-                    var visible=await evaluate("(()=>{const rows=[...document.querySelectorAll('#notes-entry-list .note-entry-reader')].filter(n=>/【12月[23]日补记】/.test(n.innerText));return rows.length===2 && rows.every(n=>{const r=n.getBoundingClientRect();return r.top>=0 && r.bottom<=innerHeight})})()");
+                    var visible=await evaluate($"(()=>{{const rows=[...document.querySelectorAll('#notes-entry-list .note-entry-reader')].filter(n=>/【{yearPrefix}12月[23]日补记】/.test(n.innerText));return rows.length===2 && rows.every(n=>{{const r=n.getBoundingClientRect();return r.top>=0 && r.bottom<=innerHeight}})}})()");
                     if(visible.GetBoolean())break;
                     if(i>=30)throw new IOException("Both historical notes must be visible in the website evidence");
                     await Task.Delay(100);

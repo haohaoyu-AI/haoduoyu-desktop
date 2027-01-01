@@ -27,13 +27,41 @@ public static class NoteTags
         return null;
     }
 
-    /// <summary>Existing labels matching the query: prefix matches first, then shorter names.</summary>
-    public static IReadOnlyList<string> Suggest(string query, IEnumerable<string> labels) =>
-        labels.Where(label => label.Length > 0 && label.Contains(query, StringComparison.OrdinalIgnoreCase))
-            .Distinct(StringComparer.Ordinal)
-            .OrderBy(label => label.StartsWith(query, StringComparison.OrdinalIgnoreCase) ? 0 : 1)
-            .ThenBy(label => label.Length).ThenBy(label => label, StringComparer.Ordinal)
-            .Take(MaxSuggestions).ToArray();
+    /// <summary>Existing labels matching the query: prefix matches first, then higher frequency, then shorter names.</summary>
+    public static IReadOnlyList<string> Suggest(string query, IEnumerable<string> labels,
+        IReadOnlyDictionary<string, int>? frequency = null, int? max = MaxSuggestions)
+    {
+        var q = query ?? "";
+        int Freq(string label) => frequency is not null && frequency.TryGetValue(label, out var count) ? count : 0;
+        var filtered = labels.Where(label => label.Length > 0 && label is not ("生活" or "工作") &&
+                (q.Length == 0 || label.Contains(q, StringComparison.OrdinalIgnoreCase)))
+            .Distinct(StringComparer.Ordinal);
+        var ordered = q.Length == 0
+            ? filtered.OrderByDescending(Freq).ThenBy(label => label, StringComparer.Ordinal)
+            : filtered.OrderBy(label => label.StartsWith(q, StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+                .ThenByDescending(Freq)
+                .ThenBy(label => label.Length).ThenBy(label => label, StringComparer.Ordinal);
+        return max is { } limit ? ordered.Take(limit).ToArray() : ordered.ToArray();
+    }
+
+    /// <summary>Whether a "#query" can be offered as a new label to create.</summary>
+    public static bool CanCreateLabel(string query, IEnumerable<string> existing)
+    {
+        var name = (query ?? "").Trim();
+        if (name.Length is 0 or > 64 || name is "生活" or "工作") return false;
+        if (name.Any(ch => char.IsControl(ch) || char.IsWhiteSpace(ch) || IsHash(ch))) return false;
+        return !existing.Any(label => string.Equals(label, name, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>Removes the active "#query" token from the input when a tag is chosen into the selected-tag chips.</summary>
+    public static (string Text, int Caret) RemoveActiveQuery(string text, int start, int caret)
+    {
+        var head = text[..start];
+        var tail = text[caret..];
+        if (head.Length > 0 && char.IsWhiteSpace(head[^1]) && tail.Length > 0 && char.IsWhiteSpace(tail[0]))
+            tail = tail[1..];
+        return (head + tail, head.Length);
+    }
 
     /// <summary>Puts "#label " in place of the query being typed; returns the new text and caret.</summary>
     public static (string Text, int Caret) Accept(string text, int start, int caret, string label)

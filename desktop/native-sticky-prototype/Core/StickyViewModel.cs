@@ -14,6 +14,9 @@ public sealed class StickyViewModel(LocalTodoClient client, DateOnly date, bool 
     private TodoDay? day;
     private IReadOnlyList<NativeNote> notes = [];
     private string[] labels = [];
+    private readonly List<string> selectedNoteLabels = [];
+    private readonly Dictionary<string, int> serverLabelFrequencies = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> localLabelFrequencies = new(StringComparer.Ordinal);
     private bool busy, writing, notesTab, completedExpanded, noteWork, offline;
     private string todoDraft="", noteDraft="";
     private string draft {get=>notesTab?noteDraft:todoDraft;set{if(notesTab)noteDraft=value;else todoDraft=value;}}
@@ -53,8 +56,55 @@ public sealed class StickyViewModel(LocalTodoClient client, DateOnly date, bool 
     public IReadOnlyList<NativeTodo> PendingItems => day?.Items.Where(row => !row.Completed && MatchesTag(row)).ToArray() ?? [];
     public IReadOnlyList<NativeTodo> CompletedItems => day?.Items.Where(row => row.Completed && MatchesTag(row)).ToArray() ?? [];
     public IReadOnlyList<NativeNote> Notes => notes;
-    /// <summary>Existing, unarchived labels offered after "#" in the note box.</summary>
+    /// <summary>Existing, unarchived labels offered in the note box.</summary>
     public IReadOnlyList<string> Labels => labels;
+    /// <summary>Labels explicitly chosen for the current note draft.</summary>
+    public IReadOnlyList<string> SelectedNoteLabels => selectedNoteLabels.ToArray();
+    public bool HasSelectedNoteLabels => selectedNoteLabels.Count > 0;
+    public IReadOnlyDictionary<string, int> LabelFrequencies
+    {
+        get
+        {
+            var counts = new Dictionary<string, int>(serverLabelFrequencies, StringComparer.Ordinal);
+            foreach (var note in notes)
+            {
+                if (note.Labels is null) continue;
+                foreach (var tag in note.Labels)
+                    if (tag is not ("生活" or "工作")) counts[tag] = counts.GetValueOrDefault(tag) + 1;
+            }
+            foreach (var (tag, count) in localLabelFrequencies)
+                counts[tag] = counts.GetValueOrDefault(tag) + count;
+            return counts;
+        }
+    }
+    public void SelectNoteLabel(string label)
+    {
+        if (string.IsNullOrWhiteSpace(label) || label is "生活" or "工作") return;
+        if (selectedNoteLabels.Contains(label, StringComparer.Ordinal)) return;
+        selectedNoteLabels.Add(label);
+        Changed(nameof(SelectedNoteLabels));
+        Changed(nameof(HasSelectedNoteLabels));
+    }
+    public void ToggleNoteLabel(string label)
+    {
+        if (string.IsNullOrWhiteSpace(label) || label is "生活" or "工作") return;
+        if (!selectedNoteLabels.Remove(label)) selectedNoteLabels.Add(label);
+        Changed(nameof(SelectedNoteLabels));
+        Changed(nameof(HasSelectedNoteLabels));
+    }
+    public void RemoveNoteLabel(string label)
+    {
+        if (!selectedNoteLabels.Remove(label)) return;
+        Changed(nameof(SelectedNoteLabels));
+        Changed(nameof(HasSelectedNoteLabels));
+    }
+    public void ClearSelectedNoteLabels()
+    {
+        if (selectedNoteLabels.Count == 0) return;
+        selectedNoteLabels.Clear();
+        Changed(nameof(SelectedNoteLabels));
+        Changed(nameof(HasSelectedNoteLabels));
+    }
     public int PendingCount => day?.Items.Count(row => !row.Completed && MatchesTag(row)) ?? 0;
     public int CompletedCount => day?.Items.Count(row => row.Completed && MatchesTag(row)) ?? 0;
     public int NoteCount => notes.Count;
@@ -110,10 +160,41 @@ public sealed class StickyViewModel(LocalTodoClient client, DateOnly date, bool 
     /// <summary>Labels are optional: a failed read leaves "#" without suggestions and keeps the typed text.</summary>
     public async Task LoadLabelsAsync()
     {
-        try { labels = await client.AvailableLabelsAsync(); }
+        try
+        {
+            var (loaded, frequencies) = await client.ReadLabelsAsync();
+            labels = loaded;
+            serverLabelFrequencies.Clear();
+            foreach (var (name, count) in frequencies) serverLabelFrequencies[name] = count;
+        }
         catch (Exception error) when (error is LocalTodoApiException or InvalidDataException or KeyNotFoundException or
             InvalidOperationException or JsonException) { return; }
         Changed(nameof(Labels));
+        Changed(nameof(LabelFrequencies));
+    }
+    public async Task<string?> CreateNoteLabelAsync(string rawName)
+    {
+        var name = (rawName ?? "").Trim();
+        if (name.Length is 0 or > 64 || name is "生活" or "工作") return null;
+        var existing = labels.FirstOrDefault(label => string.Equals(label, name, StringComparison.OrdinalIgnoreCase));
+        if (existing is not null) return existing;
+        string? created = null;
+        var ok = await RunAsync(async () =>
+        {
+            created = await client.CreateLabelAsync(name);
+            if (!labels.Contains(created, StringComparer.Ordinal))
+                labels = labels.Append(created).ToArray();
+            status = "";
+        }, queue: true);
+        if (ok && created is not null) Changed(nameof(Labels));
+        return ok ? created : null;
+    }
+    public async Task<bool> CreateAndSelectNoteLabelAsync(string rawName)
+    {
+        var created = await CreateNoteLabelAsync(rawName);
+        if (created is null) return false;
+        SelectNoteLabel(created);
+        return true;
     }
     public Task AddAsync() => day is null ? Task.CompletedTask : RunAsync(async () =>
     {
@@ -124,18 +205,27 @@ public sealed class StickyViewModel(LocalTodoClient client, DateOnly date, bool 
         status = saved.Original.TryGetProperty("tag_error", out var error) && error.ValueKind == JsonValueKind.String
             ? TagNotSavedHint : "";
     }, queue: true);
-    /// <summary>Saves the box as a note in the chosen category; recognised "#标签" become labels and leave the text.</summary>
+    /// <summary>Saves the box as a note in the chosen category; recognised "#标签" and selected chips become labels.</summary>
     public async Task AddNoteAsync()
     {
         if (!CanInteract) return;
         var original=noteDraft;
         var selectedCategory=category;
+        var chosen = selectedNoteLabels.ToArray();
         if (labels.Length == 0 && original.IndexOfAny(['#', '＃']) >= 0) await LoadLabelsAsync();
         await RunAsync(async () => {
-            var (text, tags) = NoteTags.Extract(original, labels);
-            if(selectedCategory is not ("工作" or "生活"))tags=tags.Append(selectedCategory).Distinct().ToArray();
+            var (text, extracted) = NoteTags.Extract(original, labels);
+            var tags = chosen.Concat(extracted).Distinct(StringComparer.Ordinal).ToArray();
+            if(selectedCategory is not ("工作" or "生活"))tags=tags.Append(selectedCategory).Distinct(StringComparer.Ordinal).ToArray();
             var saved = await client.CreateNoteAsync(Date, text, selectedCategory=="工作" ? "work" : "life", tags);
-            if (noteDraft == original){noteDraft="";SavedNoteDraft=PersistNote?.Invoke("")==true;Changed(nameof(Draft));Changed(nameof(HasDraft));}
+            foreach (var tag in tags)
+                if (tag is not ("生活" or "工作")) localLabelFrequencies[tag] = localLabelFrequencies.GetValueOrDefault(tag) + 1;
+            if (noteDraft == original){
+                noteDraft="";SavedNoteDraft=PersistNote?.Invoke("")==true;
+                selectedNoteLabels.Clear();
+                Changed(nameof(Draft));Changed(nameof(HasDraft));
+                Changed(nameof(SelectedNoteLabels));Changed(nameof(HasSelectedNoteLabels));
+            }
             notes = notes.Where(note => note.Id != saved.Id).Append(saved)
                 .OrderBy(note => note.CreatedAt ?? DateTimeOffset.MaxValue).ThenBy(note => note.Id, StringComparer.Ordinal).ToArray();
             status = saved.PendingWebsite ? "已存本机，网站尚未确认。将自动重试。" : "";

@@ -26,6 +26,7 @@ internal sealed partial class OriginalUiWindow
             if (method == "GET" && path.StartsWith("/todos?date=", StringComparison.Ordinal))
                 return window.ReadWidgetRows(path[12..]);
             if (method == "GET" && path == "/note-entries/labels") return window.WebsiteCallAsync("labels", null);
+            if (method == "POST" && path == "/note-entries/labels" && body is {} labelValue) return window.WebsiteCallAsync("createLabel", labelValue);
             if (method == "GET" && path.StartsWith("/note-entries?date=", StringComparison.Ordinal))
             {
                 var values = path[19..].Split("&category=");

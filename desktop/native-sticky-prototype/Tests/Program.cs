@@ -341,6 +341,35 @@ Check(tagged.GetProperty("text").GetString() == "想到一个选题 #旧标签" 
     tagModel.Labels.SequenceEqual(new[] { "散步", "想法池" }) && tagModel.Notes.Single().Time == "20:00",
     "a note saves recognised #tags as labels after the category, never an archived one, and shows its Beijing time");
 
+// Frequency sorting, multi-select chips, and creating new labels via #query.
+var freq = new Dictionary<string, int>(StringComparer.Ordinal) { ["想法池"] = 5, ["散步"] = 2 };
+Check(NoteTags.Suggest("", new[] { "读书", "散步", "想法池", "生活", "工作" }, freq, max: null).SequenceEqual(new[] { "想法池", "散步", "读书" }),
+    "empty query lists all custom labels sorted by frequency descending");
+Check(NoteTags.CanCreateLabel("新灵感", new[] { "散步", "想法池" }) && !NoteTags.CanCreateLabel("散步", new[] { "散步" }) && !NoteTags.CanCreateLabel("生活", Array.Empty<string>()),
+    "CanCreateLabel allows novel custom labels and rejects existing or built-in names");
+Check(NoteTags.RemoveActiveQuery("今天 #新灵感", 3, 7) == ("今天 ", 3),
+    "RemoveActiveQuery strips active #query without losing surrounding text");
+var multiTransport = new ScriptedTransport((path, method, body) => (method, path) switch
+{
+    ("GET", "/note-entries/labels") => JsonSerializer.SerializeToElement(new { labels = new[] { new { name = "散步", count = 2 }, new { name = "想法池", count = 5 } }, archived_labels = Array.Empty<object>() }),
+    ("POST", "/note-entries/labels") => JsonSerializer.SerializeToElement(new { name = body!.Value.GetProperty("name").GetString(), created_at = "2026-11-11T12:00:00.000Z" }),
+    ("GET", _) => Day(Row()),
+    _ => JsonSerializer.SerializeToElement(new { id = path["/note-entries/".Length..], version = 1, text = body!.Value.GetProperty("text").GetString(),
+        category = body.Value.GetProperty("category").GetString(), labels = body.Value.GetProperty("labels"), created_at = "2026-11-11T12:00:00.000Z" })
+});
+var multiModel = new StickyViewModel(new LocalTodoClient(multiTransport), date);
+await multiModel.RefreshAsync();
+await multiModel.LoadLabelsAsync();
+multiModel.NotesTab = true;
+multiModel.ToggleNoteLabel("想法池");
+Check(await multiModel.CreateAndSelectNoteLabelAsync("新灵感"), "creating a new label succeeds and selects it");
+Check(multiModel.SelectedNoteLabels.SequenceEqual(new[] { "想法池", "新灵感" }), "multi-select keeps both existing and newly created labels");
+multiModel.Draft = "带多标签的碎碎念";
+await multiModel.AddNoteAsync();
+var multiPut = multiTransport.Calls.Last(call => call.Method == "PUT").Body!.Value;
+Check(multiPut.GetProperty("labels").EnumerateArray().Select(label => label.GetString()).SequenceEqual(new[] { "生活", "想法池", "新灵感" }) &&
+    !multiModel.HasSelectedNoteLabels, "saving a note sends all selected labels and clears the selected chips");
+
 for (var mask = 0; mask < 16; mask++)
 {
     var supported = (mask & 1) != 0; var highContrast = (mask & 2) != 0;

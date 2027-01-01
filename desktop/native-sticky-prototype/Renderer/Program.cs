@@ -25,11 +25,12 @@ internal static class Program
     private const double Margin = 56; // wallpaper around a 336 x 448 widget: 448 x 560 scenes
     private static readonly DateOnly Day = new(2026, 12, 2);
     private static readonly FontFamily Ui = new("Segoe UI, Microsoft YaHei UI");
+    private static bool baselineMode;
 
     [STAThread]
     private static int Main(string[] args)
     {
-        if(args is ["--baseline",var directory]) { Directory.CreateDirectory(directory); NativeScenes(directory,true); return 0; }
+        if(args is ["--baseline",var directory]) { baselineMode = true; Directory.CreateDirectory(directory); NativeScenes(directory,true); return 0; }
         if (args is ["--check-dwm"]) return CheckDwm();
         if (args.Length != 1 || !Path.IsPathFullyQualified(args[0])) throw new ArgumentException("Provide a fresh absolute output directory.");
         if (Directory.Exists(args[0])) throw new IOException("Output directory already exists; nothing overwritten.");
@@ -43,8 +44,17 @@ internal static class Program
             model.CompletedExpanded = true; view.SyncPin(true); }), dark: true));
         Keep("4-收起胶囊.png", "收起后的胶囊（上浅下深）", Capsules());
         Keep("5-更多菜单.png", "“⋯”菜单", Render(View(dark: false), dark: false, Menu));
-        Keep("6-碎碎念-输入标签.png", "碎碎念里输入 #，只列已有标签", Render(View(dark: false, setup: (_, view) => {
-            view.ShowNotes(true); view.Model.Draft = "选题会上想到的 #想"; }), dark: false, Tags));
+        Keep("6-碎碎念-输入标签.png", "碎碎念下方标签面板（已选可取消、多选、#搜索与新建）", Render(View(dark: false, setup: (model, view) => {
+            view.ShowNotes(true);
+            model.LoadLabelsAsync().GetAwaiter().GetResult();
+            var toggle = model.GetType().GetMethod("ToggleNoteLabel");
+            if (toggle is null)
+            {
+                if (!baselineMode) throw new InvalidOperationException("Missing StickyViewModel.ToggleNoteLabel");
+            }
+            else toggle.Invoke(model, ["想法池"]);
+            model.Draft = "选题会上想到的 #想";
+        }), dark: false, Tags));
         Keep("7-离线图标悬停.png", "离线：小图标，悬停才出说明", Render(View(dark: false, setup: (model, _) => model.SetOffline(true)), dark: false, OfflineTip));
         Keep("8-深色-碎碎念.png", "深色 · 碎碎念（工作）", Render(View(dark: true, setup: (model, view) => { view.ShowNotes(true); model.NoteWork = true; }), dark: true));
         Keep("9-高对比度.png", "高对比度（系统颜色）", Render(View(dark: false, contrast: true), dark: false));
@@ -106,6 +116,26 @@ internal static class Program
         var hwnd=new WindowInteropHelper(widget).Handle;
         dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application",true)!)!;
         try {
+            if (!baselineMode)
+            {
+                widget.SetAppearance(WidgetAppearance.Light);
+                var work = SystemParameters.WorkArea;
+                widget.Left = work.Left + 80;
+                widget.Top = Math.Max(work.Top, work.Bottom - widget.Height - 8);
+                var view = (GlassTodoView)widget.Content;
+                view.ShowNotes(true);
+                model.LoadLabelsAsync().GetAwaiter().GetResult();
+                var box = (TextBox)view.FindName("DraftBox");
+                box.Focus();
+                model.Draft = "底边防裁切 #想";
+                box.CaretIndex = box.Text.Length;
+                view.GetType().GetMethod("OpenTagPicker")?.Invoke(view, null);
+                Flush();
+                CaptureArea(output, "真实弹窗-底部防裁切.png", 0, 0, DeskWidth(), DeskHeight());
+                model.Draft = "";
+                view.ShowNotes(false);
+                Flush();
+            }
             foreach(bool dark in new[]{false,true}){
                 widget.SetAppearance(dark?WidgetAppearance.Dark:WidgetAppearance.Light);
                 var theme=dark?"深":"浅";
@@ -270,12 +300,36 @@ internal static class Program
     {
         var composer = (FrameworkElement)view.FindName("Composer");
         var list = (ListBox)view.FindName("TagList");
+        // Reflection keeps this recorder buildable against the original 3.5 binaries;
+        // outside --baseline, the real UpdateTagSuggestions binding must populate existing + create items.
+        var itemType = typeof(GlassTodoView).Assembly.GetType("Haoduoyu.NativeSticky.TagSuggestionItem");
+        if (itemType is not null)
+        {
+            var box = (TextBox)view.FindName("DraftBox");
+            box.CaretIndex = box.Text.Length;
+            var update = typeof(GlassTodoView).GetMethod("UpdateTagSuggestions", [typeof(bool)])
+                ?? throw new InvalidOperationException("Missing GlassTodoView.UpdateTagSuggestions(bool)");
+            update.Invoke(view, [true]);
+            var rendered = list.Items.Cast<object>().ToArray();
+            var isCreateProp = itemType.GetProperty("IsCreate")
+                ?? throw new InvalidOperationException("Missing TagSuggestionItem.IsCreate");
+            var existingCount = rendered.Count(item => !(bool)isCreateProp.GetValue(item)!);
+            var createCount = rendered.Count(item => (bool)isCreateProp.GetValue(item)!);
+            if (existingCount == 0 || createCount == 0)
+                throw new InvalidOperationException($"Expected existing and create tag items, got existing={existingCount}, create={createCount}");
+            list.SelectedIndex = 0;
+            var panel = Lift(view, "TagPopup", "TagPanel");
+            var origin = Corner(composer, scene, 0, 1);
+            Place(scene, panel, origin.X - 8, origin.Y - 2);
+            return;
+        }
+        if (!baselineMode) throw new InvalidOperationException("Missing Haoduoyu.NativeSticky.TagSuggestionItem");
         list.ItemsSource = NoteTags.Suggest("想", PreviewTransport.Labels);
         list.SelectedIndex = 0;
-        var panel = Lift(view, "TagPopup", "TagPanel");
-        var size = Measure(panel);
-        var origin = Corner(composer, scene, 0, 0);
-        Place(scene, panel, origin.X - 8, origin.Y + 4 - size.Height);
+        var legacyPanel = Lift(view, "TagPopup", "TagPanel");
+        var size = Measure(legacyPanel);
+        var legacyOrigin = Corner(composer, scene, 0, 0);
+        Place(scene, legacyPanel, legacyOrigin.X - 8, legacyOrigin.Y + 4 - size.Height);
     }
 
     private static void OfflineTip(Canvas scene, GlassTodoView view)

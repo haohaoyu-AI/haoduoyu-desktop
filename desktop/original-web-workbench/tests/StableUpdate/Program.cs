@@ -99,13 +99,13 @@ internal static class Program
             throw new IOException("Recording or current Windows credential did not survive the upgrade");
         if (phase=="verify-recording") {
             if(Environment.GetEnvironmentVariable("GITHUB_EVENT_NAME")!="pull_request")keys.Delete(list.Current);
-            Console.WriteLine("3.13.1 read back the 3.12.3 recording, identical MP3 and selected Windows credential.");
+            Console.WriteLine("3.13.2 read back the 3.12.3 recording, identical MP3 and selected Windows credential.");
         }
         return 0;
     }
     static void CheckFailedUpdateRelaunch(string installedDirectory,string workspace){
         string directory=Directory.CreateDirectory(Path.Combine(workspace,"Updates")).FullName;
-        var installed=Version.Parse("3.13.1");
+        var installed=Version.Parse("3.13.2");
         var next=new Version(installed.Major,installed.Minor,installed.Build+1);
         string msi=Path.Combine(directory,$"Haoduoyu.Desktop-{next}-win-x64.msi");
         string evidence=Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!,"update-evidence");
@@ -134,7 +134,7 @@ internal static class Program
                     File.Exists(msi)!=locked || (!locked && !File.Exists(msi+".failed")))
                     throw new IOException("Installed workspace did not reopen with a retry action and matching failure: "+error);
                 Shot(evidence,locked?"10-failed-locked-reopened":"10-failed-msi-reopened");
-                Console.WriteLine("Installed 3.13.1 reopened with 再试一次: "+error);
+                Console.WriteLine("Installed 3.13.2 reopened with 再试一次: "+error);
             }finally{if(reopened is {HasExited:false}){reopened.Kill();reopened.WaitForExit();}reopened?.Dispose();}
         }
         File.Delete(msi);
@@ -173,7 +173,7 @@ internal static class Program
                     loginLoaded=await core.ExecuteScriptAsync("!!document.querySelector('#login-form')")=="true";
             };
         };
-        var fixture=new UpdateReleaseFixture(msi,"3.12.3","3.13.1"){Newer=true};
+        var fixture=new UpdateReleaseFixture(msi,"3.12.3","3.13.2"){Newer=true};
         using var http=new HttpClient(fixture);
         window.Loaded+=async (_,_)=>{
             try{
@@ -183,7 +183,7 @@ internal static class Program
                 using var menu=new Forms.ContextMenuStrip();
                 window.AddUpdateMenuItem(menu);
                 if(menu.Items.Count==0 || !menu.Items[0].Enabled)throw new IOException("No tray update entry");
-                await Wait(()=>loginLoaded && card.Install.IsVisible && card.Message.Text=="3.12.3 → 3.13.1");
+                await Wait(()=>loginLoaded && card.Install.IsVisible && card.Message.Text=="3.12.3 → 3.13.2");
                 // 3.11.10 起更新条自己占一行，不再盖在网页上面。
                 if(window.Ready.IsCompletedSuccessfully || Grid.GetRow(card)!=1)throw new IOException("Expected login above update card: ready "+window.Ready.Status+", row "+Grid.GetRow(card));
                 if(fixture.Downloads!=1)throw new IOException("Published updater download count: "+fixture.Downloads);
