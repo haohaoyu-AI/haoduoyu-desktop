@@ -287,6 +287,8 @@ internal static class Program
         var itemType = typeof(GlassTodoView).Assembly.GetType("Haoduoyu.NativeSticky.TagSuggestionItem");
         if (itemType is not null)
         {
+            var box = (TextBox)view.FindName("DraftBox");
+            box.CaretIndex = box.Text.Length;
             var update = typeof(GlassTodoView).GetMethod("UpdateTagSuggestions", [typeof(bool)])
                 ?? throw new InvalidOperationException("Missing GlassTodoView.UpdateTagSuggestions(bool)");
             update.Invoke(view, [true]);

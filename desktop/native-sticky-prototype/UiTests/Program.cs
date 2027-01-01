@@ -237,7 +237,12 @@ internal static class Program
         {
             ("甲扩", "旧稿 #甲扩", () => { box.Text = "旧稿 #甲扩乙"; box.CaretIndex = box.Text.Length; }, "expanding #甲扩 to #甲扩乙"),
             ("甲同位", "旧稿 #甲同位", () => { box.SelectAll(); box.SelectedText = "新稿 #甲同位 说明"; }, "same-position same-token replacement"),
-            ("甲撤销", "旧稿 #甲撤销", () => { box.Text = "旧稿 #甲撤销 改"; box.Undo(); }, "undo restoring text")
+            ("甲撤销", "旧稿 #甲撤销", () => {
+                box.CaretIndex = box.Text.Length;
+                box.SelectedText = " 改";
+                Check(box.Text == "旧稿 #甲撤销 改" && box.CanUndo, "undo test mutated text and has CanUndo");
+                Check(box.Undo() && box.Text == "旧稿 #甲撤销", "Undo restored initial text before async create settled");
+            }, "undo restoring text")
         })
         {
             box.Focus();
