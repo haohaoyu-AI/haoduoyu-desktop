@@ -326,8 +326,8 @@ internal static class Program
         transport.ExtraLabels = Enumerable.Range(1, 15).Select(i => $"长列表{i:D2}").ToArray();
         await model.LoadLabelsAsync();
         var prevTop = window.Top;
-        var work = SystemParameters.WorkArea;
-        window.Top = Math.Max(work.Top, work.Bottom - window.Height - 8);
+        var popupWorkArea = SystemParameters.WorkArea;
+        window.Top = Math.Max(popupWorkArea.Top, popupWorkArea.Bottom - window.Height - 8);
         box.Focus();
         box.Text = "长列表保留草稿";
         box.CaretIndex = box.Text.Length;
@@ -339,8 +339,8 @@ internal static class Program
         var panelTopLeft = panel.PointToScreen(new Point(0, 0));
         var panelBottom = panelTopLeft.Y / dpi.DpiScaleY + panel.ActualHeight;
         var panelTop = panelTopLeft.Y / dpi.DpiScaleY;
-        Check(panelTop >= work.Top - 2 && panelBottom <= work.Bottom + 2,
-            $"real Popup stays within work area near bottom edge (top={panelTop:F1}, bottom={panelBottom:F1}, work={work.Top:F1}..{work.Bottom:F1})");
+        Check(panelTop >= popupWorkArea.Top - 2 && panelBottom <= popupWorkArea.Bottom + 2,
+            $"real Popup stays within work area near bottom edge (top={panelTop:F1}, bottom={panelBottom:F1}, work={popupWorkArea.Top:F1}..{popupWorkArea.Bottom:F1})");
         var scrollViewer = Descendants<ScrollViewer>(tagList).First();
         Check(scrollViewer.ScrollableHeight > 0, "long-list TagList is scrollable");
         var wheelEvent = new MouseWheelEventArgs(Mouse.PrimaryDevice, 0, -120) { RoutedEvent = UIElement.MouseWheelEvent };
@@ -348,17 +348,24 @@ internal static class Program
         view.UpdateLayout();
         Check(scrollViewer.VerticalOffset > 0, "mouse wheel scrolls long-list TagList");
         var vBar = Descendants<ScrollBar>(tagList).First(b => b.Orientation == Orientation.Vertical);
+        var vThumb = Descendants<Thumb>(vBar).FirstOrDefault() as UIElement ?? vBar;
         var barDown = new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = UIElement.PreviewMouseLeftButtonDownEvent };
-        vBar.RaiseEvent(barDown);
-        Check(!barDown.Handled && tags.IsOpen, "TagListPressed does not intercept ScrollBar press and keeps Popup open");
+        vThumb.RaiseEvent(barDown);
+        Check(!barDown.Handled && tags.IsOpen, "TagListPressed does not intercept ScrollBar Thumb tunnel and keeps Popup open");
         tagList.SelectedIndex = 0;
         Press(box, Key.Up);
         var lastIndex = tagList.Items.Count - 1;
         var lastItem = (TagSuggestionItem)tagList.Items[lastIndex];
         Check(tagList.SelectedIndex == lastIndex, "keyboard Up from first item reaches last item");
-        await view.PickTagItemAsync(lastItem);
-        Check(model.SelectedNoteLabels.Contains(lastItem.Name) && box.Text == "长列表保留草稿",
-            "picking last item selects it while preserving draft text");
+        tagList.ScrollIntoView(lastItem);
+        view.UpdateLayout();
+        var lastContainer = (ListBoxItem)tagList.ItemContainerGenerator.ContainerFromIndex(lastIndex);
+        Check(lastContainer is not null, "last item container is realized after scrolling into view");
+        var clickLast = new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = UIElement.PreviewMouseLeftButtonUpEvent };
+        lastContainer!.RaiseEvent(clickLast);
+        await Until(() => model.SelectedNoteLabels.Contains(lastItem.Name), "clicking last item container selects it");
+        Check(clickLast.Handled && box.Text == "长列表保留草稿",
+            "clicking last item container selects it while preserving draft text");
         Press(box, Key.Escape);
         transport.ExtraLabels = [];
         window.Top = prevTop;
