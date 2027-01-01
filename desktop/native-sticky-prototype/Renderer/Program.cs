@@ -44,7 +44,10 @@ internal static class Program
         Keep("4-收起胶囊.png", "收起后的胶囊（上浅下深）", Capsules());
         Keep("5-更多菜单.png", "“⋯”菜单", Render(View(dark: false), dark: false, Menu));
         Keep("6-碎碎念-输入标签.png", "碎碎念下方标签面板（已选可取消、多选、#搜索与新建）", Render(View(dark: false, setup: (model, view) => {
-            view.ShowNotes(true); model.ToggleNoteLabel("想法池"); model.Draft = "选题会上想到的 #想"; }), dark: false, Tags));
+            view.ShowNotes(true);
+            model.GetType().GetMethod("ToggleNoteLabel")?.Invoke(model, ["想法池"]);
+            model.Draft = "选题会上想到的 #想";
+        }), dark: false, Tags));
         Keep("7-离线图标悬停.png", "离线：小图标，悬停才出说明", Render(View(dark: false, setup: (model, _) => model.SetOffline(true)), dark: false, OfflineTip));
         Keep("8-深色-碎碎念.png", "深色 · 碎碎念（工作）", Render(View(dark: true, setup: (model, view) => { view.ShowNotes(true); model.NoteWork = true; }), dark: true));
         Keep("9-高对比度.png", "高对比度（系统颜色）", Render(View(dark: false, contrast: true), dark: false));
@@ -270,15 +273,28 @@ internal static class Program
     {
         var composer = (FrameworkElement)view.FindName("Composer");
         var list = (ListBox)view.FindName("TagList");
-        var selected = view.Model.SelectedNoteLabels.ToHashSet(StringComparer.Ordinal);
-        var items = NoteTags.Suggest("想", PreviewTransport.Labels, view.Model.LabelFrequencies, max: null)
-            .Select(name => new TagSuggestionItem(name, selected.Contains(name)))
-            .Append(new TagSuggestionItem("想", Selected: false, IsCreate: true)).ToArray();
-        list.ItemsSource = items;
+        // Reflection keeps this recorder buildable against the original 3.5 binaries.
+        var itemType = typeof(GlassTodoView).Assembly.GetType("Haoduoyu.NativeSticky.TagSuggestionItem");
+        if (itemType is not null)
+        {
+            var selectedProp = view.Model.GetType().GetProperty("SelectedNoteLabels");
+            var selected = (selectedProp?.GetValue(view.Model) as IEnumerable<string> ?? []).ToHashSet(StringComparer.Ordinal);
+            var matches = NoteTags.Suggest("想", PreviewTransport.Labels);
+            var items = matches.Select(name => Activator.CreateInstance(itemType, name, selected.Contains(name), false)!)
+                .Append(Activator.CreateInstance(itemType, "想", false, true)!).ToArray();
+            list.ItemsSource = items;
+            list.SelectedIndex = 0;
+            var panel = Lift(view, "TagPopup", "TagPanel");
+            var origin = Corner(composer, scene, 0, 1);
+            Place(scene, panel, origin.X - 8, origin.Y - 2);
+            return;
+        }
+        list.ItemsSource = NoteTags.Suggest("想", PreviewTransport.Labels);
         list.SelectedIndex = 0;
-        var panel = Lift(view, "TagPopup", "TagPanel");
-        var origin = Corner(composer, scene, 0, 1);
-        Place(scene, panel, origin.X - 8, origin.Y - 2);
+        var legacyPanel = Lift(view, "TagPopup", "TagPanel");
+        var size = Measure(legacyPanel);
+        var legacyOrigin = Corner(composer, scene, 0, 0);
+        Place(scene, legacyPanel, legacyOrigin.X - 8, legacyOrigin.Y + 4 - size.Height);
     }
 
     private static void OfflineTip(Canvas scene, GlassTodoView view)
