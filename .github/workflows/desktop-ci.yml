@@ -430,6 +430,7 @@ jobs:
       - name: Walk through the reading widget after a fresh install, after upgrading a published version and after going back
         env:
           GH_TOKEN: ${{ github.token }}
+          READING_SITE: ${{ matrix.site }}
           READING_SITE_FITS: ${{ matrix.fits }}
         run: ./desktop/original-web-workbench/packaging/Test-ReadingWidget.ps1 -Package "$env:RUNNER_TEMP/desktop-package/msi" -Website "$env:GITHUB_WORKSPACE/reading-website" -Evidence "$env:RUNNER_TEMP/reading-evidence" -From "${{ matrix.from || '3.12.3' }}" -Part "${{ matrix.part || 'widget' }}"
       - uses: actions/upload-artifact@v4
