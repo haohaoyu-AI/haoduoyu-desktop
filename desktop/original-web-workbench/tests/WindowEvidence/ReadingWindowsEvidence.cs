@@ -313,6 +313,19 @@ internal static partial class ReadingEvidence
             await Eval(Reading,"window.__hdyIdleResult='';Promise.resolve(window.readingClose()).then(r=>{window.__hdyIdleResult=String(r)});true");
             await Reach(Reading,"window.__hdyIdleResult!==''","406 重开调用 readingClose 返回结果",5);
             Check((await Eval(Reading,"window.__hdyIdleResult")).GetString()=="idle","406 真实关窗重开后 readingClose 返回 idle");
+            await Eval(Reading,"window.__hdyFocusCheck=null;Promise.all([fetch('/__fixture/focus').then(r=>r.json()),fetch('/api/v1/focus/current',{credentials:'same-origin',headers:{'X-Focus-Check':'verify'}}).then(r=>r.json())]).then(([log,cur])=>{window.__hdyFocusCheck=JSON.stringify({log,cur:cur?.data?.session??null});});true");
+            await Reach(Reading,"window.__hdyFocusCheck!==null","406 读取隔离服务 focus 记录与 current 状态",5);
+            var focusJson=JsonDocument.Parse((await Eval(Reading,"window.__hdyFocusCheck")).GetString()!).RootElement;
+            var logArr=focusJson.GetProperty("log");
+            Check(logArr.GetArrayLength()==2,"406 隔离服务仅收到 2 次 focus POST（1 次开始 + 1 次结束，重开未补发）："+logArr.GetRawText());
+            var startEv=logArr[0]; var endEv=logArr[1];
+            Check(startEv.GetProperty("path").GetString()=="/api/v1/focus/sessions" && startEv.GetProperty("status").GetString()=="running" &&
+                endEv.GetProperty("path").GetString()==$"/api/v1/focus/sessions/{startEv.GetProperty("id").GetString()}/finish" &&
+                endEv.GetProperty("status").GetString()=="finished" &&
+                endEv.GetProperty("id").GetString()==startEv.GetProperty("id").GetString() &&
+                endEv.GetProperty("focused_seconds").GetDouble()>=0 && endEv.GetProperty("focused_seconds").GetDouble()<60,
+                "406 同一会话 id 仅一次 running -> finished 且时长合理："+logArr.GetRawText());
+            Check(focusJson.GetProperty("cur").ValueKind==JsonValueKind.Null,"406 关窗重开后 /api/v1/focus/current 为空");
         }
 
         // 9 退出登录，两个窗口里的书都收走。

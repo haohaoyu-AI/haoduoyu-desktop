@@ -60,6 +60,7 @@ if (!records) for (const s of states.values()) await env.READING_DB.prepare(`INS
   .bind(owner, s.id, Number(s.saved), s.chapter, s.offset, s.progress, s.updatedAt, s.revision).all();
 const asked = new Map();
 let progress = [];
+let focusLog = [];
 async function body(req) {
   const parts = [];
   for await (const part of req) parts.push(part);
@@ -106,15 +107,17 @@ const server = createServer({pfx: await readFile(resolve(temp, 'website-test.pfx
     // 每走一步都换一个新的网站进程。上一步留在资料里的登录照样算数，和真网站上升级后不用重新登录一样。
     if (req.headers.cookie) req.headers.cookie = req.headers.cookie.split(/;\s*/).map(item => item.startsWith(cookieName) ? session.cookie : item).join('; ');
     if (path === '/__fixture/progress') return reply(res, progress);
+    if (path === '/__fixture/focus') return reply(res, focusLog);
     if (path === '/__fixture/record') { setRecord(url.searchParams.has('reading'), url.searchParams.get('title') || undefined); return reply(res, {}); }
     if (path === '/__fixture/records') return reply(res, records);
     if ([chat, chat + '/ready', chat + '/cancel'].includes(path)) return await companion(req, res, url);
     const read = ['GET', 'HEAD'].includes(req.method);
     const state = req.method === 'PUT' && path.startsWith('/api/reading/state/');
     const sync = records && req.method === 'PUT' && path === '/api/reading/sync';
-    if (!read && !state && !sync) return reply(res, {error: {code: 'FORBIDDEN'}}, 403);
+    const focus = process.env.READING_SITE === '406' && req.method === 'POST' && /^\/api\/v1\/focus\/sessions(?:\/[0-9a-f-]{36}\/finish)?$/i.test(path);
+    if (!read && !state && !sync && !focus) return reply(res, {error: {code: 'FORBIDDEN'}}, 403);
     if (path.startsWith('/api/reading/public/')) return res.writeHead(404).end();
-    const sent = state || sync ? await body(req) : undefined;
+    const sent = state || sync || focus ? await body(req) : undefined;
     const headers = new Headers();
     for (const [name, value] of Object.entries(req.headers)) if (!['host', 'connection', 'content-length'].includes(name)) headers.set(name, String(value));
     if (headers.get('x-reading-owner') === scope) headers.set('x-reading-owner', ownScope);
@@ -128,6 +131,11 @@ const server = createServer({pfx: await readFile(resolve(temp, 'website-test.pfx
       await writeFile(kept, JSON.stringify([...states]));
     }
     if (sync && result.ok) for (const event of JSON.parse(sent).events) if (event.id.startsWith('p:') && event.data) progress.push({id: event.id.slice(2), ...event.data});
+    if (focus) {
+      let d = null;
+      try { d = JSON.parse(data)?.data ?? null; } catch {}
+      focusLog.push({path, httpStatus: result.status, id: d?.id ?? null, status: d?.status ?? null, version: d?.version ?? null, focused_seconds: d?.focused_seconds ?? null});
+    }
     const out = Object.fromEntries(result.headers);
     if (path === '/api/reading/session' && result.ok) {
       const reply = JSON.parse(data);
