@@ -289,6 +289,26 @@ internal static class Program
         Check(box.Text == "同页新草稿" && !model.SelectedNoteLabels.Contains("丁清空"),
             "late create settling after same-page clear does not select into the new draft");
 
+        // 5) Non-empty full-text replacement (Ctrl+A + paste) while create is in-flight must not select old label
+        box.Text = "旧稿 #戊替换";
+        box.CaretIndex = box.Text.Length;
+        view.UpdateTagSuggestions();
+        Check(tagList.Items.Cast<TagSuggestionItem>().Single() is { Name: "戊替换", IsCreate: true },
+            "unique #戊替换 offers only IsCreate item");
+        var gate4 = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var entered4 = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        transport.LabelCreateGate = gate4;
+        transport.LabelCreateEntered = entered4;
+        Press(box, Key.Return);
+        await Until(() => entered4.Task.IsCompleted, "create POST for 戊替换 is in-flight");
+        model.ClearSelectedNoteLabels();
+        box.SelectAll();
+        box.SelectedText = "直接粘贴的非空新稿";
+        gate4.SetResult(true);
+        await Until(() => model.Labels.Contains("戊替换"), "replaced-draft label created on server");
+        Check(box.Text == "直接粘贴的非空新稿" && !model.SelectedNoteLabels.Contains("戊替换"),
+            "late create settling after Ctrl+A non-empty replacement does not select old label");
+
         box.Text = "";
         model.ClearSelectedNoteLabels();
         Click(Find<RadioButton>("TodoTab"));

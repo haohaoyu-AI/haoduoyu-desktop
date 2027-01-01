@@ -566,9 +566,10 @@ public partial class GlassTodoView : UserControl
                 if (Model.Status.Length > 0) Feedback(Model.Status, transient: true);
                 return;
             }
-            // If the user already submitted/cleared the draft or switched tabs while awaiting,
-            // never pollute the next draft or steal focus / reopen a closed popup.
+            // Validate draft epoch, active tab, AND that the original #query token is still intact
+            // BEFORE selecting the label or editing text (protects Ctrl+A paste / undo / clear).
             if (epoch != noteDraftEpoch || !Model.NotesTab) return;
+            if (expectedToken is not null && !MatchesOriginalHashToken(hashStart, hashEnd, expectedToken)) return;
             Model.SelectNoteLabel(created);
             StripOriginalHashToken(hashStart, hashEnd, expectedToken);
             UpdateSelectedTagsBar();
@@ -582,12 +583,17 @@ public partial class GlassTodoView : UserControl
         if (DraftBox.IsKeyboardFocusWithin)
             UpdateTagSuggestions(openWhenEmpty: TagPopup.IsOpen);
     }
+    private bool MatchesOriginalHashToken(int hashStart, int hashEnd, string expectedToken)
+    {
+        var current = DraftBox.Text;
+        return hashStart >= 0 && hashEnd >= hashStart && hashEnd <= current.Length &&
+            string.Equals(current[hashStart..hashEnd], expectedToken, StringComparison.Ordinal);
+    }
     private void StripOriginalHashToken(int hashStart, int hashEnd, string? expectedToken)
     {
-        if (expectedToken is null || hashStart < 0 || hashEnd < hashStart) return;
-        var current = DraftBox.Text;
-        if (hashEnd > current.Length || !string.Equals(current[hashStart..hashEnd], expectedToken, StringComparison.Ordinal))
+        if (expectedToken is null || !MatchesOriginalHashToken(hashStart, hashEnd, expectedToken))
             return;
+        var current = DraftBox.Text;
         var currentCaret = DraftBox.CaretIndex;
         var (nextText, _) = NoteTags.RemoveActiveQuery(current, hashStart, hashEnd);
         var removed = current.Length - nextText.Length;
