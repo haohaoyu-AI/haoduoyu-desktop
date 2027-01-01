@@ -241,8 +241,17 @@ internal static partial class ReadingEvidence
         await Until(()=>main.IsActive,"书架上点「工作台」，工作台到前面",8);
         Check(RoomWindow is {IsVisible:true} && (await Eval(Reading,"location.pathname==='/reading/'")).GetBoolean(),"书房还开着，停在书架");
 
-        // 8 关掉书房不影响工作台：验证 pending/idle/reject/timeout 返回契约，以及 900ms 延迟关窗（返回 finished）后立即退出（SettleReadingAsync）仍等待落盘完成且只触发一次。
+        // 8 关掉书房不影响工作台：若为新版 406（含 #timer 与真实 window.readingClose），先在替换 hook 前实测一次真实 #timer 点击与 CloseAsync 结束；再验证 pending/idle/reject/timeout 返回契约及 900ms 延迟关窗即退出。
         var closePageMethod=typeof(Haoduoyu.OriginalUi.OriginalUiWindow).Assembly.GetType("Haoduoyu.OriginalUi.ReadingPage")!.GetMethod("CloseAsync",StaticMembers)!;
+        if((await Eval(Reading,"!!document.querySelector('#timer') && typeof window.readingClose==='function'")).GetBoolean()){
+            await Click(Reading,"document.querySelector('#timer')");
+            await Task.Delay(1200);
+            await Eval(Reading,"window.__haoduoyuClosingSent=false;true");
+            bool realClose=await (Task<bool>)closePageMethod.Invoke(null,new object[]{Reading,1500})!;
+            Check(realClose,"406 真实 #timer 点击后调用真实 window.readingClose() 核实结束返回 true");
+            bool stopped=(await Eval(Reading,"document.querySelector('#timer')?.getAttribute('aria-pressed')!=='true' && !document.querySelector('#timer')?.classList.contains('on')")).GetBoolean();
+            Check(stopped,"406 真实关窗后 #timer 已停止不继续累计");
+        }
         await Eval(Reading,"(()=>{window.__haoduoyuClosingSent=false;window.readingClose=()=>Promise.resolve('pending');return true})()");
         Check(!await (Task<bool>)closePageMethod.Invoke(null,new object[]{Reading,600})!,"readingClose 返回 pending（如断网 send 返回 null）时 CloseAsync 返回 false");
         await Eval(Reading,"(()=>{window.__haoduoyuClosingSent=false;window.readingClose=()=>Promise.resolve('idle');return true})()");

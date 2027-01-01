@@ -372,6 +372,9 @@ jobs:
           - site: live
             ref: 066dc37bfc9ec60eb2574a18d73577c78ac875fb
             part: quiet
+          - site: '406'
+            ref: 7d5864fd2b8bea089e6aab7f175427faaf306994 # Website 406 (PR #652), unified reader, short title and readingClose
+            part: room
     steps:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
