@@ -439,6 +439,7 @@ public partial class GlassTodoView : UserControl
         NoteScroll.Visibility = notes ? Visibility.Visible : Visibility.Collapsed;
         CategoryChip.Visibility = notes ? Visibility.Visible : Visibility.Collapsed;
         UpdateSelectedTagsBar();
+        if (feedbackTimer.IsEnabled) Feedback("");
         if (!notes) { noteDraftEpoch++; TagPopup.IsOpen = false; }
     }
     private void UpdateSelectedTagsBar()

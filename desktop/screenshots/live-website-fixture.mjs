@@ -11,8 +11,9 @@ const app = await comparisonFixture(site);
 // One old widget note already reached the site under another device's id.
 const existingId='deed0000-0000-4000-8000-000000000002';
 const today=new Date(Date.now()+8*3600000).toISOString().slice(0,10);
+const yearPrefix=today.startsWith('2026-')?'':'2026年';
 const existing=await app.respond('/note-entries/'+existingId,'PUT',{version:0,save_id:existingId,date:today,
-  category:'life',text:'【12月3日补记】合成挂件记录',labels:['生活']},{'X-Note-Labels-Version':'3','X-Public-Business':'1'});
+  category:'life',text:`【${yearPrefix}12月3日补记】合成挂件记录`,labels:['生活']},{'X-Note-Labels-Version':'3','X-Public-Business':'1'});
 if(!existing.ok)throw Error('Could not seed matching historical widget note: '+existing.status);
 const {buildServiceWorkerAssets,shellAssetPaths}=await import(pathToFileURL(resolve(site,'scripts/service-worker-build.mjs')));
 const fixtureAssets={};
