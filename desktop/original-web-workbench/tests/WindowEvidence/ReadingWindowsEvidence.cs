@@ -250,7 +250,10 @@ internal static partial class ReadingEvidence
         await Eval(Reading,"(()=>{window.__haoduoyuClosingSent=false;window.readingClose=()=>Promise.reject(new Error('save-fail'));return true})()");
         Check(!await (Task<bool>)closePageMethod.Invoke(null,new object[]{Reading,600})!,"readingClose reject 时 CloseAsync 返回 false");
         await Eval(Reading,"(()=>{window.__haoduoyuClosingSent=false;window.readingClose=()=>new Promise(()=>{});return true})()");
-        Check(!await (Task<bool>)closePageMethod.Invoke(null,new object[]{Reading,300})!,"readingClose 超时时 CloseAsync 返回 false");
+        var timeoutWatch=Stopwatch.StartNew();
+        bool timeoutRes=await (Task<bool>)closePageMethod.Invoke(null,new object[]{Reading,300})!;
+        timeoutWatch.Stop();
+        Check(!timeoutRes && timeoutWatch.ElapsedMilliseconds>=250 && timeoutWatch.ElapsedMilliseconds<1200,"readingClose 超时返回 false 且耗时在合理上下界内（"+timeoutWatch.ElapsedMilliseconds+"ms）");
         await Eval(Reading,"(()=>{window.__haoduoyuClosingSent=false;localStorage.removeItem('hdy_close_test');let ev=0,fn=0,saves=0;const t0=Date.now();window.addEventListener('reading-close',()=>{ev++});window.readingClose=()=>{fn++;return new Promise(r=>setTimeout(()=>{saves++;localStorage.setItem('hdy_close_test',ev+':'+fn+':'+saves+':'+(Date.now()-t0)+':done');r('finished');},900));};return true})()");
         SetWindowPos(Hwnd(RoomWindow!),IntPtr.Zero,200,60,1000,620,0x14);await Task.Delay(300);
         var place=Text(Rect(RoomWindow!));
@@ -272,18 +275,21 @@ internal static partial class ReadingEvidence
         await Reach(Reading,"window.__haoduoyuWindows?.kind==='room' && document.querySelector('#import') && !document.querySelector('#import').disabled","新开的书房报到为 room");
         var closeLog=(await Eval(Reading,"localStorage.getItem('hdy_close_test')")).GetString()??"";
         Check(closeLog.StartsWith("1:1:1:",StringComparison.Ordinal) && closeLog.EndsWith(":done",StringComparison.Ordinal),"900ms 关窗即退出触发 reading-close 与 readingClose 各一次并落盘一次："+closeLog);
-        // 双窗与隐藏小窗覆盖：书房打开 + 小窗收起隐藏，SettleReadingAsync 需同时触发两窗落盘。
-        await Hotkey();await Ready();
-        Widget!.Hide();
-        await Eval(Page,"(()=>{window.__haoduoyuClosingSent=false;localStorage.removeItem('hdy_hidden_widget_close');let c=0;window.readingClose=()=>{c++;localStorage.setItem('hdy_hidden_widget_close','widget:'+c);return Promise.resolve('finished');};return true})()");
-        await Eval(Reading,"(()=>{window.__haoduoyuClosingSent=false;localStorage.removeItem('hdy_dual_room_close');let c=0;window.readingClose=()=>{c++;localStorage.setItem('hdy_dual_room_close','room:'+c);return Promise.resolve('finished');};return true})()");
-        await (Task)Run(main,"SettleReadingAsync")!;
-        Check((await Eval(Reading,"localStorage.getItem('hdy_hidden_widget_close')")).GetString()=="widget:1" && (await Eval(Reading,"localStorage.getItem('hdy_dual_room_close')")).GetString()=="room:1","双窗及已收起隐藏小窗在 SettleReadingAsync 时均触发落盘一次");
-        Run(main,"CloseReading");
         Check(app_windows().Count(w=>w.GetType().Name=="ReadingRoomWindow")==1,"连发两次也只有一个书房");
         await Eval(Reading,"chrome.webview.postMessage('open-workbench')");
         await Until(()=>main.IsActive && RoomWindow is {IsVisible:true},"书房发 open-workbench，工作台到前面，书房还在",8);
         await Eval(main.Core,"delete document.documentElement.dataset.readingWindows;removeEventListener('click',window.__catch,true);true");
+        // 双窗与隐藏小窗覆盖：放在 open-workbench 断言之后隔离执行，书房打开 + 小窗收起隐藏（延迟 350ms 写入），SettleReadingAsync 需等待较慢的隐藏小窗并同时触发两窗落盘。
+        await Hotkey();await Ready();
+        Widget!.Hide();
+        await Eval(Page,"(()=>{window.__haoduoyuClosingSent=false;localStorage.removeItem('hdy_hidden_widget_close');let c=0;window.readingClose=()=>{c++;return new Promise(r=>setTimeout(()=>{localStorage.setItem('hdy_hidden_widget_close','widget:'+c);r('finished');},350));};return true})()");
+        await Eval(Reading,"(()=>{window.__haoduoyuClosingSent=false;localStorage.removeItem('hdy_dual_room_close');let c=0;window.readingClose=()=>{c++;localStorage.setItem('hdy_dual_room_close','room:'+c);return Promise.resolve('finished');};return true})()");
+        var dualWatch=Stopwatch.StartNew();
+        await (Task)Run(main,"SettleReadingAsync")!;
+        dualWatch.Stop();
+        Check(dualWatch.ElapsedMilliseconds>=300 && (await Eval(Reading,"localStorage.getItem('hdy_hidden_widget_close')")).GetString()=="widget:1" && (await Eval(Reading,"localStorage.getItem('hdy_dual_room_close')")).GetString()=="room:1","双窗及已收起隐藏小窗在 SettleReadingAsync 时均等到落盘一次（耗时 "+dualWatch.ElapsedMilliseconds+"ms）");
+        Run(main,"CloseReading");
+        RoomWindow!.Show();
         await LeaveRoom();
         await (Task)Run(main,"OpenRoomAsync")!; // 托盘菜单里的「打开书房」
         await Until(()=>RoomWindow is {IsVisible:true},"从托盘打开书房");
