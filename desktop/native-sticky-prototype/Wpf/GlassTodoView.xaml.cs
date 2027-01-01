@@ -15,6 +15,8 @@ public sealed record TagSuggestionItem(string Name, bool Selected, bool IsCreate
 public partial class GlassTodoView : UserControl
 {
     private bool imeComposing;
+    private bool strippingHashToken;
+    private bool tagPickerDismissed;
     private long noteDraftEpoch;
     private readonly HashSet<string> creatingLabels = new(StringComparer.OrdinalIgnoreCase);
     private Window? hostWindow;
@@ -65,12 +67,18 @@ public partial class GlassTodoView : UserControl
         TextCompositionManager.AddPreviewTextInputHandler(DraftBox, (_, _) => imeComposing = false);
         DraftBox.TextChanged += (_, _) => {
             UpdateHints();
-            if (!imeComposing && (TagPopup.IsOpen || NoteTags.ActiveQuery(DraftBox.Text, DraftBox.CaretIndex) is not null))
-                UpdateTagSuggestions();
+            if (Model.NotesTab && !strippingHashToken && string.IsNullOrEmpty(DraftBox.Text))
+                noteDraftEpoch++;
+            if (!imeComposing)
+            {
+                var hasHash = NoteTags.ActiveQuery(DraftBox.Text, DraftBox.CaretIndex) is not null;
+                if (hasHash) tagPickerDismissed = false;
+                if (TagPopup.IsOpen || hasHash) UpdateTagSuggestions();
+            }
         };
         DraftBox.SelectionChanged += (_, _) => { if (!imeComposing && TagPopup.IsOpen) UpdateTagSuggestions(); };
-        DraftBox.GotKeyboardFocus += (_, _) => { if (Model.NotesTab) OpenTagPicker(); };
-        DraftBox.PreviewMouseLeftButtonDown += (_, _) => { if (Model.NotesTab) OpenTagPicker(); };
+        DraftBox.GotKeyboardFocus += (_, _) => { if (Model.NotesTab) { tagPickerDismissed = false; OpenTagPicker(); } };
+        DraftBox.PreviewMouseLeftButtonDown += (_, _) => { if (Model.NotesTab) { tagPickerDismissed = false; OpenTagPicker(); } };
         DraftBox.PreviewKeyDown += DraftKeyDown;
         DraftBox.LostKeyboardFocus += (_, e) => {
             imeComposing = false;
@@ -95,6 +103,7 @@ public partial class GlassTodoView : UserControl
         if (e.OriginalSource is DependencyObject source &&
             (Composer.IsAncestorOf(source) || TagPanel.IsAncestorOf(source) || SelectedTagsBar.IsAncestorOf(source)))
             return;
+        tagPickerDismissed = true;
         TagPopup.IsOpen = false;
     }
 
@@ -495,12 +504,12 @@ public partial class GlassTodoView : UserControl
                     if (TagList.SelectedItem is TagSuggestionItem enterItem) await PickTagItemAsync(enterItem);
                     else if (TagList.Items[0] is TagSuggestionItem firstEnter) await PickTagItemAsync(firstEnter);
                     return;
-                case Key.Escape: TagPopup.IsOpen = false; e.Handled = true; return;
+                case Key.Escape: tagPickerDismissed = true; TagPopup.IsOpen = false; e.Handled = true; return;
             }
         }
         else if (TagPopup.IsOpen && e.Key == Key.Escape)
         {
-            TagPopup.IsOpen = false; e.Handled = true; return;
+            tagPickerDismissed = true; TagPopup.IsOpen = false; e.Handled = true; return;
         }
         if (e.Key != Key.Return) return;
         e.Handled = true;
@@ -584,8 +593,13 @@ public partial class GlassTodoView : UserControl
         var removed = current.Length - nextText.Length;
         var nextCaret = currentCaret >= hashEnd ? Math.Max(hashStart, currentCaret - removed)
             : currentCaret > hashStart ? hashStart : currentCaret;
-        DraftBox.Text = nextText;
-        DraftBox.CaretIndex = Math.Clamp(nextCaret, 0, nextText.Length);
+        strippingHashToken = true;
+        try
+        {
+            DraftBox.Text = nextText;
+            DraftBox.CaretIndex = Math.Clamp(nextCaret, 0, nextText.Length);
+        }
+        finally { strippingHashToken = false; }
     }
     public void AcceptTag(string label)
     {
@@ -628,8 +642,8 @@ public partial class GlassTodoView : UserControl
         UpdateHints();
         UpdateSelectedTagsBar();
         if (e.PropertyName is nameof(StickyViewModel.Labels) or nameof(StickyViewModel.LabelFrequencies) or nameof(StickyViewModel.SelectedNoteLabels)
-            && (DraftBox.IsKeyboardFocusWithin || TagPopup.IsOpen))
-            UpdateTagSuggestions(openWhenEmpty: TagPopup.IsOpen || DraftBox.IsKeyboardFocusWithin);
+            && TagPopup.IsOpen && !tagPickerDismissed)
+            UpdateTagSuggestions(openWhenEmpty: true);
     }
     private void UpdateHints()
     {

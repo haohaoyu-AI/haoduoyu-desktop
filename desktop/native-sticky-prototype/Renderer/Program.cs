@@ -46,13 +46,16 @@ internal static class Program
         Keep("5-更多菜单.png", "“⋯”菜单", Render(View(dark: false), dark: false, Menu));
         Keep("6-碎碎念-输入标签.png", "碎碎念下方标签面板（已选可取消、多选、#搜索与新建）", Render(View(dark: false, setup: (model, view) => {
             view.ShowNotes(true);
+            model.LoadLabelsAsync().GetAwaiter().GetResult();
             var toggle = model.GetType().GetMethod("ToggleNoteLabel");
             if (toggle is null)
             {
                 if (!baselineMode) throw new InvalidOperationException("Missing StickyViewModel.ToggleNoteLabel");
             }
             else toggle.Invoke(model, ["想法池"]);
-            model.Draft = "选题会上想到的 #想";
+            var box = (TextBox)view.FindName("DraftBox");
+            box.Text = "选题会上想到的 #想";
+            box.CaretIndex = box.Text.Length;
         }), dark: false, Tags));
         Keep("7-离线图标悬停.png", "离线：小图标，悬停才出说明", Render(View(dark: false, setup: (model, _) => model.SetOffline(true)), dark: false, OfflineTip));
         Keep("8-深色-碎碎念.png", "深色 · 碎碎念（工作）", Render(View(dark: true, setup: (model, view) => { view.ShowNotes(true); model.NoteWork = true; }), dark: true));
@@ -280,18 +283,20 @@ internal static class Program
         var composer = (FrameworkElement)view.FindName("Composer");
         var list = (ListBox)view.FindName("TagList");
         // Reflection keeps this recorder buildable against the original 3.5 binaries;
-        // outside --baseline, missing new members or an empty rendered list must fail loudly.
+        // outside --baseline, the real UpdateTagSuggestions binding must populate existing + create items.
         var itemType = typeof(GlassTodoView).Assembly.GetType("Haoduoyu.NativeSticky.TagSuggestionItem");
         if (itemType is not null)
         {
-            var selectedProp = view.Model.GetType().GetProperty("SelectedNoteLabels")
-                ?? throw new InvalidOperationException("Missing StickyViewModel.SelectedNoteLabels");
-            var selected = (selectedProp.GetValue(view.Model) as IEnumerable<string> ?? []).ToHashSet(StringComparer.Ordinal);
-            var matches = NoteTags.Suggest("想", PreviewTransport.Labels);
-            var items = matches.Select(name => Activator.CreateInstance(itemType, name, selected.Contains(name), false)!)
-                .Append(Activator.CreateInstance(itemType, "想", false, true)!).ToArray();
-            if (items.Length == 0) throw new InvalidOperationException("TagList rendered no items");
-            list.ItemsSource = items;
+            var update = typeof(GlassTodoView).GetMethod("UpdateTagSuggestions", [typeof(bool)])
+                ?? throw new InvalidOperationException("Missing GlassTodoView.UpdateTagSuggestions(bool)");
+            update.Invoke(view, [true]);
+            var rendered = list.Items.Cast<object>().ToArray();
+            var isCreateProp = itemType.GetProperty("IsCreate")
+                ?? throw new InvalidOperationException("Missing TagSuggestionItem.IsCreate");
+            var existingCount = rendered.Count(item => !(bool)isCreateProp.GetValue(item)!);
+            var createCount = rendered.Count(item => (bool)isCreateProp.GetValue(item)!);
+            if (existingCount == 0 || createCount == 0)
+                throw new InvalidOperationException($"Expected existing and create tag items, got existing={existingCount}, create={createCount}");
             list.SelectedIndex = 0;
             var panel = Lift(view, "TagPopup", "TagPanel");
             var origin = Corner(composer, scene, 0, 1);

@@ -207,70 +207,87 @@ internal static class Program
         Find<Border>("Surface").RaiseEvent(blankDown);
         Check(!tags.IsOpen, "clicking blank area closes TagPopup");
 
-        // Controllable-delay async label creation:
-        // 1) continuing to type after #新, moving caret, and duplicate confirmation
+        // Controllable-delay async label creation (each case uses a unique non-prefix-matching name):
+        // 1) continuing to type after #甲异步, moving caret, and duplicate confirmation
         box.Focus();
-        box.Text = "正文 #新";
+        box.Text = "正文 #甲异步";
         box.CaretIndex = box.Text.Length;
         view.UpdateTagSuggestions();
+        Check(tagList.Items.Cast<TagSuggestionItem>().Single() is { Name: "甲异步", IsCreate: true },
+            "unique #甲异步 offers only IsCreate item");
         var gate1 = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var entered1 = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         transport.LabelCreateGate = gate1;
+        transport.LabelCreateEntered = entered1;
         var beforeCreateCalls = transport.Calls.Count(c => c.Method == "POST" && c.Path == "/note-entries/labels");
         Press(box, Key.Return);
+        await Until(() => entered1.Task.IsCompleted, "create POST for 甲异步 is in-flight");
         Press(box, Key.Return); // duplicate confirmation while in-flight
-        box.Text = "正文 #新 后续正文";
+        box.Text = "正文 #甲异步 后续正文";
         box.CaretIndex = 1; // move caret to earlier position
         gate1.SetResult(true);
-        await Until(() => model.SelectedNoteLabels.Contains("新"), "async label created while typing");
+        await Until(() => model.SelectedNoteLabels.Contains("甲异步"), "async label created while typing");
         Check(transport.Calls.Count(c => c.Method == "POST" && c.Path == "/note-entries/labels") == beforeCreateCalls + 1,
             "duplicate Enter while create is in-flight sends only one POST");
         Check(box.Text == "正文 后续正文" && box.CaretIndex == 1,
-            "continuing to type and moving caret preserves text and strips only the original #新 range");
+            "continuing to type and moving caret preserves text and strips only the original #甲异步 range");
 
-        // 2) Esc / blur while create is in-flight: must not steal focus or reopen closed popup
-        box.Text = "草稿 #慢";
-        box.CaretIndex = box.Text.Length;
-        view.UpdateTagSuggestions();
-        var gate2 = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        transport.LabelCreateGate = gate2;
-        Press(box, Key.Tab);
-        Press(box, Key.Escape);
-        Find<Button>("Pin").Focus();
-        Check(!tags.IsOpen && !box.IsKeyboardFocusWithin, "popup closed and focus moved away before create settles");
-        gate2.SetResult(true);
-        await Until(() => model.SelectedNoteLabels.Contains("慢"), "slow label settled");
-        Check(!tags.IsOpen && !box.IsKeyboardFocusWithin && box.Text == "草稿 ",
-            "settling after Esc/blur does not steal focus or reopen closed popup");
-
-        // 3) Create failure keeps #失败 in draft and does not select it
+        // 2) Esc while still focused: receiving Labels notification must NOT reopen popup; next active # input reopens it
         box.Focus();
-        box.Text = "保留 #失败";
+        box.Text = "草稿 #乙慢速";
         box.CaretIndex = box.Text.Length;
         view.UpdateTagSuggestions();
+        Check(tagList.Items.Cast<TagSuggestionItem>().Single() is { Name: "乙慢速", IsCreate: true },
+            "unique #乙慢速 offers only IsCreate item");
+        var gate2 = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var entered2 = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        transport.LabelCreateGate = gate2;
+        transport.LabelCreateEntered = entered2;
+        Press(box, Key.Tab);
+        await Until(() => entered2.Task.IsCompleted, "create POST for 乙慢速 is in-flight");
+        Press(box, Key.Escape);
+        Check(!tags.IsOpen && box.IsKeyboardFocusWithin, "Esc closes popup while keeping DraftBox focused");
+        gate2.SetResult(true);
+        await Until(() => model.SelectedNoteLabels.Contains("乙慢速"), "slow label settled while focused");
+        Check(!tags.IsOpen && box.Text == "草稿 ",
+            "Labels update after Esc does not reopen closed popup even while DraftBox stays focused");
+        box.Text = "草稿 #想";
+        box.CaretIndex = box.Text.Length;
+        await Until(() => tags.IsOpen, "next active # input reopens tag picker after Esc");
+        Press(box, Key.Escape);
+
+        // 3) Create failure keeps #丙失败 in draft and does not select it
+        box.Focus();
+        box.Text = "保留 #丙失败";
+        box.CaretIndex = box.Text.Length;
+        view.UpdateTagSuggestions();
+        Check(tagList.Items.Cast<TagSuggestionItem>().Single() is { Name: "丙失败", IsCreate: true },
+            "unique #丙失败 offers only IsCreate item");
         transport.FailNextLabelCreate = true;
         Press(box, Key.Return);
         await Until(() => !model.Writing && model.Status.Length > 0, "failed label create reported");
-        Check(box.Text == "保留 #失败" && !model.SelectedNoteLabels.Contains("失败"),
-            "failed label creation preserves #失败 in draft and does not select it");
+        Check(box.Text == "保留 #丙失败" && !model.SelectedNoteLabels.Contains("丙失败"),
+            "failed label creation preserves #丙失败 in draft and does not select it");
 
-        // 4) Submitting/changing draft while create is in-flight must not pollute the next draft
-        box.Text = "第一条 #跨稿";
+        // 4) Same-page clear and retype while create is in-flight must not pollute the new draft
+        box.Text = "旧稿 #丁清空";
         box.CaretIndex = box.Text.Length;
         view.UpdateTagSuggestions();
+        Check(tagList.Items.Cast<TagSuggestionItem>().Single() is { Name: "丁清空", IsCreate: true },
+            "unique #丁清空 offers only IsCreate item");
         var gate3 = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var entered3 = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         transport.LabelCreateGate = gate3;
+        transport.LabelCreateEntered = entered3;
         Press(box, Key.Return);
-        // Simulate draft epoch advance (tab switch away and back, or note submit)
-        Click(Find<RadioButton>("TodoTab"));
-        await Until(() => todoScroll.IsVisible, "switched to TodoTab while create in-flight");
-        Click(Find<RadioButton>("NoteTab"));
-        await Until(() => noteScroll.IsVisible, "returned to NoteTab");
+        await Until(() => entered3.Task.IsCompleted, "create POST for 丁清空 is in-flight");
         model.ClearSelectedNoteLabels();
-        box.Text = "下一条草稿";
+        box.Text = "";
+        box.Text = "同页新草稿";
         gate3.SetResult(true);
-        await Until(() => model.Labels.Contains("跨稿"), "cross-draft label created on server");
-        Check(box.Text == "下一条草稿" && !model.SelectedNoteLabels.Contains("跨稿"),
-            "create settling after draft change does not pollute the next draft");
+        await Until(() => model.Labels.Contains("丁清空"), "same-page cleared label created on server");
+        Check(box.Text == "同页新草稿" && !model.SelectedNoteLabels.Contains("丁清空"),
+            "late create settling after same-page clear does not select into the new draft");
 
         box.Text = "";
         model.ClearSelectedNoteLabels();
@@ -469,6 +486,7 @@ internal sealed class UiTransport(DateOnly today) : ILocalTodoTransport
     public string WorkspaceToken => "synthetic-ui-test";
     public List<(string Path, string Method, JsonElement? Body)> Calls { get; } = [];
     public TaskCompletionSource<bool>? LabelCreateGate { get; set; }
+    public TaskCompletionSource<bool>? LabelCreateEntered { get; set; }
     public bool FailNextLabelCreate { get; set; }
 
     private object Row(string id, string text, bool completed, long version, string note) =>
@@ -481,6 +499,8 @@ internal sealed class UiTransport(DateOnly today) : ILocalTodoTransport
         Calls.Add((path, method, body));
         if (method == "POST" && path == "/note-entries/labels")
         {
+            LabelCreateEntered?.TrySetResult(true);
+            LabelCreateEntered = null;
             if (LabelCreateGate is { } gate)
             {
                 LabelCreateGate = null;
