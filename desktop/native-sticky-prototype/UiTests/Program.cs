@@ -152,35 +152,50 @@ internal static class Program
         await Until(() => rows.Items.Cast<NativeTodo>().Any(row => row.TallyLabel == "3/∞"), "+1 recorded");
         Check(transport.Calls.Count(call => call.Method == "POST" && call.Path.EndsWith("/count", StringComparison.Ordinal)) == 1, "+1 writes once through the shared local API");
 
-        // "#" in a note offers existing labels; arrows choose, Enter completes, the tag leaves the text on save.
+        // Clicking/focusing the note box opens all common labels below the input, sorted by frequency, with multi-select, #search/create, and Esc dismissal.
         Click(Find<RadioButton>("NoteTab"));
         await Until(() => model.Labels.Count == 3, "labels for #");
         var box = Find<TextBox>("DraftBox");
         var tags = Find<Popup>("TagPopup");
         var tagList = Find<ListBox>("TagList");
+        var selectedBar = Find<ItemsControl>("SelectedTagsBar");
+        Check(tags.Placement == PlacementMode.Bottom, "tag picker opens below the composer");
+        Check(!selectedBar.IsVisible, "no selected tag chips are shown before selection");
         box.Focus();
+        view.OpenTagPicker();
+        await Until(() => tags.IsOpen, "all common labels open on focus");
+        Check(tagList.Items.Cast<TagSuggestionItem>().Select(i => i.Name).SequenceEqual(new[] { "散步", "想法", "想法池" }),
+            "all common labels are listed sorted by frequency descending");
         box.Text = "#想";
         box.CaretIndex = box.Text.Length;
         view.UpdateTagSuggestions();
-        await Until(() => tags.IsOpen, "tag suggestions");
-        Check(tagList.Items.Cast<string>().SequenceEqual(new[] { "想法", "想法池" }) && tagList.SelectedIndex == 0, "only matching existing labels are offered");
+        await Until(() => tags.IsOpen, "tag suggestions for #想");
+        Check(tagList.Items.Cast<TagSuggestionItem>().Select(i => i.Name).SequenceEqual(new[] { "想法", "想法池", "想" }) &&
+            tagList.Items.Cast<TagSuggestionItem>().Last().IsCreate && tagList.SelectedIndex == 0,
+            "matching existing labels and create option are offered");
         Press(box, Key.Down);
         Check(tagList.SelectedIndex == 1, "the down arrow moves the choice");
         Press(box, Key.Return);
-        Check(box.Text == "#想法池 " && box.CaretIndex == box.Text.Length && !tags.IsOpen, "Enter completes the tag and closes the list");
-        box.Text += "好主意";
+        await Until(() => model.SelectedNoteLabels.SequenceEqual(new[] { "想法池" }), "Enter selects tag into chips");
+        Check(box.Text == "" && tags.IsOpen && selectedBar.IsVisible, "selecting a tag strips #query, keeps picker open for multi-select, and shows selected chip");
+        box.Text = "#新标签";
+        box.CaretIndex = box.Text.Length;
+        view.UpdateTagSuggestions();
+        var createItem = tagList.Items.Cast<TagSuggestionItem>().Single();
+        Check(createItem.IsCreate && createItem.Name == "新标签", "unknown #query offers create option");
+        await view.PickTagItemAsync(createItem);
+        await Until(() => model.SelectedNoteLabels.SequenceEqual(new[] { "想法池", "新标签" }), "new label created and selected");
+        Press(box, Key.Escape);
+        Check(!tags.IsOpen && selectedBar.IsVisible, "Esc closes tag picker while keeping selected chips");
+        box.Text = "好主意";
         box.CaretIndex = box.Text.Length;
         Press(box, Key.Return);
         await Until(() => transport.Calls.Any(call => call.Method == "PUT"), "note saved");
         var put = transport.Calls.Last(call => call.Method == "PUT").Body!.Value;
         Check(put.GetProperty("text").GetString() == "好主意" && put.GetProperty("category").GetString() == "life" &&
-            put.GetProperty("labels").EnumerateArray().Select(label => label.GetString()).SequenceEqual(new[] { "生活", "想法池" }),
-            "the tag is saved as a label and removed from the text");
-        await Until(() => box.Text.Length == 0 && Find<ItemsControl>("NoteRows").Items.Count == 3, "note joins today's list");
-        box.Text = "#不存在";
-        box.CaretIndex = box.Text.Length;
-        view.UpdateTagSuggestions();
-        Check(!tags.IsOpen, "no list for a label that does not exist");
+            put.GetProperty("labels").EnumerateArray().Select(label => label.GetString()).SequenceEqual(new[] { "生活", "想法池", "新标签" }),
+            "all selected tags are saved as labels and cleared after save");
+        await Until(() => box.Text.Length == 0 && !model.HasSelectedNoteLabels && Find<ItemsControl>("NoteRows").Items.Count == 3, "note joins today's list");
         box.Text = "";
         Click(Find<RadioButton>("TodoTab"));
         await Until(() => todoScroll.IsVisible, "back to 待办");
@@ -387,7 +402,8 @@ internal sealed class UiTransport(DateOnly today) : ILocalTodoTransport
         Calls.Add((path, method, body));
         object reply = (method, path) switch
         {
-            ("GET", "/note-entries/labels") => new { labels = new[] { new { name = "想法池" }, new { name = "想法" }, new { name = "散步" } }, archived_labels = Array.Empty<object>() },
+            ("GET", "/note-entries/labels") => new { labels = new[] { new { name = "想法池", count = 1 }, new { name = "想法", count = 2 }, new { name = "散步", count = 5 } }, archived_labels = Array.Empty<object>() },
+            ("POST", "/note-entries/labels") => new { name = body!.Value.GetProperty("name").GetString(), created_at = DateTime.UtcNow.ToString("O") },
             ("GET", _) when path == "/note-entries?date=" + day + "&category=life" => new { date = day, category = "life", entries = new[] { Note("1", "life", "地铁上读完那篇长文", "00:42") } },
             ("GET", _) when path == "/note-entries?date=" + day + "&category=work" => new { date = day, category = "work", entries = new[] { Note("2", "work", "选题会：下周先做城市骑行", "02:15") } },
             ("GET", _) when path == "/todos?date=" + day => new { date = day, today = day, items = new[] {

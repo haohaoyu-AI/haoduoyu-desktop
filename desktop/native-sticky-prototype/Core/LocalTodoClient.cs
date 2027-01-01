@@ -47,7 +47,7 @@ public sealed record NativeTodo(string Id, DateOnly Date, string Text, bool Comp
 public sealed record TodoDay(DateOnly Date, DateOnly Today, IReadOnlyList<NativeTodo> Items, int NotesForReview = 0);
 
 /// <summary>One of today's notes (碎碎念) as the main window stores it; the widget only lists and creates them.</summary>
-public sealed record NativeNote(string Id, string Category, string Text, DateTimeOffset? CreatedAt)
+public sealed record NativeNote(string Id, string Category, string Text, DateTimeOffset? CreatedAt, IReadOnlyList<string>? Labels = null)
 {
     public bool PendingWebsite { get; init; }
     public bool Work => Category == "work";
@@ -133,14 +133,39 @@ public sealed class LocalTodoClient(ILocalTodoTransport transport)
         finally { serial.Release(); }
     }
 
-    public async Task<string[]> AvailableLabelsAsync()
+    public async Task<string[]> AvailableLabelsAsync() => (await ReadLabelsAsync()).Labels;
+
+    public async Task<(string[] Labels, Dictionary<string, int> Frequencies)> ReadLabelsAsync()
     {
         RequireWorkspace();
         var data = await transport.CallAsync("/note-entries/labels", "GET", null, default);
         RequireWorkspace();
-        var archived = data.GetProperty("archived_labels").EnumerateArray().Select(row => row.GetProperty("name").GetString()).ToHashSet();
-        return data.GetProperty("labels").EnumerateArray().Select(row => row.GetProperty("name").GetString()!)
-            .Where(name => !archived.Contains(name)).ToArray();
+        var archived = data.TryGetProperty("archived_labels", out var archivedEl) && archivedEl.ValueKind == JsonValueKind.Array
+            ? archivedEl.EnumerateArray().Select(row => row.GetProperty("name").GetString()).ToHashSet()
+            : new HashSet<string?>();
+        var list = new List<string>();
+        var freq = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var row in data.GetProperty("labels").EnumerateArray())
+        {
+            var name = row.GetProperty("name").GetString();
+            if (string.IsNullOrEmpty(name) || archived.Contains(name)) continue;
+            list.Add(name);
+            if ((row.TryGetProperty("count", out var countEl) || row.TryGetProperty("usage_count", out countEl)) &&
+                countEl.ValueKind == JsonValueKind.Number && countEl.TryGetInt32(out var count) && count > 0)
+                freq[name] = count;
+        }
+        return (list.ToArray(), freq);
+    }
+
+    public async Task<string> CreateLabelAsync(string name, CancellationToken cancellation = default)
+    {
+        name = ValidateText(name, "标签");
+        if (name.Length > 64) throw new ArgumentException("标签须为 1–64 个字符。");
+        var saveId = Guid.NewGuid().ToString("D");
+        var payload = JsonSerializer.SerializeToElement(new { name, save_id = saveId });
+        return await ConfirmWrite("/note-entries/labels", "POST", payload, json =>
+            json.TryGetProperty("name", out var savedName) && savedName.ValueKind == JsonValueKind.String
+                ? savedName.GetString()! : name, cancellation);
     }
     public async Task<NativeNote> CreateNoteAsync(DateOnly date, string text, string category, string[] selectedLabels)
     {
@@ -165,7 +190,10 @@ public sealed class LocalTodoClient(ILocalTodoTransport transport)
             throw new InvalidDataException("Unexpected local note.");
         DateTimeOffset? created = row.TryGetProperty("created_at", out var stamp) && stamp.ValueKind == JsonValueKind.String &&
             DateTimeOffset.TryParse(stamp.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var at) ? at : fallbackTime;
-        return new NativeNote(id.ToLowerInvariant(), category, row.GetProperty("text").GetString() ?? "", created){PendingWebsite=row.TryGetProperty("pendingWebsite",out var pending) && pending.ValueKind==JsonValueKind.True};
+        IReadOnlyList<string>? labels = row.TryGetProperty("labels", out var labelList) && labelList.ValueKind == JsonValueKind.Array
+            ? labelList.EnumerateArray().Where(el => el.ValueKind == JsonValueKind.String).Select(el => el.GetString()!).ToArray()
+            : null;
+        return new NativeNote(id.ToLowerInvariant(), category, row.GetProperty("text").GetString() ?? "", created, labels){PendingWebsite=row.TryGetProperty("pendingWebsite",out var pending) && pending.ValueKind==JsonValueKind.True};
     }
     private Task<NativeTodo> WriteAsync(string path, string method, JsonElement body,
         Func<NativeTodo, bool> matches, CancellationToken cancellation) =>

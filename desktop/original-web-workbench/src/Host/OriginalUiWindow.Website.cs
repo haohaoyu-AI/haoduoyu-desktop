@@ -740,6 +740,11 @@ internal sealed partial class OriginalUiWindow
                 "const r=await fetch('/api/v1/note-entries?'+new URLSearchParams({date,category}),{cache:'no-store',headers:{'X-Note-Labels-Version':'3'}});"+
                 "if(!r.ok)throw Object.assign(new Error(),{status:r.status,code:(await r.json()).error?.code});return (await r.json()).data;})("+JsonSerializer.Serialize(input)+")";
         }
+        if(method=="createLabel"){
+            call="location.origin==='https://haoduoyu-desktop' || location.origin==='https://haoduoyu.xyz' ? self===top && (async ({name,save_id})=>{"+
+                "const r=await fetch('/api/v1/note-entries/labels',{method:'POST',headers:{'Content-Type':'application/json','X-Note-Labels-Version':'3','X-Note-Labels-Archive':'1'},body:JSON.stringify({name,save_id})});"+
+                "if(!r.ok)throw Object.assign(new Error(),{status:r.status,code:(await r.json()).error?.code});return (await r.json()).data;})("+JsonSerializer.Serialize(input)+") : Promise.reject(new Error('ORIGIN'))";
+        }
         // Runtime.evaluate omits custom Error fields on rejected promises. Keep the site's HTTP status and code.
         var expression = "Promise.resolve(" + call + ").then(value=>({value}), error=>({status:error?.status??0,code:error?.code??null}))";
         var result = await Core.CallDevToolsProtocolMethodAsync("Runtime.evaluate",

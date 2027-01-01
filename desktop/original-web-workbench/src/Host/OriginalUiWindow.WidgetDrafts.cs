@@ -42,11 +42,12 @@ internal sealed partial class OriginalUiWindow
             try {
                 var day=DateTime.UtcNow.AddHours(8).ToString("yyyy-MM-dd");
                 bool work=view.Model.CategoryLabel=="工作";
-                string[] labels=view.Model.CategoryLabel is "全部" or "生活" or "工作"?[work?"工作":"生活"]:["生活",view.Model.CategoryLabel];
+                var baseLabels=view.Model.CategoryLabel is "全部" or "生活" or "工作"?new[]{work?"工作":"生活"}:new[]{"生活",view.Model.CategoryLabel};
+                string[] labels=baseLabels.Concat(view.Model.SelectedNoteLabels).Distinct(StringComparer.Ordinal).ToArray();
                 var input=JsonSerializer.SerializeToElement(new {date=day,category=work?"work":"life",text,labels});
                 var saved=await SubmitWidgetNoteAsync(Guid.NewGuid(),input);
                 if(saved.TryGetProperty("pendingWebsite",out _))view.Feedback(WidgetSyncMessage());
-
+                view.Model.ClearSelectedNoteLabels();
                 refreshWidget?.Invoke();return true;
             } catch(Exception ex){MessageBox.Show(ex.Message);return false;}
         },async (row,note)=>{

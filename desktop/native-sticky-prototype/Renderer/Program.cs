@@ -43,8 +43,8 @@ internal static class Program
             model.CompletedExpanded = true; view.SyncPin(true); }), dark: true));
         Keep("4-收起胶囊.png", "收起后的胶囊（上浅下深）", Capsules());
         Keep("5-更多菜单.png", "“⋯”菜单", Render(View(dark: false), dark: false, Menu));
-        Keep("6-碎碎念-输入标签.png", "碎碎念里输入 #，只列已有标签", Render(View(dark: false, setup: (_, view) => {
-            view.ShowNotes(true); view.Model.Draft = "选题会上想到的 #想"; }), dark: false, Tags));
+        Keep("6-碎碎念-输入标签.png", "碎碎念下方标签面板（已选可取消、多选、#搜索与新建）", Render(View(dark: false, setup: (model, view) => {
+            view.ShowNotes(true); model.ToggleNoteLabel("想法池"); model.Draft = "选题会上想到的 #想"; }), dark: false, Tags));
         Keep("7-离线图标悬停.png", "离线：小图标，悬停才出说明", Render(View(dark: false, setup: (model, _) => model.SetOffline(true)), dark: false, OfflineTip));
         Keep("8-深色-碎碎念.png", "深色 · 碎碎念（工作）", Render(View(dark: true, setup: (model, view) => { view.ShowNotes(true); model.NoteWork = true; }), dark: true));
         Keep("9-高对比度.png", "高对比度（系统颜色）", Render(View(dark: false, contrast: true), dark: false));
@@ -270,12 +270,15 @@ internal static class Program
     {
         var composer = (FrameworkElement)view.FindName("Composer");
         var list = (ListBox)view.FindName("TagList");
-        list.ItemsSource = NoteTags.Suggest("想", PreviewTransport.Labels);
+        var selected = view.Model.SelectedNoteLabels.ToHashSet(StringComparer.Ordinal);
+        var items = NoteTags.Suggest("想", PreviewTransport.Labels, view.Model.LabelFrequencies, max: null)
+            .Select(name => new TagSuggestionItem(name, selected.Contains(name)))
+            .Append(new TagSuggestionItem("想", Selected: false, IsCreate: true)).ToArray();
+        list.ItemsSource = items;
         list.SelectedIndex = 0;
         var panel = Lift(view, "TagPopup", "TagPanel");
-        var size = Measure(panel);
-        var origin = Corner(composer, scene, 0, 0);
-        Place(scene, panel, origin.X - 8, origin.Y + 4 - size.Height);
+        var origin = Corner(composer, scene, 0, 1);
+        Place(scene, panel, origin.X - 8, origin.Y - 2);
     }
 
     private static void OfflineTip(Canvas scene, GlassTodoView view)

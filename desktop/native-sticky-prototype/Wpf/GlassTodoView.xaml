@@ -417,6 +417,21 @@
       </Button>
      </Grid>
     </Border>
+    <!-- Row 7: 平时仅留已选标签，点一下可取消；没有已选或不在碎碎念页时折叠，不占高度。 -->
+    <ItemsControl x:Name="SelectedTagsBar" Grid.Row="7" Margin="0,6,0,0" Visibility="Collapsed" Focusable="False"
+     ItemsSource="{Binding SelectedNoteLabels}">
+     <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+     <ItemsControl.ItemTemplate><DataTemplate>
+      <Button Style="{StaticResource PlainButton}" Focusable="False" Height="22" Padding="7,0" Margin="0,0,6,4"
+       Background="{DynamicResource AccentSoftBrush}" Foreground="{DynamicResource AccentBrush}"
+       Click="RemoveSelectedTagClicked" ToolTip="点击取消该标签" AutomationProperties.Name="{Binding StringFormat='取消标签：{0}'}">
+       <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+        <TextBlock Text="{Binding StringFormat='#{0}'}" FontSize="11.5" VerticalAlignment="Center"/>
+        <TextBlock Text="×" FontSize="12" Margin="5,0,0,0" Opacity=".8" VerticalAlignment="Center"/>
+       </StackPanel>
+      </Button>
+     </DataTemplate></ItemsControl.ItemTemplate>
+    </ItemsControl>
     <StackPanel Grid.Row="5" x:Name="WidgetFeedbackPanel"><TextBlock x:Name="WidgetFeedback" Visibility="Collapsed" Foreground="{DynamicResource AccentBrush}" TextWrapping="Wrap"/>
      <TextBlock x:Name="RecordingHint" Visibility="Collapsed" Foreground="{DynamicResource AccentBrush}" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,4"/>
      <!-- 录音停下后在这里选存到哪里，不用打开主窗口。 -->
@@ -523,15 +538,31 @@
    </Border>
   </Popup>
 
-  <!-- "#" in a note: existing labels only. Arrow keys move, Enter or Tab picks, Esc closes. -->
-  <Popup x:Name="TagPopup" PlacementTarget="{Binding ElementName=Composer}" Placement="Top" HorizontalOffset="-8" VerticalOffset="4"
-   AllowsTransparency="True" StaysOpen="False" Focusable="False">
-   <Border x:Name="TagPanel" Margin="8" MinWidth="120" MaxWidth="240" CornerRadius="8" BorderThickness="1" Padding="4"
+  <!-- 点击碎碎念输入框下方弹出全部常用标签：按频率排序、多选、#搜索和新建、点空白或Esc收起。 -->
+  <Popup x:Name="TagPopup" PlacementTarget="{Binding ElementName=Composer}" Placement="Bottom" HorizontalOffset="-8" VerticalOffset="-2"
+   AllowsTransparency="True" StaysOpen="True" Focusable="False">
+   <Border x:Name="TagPanel" Margin="8" MinWidth="220" MaxWidth="312" MaxHeight="220" CornerRadius="8" BorderThickness="1" Padding="4"
     Background="{DynamicResource MenuBrush}" BorderBrush="{DynamicResource TipEdgeBrush}">
     <Border.Effect><DropShadowEffect BlurRadius="14" ShadowDepth="3" Direction="270" Opacity=".18"/></Border.Effect>
     <ListBox x:Name="TagList" Focusable="False" BorderThickness="0" Background="Transparent" Padding="0"
-     ScrollViewer.HorizontalScrollBarVisibility="Disabled" PreviewMouseLeftButtonUp="TagListClicked">
-     <ListBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding StringFormat='#{0}'}" TextTrimming="CharacterEllipsis"/></DataTemplate></ListBox.ItemTemplate>
+     ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto"
+     PreviewMouseLeftButtonDown="TagListPressed" PreviewMouseLeftButtonUp="TagListClicked">
+     <ListBox.ItemTemplate><DataTemplate>
+      <DockPanel LastChildFill="True">
+       <TextBlock x:Name="CheckMark" DockPanel.Dock="Right" Text="✓" FontSize="11" Foreground="{DynamicResource AccentBrush}"
+        Margin="8,0,0,0" VerticalAlignment="Center" Visibility="Collapsed"/>
+       <TextBlock x:Name="LabelText" Text="{Binding Display}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+      </DockPanel>
+      <DataTemplate.Triggers>
+       <DataTrigger Binding="{Binding Selected}" Value="True">
+        <Setter TargetName="CheckMark" Property="Visibility" Value="Visible"/>
+        <Setter TargetName="LabelText" Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+       </DataTrigger>
+       <DataTrigger Binding="{Binding IsCreate}" Value="True">
+        <Setter TargetName="LabelText" Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+       </DataTrigger>
+      </DataTemplate.Triggers>
+     </DataTemplate></ListBox.ItemTemplate>
      <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem">
       <Setter Property="Focusable" Value="False"/><Setter Property="Cursor" Value="Hand"/>
       <Setter Property="Foreground" Value="{DynamicResource InkBrush}"/>
