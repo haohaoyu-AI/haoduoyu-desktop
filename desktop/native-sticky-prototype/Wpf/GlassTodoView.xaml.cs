@@ -629,6 +629,9 @@ public partial class GlassTodoView : UserControl
     }
     private void TagListPressed(object sender, MouseButtonEventArgs e)
     {
+        // Let ScrollBar / Thumb handle mouse presses so the user can drag the scrollbar.
+        for (var current = e.OriginalSource as DependencyObject; current is not null; current = VisualTreeHelper.GetParent(current))
+            if (current is System.Windows.Controls.Primitives.ScrollBar) return;
         // Keep keyboard focus in DraftBox so clicking a tag never triggers LostKeyboardFocus dismissal.
         e.Handled = true;
     }

@@ -116,6 +116,26 @@ internal static class Program
         var hwnd=new WindowInteropHelper(widget).Handle;
         dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application",true)!)!;
         try {
+            if (!baselineMode)
+            {
+                widget.SetAppearance(WidgetAppearance.Light);
+                var work = SystemParameters.WorkArea;
+                widget.Left = work.Left + 80;
+                widget.Top = Math.Max(work.Top, work.Bottom - widget.Height - 8);
+                var view = (GlassTodoView)widget.Content;
+                view.ShowNotes(true);
+                model.LoadLabelsAsync().GetAwaiter().GetResult();
+                var box = (TextBox)view.FindName("DraftBox");
+                box.Focus();
+                model.Draft = "底边防裁切 #想";
+                box.CaretIndex = box.Text.Length;
+                view.GetType().GetMethod("OpenTagPicker")?.Invoke(view, null);
+                Flush();
+                CaptureArea(output, "真实弹窗-底部防裁切.png", 0, 0, DeskWidth(), DeskHeight());
+                model.Draft = "";
+                view.ShowNotes(false);
+                Flush();
+            }
             foreach(bool dark in new[]{false,true}){
                 widget.SetAppearance(dark?WidgetAppearance.Dark:WidgetAppearance.Light);
                 var theme=dark?"深":"浅";

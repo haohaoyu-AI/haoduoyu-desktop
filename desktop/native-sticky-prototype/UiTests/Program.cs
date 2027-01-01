@@ -307,8 +307,62 @@ internal static class Program
         await Until(() => !model.Writing && model.Status.Length > 0, "failed label create reported");
         Check(box.Text == "保留 #丙失败" && !model.SelectedNoteLabels.Contains("丙失败"),
             "failed label creation preserves #丙失败 in draft and does not select it");
-        view.Feedback("");
+        // Switching tabs automatically clears transient WidgetFeedback without manual Feedback(""),
+        // while keeping the note draft and persistent Problem NoticeIcon intact.
+        var feedback = Find<TextBlock>("WidgetFeedback");
+        var noticeIcon = Find<Button>("NoticeIcon");
+        Check(feedback.IsVisible, "transient feedback is visible after failed label create");
+        Click(Find<RadioButton>("TodoTab"));
+        await Until(() => todoScroll.IsVisible, "switched to TodoTab to verify transient feedback auto-clear");
+        view.UpdateLayout();
+        Check(!feedback.IsVisible && noticeIcon.IsVisible,
+            "switching tabs auto-clears transient feedback without hiding persistent Problem notice");
+        Click(Find<RadioButton>("NoteTab"));
+        await Until(() => noteScroll.IsVisible, "returned to NoteTab to verify draft preservation");
+        Check(box.Text == "保留 #丙失败", "note draft is preserved across tab switch");
         await model.RefreshAsync();
+
+        // Long-list real WPF Popup near bottom of work area: visible bounds, mouse wheel, scrollbar press, keyboard to last item, last item click, draft kept.
+        transport.ExtraLabels = Enumerable.Range(1, 15).Select(i => $"长列表{i:D2}").ToArray();
+        await model.LoadLabelsAsync();
+        var prevTop = window.Top;
+        var work = SystemParameters.WorkArea;
+        window.Top = Math.Max(work.Top, work.Bottom - window.Height - 8);
+        box.Focus();
+        box.Text = "长列表保留草稿";
+        box.CaretIndex = box.Text.Length;
+        view.OpenTagPicker();
+        await Until(() => tags.IsOpen && tagList.Items.Count >= 15, "long-list real Popup opened");
+        view.UpdateLayout();
+        var panel = Find<Border>("TagPanel");
+        var dpi = VisualTreeHelper.GetDpi(panel);
+        var panelTopLeft = panel.PointToScreen(new Point(0, 0));
+        var panelBottom = panelTopLeft.Y / dpi.DpiScaleY + panel.ActualHeight;
+        var panelTop = panelTopLeft.Y / dpi.DpiScaleY;
+        Check(panelTop >= work.Top - 2 && panelBottom <= work.Bottom + 2,
+            $"real Popup stays within work area near bottom edge (top={panelTop:F1}, bottom={panelBottom:F1}, work={work.Top:F1}..{work.Bottom:F1})");
+        var scrollViewer = Descendants<ScrollViewer>(tagList).First();
+        Check(scrollViewer.ScrollableHeight > 0, "long-list TagList is scrollable");
+        var wheelEvent = new MouseWheelEventArgs(Mouse.PrimaryDevice, 0, -120) { RoutedEvent = UIElement.MouseWheelEvent };
+        scrollViewer.RaiseEvent(wheelEvent);
+        view.UpdateLayout();
+        Check(scrollViewer.VerticalOffset > 0, "mouse wheel scrolls long-list TagList");
+        var vBar = Descendants<ScrollBar>(tagList).First(b => b.Orientation == Orientation.Vertical);
+        var barDown = new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = UIElement.PreviewMouseLeftButtonDownEvent };
+        vBar.RaiseEvent(barDown);
+        Check(!barDown.Handled && tags.IsOpen, "TagListPressed does not intercept ScrollBar press and keeps Popup open");
+        tagList.SelectedIndex = 0;
+        Press(box, Key.Up);
+        var lastIndex = tagList.Items.Count - 1;
+        var lastItem = (TagSuggestionItem)tagList.Items[lastIndex];
+        Check(tagList.SelectedIndex == lastIndex, "keyboard Up from first item reaches last item");
+        await view.PickTagItemAsync(lastItem);
+        Check(model.SelectedNoteLabels.Contains(lastItem.Name) && box.Text == "长列表保留草稿",
+            "picking last item selects it while preserving draft text");
+        Press(box, Key.Escape);
+        transport.ExtraLabels = [];
+        window.Top = prevTop;
+        await model.LoadLabelsAsync();
 
         box.Text = "";
         model.ClearSelectedNoteLabels();
@@ -509,6 +563,7 @@ internal sealed class UiTransport(DateOnly today) : ILocalTodoTransport
     public TaskCompletionSource<bool>? LabelCreateGate { get; set; }
     public TaskCompletionSource<bool>? LabelCreateEntered { get; set; }
     public bool FailNextLabelCreate { get; set; }
+    public string[] ExtraLabels { get; set; } = [];
 
     private object Row(string id, string text, bool completed, long version, string note) =>
         new { id = "81000000-0000-4000-8000-00000000000" + id, date = day, text, completed, version, deleted_at = (string?)null, note };
@@ -536,7 +591,8 @@ internal sealed class UiTransport(DateOnly today) : ILocalTodoTransport
         }
         object reply = (method, path) switch
         {
-            ("GET", "/note-entries/labels") => new { labels = new[] { new { name = "想法池", count = 1 }, new { name = "想法", count = 2 }, new { name = "散步", count = 5 } }, archived_labels = Array.Empty<object>() },
+            ("GET", "/note-entries/labels") => new { labels = new[] { new { name = "想法池", count = 1 }, new { name = "想法", count = 2 }, new { name = "散步", count = 5 } }
+                .Concat(ExtraLabels.Select(name => new { name, count = 0 })).ToArray(), archived_labels = Array.Empty<object>() },
             ("GET", _) when path == "/note-entries?date=" + day + "&category=life" => new { date = day, category = "life", entries = new[] { Note("1", "life", "地铁上读完那篇长文", "00:42") } },
             ("GET", _) when path == "/note-entries?date=" + day + "&category=work" => new { date = day, category = "work", entries = new[] { Note("2", "work", "选题会：下周先做城市骑行", "02:15") } },
             ("GET", _) when path == "/todos?date=" + day => new { date = day, today = day, items = new[] {
