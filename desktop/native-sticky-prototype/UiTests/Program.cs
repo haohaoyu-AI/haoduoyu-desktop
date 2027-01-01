@@ -307,6 +307,8 @@ internal static class Program
         await Until(() => !model.Writing && model.Status.Length > 0, "failed label create reported");
         Check(box.Text == "保留 #丙失败" && !model.SelectedNoteLabels.Contains("丙失败"),
             "failed label creation preserves #丙失败 in draft and does not select it");
+        view.Feedback("");
+        await model.RefreshAsync();
 
         box.Text = "";
         model.ClearSelectedNoteLabels();
