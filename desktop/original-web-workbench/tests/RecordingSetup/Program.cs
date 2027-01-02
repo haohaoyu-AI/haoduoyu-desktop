@@ -456,17 +456,17 @@ internal static class Program
                         await owner.Core.ExecuteScriptAsync("document.querySelector('[data-desktop-recordings]').click()");
                         await Wait(()=>SitePage()!=null,30,"侧栏未打开录音库");
                         var page=SitePage()!;
-                        await Reach(page,"!q('#historyTab').hidden && !q('#import').hidden","未显示历史录音和导入");
-                        await Press(owner,"#historyTab",page);
+                        await Reach(page,"!q('#import').hidden && [...document.querySelectorAll('#list strong')].some(s=>s.textContent==='春季植物的叶片观察20180304')","未显示融入长录音的历史录音和导入");
                         if(!archive.Legacy){
-                            await Reach(page,"q('#list strong')?.textContent==='春季植物的叶片观察20180304' && q('#detail').hidden && !q('#list [aria-current=true]')","未点击就显示详情或标题未生效");
                             if(archive.DetailReads!=0 || !archive.Starts.IsEmpty)throw new IOException("打开列表预读了正文或原声");
                             await PageShot(page,"history-index-only");
-                            await Press(owner,"#list button:first-of-type",page);
+                            await page.ExecuteScriptAsync("[...document.querySelectorAll('#list button')].find(b=>b.textContent.includes('春季植物的叶片观察20180304')).click()");
                             await Reach(page,"!q('#historyText').hidden && q('#historyOriginal').textContent.includes('合成音轨 · 植物观察') && q('#historySummary').textContent==='合成观察总结' && q('#historyTranscript').textContent.endsWith('合成转写末行')","单击后未显示原题或完整文字");
                             if(archive.DetailReads!=1)throw new IOException("单击未精确读取一条");
+                        }else{
+                            await page.ExecuteScriptAsync("[...document.querySelectorAll('#list button')].find(b=>b.textContent.includes('合成音轨 · 植物观察')).click()");
                         }
-                        await Reach(page,"q('#list h3')?.textContent==='2018年3月' && !q('#player').hidden && !q('#historySave').hidden && q('.tabs').hidden && q('#delete').hidden && q('#retry').hidden","历史录音详情不完整");
+                        await Reach(page,"[...document.querySelectorAll('#list h3')].some(h=>h.textContent.startsWith('2018年3月')) && !q('#player').hidden && !q('#historySave').hidden && q('.tabs').hidden && q('#delete').hidden && q('#retry').hidden","历史录音详情不完整");
                         return page;
                     }
                     sitePage=await HistoryPage();
@@ -489,7 +489,7 @@ internal static class Program
                     await Reach(sitePage,"q('#historyTranscript').textContent==='' && q('#historySummary').textContent==='' && q('#player').hidden && q('#historySave').hidden","换到缺件仍显示上一条的文字或原声");
                     if(archive.DetailReads!=1)throw new IOException("缺件也请求了详情");
                     archive.FailDetail=true;
-                    await Press(owner,"#list button:first-of-type",sitePage);
+                    await sitePage.ExecuteScriptAsync("[...document.querySelectorAll('#list button')].find(b=>b.textContent.includes('春季植物的叶片观察20180304')).click()");
                     await Reach(sitePage,"!q('#historyRetry').hidden && !q('#player').hidden && !q('#historySave').hidden","文字失败后原声或重试不可用");
                     await PageShot(sitePage,"history-reading-retry");
                     archive.FailDetail=false;
