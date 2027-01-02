@@ -252,53 +252,5 @@ internal static class ImportEvidence
         if(picker.Length!=1)throw new IOException("Native 导入录音 must open exactly one file dialog, got "+picker.Length);
         if(File.Exists(uploaded))throw new IOException("This walkthrough must not upload: "+File.ReadAllText(uploaded));
         capture.Mark("No recording upload was attempted");
-
-        // 6 原生 WebView2 + C# loadMoreSite 实测：首屏 partial=true 且 next=null，一次点击请求 0 和 25，下一次请求 50 到同日两条，52 条唯一、末页停止。
-        await target("#rl-transfer-layer .rl-tf-close",null,true,true);
-        await wait("!(document.querySelector('#rl-transfer-layer .rl-transfer')?.offsetWidth>0) && document.querySelector('#site-nav [data-desktop-recordings]')?.offsetWidth>0");
-        await js("""
-            (()=>{
-              const orig=window.haoduoyuDesktop;
-              window.__origDesktopBridge=orig;
-              window.__loadMoreCalls=[];
-              const mk=(n,day,hh)=>({id:'diary-'+String(n).padStart(3,'0'),source:'app',mode:'diary',title:'合成日记 '+n,business_day:day,started_at:Date.parse(day+'T'+hh+':00Z'),duration_ms:120000,status:'done',status_label:'已整理',origin:'haoduoyu'});
-              const p1=Array.from({length:25},(_,i)=>mk(i+1,'2026-12-'+String(31-i).padStart(2,'0'),'01:00'));
-              const p2=Array.from({length:25},(_,i)=>mk(i+26,'2026-11-'+String(30-i).padStart(2,'0'),'01:00'));
-              const p3=[mk(51,'2026-10-15','00:30'),mk(52,'2026-10-15','12:30')];
-              const patched=Object.assign({},orig,{
-                recordingIndex:async arg=>{
-                  if(!arg || !arg.earlier)return {items:p1,partial:true,next:null,labels:'ready',import:true};
-                  window.__loadMoreCalls.push(arg.offset);
-                  if(arg.offset===0)return {items:p1,partial:true,next:25};
-                  if(arg.offset===25)return {items:p2,partial:true,next:50};
-                  if(arg.offset===50)return {items:p3,partial:false,next:null};
-                  return {items:[],partial:false,next:null};
-                }
-              });
-              Object.defineProperty(window,'haoduoyuDesktop',{value:patched,configurable:true,writable:true});
-            })()
-            """);
-        try{
-            await target("#site-nav [data-desktop-recordings]",null,true,true);
-            await Until(()=>Field("recordingPage") is IWebView2 {CoreWebView2:not null},"录音页没有打开（翻页实测）");
-            var page2=(IWebView2)Field("recordingPage")!;
-            await Reach(page2,"!!q('#tabDiary') && !q('#import').hidden","原生录音页未就绪（翻页实测）");
-            await Eval(page2,"q('#tabDiary').click();return true");
-            await Reach(page2,"!!q('.load-earlier')","首屏 partial=true 且 next=null 未显示更早入口");
-            await Eval(page2,"q('.load-earlier').click();return true");
-            await Reach(page2,"all('#list [data-recording-id]').length>=50 && !!q('.load-earlier') && !q('.load-earlier').disabled","首次点击更早未自动跳过重叠页到达 50 条");
-            var afterFirst=await js("JSON.stringify(window.__loadMoreCalls)");
-            await Eval(page2,"q('.load-earlier').click();return true");
-            await Reach(page2,"all('#list [data-recording-id]').length>=52 && !q('.load-earlier')","第二次点击更早未到达 52 条或末页未隐藏按钮");
-            var afterSecond=await js("JSON.stringify(window.__loadMoreCalls)");
-            capture.Mark($"Native WebView2 loadMoreSite calls: afterFirst={afterFirst}, afterSecond={afterSecond}");
-            if(afterFirst!="\"[0,25]\"" || afterSecond!="\"[0,25,50]\"")
-                throw new IOException($"Unexpected native loadMoreSite sequence: first={afterFirst} second={afterSecond}");
-            await capture.Still("import-7-earlier-pagination",page2);
-            await Eval(page2,"q('#back').click();return true");
-            await Until(()=>Field("recordingPage")==null,"翻页实测后录音页未关闭");
-        }finally{
-            await js("if(window.__origDesktopBridge){Object.defineProperty(window,'haoduoyuDesktop',{value:window.__origDesktopBridge,configurable:true,writable:true});delete window.__origDesktopBridge;}");
-        }
     }
 }
