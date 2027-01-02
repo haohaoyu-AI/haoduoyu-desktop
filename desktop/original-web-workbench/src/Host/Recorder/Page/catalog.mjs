@@ -3,14 +3,36 @@ const ORIGINS = new Set(['haoduoyu', 'dedao', 'import']);
 /** 来源听网站的。旧版网站不说，就按老办法分：得到大脑的归档算得到大脑，其余算好多鱼，不猜哪条是导入的。 */
 export const originOf = c => ORIGINS.has(c?.origin) ? c.origin : c?.source === 'dedao' ? 'dedao' : 'haoduoyu';
 const labelsOf = c => Array.isArray(c?.labels) ? [...new Set(c.labels.filter(name => typeof name === 'string' && name.trim()))].slice(0, 6) : [];
+/** 兼容 F 接口的对象数组 [{label,existing,reason,score}]、完整响应信封 {suggestions,dismissed}、字符串数组及单字符串。 */
+export function normalizeSuggestions(raw, dismissed = []) {
+  const skip = new Set(Array.isArray(dismissed) ? dismissed.map(v => String(v || '').trim()).filter(Boolean) : []);
+  if (raw && typeof raw === 'object' && !Array.isArray(raw) && Array.isArray(raw.dismissed)) {
+    for (const d of raw.dismissed) { const s = String(d || '').trim(); if (s) skip.add(s); }
+  }
+  const source = raw && typeof raw === 'object' && !Array.isArray(raw) && Array.isArray(raw.suggestions)
+    ? raw.suggestions : Array.isArray(raw) ? raw : raw ? [raw] : [];
+  const out = [];
+  for (const item of source) {
+    const text = typeof item === 'string' ? item.trim()
+      : item && typeof item === 'object' && typeof item.label === 'string' ? item.label.trim() : '';
+    if (text && !skip.has(text) && !out.includes(text)) out.push(text);
+  }
+  return out;
+}
+
 const suggestionOf = (c, suggestions) => {
-  const fromItem = typeof c?.label_suggestion === 'string' ? c.label_suggestion.trim()
-    : Array.isArray(c?.label_suggestions) ? String(c.label_suggestions.find(v => typeof v === 'string' && v.trim()) || '').trim() : '';
-  if (fromItem) return fromItem;
-  const raw = suggestions && typeof suggestions === 'object' ? suggestions[c?.id] : '';
-  if (typeof raw === 'string') return raw.trim();
-  if (Array.isArray(raw)) return String(raw.find(v => typeof v === 'string' && v.trim()) || '').trim();
-  return '';
+  const own = normalizeSuggestions(c?.label_suggestions ?? c?.label_suggestion);
+  if (own.length) return own[0];
+  const raw = suggestions && typeof suggestions === 'object' ? suggestions[c?.id] : null;
+  const fromMap = normalizeSuggestions(raw);
+  return fromMap[0] || '';
+};
+
+const suggestionsListOf = (c, suggestions) => {
+  const own = normalizeSuggestions(c?.label_suggestions ?? c?.label_suggestion);
+  if (own.length) return own;
+  const raw = suggestions && typeof suggestions === 'object' ? suggestions[c?.id] : null;
+  return normalizeSuggestions(raw);
 };
 
 export function beijingToday(now = new Date()) {
@@ -47,7 +69,8 @@ export function catalog(local, items, suggestions = null) {
       match.remote = c.id;
       match.labels = labelsOf(c);
       match.canLabel = c.can_label === true;
-      match.suggestion = suggestionOf(c, suggestions);
+      match.suggestions = suggestionsListOf(c, suggestions);
+      match.suggestion = match.suggestions[0] || '';
       if (!match.analysis) match.analysis = String(c.preview || '');
       continue;
     }
@@ -58,8 +81,9 @@ export function catalog(local, items, suggestions = null) {
     const stamp = c.started_at ?? c.created_at;
     const time = typeof stamp === "number" ? stamp : Date.parse(stamp);
     const date = Number.isFinite(time) && Math.abs(time)<8e15 ? new Date(time + 28800000).toISOString().slice(0,16).replace('T',' ') : String(c.business_day || '');
+    const sugList = suggestionsListOf(c, suggestions);
     rows.push({id:'site:'+c.id, remote:c.id, siteOnly:true, mode:c.mode, date, origin:from, labels:labelsOf(c), canLabel:c.can_label === true,
-      suggestion:suggestionOf(c, suggestions),
+      suggestions:sugList, suggestion:sugList[0] || '',
       duration:seconds > 0 ? Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0') : origin,
       title:String(c.title || c.preview || '录音'), analysis:String(c.preview || ''), transcript:'',
       pendingUpload:c.localOnly || c.status==='failed', unclassified:c.mode==='pending' || c.status==='unclassified',
@@ -69,17 +93,23 @@ export function catalog(local, items, suggestions = null) {
 }
 
 /** 历史录音按原录制日期和原始来源融入长录音；无日期的排在最后，保留日期待核标记。 */
-export function mergeHistoryRows(baseRows, historyRows) {
+export function mergeHistoryRows(baseRows, historyRows, suggestions = null, canLabelHistory = false) {
   if (!historyRows?.length) return baseRows;
-  const merged = [...baseRows, ...historyRows.map(h => ({
-    ...h,
-    mode: 'long',
-    isHistory: true,
-    origin: originOf(h),
-    labels: Array.isArray(h.labels) ? h.labels : [],
-    canLabel: h.canLabel === true,
-    suggestion: h.suggestion || ''
-  }))];
+  const merged = [...baseRows, ...historyRows.map(h => {
+    const remote = h.remote || (h.play ? 'history:' + h.play : '');
+    const sugList = suggestionsListOf({id: remote, label_suggestions: h.suggestions ?? h.label_suggestions ?? h.suggestion}, suggestions);
+    return {
+      ...h,
+      mode: 'long',
+      isHistory: true,
+      remote,
+      origin: originOf(h),
+      labels: Array.isArray(h.labels) ? h.labels : [],
+      canLabel: h.canLabel === true || (canLabelHistory && !!remote),
+      suggestions: sugList,
+      suggestion: sugList[0] || ''
+    };
+  })];
   return merged.sort((a, b) => {
     const da = rowDay(a), db = rowDay(b);
     if (da && db) return String(b.date || '').localeCompare(String(a.date || ''));

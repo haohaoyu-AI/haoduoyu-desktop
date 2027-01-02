@@ -1,12 +1,14 @@
 import {historyRow} from './history.mjs';
-import {archiveSummary,beijingToday,catalog,libraryRows,mergeHistoryRows,recentDiaryCutoff,rowDay,shiftIsoDate,tagCounts} from './catalog.mjs';
+import {archiveSummary,beijingToday,catalog,libraryRows,mergeHistoryRows,normalizeSuggestions,recentDiaryCutoff,rowDay,shiftIsoDate,tagCounts} from './catalog.mjs';
 import {renderSafeMarkdown} from './safe-markdown.mjs';
 
 let local = [], cloud = [], historyItems = [], bridge = false;
 const removedDesktop = new Set();
 const dismissedSuggestions = new Set();
+const fetchedSuggestions = new Set();
 const requestedAudio = new Set();
 const savingHistory = new Set();
+let suggestionSerial = 0;
 
 const el = id => document.getElementById(id);
 const send = (action, id = selected) => chrome.webview.postMessage({action, id});
@@ -69,7 +71,14 @@ function tagEl(name, node = 'span') {
 
 function rebuildRows() {
   const base = catalog(local, cloud, site.suggestions);
-  rows = mergeHistoryRows(base, historyItems);
+  rows = mergeHistoryRows(base, historyItems, site.suggestions, site.labels === 'ready');
+}
+
+function requestLabelSuggestions(row) {
+  if (!row || mode !== 'long' || !row.remote || !row.canLabel || site.labels !== 'ready') return;
+  if (fetchedSuggestions.has(row.remote)) return;
+  fetchedSuggestions.add(row.remote);
+  chrome.webview.postMessage({action: 'labelSuggestions', id: row.remote, serial: ++suggestionSerial});
 }
 
 function clearHistoryText() {
@@ -342,8 +351,9 @@ function paintLabels(row) {
   const box = el('labels');
   const own = row?.labels || [];
   const can = !!row?.remote && row.canLabel && site.labels === 'ready';
-  const sugKey = row?.remote ? row.remote + ':' + row.suggestion : '';
-  const suggestion = row?.suggestion && !own.includes(row.suggestion) && !dismissedSuggestions.has(sugKey) ? row.suggestion : '';
+  const sugList = (row?.suggestions || (row?.suggestion ? [row.suggestion] : []))
+    .filter(s => s && !own.includes(s) && !dismissedSuggestions.has(row?.remote + ':' + s));
+  const suggestion = sugList[0] || '';
   if (!can && labelEdit === row?.id) labelEdit = '';
   const editing = can && labelEdit === row.id;
   box.hidden = !row || mode === 'diary' || (!own.length && !can && !suggestion);
@@ -457,7 +467,7 @@ function paintLabels(row) {
     skip.className = 'skip';
     skip.textContent = '忽略';
     skip.onclick = () => {
-      dismissedSuggestions.add(sugKey);
+      dismissedSuggestions.add(row.remote + ':' + suggestion);
       chrome.webview.postMessage({action: 'dismissLabelSuggestion', id: row.remote, label: suggestion});
       render();
     };
@@ -554,6 +564,7 @@ function render() {
   selected = row?.id || '';
   if (changedSelection && row?.isHistory) selectHistoryDetail(row);
   else if (changedSelection) clearHistoryText();
+  if (changedSelection && row) requestLabelSuggestions(row);
 
   const metadata = r => [r.listDate || r.date, r.duration].filter(Boolean).join(' · ');
   const card = r => {
@@ -923,6 +934,19 @@ chrome.webview.addEventListener('message', ({data}) => {
     site.transfers = data.transfers && typeof data.transfers === 'object' ? data.transfers : null;
     if (Object.keys(data).every(key => key === 'transfers')) { paintImport(); return; }
   }
+  if (data.labelSuggestions && typeof data.id === 'string') {
+    const payload = data.labelSuggestions?.data ?? data.labelSuggestions;
+    const dismissed = Array.isArray(payload?.dismissed) ? payload.dismissed : [];
+    for (const d of dismissed) {
+      const s = String(d || '').trim();
+      if (s) dismissedSuggestions.add(data.id + ':' + s);
+    }
+    const list = normalizeSuggestions(payload, dismissed);
+    site.suggestions = {...(site.suggestions || {}), [data.id]: list};
+    rebuildRows();
+    render();
+    return;
+  }
   if (data.labelSaved && typeof data.labelSaved.id === 'string' && Array.isArray(data.labelSaved.labels)) {
     clearTimeout(labelTimer); labelBusy = false;
     const names = data.labelSaved.labels.filter(name => typeof name === 'string' && name);
@@ -930,6 +954,9 @@ chrome.webview.addEventListener('message', ({data}) => {
     if (labelDraft && labelDone) labelEdit = '';
     labelDraft = ''; labelDone = false;
     cloud = cloud.map(row => row?.id === data.labelSaved.id ? {...row, labels: names} : row);
+    if (data.labelSaved.id.startsWith('history:')) {
+      historyItems = historyItems.map(h => ('history:' + h.play) === data.labelSaved.id ? {...h, labels: names} : h);
+    }
     if (Array.isArray(data.labelSaved.choices)) site.choices = data.labelSaved.choices.filter(name => typeof name === 'string' && name).slice(0, 24);
     const updated = rows.find(r => r.remote === data.labelSaved.id);
     if (updated) msgText = '已更新「' + updated.title + '」的标签';

@@ -189,3 +189,31 @@ test('日记录音默认北京时间最近30天（含元旦与闰年），支持
   assert.deepEqual(libraryRows(rows,'diary','','','',{diaryCutoff:cutoff,earlier:true}).items.map(r=>r.remote),['d1','d2','d3']);
   assert.deepEqual(libraryRows(rows,'diary','','','',{date:'2026-11'}).items.map(r=>r.remote),['d3']);
 });
+
+test('小鱼建议兼容 F 对象数组与完整响应信封，支持忽略后顺延、重开过滤及 history:<playId> 标签',async()=>{
+  const {normalizeSuggestions,mergeHistoryRows}=catalogModule;
+  const {historyRow}=await import('../../desktop/original-web-workbench/src/Host/Recorder/Page/history.mjs');
+  const fEnvelope={
+    id:'history:11111111-1111-4111-8111-111111111111',
+    suggestions:[
+      {label:'读书',existing:true,reason:'匹配已有标签',score:0.95},
+      {label:'复盘',existing:false,reason:'标题提取',score:0.7},
+      {label:'读书',existing:true,reason:'重复去重',score:0.5}
+    ],
+    applied:[],
+    dismissed:['读书'],
+    basis:'organized'
+  };
+  assert.deepEqual(normalizeSuggestions(fEnvelope),['复盘'],'忽略的建议重开后不再推荐，并自动去重');
+  assert.deepEqual(normalizeSuggestions(fEnvelope.suggestions),['读书','复盘']);
+  assert.deepEqual(normalizeSuggestions('写作'),['写作']);
+  assert.deepEqual(normalizeSuggestions([{label:'  课程  '},null,{label:''}]),['课程']);
+
+  const h=historyRow({title:'旧课',date:'2024-06-16',status:'normal',duration_ms:1200000,play:'11111111-1111-4111-8111-111111111111'},0,1);
+  const merged=mergeHistoryRows([], [h], {[fEnvelope.id]: fEnvelope}, true);
+  assert.equal(merged[0].remote,fEnvelope.id);
+  assert.equal(merged[0].canLabel,true);
+  assert.deepEqual(merged[0].suggestions,['复盘']);
+  assert.equal(merged[0].suggestion,'复盘');
+  assert.equal(merged[0].play,'11111111-1111-4111-8111-111111111111','保留原件下载 play 标识');
+});

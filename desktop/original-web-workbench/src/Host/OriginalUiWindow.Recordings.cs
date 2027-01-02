@@ -378,6 +378,18 @@ internal sealed partial class OriginalUiWindow
             if(siteRecordingIds!=null)await LoadSiteRecordings(cancel);
             return;
         }
+        if(action=="labelSuggestions"){
+            int serial=message.ValueKind==JsonValueKind.Object && message.TryGetProperty("serial",out var s) && s.TryGetInt32(out var n) ? n : 0;
+            bool knownId=siteRecordingIds?.Contains(id)==true || (id.StartsWith("history:",StringComparison.Ordinal) && historyFiles.ContainsKey(id["history:".Length..]));
+            try{
+                if(knownId && await SiteCan("recordingLabelSuggestions")){
+                    var result=await WebsiteCallAsync("recordingLabelSuggestions",new {id});
+                    cancel.ThrowIfCancellationRequested();
+                    PostRecording(new Dictionary<string,object?>{["labelSuggestions"]=result,["id"]=id,["serial"]=serial});
+                }
+            }catch(Exception) when(!cancel.IsCancellationRequested){}
+            return;
+        }
         if(action=="dismissLabelSuggestion"){
             string Field(string name)=>message.ValueKind==JsonValueKind.Object && message.TryGetProperty(name,out var value) && value.ValueKind==JsonValueKind.String ? value.GetString()! : "";
             string label=Field("label").Trim();
