@@ -25,7 +25,7 @@ let mode = 'long'; // 只剩 'long'（长录音，含融入的历史录音）和
 let byTag = false; // 长录音：按年月(false) / 按标签(true)
 let from = '', label = '', untagged = false, dateFilter = '', pop = '', earlier = false, diaryMonth = '';
 let chosen = 'diary', yesterday = false, target = null;
-const site = {labels: 'none', choices: [], suggestions: null, facets: null, next: null, loadingMore: false, canImport: false, transfers: null};
+const site = {labels: 'none', choices: [], suggestions: null, facets: null, partial: false, next: null, earlierRequested: false, loadingMore: false, canImport: false, transfers: null};
 let labelEdit = '', labelBusy = false, labelFocus = false, labelTimer = 0, transferTimer = 0;
 let labelDraft = '', labelDone = false, msgText = '';
 
@@ -567,8 +567,9 @@ function render() {
 
   renderPanel(modeRows);
 
-  // 日记录音范围提示
-  const hasOlderDiary = mode === 'diary' && !dateFilter && ((!earlier && modeRows.some(r => { const d = rowDay(r); return d && d < cutoff; })) || site.next != null);
+  // 日记录音范围提示：无参首屏 next=null 且 partial=true 时仍显示「查看更早的录音 ↓」，首次点击以 offset=0 触发 earlier=true 翻页。
+  const canFetchEarlier = site.next != null || (!site.earlierRequested && site.partial);
+  const hasOlderDiary = mode === 'diary' && !dateFilter && ((!earlier && modeRows.some(r => { const d = rowDay(r); return d && d < cutoff; })) || canFetchEarlier);
   el('periodInfo').textContent = mode === 'diary' && !dateFilter
     ? (earlier ? '全部日期 · 共 ' + items.length + ' 条' : formatCnDate(cutoff) + ' — ' + formatCnDate(today))
     : '';
@@ -667,9 +668,11 @@ function render() {
     moreBtn.textContent = site.loadingMore ? '正在加载更早录音…' : '查看更早的录音 ↓';
     moreBtn.onclick = () => {
       earlier = true;
-      if (site.next != null && !site.loadingMore) {
+      if (canFetchEarlier && !site.loadingMore) {
+        const offset = site.next != null ? site.next : 0;
+        site.earlierRequested = true;
         site.loadingMore = true;
-        chrome.webview.postMessage({action: 'loadMoreSite', id: '', mode: 'diary', earlier: true, offset: site.next});
+        chrome.webview.postMessage({action: 'loadMoreSite', id: '', mode: 'diary', earlier: true, offset});
       }
       render();
     };
@@ -780,13 +783,16 @@ el('historyJump').onclick = () => el('historyFullHeading').scrollIntoView();
 el('historyTop').onclick = () => { el('detailCard').scrollTop = 0; };
 el('list').onscroll = () => {
   const box = el('list');
+  const canFetchEarlier = site.next != null || (!site.earlierRequested && site.partial);
   if (mode === 'diary' && !dateFilter && box.scrollTop > 0 && box.scrollHeight - box.clientHeight - box.scrollTop < 12) {
     const top = box.scrollTop;
     let changed = false;
     if (!earlier) { earlier = true; changed = true; }
-    if (site.next != null && !site.loadingMore) {
+    if (canFetchEarlier && !site.loadingMore) {
+      const offset = site.next != null ? site.next : 0;
+      site.earlierRequested = true;
       site.loadingMore = true;
-      chrome.webview.postMessage({action: 'loadMoreSite', id: '', mode: 'diary', earlier: true, offset: site.next});
+      chrome.webview.postMessage({action: 'loadMoreSite', id: '', mode: 'diary', earlier: true, offset});
       changed = true;
     }
     if (changed) { render(); box.scrollTop = top; }
@@ -971,6 +977,8 @@ chrome.webview.addEventListener('message', ({data}) => {
     site.loadingMore = false;
     site.next = data.next !== undefined ? data.next : (data.append ? null : site.next);
     if (!data.append) {
+      site.partial = data.partial === true;
+      site.earlierRequested = false;
       site.labels = ['ready', 'failed'].includes(data.labels) ? data.labels : 'none';
       site.choices = Array.isArray(data.label_choices) ? data.label_choices.filter(name => typeof name === 'string' && name).slice(0, 24) : [];
       site.suggestions = data.suggestions && typeof data.suggestions === 'object' ? data.suggestions : null;
