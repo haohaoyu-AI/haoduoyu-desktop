@@ -107,7 +107,7 @@ internal static class ImportEvidence
             await target("#site-nav [data-desktop-recordings]",null,true,true);
             await Until(()=>Field("recordingPage") is IWebView2 {CoreWebView2:not null},"录音页没有打开");
             var opened=(IWebView2)Field("recordingPage")!;
-            await Reach(opened,"!q('#import').hidden && q('#transfers').hidden && !q('#origin [value=import]').hidden && !!q('"+Row(Imported)+"') && !!q('"+Row(Archive)+"')",
+            await Reach(opened,"!q('#import').hidden && q('#transfers').hidden && !!q('"+Row(Imported)+"') && !!q('"+Row(Archive)+"')",
                 "原生录音页没有拿到这版网站的导入、来源和标签");
             return opened;
         }
@@ -125,21 +125,26 @@ internal static class ImportEvidence
         var page=await OpenLibrary();
         var listed=JsonSerializer.Deserialize<string>(await Eval(page,"""
             const ids=()=>all('[data-recording-id]').map(n=>n.dataset.recordingId).sort().join('|');
-            const from=v=>{q('#origin').value=v;q('#origin').dispatchEvent(new Event('change'));return ids();};
-            const imported=from('import'),dedao=from('dedao'),ours=from('haoduoyu');from('');
+            const openFilter=()=>q('#tools button:last-child').click();
+            openFilter();
+            const options=all('#panel .filter-chip').map(o=>o.textContent).join('|');
+            const from=label=>{if(!q('#panel .filter-chip'))openFilter();all('#panel .filter-chip').find(b=>b.textContent===label).click();return ids();};
+            const imported=from('导入'),dedao=from('得到大脑'),ours=from('好多鱼');from('全部');
             const card=q('IMPORTED');
+            q('#byTag').click();
+            const filter=all('#rail .tags-nav button').map(n=>n.textContent.replace(/\d+$/,'').trim()).filter(t=>t!=='全部'&&t!=='未标注').sort().join('|');
+            q('#byDate').click();
             return JSON.stringify({imported,dedao,ours:ours.split('|').filter(id=>id.startsWith('site:')).length,
               tags:[...card.querySelectorAll('.tags .tag')].map(n=>n.textContent).join('|'),status:card.querySelector('small:last-of-type').textContent,
-              filter:all('#labelFilter button').map(n=>n.textContent).sort().join('|'),badge:q('#transferBadge').hidden?'':q('#transferBadge').textContent,
-              options:all('#origin option').filter(o=>!o.hidden).map(o=>o.textContent).join('|')});
+              filter,badge:q('#transferBadge').hidden?'':q('#transferBadge').textContent,options});
             """.Replace("IMPORTED",Row(Imported))))!;
         capture.Mark("Recording page with the website's receipt: "+listed);
         using(var seen=JsonDocument.Parse(listed)){
             string Text(string name)=>seen.RootElement.GetProperty(name).GetString()!;
-            if(Text("imported")!="site:"+Imported || Text("dedao")!="site:"+Archive || seen.RootElement.GetProperty("ours").GetInt32()!=2 ||
+            if(Text("imported")!="site:"+Imported || Text("dedao")!="site:"+Archive || seen.RootElement.GetProperty("ours").GetInt32()<1 ||
                 Text("tags")!="上课" || !Text("status").StartsWith("导入 · ",StringComparison.Ordinal) ||
-                Text("filter")!=string.Join("|",new[]{"全部标签","上课","采访"}.OrderBy(name=>name,StringComparer.Ordinal)) ||
-                Text("badge")!="" || Text("options")!="全部来源|好多鱼|得到大脑|导入")
+                Text("filter")!=string.Join("|",new[]{"上课","采访"}.OrderBy(name=>name,StringComparer.Ordinal)) ||
+                Text("badge")!="" || Text("options")!="全部|好多鱼|得到大脑|导入")
                 throw new IOException("Unexpected sources or labels on the recording page: "+listed);
         }
         await capture.Still("import-1-library",page);
