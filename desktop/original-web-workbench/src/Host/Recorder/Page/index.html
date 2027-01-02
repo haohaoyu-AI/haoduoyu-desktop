@@ -46,7 +46,10 @@
     <div id="detail" hidden>
       <div class="topline">
         <div class="meta-line"><span id="modeChip" class="chip" hidden></span><small id="meta"></small></div>
-        <button id="drive" class="text">在云端硬盘打开 ↗</button>
+        <div class="topline-actions">
+          <button id="drive" class="text">在云端硬盘打开 ↗</button>
+          <button id="playerMore" class="text" type="button" aria-expanded="false" aria-label="更多操作">更多 ⋯</button>
+        </div>
       </div>
       <h2 id="title"></h2>
       <p id="historyOriginal" hidden></p>
@@ -63,6 +66,13 @@
         <button id="download" hidden>从 Drive 取回原音</button>
       </div>
       <audio id="player" controls controlslist="nodownload" preload="metadata" aria-label="录音播放进度"></audio>
+      <div id="playerBar" class="player-bar" hidden>
+        <button id="playerSpeed" type="button" class="text" title="切换播放倍速">1×</button>
+        <button id="playerBack15" type="button" class="text" title="后退 15 秒">↶ 15</button>
+        <button id="playerToggle" type="button" class="play-btn" aria-label="播放暂停">▶</button>
+        <button id="playerForward15" type="button" class="text" title="前进 15 秒">15 ↷</button>
+        <button id="playerTranscriptBtn" type="button" class="text" title="查看文字稿">文稿</button>
+      </div>
       <div id="historyReading" hidden>
         <p id="historyMessage" role="status"></p><button id="historyRetry" hidden>重试</button>
         <article id="historyText" hidden>
