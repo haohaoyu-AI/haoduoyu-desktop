@@ -55,6 +55,24 @@ export function rowDay(row) {
   return /^\d{4}-\d{2}-\d{2}/.test(d) ? d.slice(0, 10) : '';
 }
 
+/** 将录音库搜索词与年月/待核条件映射为 /api/v1/history-recordings 查询参数（先筛选后分页）。 */
+export function historyQueryParams(query = '', dateFilter = '') {
+  const q = String(query || '').trim().slice(0, 200);
+  if (dateFilter === 'pending') return {q, from: '', to: '', pending: true};
+  if (/^\d{4}$/.test(dateFilter)) return {q, from: dateFilter + '-01-01', to: dateFilter + '-12-31', pending: false};
+  if (/^\d{4}-\d{2}$/.test(dateFilter)) {
+    const [y, m] = dateFilter.split('-').map(Number);
+    const end = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+    return {q, from: dateFilter + '-01', to: end, pending: false};
+  }
+  return {q, from: '', to: '', pending: false};
+}
+
+/** 旧响应保护：按递增 serial 过滤慢响应，防止覆盖新搜索结果或清空还原后的列表。 */
+export function acceptHistoryResponse(activeSerial, responseSerial) {
+  return Number.isInteger(activeSerial) && activeSerial > 0 && responseSerial === activeSerial;
+}
+
 export function catalog(local, items, suggestions = null) {
   const rows = local.map(r => ({...r, origin: 'haoduoyu', labels: [], canLabel: false, suggestion: '', listStatus:
     (r.unclassified || r.pendingUpload || !r.archived ? '本机 · ' : '') + r.status}));

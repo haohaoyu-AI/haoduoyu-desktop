@@ -1,5 +1,5 @@
 import {historyRow} from './history.mjs';
-import {archiveSummary,beijingToday,catalog,libraryRows,mergeHistoryRows,normalizeSuggestions,recentDiaryCutoff,rowDay,shiftIsoDate,tagCounts} from './catalog.mjs';
+import {acceptHistoryResponse,archiveSummary,beijingToday,catalog,historyQueryParams,libraryRows,mergeHistoryRows,normalizeSuggestions,recentDiaryCutoff,rowDay,shiftIsoDate,tagCounts} from './catalog.mjs';
 import {renderSafeMarkdown} from './safe-markdown.mjs';
 
 let local = [], cloud = [], historyItems = [], bridge = false;
@@ -29,8 +29,9 @@ const site = {labels: 'none', choices: [], suggestions: null, canImport: false, 
 let labelEdit = '', labelBusy = false, labelFocus = false, labelTimer = 0, transferTimer = 0;
 let labelDraft = '', labelDone = false, msgText = '';
 
-// 历史录音（融入长录音，按需分页，绝不批量拉全文）
+// 历史录音（融入长录音，按需分页，绝不批量拉全文；搜索/清空/日期切换透传 q/from/to/pending 并受 serial 旧响应保护）
 let historyEnabled = false, historySerial = 0, historyNext = null, historyBusy = false;
+let historySearchTimer = 0, historyLastKey = '';
 let historyReading = 0, historyPendingRow = null;
 
 const MODES = {note: '随手记', diary: '日记录音', long: '长录音'};
@@ -89,18 +90,30 @@ function clearHistoryText() {
   el('historyMessage').textContent = el('historySummary').textContent = el('historyTranscript').textContent = '';
 }
 
-function loadHistoryPage(reset) {
-  if (!historyEnabled || historyBusy) return;
+function loadHistoryPage(reset, force = false) {
+  if (!historyEnabled) return;
+  const params = historyQueryParams(el('search').value, mode === 'long' ? dateFilter : '');
+  const key = JSON.stringify(params);
   if (reset) {
+    if (!force && key === historyLastKey && (historyBusy || historyItems.length > 0)) return;
+    historyLastKey = key;
     historyItems = [];
     historyNext = 0;
     clearHistoryText();
+  } else if (historyBusy || historyNext == null) {
+    return;
   }
-  if (historyNext == null) return;
   historyBusy = true;
   el('historyMore').hidden = true;
   el('historyInfo').textContent = historyItems.length ? '正在读取更多历史录音…' : '';
-  chrome.webview.postMessage({action: 'historyList', id: '', serial: ++historySerial, offset: historyNext, q: '', from: '', to: '', pending: false});
+  chrome.webview.postMessage({action: 'historyList', id: '', serial: ++historySerial, offset: historyNext, ...params});
+}
+
+function scheduleHistorySearch(immediate = false) {
+  clearTimeout(historySearchTimer);
+  if (!historyEnabled || mode !== 'long') return;
+  if (immediate) { loadHistoryPage(true); return; }
+  historySearchTimer = setTimeout(() => loadHistoryPage(true), 220);
 }
 
 function selectHistoryDetail(row) {
@@ -790,7 +803,12 @@ function setDeleting(value) {
   el('confirmButton').textContent = value ? '删除中…' : '删除录音';
 }
 el('confirmDelete').oncancel = e => { if (busyDelete) e.preventDefault(); };
-el('search').oninput = () => { pop = ''; render(); };
+el('search').oninput = () => {
+  pop = '';
+  const empty = !el('search').value.trim();
+  scheduleHistorySearch(empty);
+  render();
+};
 el('summary').onclick = () => { tab = 'analysis'; render(); };
 el('full').onclick = () => { tab = 'transcript'; render(); };
 for (const action of ['drive', 'retry', 'download', 'restore', 'history', 'back']) el(action).onclick = () => send(action);
@@ -873,17 +891,20 @@ chrome.webview.addEventListener('message', ({data}) => {
   }
   if (data.historyRecordings !== undefined) {
     historyEnabled = data.historyRecordings === true;
-    if (historyEnabled) loadHistoryPage(true);
+    if (historyEnabled) loadHistoryPage(true, true);
     else {
+      clearTimeout(historySearchTimer);
+      historyLastKey = '';
       historyItems = [];
       historyNext = null;
+      historyBusy = false;
       renderHistoryDownloads([]);
       rebuildRows();
     }
   }
   if (data.historyDownloads) renderHistoryDownloads(data.historyDownloads);
   if (data.historyPage || data.historyFailed) {
-    if (data.serial === historySerial && historyBusy) {
+    if (acceptHistoryResponse(historySerial, data.serial) && historyBusy) {
       historyBusy = false;
       if (data.historyFailed) {
         el('historyInfo').textContent = '历史录音暂时没读出来。';

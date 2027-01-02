@@ -217,3 +217,15 @@ test('小鱼建议兼容 F 对象数组与完整响应信封，支持忽略后�
   assert.equal(merged[0].suggestion,'复盘');
   assert.equal(merged[0].play,'11111111-1111-4111-8111-111111111111','保留原件下载 play 标识');
 });
+
+test('历史录音全库搜索参数映射、清空还原与旧响应 serial 保护',()=>{
+  const {historyQueryParams,acceptHistoryResponse}=catalogModule;
+  assert.deepEqual(historyQueryParams('最早一节',''),{q:'最早一节',from:'',to:'',pending:false});
+  assert.deepEqual(historyQueryParams('',''),{q:'',from:'',to:'',pending:false},'清空搜索还原默认无过滤参数');
+  assert.deepEqual(historyQueryParams('','pending'),{q:'',from:'',to:'',pending:true});
+  assert.deepEqual(historyQueryParams('','2024'),{q:'',from:'2024-01-01',to:'2024-12-31',pending:false});
+  assert.deepEqual(historyQueryParams('','2024-02'),{q:'',from:'2024-02-01',to:'2024-02-29',pending:false});
+  assert.equal(acceptHistoryResponse(3,2),false,'旧搜索的慢响应不能覆盖新搜索');
+  assert.equal(acceptHistoryResponse(3,3),true,'当前 serial 响应正常接收');
+  assert.equal(acceptHistoryResponse(0,0),false);
+});
