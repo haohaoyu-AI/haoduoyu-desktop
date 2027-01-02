@@ -456,7 +456,8 @@ internal static class Program
                         await owner.Core.ExecuteScriptAsync("document.querySelector('[data-desktop-recordings]').click()");
                         await Wait(()=>SitePage()!=null,30,"侧栏未打开录音库");
                         var page=SitePage()!;
-                        await Reach(page,"!q('#import').hidden && [...document.querySelectorAll('#list strong')].some(s=>s.textContent==='春季植物的叶片观察20180304')","未显示融入长录音的历史录音和导入");
+                        var expectedTitle=archive.Legacy?"合成音轨 · 植物观察":"春季植物的叶片观察20180304";
+                        await Reach(page,$"!q('#import').hidden && [...document.querySelectorAll('#list strong')].some(s=>s.textContent==='{expectedTitle}')","未显示融入长录音的历史录音和导入");
                         if(!archive.Legacy){
                             if(archive.DetailReads!=0 || !archive.Starts.IsEmpty)throw new IOException("打开列表预读了正文或原声");
                             await PageShot(page,"history-index-only");
