@@ -39,16 +39,34 @@ export async function checkHistory({page, host, sent, shot}) {
   const a = '22222222-3333-4444-8888-000000000001', b = a.slice(0, -1) + '2';
   const first = {date: '2018-03-21', title: '合成音轨 · 温室里的春天', original_title: '原始标题 · 温室', duration_ms: 93000, status: 'normal', play, result_status: 'ready', detail_id: a};
   const second = {date: '2016-11-05', title: '合成音轨 · 晨间观察', status: 'decode_anomaly', review: 'legacy_md5', duration_ms: 60000, play: play.slice(0, -1) + '2', result_status: 'ready', detail_id: b};
+  const clue = {date: null, group: 'clue', clue_dates: ['2016-02-29'], raw_date_hint: '2016-02-29', title: '合成音轨 · 日期线索待核', status: 'normal', duration_ms: 30000, play: play.slice(0, -1) + '3'};
+  const conflict = {date: null, group: 'conflict', clue_dates: ['2016-02-02', '2018-03-21'], title: '合成音轨 · 日期冲突待核', status: 'normal', duration_ms: 30000, play: play.slice(0, -1) + '4'};
   const missing = {title: '合成音轨 · 没有日期', raw_date_hint: '某年春季', status: 'missing_audio'};
 
-  await reply([first], 25);
+  // 旧版无 result_version 时不发 historyDetail，且 missing_audio 隐藏播放器与下载按钮
+  await reply([first, missing], null, undefined);
+  await page.getByText(first.title, {exact: true}).first().click();
+  assert.equal((await sent('historyDetail')).length, 0, '旧版无 result_version 时不发 historyDetail');
+  await page.getByText(missing.title, {exact: true}).first().click();
+  assert.equal(await page.isVisible('#player'), false, 'missing_audio 隐藏播放器');
+  assert.equal(await page.isVisible('#historySave'), false, 'missing_audio 隐藏下载按钮');
+  assert.equal((await sent('historyDetail')).length, 0);
+
+  // 切换到 result_version=1：分页、重试、clue/conflict 待核分组展示
+  await host({historyRecordings: false});
+  await host({historyRecordings: true});
+  await reply([first], 25, 1);
   await page.click('#historyMore');
   assert.equal((await last()).offset, 25);
   await host({historyFailed: true, serial: (await last()).serial});
   assert.match(await page.textContent('#historyMore'), /重试/);
   await page.click('#historyMore');
   assert.equal((await last()).offset, 25);
-  await reply([second, missing], null);
+  await reply([second, clue, conflict, missing], null, 1);
+  const headings = await page.locator('#list h3').allTextContents();
+  assert.ok(headings.some(h => h.includes('2016年2月 · 待核')), '展示 clue 待核分组');
+  assert.ok(headings.some(h => h.includes('日期线索冲突 · 待核')), '展示 conflict 待核分组');
+  assert.ok(headings.some(h => h.includes('日期待核')), '展示无日期待核分组');
 
   // 选中第一条历史录音：点播放前只看索引，不读原声；播放并拖动后才请求后续分段。
   await page.getByText(first.title, {exact: true}).first().click();
