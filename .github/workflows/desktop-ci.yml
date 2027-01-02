@@ -225,8 +225,8 @@ jobs:
         if: matrix.checks != 'shell'
         with:
           repository: haohaoyu-AI/haoduoyu-web
-          # 用已上线的网站 352 核对 Windows 录音库的导入、进度、来源和标签。
-          ref: 08bc8e52fc4e6683a2370110a8d49167b70d59ff
+          # 用已上线的网站 427 核对 Windows 录音库的导入、进度、来源、标签与更早日记录音按需翻页。
+          ref: 1db87fc79ba6e489bcb79d71060b11273ba8a87d
           path: import-website
           fetch-depth: 0
           persist-credentials: false

@@ -252,5 +252,43 @@ internal static class ImportEvidence
         if(picker.Length!=1)throw new IOException("Native 导入录音 must open exactly one file dialog, got "+picker.Length);
         if(File.Exists(uploaded))throw new IOException("This walkthrough must not upload: "+File.ReadAllText(uploaded));
         capture.Mark("No recording upload was attempted");
+
+        // 6 真实网站 427 + 真实 Worker D1 + 真实 WebView2 + C# loadMoreSite 翻页实测（不重定义冻结的 window.haoduoyuDesktop）。
+        await target("#rl-transfer-layer .rl-tf-close",null,true,true);
+        await wait("!(document.querySelector('#rl-transfer-layer .rl-transfer')?.offsetWidth>0) && document.querySelector('#site-nav [data-desktop-recordings]')?.offsetWidth>0");
+        await js("""
+            (()=>{
+              window.__loadMoreOffsets=[];
+              const origFetch=window.fetch.bind(window);
+              window.__origFetch=origFetch;
+              window.fetch=function(input,init){
+                const url=typeof input==='string'?input:input?.url||'';
+                if(url.includes('/api/v1/recordings/index') && url.includes('earlier=1')){
+                  const u=new URL(url,location.origin);
+                  window.__loadMoreOffsets.push(Number(u.searchParams.get('offset')||'0'));
+                }
+                return origFetch(input,init);
+              };
+            })()
+            """);
+        try{
+            var page2=await OpenLibrary();
+            await Eval(page2,"q('#tabDiary').click();return true");
+            await Reach(page2,"!!q('.load-earlier')","真实网站 427 首屏未显示更早入口");
+            await Eval(page2,"q('.load-earlier').click();return true");
+            await Reach(page2,"all('#list [data-recording-id]').filter(n=>n.dataset.recordingId.startsWith('site:28700000-')).length===50 && !!q('.load-earlier') && !q('.load-earlier').disabled","首次点击更早未自动跳过重叠页到达 50 条合成日记录音");
+            var afterFirst=await js("JSON.stringify(window.__loadMoreOffsets)");
+            await Eval(page2,"q('.load-earlier').click();return true");
+            await Reach(page2,"(()=>{const ids=all('#list [data-recording-id]').map(n=>n.dataset.recordingId).filter(id=>id.startsWith('site:28700000-'));return ids.length===52 && new Set(ids).size===52 && !q('.load-earlier');})()","第二次点击更早未到达 52 条唯一合成日记录音或末页未隐藏按钮");
+            var afterSecond=await js("JSON.stringify(window.__loadMoreOffsets)");
+            capture.Mark($"Native WebView2 + Website 427 loadMoreSite offsets: afterFirst={afterFirst}, afterSecond={afterSecond}");
+            if(afterFirst!="\"[0,25]\"" || afterSecond!="\"[0,25,50]\"")
+                throw new IOException($"Unexpected native loadMoreSite offsets: first={afterFirst} second={afterSecond}");
+            await capture.Still("import-7-earlier-pagination",page2);
+            await Eval(page2,"q('#back').click();return true");
+            await Until(()=>Field("recordingPage")==null,"翻页实测后录音页未关闭");
+        }finally{
+            await js("if(window.__origFetch){window.fetch=window.__origFetch;delete window.__origFetch;}");
+        }
     }
 }
