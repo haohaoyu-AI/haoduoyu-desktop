@@ -155,7 +155,9 @@ export async function checkHistory({page, host, sent, shot}) {
 
   // 回归：无参首屏返回混合非空 next=53 时，首次进入日记录音更早仍必须从 offset=0 起步，不能误用 53 跳过第 51/52 条
   const beforeMixed = (await sent('loadMoreSite')).length;
+  await page.click('#tabLong');
   await host({cloud: p1, partial: true, next: 53, labels: 'ready', import: true});
+  await page.click('#tabDiary');
   assert.equal(await page.locator('.load-earlier').isVisible(), true);
   await page.click('.load-earlier');
   const mixedFirst = (await sent('loadMoreSite')).at(-1);
