@@ -235,7 +235,7 @@ internal static class LayoutEvidence
                         capture.Mark("Site history refreshed in the open local library");
                     }
                     foreach(var (filter,action) in new[]{("pending","classify"),("queue","retry")}){
-                        await reader.ExecuteScriptAsync("document.querySelector('#backToList')?.click()");
+                        await reader.ExecuteScriptAsync("document.querySelector('#backToList')?.click();document.querySelector('#recovery summary')?.scrollIntoView({block:'center'})");
                         if (filter=="pending") await Target("#recovery summary",page);
                         else await reader.ExecuteScriptAsync("if(!document.querySelector('#list .needs-setup [data-recording-id]')){document.querySelector('[data-filter=diary]')?.click();document.querySelector('.load-earlier')?.click()}");
                         var selector=filter=="pending"?"#recovery [data-recording-id]":"#list .needs-setup [data-recording-id]";

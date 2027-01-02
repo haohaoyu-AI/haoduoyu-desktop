@@ -59,7 +59,7 @@ internal static class ImportEvidence
             await Task.Delay(100);
         }
         throw new IOException(what+" · "+await Eval(page,"return JSON.stringify({notice:q('#notice')?.textContent,catalog:q('#catalogNotice')?.textContent,"+
-            "labels:q('#labels')?.textContent,badge:q('#transferBadge')?.textContent,ids:all('[data-recording-id]').map(n=>n.dataset.recordingId)})"));
+            "labels:q('#labels')?.textContent,badge:q('#transferBadge')?.textContent,more:q('.load-earlier')?.outerHTML,ids:all('[data-recording-id]').map(n=>n.dataset.recordingId)})"));
     }
 
     internal static async Task Check(OriginalUiWindow window,string output,LiveCapture capture,
