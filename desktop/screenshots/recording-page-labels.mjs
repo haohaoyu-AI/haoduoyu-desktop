@@ -77,14 +77,21 @@ try {
   assert.equal(await page.isVisible('#transfers'), false);
   await shot('import-idle');
   await page.click('[data-recording-id="site:' + SITE_ID + '"]');
+  assert.equal(await page.isVisible('#list'), false, '点录音进入独立播放器应隐藏列表');
   await page.click('#saveAudio');
   assert.deepEqual(await sent('remoteDownload'), [{action:'remoteDownload',id:SITE_ID}]);
+  await page.click('#backToList');
+  assert.equal(await page.isVisible('#list'), true, '返回录音库应恢复列表');
   await page.click('[data-recording-id="' + local[0].id + '"]');
   assert.equal(await page.isVisible('#saveAudio'),false);
   assert.match(await page.textContent('#status'),/本机缺少原声/);
   await host({rows:[{...local[0],hasAudio:true,archived:false}]});
+  assert.equal(await page.isVisible('#playerBar'), true, '有音频时应显示独立播放器控制条');
+  await page.click('#playerSpeed');
+  assert.equal(await page.textContent('#playerSpeed'), '1.25×', '倍速按钮应切换 1× -> 1.25×');
   await page.click('#saveAudio');
   assert.deepEqual(await sent('saveAudio'), [{action:'saveAudio',id:local[0].id}]);
+  await page.click('#backToList');
   await host({rows:local});
   await page.locator('#tools button').last().click();
   await page.locator('#panel .filter-chip', {hasText: '导入'}).click();
@@ -170,6 +177,7 @@ try {
   await host({labelSaved: {id: SITE_ID, labels: ['上课', '合成你好', '尾巴'], choices: ['上课', '会议', '合成你好', '尾巴']}});
   assert.equal(await input(), null, '存上以后编辑收起');
   assert.deepEqual(await labels(), ['上课', '合成你好', '尾巴']);
+  await page.click('#backToList');
   await page.click('#byTag');
   assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('#rail .tags-nav button')].map(node => node.textContent.replace(/\d+$/, '').trim())),
     ['全部', '上课', '合成你好', '尾巴', '未标注']);
