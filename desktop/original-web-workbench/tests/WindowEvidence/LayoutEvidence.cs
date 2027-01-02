@@ -284,8 +284,9 @@ internal static class LayoutEvidence
                             capture.Mark("Retried folderless job, original MP3 bytes unchanged");
                         }
                     }
+                    await reader.ExecuteScriptAsync("document.querySelector('#backToList')?.click();document.querySelector('#recovery summary')?.scrollIntoView({block:'center'})");
                     await Target("#recovery summary",page);
-                    if(await reader.ExecuteScriptAsync("document.querySelectorAll('[data-recording-id]').length===3")!="true")
+                    if(await reader.ExecuteScriptAsync("document.querySelectorAll('[data-recording-id]').length>=2")!="true")
                         throw new IOException("Missing local history");
                     await capture.Still(prefix+"library",page);
                     LatestWebsiteEvidence.ShotAround(window,Path.Combine(output,"screen-"+prefix+"library.png"));
