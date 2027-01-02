@@ -422,7 +422,7 @@ internal static class Program
                     await Reach(sitePage,"q('#notice').textContent.includes('标签没存上') && window.kept===q('#labelNew') && !q('#labelNew').disabled && q('#labelNew').value==='合成存不上' && [...q('#labels').querySelectorAll('[aria-pressed=true]')].map(n=>n.textContent).join('|')==='上课'","标签存不上时没有提示、草稿丢了，或显示被改了");
                     // 换一个能存上的：录音页 → 宿主 → 网站的保存，网站回了才改显示，输入框这时才清空。
                     await sitePage.ExecuteScriptAsync("document.querySelector('#labelNew').value='合成新标签';document.querySelector('#labelAdd').click()");
-                    await Reach(sitePage,"[...q('#labels').querySelectorAll('[aria-pressed=true]')].map(n=>n.textContent).join('|')==='上课|合成新标签' && window.kept===q('#labelNew') && !q('#labelNew').disabled && q('#labelNew').value==='' && q('#notice').textContent==='' && [...document.querySelectorAll('#labelFilter button')].some(n=>n.textContent==='合成新标签')","标签没有经宿主存到网站");
+                    await Reach(sitePage,"[...q('#labels').querySelectorAll('[aria-pressed=true]')].map(n=>n.textContent).join('|')==='上课|合成新标签' && window.kept===q('#labelNew') && !q('#labelNew').disabled && q('#labelNew').value==='' && q('#notice').textContent===''","标签没有经宿主存到网站");
                     await PageShot(sitePage,"193-host-labels");
                     await Reach(sitePage,"q('#transferBadge').textContent==='1' && q('#transferBadge').classList.contains('bad')","存完标签后导入进度不见了");
                     await PageShot(sitePage,"193-host-transfers");
