@@ -309,8 +309,8 @@ internal sealed partial class OriginalUiWindow
             var items=result.GetProperty("items");
             siteRecordingIds=items.EnumerateArray().Select(item=>item.GetProperty("id").GetString()!).ToHashSet();
             var site=new Dictionary<string,object?>{["cloud"]=items,["partial"]=result.TryGetProperty("partial",out var flag) && flag.ValueKind==JsonValueKind.True};
-            // 新版网站多给的几样：标签读没读出来、常用标签、能不能导入、导入进度。旧版网站没有，录音页就照旧不显示。
-            foreach(var name in new[]{"labels","label_choices","import","transfers"})
+            // 新版网站多给的几样：标签读没读出来、常用标签、小鱼建议、能不能导入、导入进度。旧版网站没有，录音页就照旧不显示。
+            foreach(var name in new[]{"labels","label_choices","suggestions","import","transfers"})
                 if(result.TryGetProperty(name,out var extra))site[name]=extra;
             PostRecording(site);
         }catch(Exception){
@@ -378,12 +378,23 @@ internal sealed partial class OriginalUiWindow
             if(siteRecordingIds!=null)await LoadSiteRecordings(cancel);
             return;
         }
+        if(action=="dismissLabelSuggestion"){
+            string Field(string name)=>message.ValueKind==JsonValueKind.Object && message.TryGetProperty(name,out var value) && value.ValueKind==JsonValueKind.String ? value.GetString()! : "";
+            string label=Field("label").Trim();
+            bool knownId=siteRecordingIds?.Contains(id)==true || (id.StartsWith("history:",StringComparison.Ordinal) && historyFiles.ContainsKey(id["history:".Length..]));
+            try{
+                if(knownId && label.Length>0 && label.Length<=40 && await SiteCan("dismissRecordingLabelSuggestion"))
+                    await WebsiteCallAsync("dismissRecordingLabelSuggestion",new {id,label});
+            }catch(Exception) when(!cancel.IsCancellationRequested){}
+            return;
+        }
         if(action=="label"){
             // 贴上或撕掉一个标签：走网站自己那条保存（先读最新的再改），网站确认了录音页才改显示。
             string Field(string name)=>message.ValueKind==JsonValueKind.Object && message.TryGetProperty(name,out var value) && value.ValueKind==JsonValueKind.String ? value.GetString()! : "";
             string add=Field("add").Trim(),remove=Field("remove");
+            bool knownId=siteRecordingIds?.Contains(id)==true || (id.StartsWith("history:",StringComparison.Ordinal) && historyFiles.ContainsKey(id["history:".Length..]));
             try{
-                if(siteRecordingIds?.Contains(id)!=true || add.Length==0 && remove.Length==0 || add.Length>40 || remove.Length>40 ||
+                if(!knownId || add.Length==0 && remove.Length==0 || add.Length>40 || remove.Length>40 ||
                     !await SiteCan("recordingLabels"))throw new InvalidOperationException();
                 var saved=await WebsiteCallAsync("recordingLabels",new {id,add,remove});
                 cancel.ThrowIfCancellationRequested();

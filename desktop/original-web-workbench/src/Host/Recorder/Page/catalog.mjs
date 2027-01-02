@@ -3,8 +3,38 @@ const ORIGINS = new Set(['haoduoyu', 'dedao', 'import']);
 /** 来源听网站的。旧版网站不说，就按老办法分：得到大脑的归档算得到大脑，其余算好多鱼，不猜哪条是导入的。 */
 export const originOf = c => ORIGINS.has(c?.origin) ? c.origin : c?.source === 'dedao' ? 'dedao' : 'haoduoyu';
 const labelsOf = c => Array.isArray(c?.labels) ? [...new Set(c.labels.filter(name => typeof name === 'string' && name.trim()))].slice(0, 6) : [];
-export function catalog(local, items) {
-  const rows = local.map(r => ({...r, origin: 'haoduoyu', labels: [], canLabel: false, listStatus:
+const suggestionOf = (c, suggestions) => {
+  const fromItem = typeof c?.label_suggestion === 'string' ? c.label_suggestion.trim()
+    : Array.isArray(c?.label_suggestions) ? String(c.label_suggestions.find(v => typeof v === 'string' && v.trim()) || '').trim() : '';
+  if (fromItem) return fromItem;
+  const raw = suggestions && typeof suggestions === 'object' ? suggestions[c?.id] : '';
+  if (typeof raw === 'string') return raw.trim();
+  if (Array.isArray(raw)) return String(raw.find(v => typeof v === 'string' && v.trim()) || '').trim();
+  return '';
+};
+
+export function beijingToday(now = new Date()) {
+  const ms = (now instanceof Date ? now.getTime() : Number(now)) + 28800000;
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
+export function shiftIsoDate(isoDate, deltaDays) {
+  const [y, m, d] = String(isoDate).split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  return dt.toISOString().slice(0, 10);
+}
+
+export function recentDiaryCutoff(days = 30, now = new Date()) {
+  return shiftIsoDate(beijingToday(now), -(Math.max(1, days) - 1));
+}
+
+export function rowDay(row) {
+  const d = String(row?.date || '');
+  return /^\d{4}-\d{2}-\d{2}/.test(d) ? d.slice(0, 10) : '';
+}
+
+export function catalog(local, items, suggestions = null) {
+  const rows = local.map(r => ({...r, origin: 'haoduoyu', labels: [], canLabel: false, suggestion: '', listStatus:
     (r.unclassified || r.pendingUpload || !r.archived ? '本机 · ' : '') + r.status}));
   const byId = new Map(rows.map(r => [r.id, r]));
   const seen = new Set();
@@ -17,22 +47,46 @@ export function catalog(local, items) {
       match.remote = c.id;
       match.labels = labelsOf(c);
       match.canLabel = c.can_label === true;
+      match.suggestion = suggestionOf(c, suggestions);
       if (!match.analysis) match.analysis = String(c.preview || '');
       continue;
     }
     const seconds = Math.floor(Number(c.duration_ms) / 1000);
     const from = originOf(c);
-    const origin = c.localOnly ? '本机待传' : from === 'import' ? '导入' : ({app:'手机', desktop:'电脑', web:'网页', dedao:'得到大脑'})[c.source] || '归档';
+    const origin = c.localOnly ? '本机待传' : from === 'import' ? '导入' : from === 'history' ? '历史'
+      : ({app:'手机', desktop:'电脑', web:'网页', dedao:'得到大脑'})[c.source] || '归档';
     const stamp = c.started_at ?? c.created_at;
     const time = typeof stamp === "number" ? stamp : Date.parse(stamp);
     const date = Number.isFinite(time) && Math.abs(time)<8e15 ? new Date(time + 28800000).toISOString().slice(0,16).replace('T',' ') : String(c.business_day || '');
     rows.push({id:'site:'+c.id, remote:c.id, siteOnly:true, mode:c.mode, date, origin:from, labels:labelsOf(c), canLabel:c.can_label === true,
+      suggestion:suggestionOf(c, suggestions),
       duration:seconds > 0 ? Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0') : origin,
       title:String(c.title || c.preview || '录音'), analysis:String(c.preview || ''), transcript:'',
       pendingUpload:c.localOnly || c.status==='failed', unclassified:c.mode==='pending' || c.status==='unclassified',
       status:origin+' · '+(c.status_label || (c.status==='failed'?'失败，可重试':'查看详情'))});
   }
-  return rows.sort((a,b)=>b.date.localeCompare(a.date));
+  return rows.sort((a,b)=>String(b.date || '').localeCompare(String(a.date || '')));
+}
+
+/** 历史录音按原录制日期和原始来源融入长录音；无日期的排在最后，保留日期待核标记。 */
+export function mergeHistoryRows(baseRows, historyRows) {
+  if (!historyRows?.length) return baseRows;
+  const merged = [...baseRows, ...historyRows.map(h => ({
+    ...h,
+    mode: 'long',
+    isHistory: true,
+    origin: originOf(h),
+    labels: Array.isArray(h.labels) ? h.labels : [],
+    canLabel: h.canLabel === true,
+    suggestion: h.suggestion || ''
+  }))];
+  return merged.sort((a, b) => {
+    const da = rowDay(a), db = rowDay(b);
+    if (da && db) return String(b.date || '').localeCompare(String(a.date || ''));
+    if (da) return -1;
+    if (db) return 1;
+    return String(a.title || '').localeCompare(String(b.title || ''));
+  });
 }
 
 /** 贴过的标签，用得多的在前。给列表上面那排筛选用。 */
@@ -42,21 +96,71 @@ export function labelNames(rows) {
   return [...used].sort((a, b) => b[1] - a[1]).map(([name]) => name);
 }
 
+export function tagCounts(rows) {
+  const used = new Map();
+  let untagged = 0;
+  for (const row of rows) {
+    const labels = row.labels || [];
+    if (!labels.length) untagged++;
+    for (const name of labels) used.set(name, (used.get(name) || 0) + 1);
+  }
+  const tags = [...used].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([name, count]) => ({name, count}));
+  return {total: rows.length, untagged, tags};
+}
+
+export function archiveSummary(rows) {
+  const byYear = new Map();
+  let pendingCount = 0;
+  for (const row of rows) {
+    const day = rowDay(row);
+    if (!day) { pendingCount++; continue; }
+    const year = day.slice(0, 4), month = day.slice(0, 7);
+    if (!byYear.has(year)) byYear.set(year, {year, count: 0, months: new Map()});
+    const entry = byYear.get(year);
+    entry.count++;
+    entry.months.set(month, (entry.months.get(month) || 0) + 1);
+  }
+  const years = [...byYear.values()]
+    .sort((a, b) => b.year.localeCompare(a.year))
+    .map(y => ({
+      year: y.year,
+      count: y.count,
+      months: [...y.months.entries()].sort((a, b) => b[0].localeCompare(a[0])).map(([month, count]) => ({month, count}))
+    }));
+  return {years, pendingCount};
+}
+
 // Keep unfinished audio reachable outside the two regular categories.
-// from：只看这个来源（好多鱼 / 得到大脑 / 导入）；label：只看贴了这个标签的。
-export function libraryRows(rows, filter, query, from = '', label = '') {
+// from：只看这个来源（好多鱼 / 得到大脑 / 导入 / 历史）；label：只看贴了这个标签的。
+export function libraryRows(rows, filter, query, from = '', label = '', options = {}) {
   const items = [], recovery = [];
+  const {date = '', untagged = false, diaryCutoff = '', earlier = false} = options || {};
+  const q = String(query || '').trim().toLocaleLowerCase();
   for (const row of rows) {
     const classified = !row.unclassified && ['diary','long'].includes(row.mode);
     if (!classified) {
-      if (!filter && !query && !from && !label && (row.unclassified || row.canRetry || row.pendingUpload || row.failed ||
+      if (!filter && !q && !from && !label && !date && !untagged && (row.unclassified || row.canRetry || row.pendingUpload || row.failed ||
           (!row.siteOnly && !row.archived))) recovery.push(row);
       continue;
     }
     if (filter && row.mode !== filter) continue;
     if (from && (row.origin || 'haoduoyu') !== from) continue;
-    if (label && !(row.labels || []).includes(label)) continue;
-    if ([row.title,row.analysis,row.transcript,row.date].some(t => String(t ?? '').toLocaleLowerCase().includes(query))) items.push(row);
+    if (untagged) {
+      if ((row.labels || []).length > 0) continue;
+    } else if (label && !(row.labels || []).includes(label)) {
+      continue;
+    }
+    const day = rowDay(row);
+    if (date === 'pending') {
+      if (day) continue;
+    } else if (date) {
+      if (!day || !day.startsWith(date)) continue;
+    } else if (filter === 'diary' && diaryCutoff && !earlier) {
+      if (day && day < diaryCutoff) continue;
+    }
+    const haystack = [row.title, row.original, row.analysis, row.transcript, row.date, ...(row.labels || [])];
+    if (q && !haystack.some(t => String(t ?? '').toLocaleLowerCase().includes(q))) continue;
+    items.push(row);
   }
   return {items, recovery};
 }
