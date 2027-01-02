@@ -152,6 +152,16 @@ export async function checkHistory({page, host, sent, shot}) {
   await host({cloud: p3, append: true, next: null});
   assert.equal(await page.locator('#list [data-recording-id]').count(), 52, '52 条唯一无重复');
   assert.equal(await page.locator('.load-earlier').count(), 0, '末页停止隐藏更早按钮');
+
+  // 回归：无参首屏返回混合非空 next=53 时，首次进入日记录音更早仍必须从 offset=0 起步，不能误用 53 跳过第 51/52 条
+  const beforeMixed = (await sent('loadMoreSite')).length;
+  await host({cloud: p1, partial: true, next: 53, labels: 'ready', import: true});
+  assert.equal(await page.locator('.load-earlier').isVisible(), true);
+  await page.click('.load-earlier');
+  const mixedFirst = (await sent('loadMoreSite')).at(-1);
+  assert.equal(mixedFirst.offset, 0, '混合首屏 next=53 时首次更早必须从 offset=0 起步');
+  assert.equal((await sent('loadMoreSite')).length, beforeMixed + 1);
+  await host({cloud: p3, append: true, next: null});
   await shot('recording-diary-tab');
   await page.click('#tabLong');
 }

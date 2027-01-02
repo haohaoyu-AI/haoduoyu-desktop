@@ -25,7 +25,7 @@ let mode = 'long'; // 只剩 'long'（长录音，含融入的历史录音）和
 let byTag = false; // 长录音：按年月(false) / 按标签(true)
 let from = '', label = '', untagged = false, dateFilter = '', pop = '', earlier = false, diaryMonth = '';
 let chosen = 'diary', yesterday = false, target = null;
-const site = {labels: 'none', choices: [], suggestions: null, facets: null, partial: false, next: null, earlierRequested: false, loadingMore: false, canAutoHop: false, lastOffset: -1, canImport: false, transfers: null};
+const site = {labels: 'none', choices: [], suggestions: null, facets: null, partial: false, diaryNext: null, diaryEarlierRequested: false, loadingMore: false, canAutoHop: false, lastOffset: -1, canImport: false, transfers: null};
 let labelEdit = '', labelBusy = false, labelFocus = false, labelTimer = 0, transferTimer = 0;
 let labelDraft = '', labelDone = false, msgText = '';
 
@@ -567,8 +567,8 @@ function render() {
 
   renderPanel(modeRows);
 
-  // 日记录音范围提示：无参首屏 next=null 且 partial=true 时仍显示「查看更早的录音 ↓」，首次点击以 offset=0 触发 earlier=true 翻页。
-  const canFetchEarlier = site.next != null || (!site.earlierRequested && site.partial);
+  // 日记录音范围提示：无参首屏的 next 是混合列表偏移，绝不用于日记录音翻页；首次点击或触底更早一律从 offset=0 起步。
+  const canFetchEarlier = site.diaryNext != null || (!site.diaryEarlierRequested && site.partial);
   const hasOlderDiary = mode === 'diary' && !dateFilter && ((!earlier && modeRows.some(r => { const d = rowDay(r); return d && d < cutoff; })) || canFetchEarlier);
   el('periodInfo').textContent = mode === 'diary' && !dateFilter
     ? (earlier ? '全部日期 · 共 ' + items.length + ' 条' : formatCnDate(cutoff) + ' — ' + formatCnDate(today))
@@ -669,8 +669,8 @@ function render() {
     moreBtn.onclick = () => {
       earlier = true;
       if (canFetchEarlier && !site.loadingMore) {
-        const offset = site.next != null ? site.next : 0;
-        site.earlierRequested = true;
+        const offset = site.diaryEarlierRequested && site.diaryNext != null ? site.diaryNext : 0;
+        site.diaryEarlierRequested = true;
         site.loadingMore = true;
         site.canAutoHop = true;
         site.lastOffset = Number(offset);
@@ -785,14 +785,14 @@ el('historyJump').onclick = () => el('historyFullHeading').scrollIntoView();
 el('historyTop').onclick = () => { el('detailCard').scrollTop = 0; };
 el('list').onscroll = () => {
   const box = el('list');
-  const canFetchEarlier = site.next != null || (!site.earlierRequested && site.partial);
+  const canFetchEarlier = site.diaryNext != null || (!site.diaryEarlierRequested && site.partial);
   if (mode === 'diary' && !dateFilter && box.scrollTop > 0 && box.scrollHeight - box.clientHeight - box.scrollTop < 12) {
     const top = box.scrollTop;
     let changed = false;
     if (!earlier) { earlier = true; changed = true; }
     if (canFetchEarlier && !site.loadingMore) {
-      const offset = site.next != null ? site.next : 0;
-      site.earlierRequested = true;
+      const offset = site.diaryEarlierRequested && site.diaryNext != null ? site.diaryNext : 0;
+      site.diaryEarlierRequested = true;
       site.loadingMore = true;
       site.canAutoHop = false; // 触底不自动连拉
       site.lastOffset = Number(offset);
@@ -969,7 +969,7 @@ chrome.webview.addEventListener('message', ({data}) => {
     el('storageNotice').textContent = data.storageNotice;
     el('storageNotice').hidden = !data.storageNotice;
   }
-  if (data.siteMoreFailed) { site.loadingMore = false; site.canAutoHop = false; if (site.next == null) site.earlierRequested = false; render(); return; }
+  if (data.siteMoreFailed) { site.loadingMore = false; site.canAutoHop = false; if (site.diaryNext == null) site.diaryEarlierRequested = false; render(); return; }
   if (data.cloud) {
     let added = 0;
     if (data.append) {
@@ -982,10 +982,11 @@ chrome.webview.addEventListener('message', ({data}) => {
     }
     bridge = true;
     site.loadingMore = false;
-    site.next = data.next !== undefined ? data.next : (data.append ? null : site.next);
     if (!data.append) {
-      site.partial = data.partial === true;
-      site.earlierRequested = false;
+      // 无参首屏返回的 next 是混合列表偏移，绝不能用作日记录音 earlier 分页起点
+      site.partial = data.partial === true || data.next != null;
+      site.diaryNext = null;
+      site.diaryEarlierRequested = false;
       site.canAutoHop = false;
       site.lastOffset = -1;
       site.labels = ['ready', 'failed'].includes(data.labels) ? data.labels : 'none';
@@ -995,14 +996,17 @@ chrome.webview.addEventListener('message', ({data}) => {
       site.canImport = data.import === true;
       site.transfers = data.transfers && typeof data.transfers === 'object' ? data.transfers : null;
       el('catalogNotice').textContent = data.partial ? '这里只显示部分录音。查找更早的记录，请点下方「最近删除与管理」。' : '';
-    } else if (added === 0 && site.canAutoHop && mode === 'diary' && !dateFilter && site.next != null && Number(site.next) > site.lastOffset) {
-      // 首次点击「查看更早的录音 ↓」若 offset=0 与首屏完全重叠且 next 严格递增，仅自动续拉 1 页（不递归、不连拉）
-      site.canAutoHop = false;
-      site.loadingMore = true;
-      site.lastOffset = Number(site.next);
-      chrome.webview.postMessage({action: 'loadMoreSite', id: '', mode: 'diary', earlier: true, offset: site.next});
     } else {
-      site.canAutoHop = false;
+      site.diaryNext = data.next !== undefined ? data.next : null;
+      if (added === 0 && site.canAutoHop && mode === 'diary' && !dateFilter && site.diaryNext != null && Number(site.diaryNext) > site.lastOffset) {
+        // 首次点击「查看更早的录音 ↓」若 offset=0 与首屏完全重叠且 next 严格递增，仅自动续拉 1 页（不递归、不连拉）
+        site.canAutoHop = false;
+        site.loadingMore = true;
+        site.lastOffset = Number(site.diaryNext);
+        chrome.webview.postMessage({action: 'loadMoreSite', id: '', mode: 'diary', earlier: true, offset: site.diaryNext});
+      } else {
+        site.canAutoHop = false;
+      }
     }
   }
   if (data.transfers !== undefined && !data.cloud) {
