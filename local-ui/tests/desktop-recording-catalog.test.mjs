@@ -229,3 +229,24 @@ test('历史录音全库搜索参数映射、清空还原与旧响应 serial 保
   assert.equal(acceptHistoryResponse(3,3),true,'当前 serial 响应正常接收');
   assert.equal(acceptHistoryResponse(0,0),false);
 });
+
+test('首屏合并服务端 facets：未加载最老录音的年份、月份与标签仍可见且不随分页丢失',()=>{
+  const {archiveSummary,tagCounts}=catalogModule;
+  const page1=catalog([], [{id:'n1',source:'web',mode:'long',title:'最新长录音',started_at:Date.parse('2026-12-20T02:00Z'),labels:['读书']}]);
+  const facets={
+    total:520,
+    untagged:12,
+    undated:3,
+    years:[{year:'2026',count:519},{year:'2018',count:1}],
+    months:[{month:'2026-12',count:10},{month:'2018-04',count:1}],
+    tags:[{label:'读书',count:50},{label:'最老专属标签',count:1}]
+  };
+  const arch=archiveSummary(page1,facets);
+  assert.deepEqual(arch.years.map(y=>[y.year,y.count]),[['2026',519],['2018',1]]);
+  assert.deepEqual(arch.years[1].months,[{month:'2018-04',count:1}]);
+  assert.equal(arch.pendingCount,3);
+  const tc=tagCounts(page1,facets);
+  assert.equal(tc.total,520);
+  assert.equal(tc.untagged,12);
+  assert.ok(tc.tags.some(t=>t.name==='最老专属标签' && t.count===1));
+});

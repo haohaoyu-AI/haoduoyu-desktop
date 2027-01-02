@@ -144,7 +144,7 @@ export function labelNames(rows) {
   return [...used].sort((a, b) => b[1] - a[1]).map(([name]) => name);
 }
 
-export function tagCounts(rows) {
+export function tagCounts(rows, remoteFacets = null) {
   const used = new Map();
   let untagged = 0;
   for (const row of rows) {
@@ -152,11 +152,23 @@ export function tagCounts(rows) {
     if (!labels.length) untagged++;
     for (const name of labels) used.set(name, (used.get(name) || 0) + 1);
   }
+  let total = rows.length;
+  if (remoteFacets && typeof remoteFacets === 'object') {
+    if (Number.isFinite(remoteFacets.total) && remoteFacets.total > total) total = remoteFacets.total;
+    if (Number.isFinite(remoteFacets.untagged) && remoteFacets.untagged > untagged) untagged = remoteFacets.untagged;
+    if (Array.isArray(remoteFacets.tags)) {
+      for (const item of remoteFacets.tags) {
+        const name = typeof item?.name === 'string' ? item.name.trim() : typeof item?.label === 'string' ? item.label.trim() : '';
+        const count = Number(item?.count) || 0;
+        if (name && count > (used.get(name) || 0)) used.set(name, count);
+      }
+    }
+  }
   const tags = [...used].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([name, count]) => ({name, count}));
-  return {total: rows.length, untagged, tags};
+  return {total, untagged, tags};
 }
 
-export function archiveSummary(rows) {
+export function archiveSummary(rows, remoteFacets = null) {
   const byYear = new Map();
   let pendingCount = 0;
   for (const row of rows) {
@@ -167,6 +179,29 @@ export function archiveSummary(rows) {
     const entry = byYear.get(year);
     entry.count++;
     entry.months.set(month, (entry.months.get(month) || 0) + 1);
+  }
+  if (remoteFacets && typeof remoteFacets === 'object') {
+    if (Number.isFinite(remoteFacets.undated) && remoteFacets.undated > pendingCount) pendingCount = remoteFacets.undated;
+    if (Array.isArray(remoteFacets.years)) {
+      for (const y of remoteFacets.years) {
+        const year = String(y?.year || '').slice(0, 4);
+        const count = Number(y?.count) || 0;
+        if (!/^\d{4}$/.test(year)) continue;
+        if (!byYear.has(year)) byYear.set(year, {year, count, months: new Map()});
+        else if (count > byYear.get(year).count) byYear.get(year).count = count;
+      }
+    }
+    if (Array.isArray(remoteFacets.months)) {
+      for (const m of remoteFacets.months) {
+        const month = String(m?.month || '').slice(0, 7);
+        const count = Number(m?.count) || 0;
+        if (!/^\d{4}-\d{2}$/.test(month)) continue;
+        const year = month.slice(0, 4);
+        if (!byYear.has(year)) byYear.set(year, {year, count, months: new Map()});
+        const entry = byYear.get(year);
+        if (count > (entry.months.get(month) || 0)) entry.months.set(month, count);
+      }
+    }
   }
   const years = [...byYear.values()]
     .sort((a, b) => b.year.localeCompare(a.year))

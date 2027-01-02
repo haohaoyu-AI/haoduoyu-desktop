@@ -25,7 +25,7 @@ let mode = 'long'; // 只剩 'long'（长录音，含融入的历史录音）和
 let byTag = false; // 长录音：按年月(false) / 按标签(true)
 let from = '', label = '', untagged = false, dateFilter = '', pop = '', earlier = false, diaryMonth = '';
 let chosen = 'diary', yesterday = false, target = null;
-const site = {labels: 'none', choices: [], suggestions: null, canImport: false, transfers: null};
+const site = {labels: 'none', choices: [], suggestions: null, facets: null, canImport: false, transfers: null};
 let labelEdit = '', labelBusy = false, labelFocus = false, labelTimer = 0, transferTimer = 0;
 let labelDraft = '', labelDone = false, msgText = '';
 
@@ -166,7 +166,7 @@ function paintImport() {
 }
 
 function renderArchiveNav(modeRows) {
-  const {years, pendingCount} = archiveSummary(modeRows);
+  const {years, pendingCount} = archiveSummary(modeRows, site.facets);
   const box = document.createElement('div');
   box.className = 'archive';
   const head = document.createElement('div');
@@ -176,8 +176,9 @@ function renderArchiveNav(modeRows) {
   const allBtn = document.createElement('button');
   allBtn.type = 'button';
   allBtn.className = 'link';
-  allBtn.textContent = '全部 ' + modeRows.length + ' 条';
-  allBtn.onclick = () => { dateFilter = ''; pop = ''; render(); };
+  const totalCount = Math.max(modeRows.length, Number(site.facets?.total) || 0);
+  allBtn.textContent = '全部 ' + totalCount + ' 条';
+  allBtn.onclick = () => { dateFilter = ''; pop = ''; scheduleHistorySearch(true); render(); };
   head.append(b, allBtn);
   box.append(head);
 
@@ -192,6 +193,7 @@ function renderArchiveNav(modeRows) {
     btn.onclick = () => {
       pop = dateFilter !== y.year ? 'date' : '';
       dateFilter = y.year;
+      scheduleHistorySearch(true);
       render();
     };
     yearsDiv.append(btn);
@@ -201,7 +203,7 @@ function renderArchiveNav(modeRows) {
     btn.type = 'button';
     btn.className = dateFilter === 'pending' ? 'on' : '';
     btn.innerHTML = `日期待核 <small>${pendingCount}条</small>`;
-    btn.onclick = () => { dateFilter = 'pending'; pop = ''; render(); };
+    btn.onclick = () => { dateFilter = 'pending'; pop = ''; scheduleHistorySearch(true); render(); };
     yearsDiv.append(btn);
   }
   box.append(yearsDiv);
@@ -217,14 +219,14 @@ function renderArchiveNav(modeRows) {
     fullBtn.type = 'button';
     fullBtn.className = dateFilter === selectedYear ? 'on' : '';
     fullBtn.innerHTML = `全年 <small>${activeYearObj.count}条</small>`;
-    fullBtn.onclick = () => { dateFilter = selectedYear; pop = ''; render(); };
+    fullBtn.onclick = () => { dateFilter = selectedYear; pop = ''; scheduleHistorySearch(true); render(); };
     monthsDiv.append(fullBtn);
     for (const m of activeYearObj.months) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = dateFilter === m.month ? 'on' : '';
       btn.innerHTML = `${Number(m.month.slice(-2))}月 <small>${m.count}条</small>`;
-      btn.onclick = () => { dateFilter = m.month; pop = ''; render(); };
+      btn.onclick = () => { dateFilter = m.month; pop = ''; scheduleHistorySearch(true); render(); };
       monthsDiv.append(btn);
     }
     box.append(mh, monthsDiv);
@@ -233,7 +235,7 @@ function renderArchiveNav(modeRows) {
 }
 
 function renderTagsNav(modeRows) {
-  const {total, untagged: untaggedCount, tags} = tagCounts(modeRows);
+  const {total, untagged: untaggedCount, tags} = tagCounts(modeRows, site.facets);
   const wrap = document.createElement('div');
   wrap.className = 'tags-nav';
   const makeBtn = (text, count, color, active, onClick, extraClass = '') => {
@@ -947,6 +949,7 @@ chrome.webview.addEventListener('message', ({data}) => {
     site.labels = ['ready', 'failed'].includes(data.labels) ? data.labels : 'none';
     site.choices = Array.isArray(data.label_choices) ? data.label_choices.filter(name => typeof name === 'string' && name).slice(0, 24) : [];
     site.suggestions = data.suggestions && typeof data.suggestions === 'object' ? data.suggestions : null;
+    site.facets = data.facets && typeof data.facets === 'object' ? data.facets : null;
     site.canImport = data.import === true;
     site.transfers = data.transfers && typeof data.transfers === 'object' ? data.transfers : null;
     el('catalogNotice').textContent = data.partial ? '这里只显示部分录音。查找更早的记录，请点下方「最近删除与管理」。' : '';

@@ -309,8 +309,8 @@ internal sealed partial class OriginalUiWindow
             var items=result.GetProperty("items");
             siteRecordingIds=items.EnumerateArray().Select(item=>item.GetProperty("id").GetString()!).ToHashSet();
             var site=new Dictionary<string,object?>{["cloud"]=items,["partial"]=result.TryGetProperty("partial",out var flag) && flag.ValueKind==JsonValueKind.True};
-            // 新版网站多给的几样：标签读没读出来、常用标签、小鱼建议、能不能导入、导入进度。旧版网站没有，录音页就照旧不显示。
-            foreach(var name in new[]{"labels","label_choices","suggestions","import","transfers"})
+            // 新版网站多给的几样：标签读没读出来、常用标签、小鱼建议、全量分面统计(facets)、能不能导入、导入进度。旧版网站没有，录音页就照旧不显示。
+            foreach(var name in new[]{"labels","label_choices","suggestions","facets","import","transfers"})
                 if(result.TryGetProperty(name,out var extra))site[name]=extra;
             PostRecording(site);
         }catch(Exception){
