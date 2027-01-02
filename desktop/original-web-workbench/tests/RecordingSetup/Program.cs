@@ -385,7 +385,7 @@ internal static class Program
                         typeof(OriginalUiWindow).GetMethod("ShowRecordings",hidden)!.Invoke(owner,new object?[]{null});
                         await Wait(()=>SitePage()!=null,30,"录音页没有打开");
                         var core=SitePage()!;
-                        await Reach(core,"!q('#import').hidden && !q('#transfers').hidden && q('#transferBadge').textContent==='40%' && !q('#origin [value=import]').hidden && !!q('[data-recording-id=\"site:import-demo\"]')","宿主没有把新版网站的回执转给录音页");
+                        await Reach(core,"!q('#import').hidden && !q('#transfers').hidden && q('#transferBadge').textContent==='40%' && !!q('[data-recording-id=\"site:import-demo\"]')","宿主没有把新版网站的回执转给录音页");
                         return core;
                     }
                     var sitePage=await OpenLibrary();

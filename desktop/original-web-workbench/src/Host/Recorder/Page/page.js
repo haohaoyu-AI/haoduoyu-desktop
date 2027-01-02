@@ -969,7 +969,7 @@ chrome.webview.addEventListener('message', ({data}) => {
     el('storageNotice').textContent = data.storageNotice;
     el('storageNotice').hidden = !data.storageNotice;
   }
-  if (data.siteMoreFailed) { site.loadingMore = false; site.canAutoHop = false; render(); return; }
+  if (data.siteMoreFailed) { site.loadingMore = false; site.canAutoHop = false; if (site.next == null) site.earlierRequested = false; render(); return; }
   if (data.cloud) {
     let added = 0;
     if (data.append) {
