@@ -640,13 +640,16 @@ function render() {
   for (const item of items) {
     if (!groupByTag) {
       const d = rowDay(item);
-      const grp = isLong ? (d ? d.slice(0, 7) : (item.month || '日期待核')) : d;
+      const grp = isLong ? (item.isHistory && item.month ? item.month : (d ? d.slice(0, 7) : '日期待核')) : d;
       if (grp !== prevGroup) {
         prevGroup = grp;
         const h3 = document.createElement('h3');
         h3.className = 'day';
         if (isLong) {
-          const cnt = items.filter(v => (rowDay(v) ? rowDay(v).slice(0, 7) : (v.month || '日期待核')) === grp).length;
+          const cnt = items.filter(v => {
+            const vd = rowDay(v);
+            return (v.isHistory && v.month ? v.month : (vd ? vd.slice(0, 7) : '日期待核')) === grp;
+          }).length;
           h3.textContent = (/^\d{4}-\d{2}$/.test(grp) ? dateLabel(grp) : grp) + ' · ' + cnt + ' 条';
         } else {
           h3.textContent = diaryHeading(grp, today, yesterdayDay);

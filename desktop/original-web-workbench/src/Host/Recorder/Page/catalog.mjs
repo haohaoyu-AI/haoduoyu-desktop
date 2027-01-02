@@ -51,6 +51,7 @@ export function recentDiaryCutoff(days = 30, now = new Date()) {
 }
 
 export function rowDay(row) {
+  if (row?.isHistory && typeof row.month === 'string' && row.month.includes('待核')) return '';
   const d = String(row?.date || '');
   return /^\d{4}-\d{2}-\d{2}/.test(d) ? d.slice(0, 10) : '';
 }
