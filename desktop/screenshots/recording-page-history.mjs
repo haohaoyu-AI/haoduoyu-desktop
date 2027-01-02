@@ -44,7 +44,7 @@ export async function checkHistory({page, host, sent, shot}) {
   const missing = {title: '合成音轨 · 没有日期', raw_date_hint: '某年春季', status: 'missing_audio'};
 
   // 旧版无 result_version 时不发 historyDetail，且 missing_audio 隐藏播放器与下载按钮
-  await reply([first, missing], null, undefined);
+  await reply([first, missing], null, null);
   await page.getByText(first.title, {exact: true}).first().click();
   assert.equal((await sent('historyDetail')).length, 0, '旧版无 result_version 时不发 historyDetail');
   await page.getByText(missing.title, {exact: true}).first().click();
