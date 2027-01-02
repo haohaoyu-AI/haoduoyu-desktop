@@ -508,11 +508,13 @@ internal static class Program
                     await sitePage.ExecuteScriptAsync("document.querySelector('#player').currentTime=.4");
                     await Reach(sitePage,"!q('#player').seeking && Math.abs(q('#player').currentTime-.4)<.1","历史原声未跨段回拖");
                     archive.Legacy=true;
-                    await sitePage.ExecuteScriptAsync("document.querySelector('[name=pending]').click();document.querySelector('#historyForm button[type=submit]').click()");
-                    await Reach(sitePage,"q('#list h3')?.textContent==='日期待核' && q('#status').textContent.includes('未取得原声') && q('#player').hidden && q('#historySave').hidden && q('#list button:only-of-type')!==null","日期待核或缺件处理不正确");
+                    await sitePage.ExecuteScriptAsync("[...document.querySelectorAll('#rail .years button')].find(b=>b.textContent.includes('日期待核')).click()");
+                    await Reach(sitePage,"q('#list h3')?.textContent.startsWith('日期待核') && q('#status').textContent.includes('未取得原声') && q('#player').hidden && q('#historySave').hidden && q('#list button:only-of-type')!==null","日期待核或缺件处理不正确");
                     await PageShot(sitePage,"history-pending");
-                    await sitePage.ExecuteScriptAsync("document.querySelector('#historyForm button[type=reset]').click()");
-                    await Reach(sitePage,"!q('#historySave').hidden && !q('#detail').hidden","清空筛选后没有原件");
+                    await sitePage.ExecuteScriptAsync("document.querySelector('#rail .archive .link').click()");
+                    await Reach(sitePage,"[...document.querySelectorAll('#list button')].some(b=>b.textContent.includes('合成音轨 · 植物观察'))","清空筛选后没有原件");
+                    await sitePage.ExecuteScriptAsync("[...document.querySelectorAll('#list button')].find(b=>b.textContent.includes('合成音轨 · 植物观察')).click()");
+                    await Reach(sitePage,"!q('#historySave').hidden && !q('#detail').hidden","清空筛选后原件详情未打开");
                     // overwrite 有值时，系统必须先弹出写明这个文件的确认窗。截下整屏，再点「是」或「否」。
                     Task SaveAs(string? savePath,bool? overwrite=null)=>OwnedRestoreDialogs.SaveHistory(owner,
                         ()=>sitePage.ExecuteScriptAsync("document.querySelector('#historySave').click()"),savePath,overwrite,()=>{
