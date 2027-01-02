@@ -33,6 +33,8 @@ let labelDraft = '', labelDone = false, msgText = '';
 let historyEnabled = false, historySerial = 0, historyNext = null, historyBusy = false;
 let historySearchTimer = 0, historyLastKey = '';
 let historyReading = 0, historyPendingRow = null;
+let returnScrollY = 0, playbackRate = 1;
+const SPEEDS = [1, 1.25, 1.5, 1.75, 2];
 
 const MODES = {note: '随手记', diary: '日记录音', long: '长录音'};
 const ORIGIN_LABELS = {'': '全部', haoduoyu: '好多鱼', dedao: '得到大脑', import: '导入'};
@@ -581,8 +583,14 @@ function render() {
   if (changedSelection) clearHistoryText();
   if (changedSelection && row) requestLabelSuggestions(row);
 
-  const metadata = r => [r.listDate || r.date, r.duration].filter(Boolean).join(' · ');
-  const card = r => {
+const metadata = r => [r.listDate || r.date, r.duration].filter(Boolean).join(' · ');
+const shortRowDate = r => {
+  const d = rowDay(r);
+  if (d && d.length >= 10) return d.slice(5, 7) + '/' + d.slice(8, 10);
+  if (r.isHistory && r.month && String(r.month).includes('待核')) return '待核';
+  return (r.listDate || r.date || '').slice(0, 5) || '—';
+};
+const card = r => {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'entry-btn';
@@ -590,22 +598,25 @@ function render() {
     button.classList.toggle('warning', !!r.warning);
     button.classList.toggle('failed', !!r.failed);
     button.setAttribute('aria-current', String(r.id === selected));
-    const lines = r.isHistory
-      ? [['strong', r.title], ['small', [r.listDate, r.duration, r.listStatus].filter(Boolean).join(' · ')]]
-      : [['strong', r.title], ['small', metadata(r)], ['small', r.listStatus || r.status]];
-    for (const [t, text] of lines) {
-      const node = document.createElement(t);
-      node.textContent = text;
-      button.append(node);
-    }
-    if (r.labels?.length && !groupByTag) {
-      const tags = document.createElement('div');
-      tags.className = 'tags';
-      tags.append(...r.labels.map(name => tagEl(name)));
-      button.append(tags);
-    }
+    const dateNode = document.createElement('time');
+    dateNode.className = 'row-date';
+    dateNode.textContent = shortRowDate(r);
+    const titleNode = document.createElement('strong');
+    titleNode.textContent = r.title;
+    const tagNode = document.createElement('em');
+    tagNode.className = 'row-tag';
+    tagNode.textContent = (r.labels?.length && !groupByTag) ? r.labels[0] : (r.listStatus || r.status || '');
+    const durNode = document.createElement('small');
+    durNode.className = 'row-dur';
+    durNode.textContent = r.duration || '';
+    const chev = document.createElement('span');
+    chev.className = 'row-chev';
+    chev.setAttribute('aria-hidden', 'true');
+    chev.textContent = '›';
+    button.append(dateNode, titleNode, tagNode, durNode, chev);
     button.onclick = () => {
       const prev = selected;
+      returnScrollY = el('list').scrollTop;
       selected = r.id;
       el('notice').textContent = '';
       el('content').classList.add('opened');
@@ -757,6 +768,10 @@ function render() {
   el('retry').hidden = !row.canRetry;
   el('retry').textContent = row.needsStart ? '转成文字' : '重试';
   el('player').hidden = !row.hasAudio;
+  el('playerBar').hidden = !row.hasAudio;
+  el('player').playbackRate = playbackRate;
+  el('playerSpeed').textContent = playbackRate + '×';
+  el('playerToggle').textContent = el('player').paused ? '▶' : '⏸';
   el('download').hidden = row.hasAudio || !row.hasFolder;
   if (row.archived && row.hasFolder && !row.hasAudio && !requestedAudio.has(row.id)) {
     requestedAudio.add(row.id);
@@ -781,7 +796,36 @@ el('tabLong').onclick = () => { mode = 'long'; pop = ''; dateFilter = ''; earlie
 el('tabDiary').onclick = () => { mode = 'diary'; pop = ''; dateFilter = ''; label = ''; untagged = false; earlier = false; msgText = ''; el('content').classList.remove('opened'); render(); };
 el('byDate').onclick = () => { byTag = false; label = ''; untagged = false; pop = ''; render(); };
 el('byTag').onclick = () => { byTag = true; dateFilter = ''; pop = ''; render(); };
-el('backToList').onclick = () => { el('content').classList.remove('opened'); };
+el('backToList').onclick = () => {
+  el('content').classList.remove('opened');
+  requestAnimationFrame(() => { el('list').scrollTop = returnScrollY; });
+};
+el('playerSpeed').onclick = () => {
+  playbackRate = SPEEDS[(SPEEDS.indexOf(playbackRate) + 1) % SPEEDS.length];
+  el('player').playbackRate = playbackRate;
+  el('playerSpeed').textContent = playbackRate + '×';
+};
+el('playerBack15').onclick = () => { el('player').currentTime = Math.max(0, (el('player').currentTime || 0) - 15); };
+el('playerForward15').onclick = () => {
+  const dur = Number.isFinite(el('player').duration) ? el('player').duration : Infinity;
+  el('player').currentTime = Math.min(dur, (el('player').currentTime || 0) + 15);
+};
+el('playerToggle').onclick = () => {
+  const p = el('player');
+  if (p.paused) p.play().catch(() => {});
+  else p.pause();
+};
+for (const ev of ['play', 'pause', 'ended']) el('player').addEventListener(ev, () => {
+  el('playerToggle').textContent = el('player').paused ? '▶' : '⏸';
+});
+el('playerTranscriptBtn').onclick = () => {
+  if (!el('historyText').hidden) { el('historyFullHeading').scrollIntoView({behavior: 'smooth', block: 'start'}); return; }
+  if (!el('full').hidden) el('full').click();
+};
+el('playerMore').onclick = () => {
+  const actions = document.querySelector('.row-actions');
+  if (actions) actions.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+};
 el('historyMore').onclick = () => loadHistoryPage(false);
 el('historyJump').onclick = () => el('historyFullHeading').scrollIntoView();
 el('historyTop').onclick = () => { el('detailCard').scrollTop = 0; };
@@ -1058,6 +1102,7 @@ chrome.webview.addEventListener('message', ({data}) => {
     el('search').value = '';
     dateFilter = ''; label = ''; untagged = false; from = '';
     selected = managementId = data.select;
+    el('content').classList.add('opened');
   }
   if (data.notice !== undefined && (!data.forId || data.forId === selected)) el('notice').textContent = data.notice;
   render();

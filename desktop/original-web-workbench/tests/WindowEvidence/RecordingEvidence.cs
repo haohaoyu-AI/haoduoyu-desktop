@@ -131,15 +131,17 @@ internal static class RecordingEvidence
             await core.ExecuteScriptAsync("document.querySelector('[data-filter=long]').click()");
             await Check("document.querySelectorAll('#list button').length===1 && document.querySelector('#title').textContent==='植物观察册的第一页'");
             await Shot("long-filter");
+            await core.ExecuteScriptAsync("document.querySelector('#list button').click()");
             await Shot("analysis");
             await core.ExecuteScriptAsync("document.querySelector('#full').click()");
             await Check("document.querySelector('article#body').offsetHeight>0 && document.querySelector('article#body').textContent.includes('放大镜')");
             await Shot("transcript");
-            await core.ExecuteScriptAsync("document.querySelector('[data-filter=diary]').click();document.querySelector('.load-earlier')?.click()");
+            await core.ExecuteScriptAsync("document.querySelector('#backToList').click();document.querySelector('[data-filter=diary]').click();document.querySelector('.load-earlier')?.click()");
             await core.ExecuteScriptAsync("document.querySelector('#search').value='展品';document.querySelector('#search').dispatchEvent(new Event('input'))");
             await Check("document.querySelectorAll('#list button').length===1 && document.querySelector('#title').textContent==='周末展台安排'");
             await Check("document.querySelector('#places').textContent.includes('算进 12月2日 的日记')");
             await Shot("list-search");
+            await core.ExecuteScriptAsync("document.querySelector('#list button').click()");
             for(int n=0;n<50 && await core.ExecuteScriptAsync("document.querySelector('audio').duration>0")!="true";n++)await Task.Delay(100);
             await Check("document.querySelector('audio').duration>0 && (document.querySelector('audio').currentTime=.4)>0");
             const string broken="66660000000040008000000000000009";

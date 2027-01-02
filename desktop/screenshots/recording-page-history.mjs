@@ -47,10 +47,12 @@ export async function checkHistory({page, host, sent, shot}) {
   await reply([first, missing], null, null);
   await page.getByText(first.title, {exact: true}).first().click();
   assert.equal((await sent('historyDetail')).length, 0, '旧版无 result_version 时不发 historyDetail');
+  await page.click('#backToList');
   await page.getByText(missing.title, {exact: true}).first().click();
   assert.equal(await page.isVisible('#player'), false, 'missing_audio 隐藏播放器');
   assert.equal(await page.isVisible('#historySave'), false, 'missing_audio 隐藏下载按钮');
   assert.equal((await sent('historyDetail')).length, 0);
+  await page.click('#backToList');
 
   // 切换到 result_version=1：分页、重试、clue/conflict 待核分组展示
   await host({historyRecordings: false});
@@ -89,6 +91,7 @@ export async function checkHistory({page, host, sent, shot}) {
   const download = result => host({historyDownloads: [{play, title: first.title, result}]});
   await download('');
   assert.equal(await page.isDisabled('#historySave'), true);
+  await page.click('#backToList');
   await page.getByText(second.title, {exact: true}).first().click();
   assert.match(await page.textContent('#status'), /解码异常.*疑似重复待核/);
   assert.equal(await page.isVisible('#historySave'), true);
@@ -106,6 +109,7 @@ export async function checkHistory({page, host, sent, shot}) {
     historyDetail: {result_version: 1, result_status: 'ready', detail_id: request.id, transcript, ai_summary: summary}});
   const r2 = (await reads()).at(-1);
   assert.equal(r2.id, b);
+  await page.click('#backToList');
   await page.getByText(first.title, {exact: true}).first().click();
   const r3 = (await reads()).at(-1);
   assert.equal(r3.id, a);
