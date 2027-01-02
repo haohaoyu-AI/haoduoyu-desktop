@@ -606,7 +606,7 @@ internal static class Program
                     await Reach(sitePage,result+"('已下载原件')","重新打开未显示原下载结果");
                     await PageShot(sitePage,"history-saved");
                     await sitePage.ExecuteScriptAsync("document.querySelector('#historyDownloads button').click();document.querySelector('[data-filter=long]').click();document.querySelector('[data-recording-id=\"site:import-demo\"]').click()");
-                    await Reach(sitePage,"q('#historyForm').hidden && !!q('#labelEdit') && !q('#transfers').hidden && q('#historyDownloads').hidden","返回长录音后标签和导入失效");
+                    await Reach(sitePage,"!!q('#labelEdit') && q('#labels').textContent.includes('合成新标签') && !q('#transfers').hidden && q('#historyDownloads').hidden","返回长录音后标签和导入失效");
                     await PageShot(sitePage,"history-return-long");
                     await sitePage.ExecuteScriptAsync("document.querySelector('[data-filter=diary]').click()");
                     await PageShot(sitePage,"history-return-diary");
