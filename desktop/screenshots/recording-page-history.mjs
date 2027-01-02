@@ -125,8 +125,33 @@ export async function checkHistory({page, host, sent, shot}) {
   await shot('recording-narrow-list');
   await page.setViewportSize({width: 1180, height: 760});
 
-  // 日记录音页签切换
+  // 日记录音页签切换 + 首屏 partial=true 且 next=null 时单次点击自动跳过重叠页（0 -> 25），再点 50 拿到第 3 页同日两条（52 条唯一、末页停止）
+  const makeDiary = (n, day, hh) => ({
+    id: 'diary-' + String(n).padStart(3, '0'), source: 'app', mode: 'diary',
+    title: '合成日记 ' + n, business_day: day,
+    started_at: Date.parse(day + 'T' + hh + ':00Z'), duration_ms: 120000, status: 'done', status_label: '已整理', origin: 'haoduoyu'
+  });
+  const p1 = Array.from({length: 25}, (_, i) => makeDiary(i + 1, '2026-12-' + String(31 - i).padStart(2, '0'), '01:00'));
+  const p2 = Array.from({length: 25}, (_, i) => makeDiary(i + 26, '2026-11-' + String(30 - i).padStart(2, '0'), '01:00'));
+  const p3 = [makeDiary(51, '2026-10-15', '00:30'), makeDiary(52, '2026-10-15', '12:30')];
+  await host({cloud: p1, partial: true, next: null, labels: 'ready', import: true});
   await page.click('#tabDiary');
+  assert.equal(await page.locator('.load-earlier').isVisible(), true, '首屏 partial=true 且 next=null 仍显示更早入口');
+  await page.click('.load-earlier');
+  const firstReq = (await sent('loadMoreSite')).at(-1);
+  assert.equal(firstReq.offset, 0);
+  // 首个 offset=0 与首屏完全重叠，应自动续拉 1 页 offset=25（不递归）
+  await host({cloud: p1, append: true, next: 25});
+  const secondReq = (await sent('loadMoreSite')).at(-1);
+  assert.equal(secondReq.offset, 25, '首次重叠页自动续拉 1 页 offset=25');
+  await host({cloud: p2, append: true, next: 50});
+  assert.equal((await sent('loadMoreSite')).length, 2, '已新增后不递归续拉');
+  await page.click('.load-earlier');
+  const thirdReq = (await sent('loadMoreSite')).at(-1);
+  assert.equal(thirdReq.offset, 50);
+  await host({cloud: p3, append: true, next: null});
+  assert.equal(await page.locator('#list [data-recording-id]').count(), 52, '52 条唯一无重复');
+  assert.equal(await page.locator('.load-earlier').count(), 0, '末页停止隐藏更早按钮');
   await shot('recording-diary-tab');
   await page.click('#tabLong');
 }

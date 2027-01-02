@@ -25,7 +25,7 @@ let mode = 'long'; // 只剩 'long'（长录音，含融入的历史录音）和
 let byTag = false; // 长录音：按年月(false) / 按标签(true)
 let from = '', label = '', untagged = false, dateFilter = '', pop = '', earlier = false, diaryMonth = '';
 let chosen = 'diary', yesterday = false, target = null;
-const site = {labels: 'none', choices: [], suggestions: null, facets: null, partial: false, next: null, earlierRequested: false, loadingMore: false, canImport: false, transfers: null};
+const site = {labels: 'none', choices: [], suggestions: null, facets: null, partial: false, next: null, earlierRequested: false, loadingMore: false, canAutoHop: false, lastOffset: -1, canImport: false, transfers: null};
 let labelEdit = '', labelBusy = false, labelFocus = false, labelTimer = 0, transferTimer = 0;
 let labelDraft = '', labelDone = false, msgText = '';
 
@@ -672,6 +672,8 @@ function render() {
         const offset = site.next != null ? site.next : 0;
         site.earlierRequested = true;
         site.loadingMore = true;
+        site.canAutoHop = true;
+        site.lastOffset = Number(offset);
         chrome.webview.postMessage({action: 'loadMoreSite', id: '', mode: 'diary', earlier: true, offset});
       }
       render();
@@ -792,6 +794,8 @@ el('list').onscroll = () => {
       const offset = site.next != null ? site.next : 0;
       site.earlierRequested = true;
       site.loadingMore = true;
+      site.canAutoHop = false; // 触底不自动连拉
+      site.lastOffset = Number(offset);
       chrome.webview.postMessage({action: 'loadMoreSite', id: '', mode: 'diary', earlier: true, offset});
       changed = true;
     }
@@ -965,11 +969,14 @@ chrome.webview.addEventListener('message', ({data}) => {
     el('storageNotice').textContent = data.storageNotice;
     el('storageNotice').hidden = !data.storageNotice;
   }
-  if (data.siteMoreFailed) { site.loadingMore = false; render(); return; }
+  if (data.siteMoreFailed) { site.loadingMore = false; site.canAutoHop = false; render(); return; }
   if (data.cloud) {
+    let added = 0;
     if (data.append) {
       const seen = new Set(cloud.map(r => r?.id));
-      cloud = [...cloud, ...data.cloud.filter(r => r?.id && !seen.has(r.id))];
+      const fresh = data.cloud.filter(r => r?.id && !seen.has(r.id));
+      added = fresh.length;
+      cloud = [...cloud, ...fresh];
     } else {
       cloud = data.cloud;
     }
@@ -979,6 +986,8 @@ chrome.webview.addEventListener('message', ({data}) => {
     if (!data.append) {
       site.partial = data.partial === true;
       site.earlierRequested = false;
+      site.canAutoHop = false;
+      site.lastOffset = -1;
       site.labels = ['ready', 'failed'].includes(data.labels) ? data.labels : 'none';
       site.choices = Array.isArray(data.label_choices) ? data.label_choices.filter(name => typeof name === 'string' && name).slice(0, 24) : [];
       site.suggestions = data.suggestions && typeof data.suggestions === 'object' ? data.suggestions : null;
@@ -986,6 +995,14 @@ chrome.webview.addEventListener('message', ({data}) => {
       site.canImport = data.import === true;
       site.transfers = data.transfers && typeof data.transfers === 'object' ? data.transfers : null;
       el('catalogNotice').textContent = data.partial ? '这里只显示部分录音。查找更早的记录，请点下方「最近删除与管理」。' : '';
+    } else if (added === 0 && site.canAutoHop && mode === 'diary' && !dateFilter && site.next != null && Number(site.next) > site.lastOffset) {
+      // 首次点击「查看更早的录音 ↓」若 offset=0 与首屏完全重叠且 next 严格递增，仅自动续拉 1 页（不递归、不连拉）
+      site.canAutoHop = false;
+      site.loadingMore = true;
+      site.lastOffset = Number(site.next);
+      chrome.webview.postMessage({action: 'loadMoreSite', id: '', mode: 'diary', earlier: true, offset: site.next});
+    } else {
+      site.canAutoHop = false;
     }
   }
   if (data.transfers !== undefined && !data.cloud) {
