@@ -25,7 +25,7 @@ let mode = 'long'; // 只剩 'long'（长录音，含融入的历史录音）和
 let byTag = false; // 长录音：按年月(false) / 按标签(true)
 let from = '', label = '', untagged = false, dateFilter = '', pop = '', earlier = false, diaryMonth = '';
 let chosen = 'diary', yesterday = false, target = null;
-const site = {labels: 'none', choices: [], suggestions: null, facets: null, canImport: false, transfers: null};
+const site = {labels: 'none', choices: [], suggestions: null, facets: null, next: null, loadingMore: false, canImport: false, transfers: null};
 let labelEdit = '', labelBusy = false, labelFocus = false, labelTimer = 0, transferTimer = 0;
 let labelDraft = '', labelDone = false, msgText = '';
 
@@ -568,7 +568,7 @@ function render() {
   renderPanel(modeRows);
 
   // 日记录音范围提示
-  const hasOlderDiary = mode === 'diary' && !dateFilter && !earlier && modeRows.some(r => { const d = rowDay(r); return d && d < cutoff; });
+  const hasOlderDiary = mode === 'diary' && !dateFilter && ((!earlier && modeRows.some(r => { const d = rowDay(r); return d && d < cutoff; })) || site.next != null);
   el('periodInfo').textContent = mode === 'diary' && !dateFilter
     ? (earlier ? '全部日期 · 共 ' + items.length + ' 条' : formatCnDate(cutoff) + ' — ' + formatCnDate(today))
     : '';
@@ -663,8 +663,16 @@ function render() {
     const moreBtn = document.createElement('button');
     moreBtn.type = 'button';
     moreBtn.className = 'link load-earlier';
-    moreBtn.textContent = '查看更早的录音 ↓';
-    moreBtn.onclick = () => { earlier = true; render(); };
+    moreBtn.disabled = site.loadingMore;
+    moreBtn.textContent = site.loadingMore ? '正在加载更早录音…' : '查看更早的录音 ↓';
+    moreBtn.onclick = () => {
+      earlier = true;
+      if (site.next != null && !site.loadingMore) {
+        site.loadingMore = true;
+        chrome.webview.postMessage({action: 'loadMoreSite', id: '', mode: 'diary', earlier: true, offset: site.next});
+      }
+      render();
+    };
     frag.append(moreBtn);
   }
   el('list').replaceChildren(frag);
@@ -772,11 +780,16 @@ el('historyJump').onclick = () => el('historyFullHeading').scrollIntoView();
 el('historyTop').onclick = () => { el('detailCard').scrollTop = 0; };
 el('list').onscroll = () => {
   const box = el('list');
-  if (mode === 'diary' && !dateFilter && !earlier && box.scrollTop > 0 && box.scrollHeight - box.clientHeight - box.scrollTop < 12) {
-    earlier = true;
+  if (mode === 'diary' && !dateFilter && box.scrollTop > 0 && box.scrollHeight - box.clientHeight - box.scrollTop < 12) {
     const top = box.scrollTop;
-    render();
-    box.scrollTop = top;
+    let changed = false;
+    if (!earlier) { earlier = true; changed = true; }
+    if (site.next != null && !site.loadingMore) {
+      site.loadingMore = true;
+      chrome.webview.postMessage({action: 'loadMoreSite', id: '', mode: 'diary', earlier: true, offset: site.next});
+      changed = true;
+    }
+    if (changed) { render(); box.scrollTop = top; }
   }
 };
 window.addEventListener('resize', render);
@@ -946,16 +959,26 @@ chrome.webview.addEventListener('message', ({data}) => {
     el('storageNotice').textContent = data.storageNotice;
     el('storageNotice').hidden = !data.storageNotice;
   }
+  if (data.siteMoreFailed) { site.loadingMore = false; render(); return; }
   if (data.cloud) {
-    cloud = data.cloud;
+    if (data.append) {
+      const seen = new Set(cloud.map(r => r?.id));
+      cloud = [...cloud, ...data.cloud.filter(r => r?.id && !seen.has(r.id))];
+    } else {
+      cloud = data.cloud;
+    }
     bridge = true;
-    site.labels = ['ready', 'failed'].includes(data.labels) ? data.labels : 'none';
-    site.choices = Array.isArray(data.label_choices) ? data.label_choices.filter(name => typeof name === 'string' && name).slice(0, 24) : [];
-    site.suggestions = data.suggestions && typeof data.suggestions === 'object' ? data.suggestions : null;
-    site.facets = data.facets && typeof data.facets === 'object' ? data.facets : null;
-    site.canImport = data.import === true;
-    site.transfers = data.transfers && typeof data.transfers === 'object' ? data.transfers : null;
-    el('catalogNotice').textContent = data.partial ? '这里只显示部分录音。查找更早的记录，请点下方「最近删除与管理」。' : '';
+    site.loadingMore = false;
+    site.next = data.next !== undefined ? data.next : (data.append ? null : site.next);
+    if (!data.append) {
+      site.labels = ['ready', 'failed'].includes(data.labels) ? data.labels : 'none';
+      site.choices = Array.isArray(data.label_choices) ? data.label_choices.filter(name => typeof name === 'string' && name).slice(0, 24) : [];
+      site.suggestions = data.suggestions && typeof data.suggestions === 'object' ? data.suggestions : null;
+      site.facets = data.facets && typeof data.facets === 'object' ? data.facets : null;
+      site.canImport = data.import === true;
+      site.transfers = data.transfers && typeof data.transfers === 'object' ? data.transfers : null;
+      el('catalogNotice').textContent = data.partial ? '这里只显示部分录音。查找更早的记录，请点下方「最近删除与管理」。' : '';
+    }
   }
   if (data.transfers !== undefined && !data.cloud) {
     site.transfers = data.transfers && typeof data.transfers === 'object' ? data.transfers : null;

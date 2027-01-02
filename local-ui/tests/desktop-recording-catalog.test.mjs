@@ -250,3 +250,20 @@ test('首屏合并服务端 facets：未加载最老录音的年份、月份与�
   assert.equal(tc.untagged,12);
   assert.ok(tc.tags.some(t=>t.name==='最老专属标签' && t.count===1));
 });
+
+test('网站独有超30天同日两条日记录音位于第3页：默认不预取，按需翻页后同日两条均可选且保留本机数据',()=>{
+  const {recentDiaryCutoff,libraryRows}=catalogModule;
+  const cutoff=recentDiaryCutoff(30,new Date('2027-01-02T01:00:00Z'));
+  const localOnly=[{id:'9'.repeat(32),title:'本机今日日记',date:'2027-01-02 09:00',mode:'diary',status:'已整理',archived:true}];
+  const page1=[{id:'site-p1',source:'app',mode:'diary',title:'近30天网站日记',business_day:'2026-12-28'}];
+  const page3=[
+    {id:'site-old-1',source:'app',mode:'diary',title:'第3页同日早间',business_day:'2026-11-10',started_at:Date.parse('2026-11-10T00:30:00Z')},
+    {id:'site-old-2',source:'app',mode:'diary',title:'第3页同日晚间',business_day:'2026-11-10',started_at:Date.parse('2026-11-10T13:15:00Z')}
+  ];
+  const initial=catalog(localOnly,page1);
+  assert.deepEqual(libraryRows(initial,'diary','','','',{diaryCutoff:cutoff,earlier:false}).items.map(r=>r.title),['本机今日日记','近30天网站日记']);
+  const afterPage3=catalog(localOnly,[...page1,...page3]);
+  const shown=libraryRows(afterPage3,'diary','','','',{diaryCutoff:cutoff,earlier:true}).items;
+  assert.deepEqual(shown.map(r=>r.title),['本机今日日记','近30天网站日记','第3页同日晚间','第3页同日早间']);
+  assert.equal(shown.filter(r=>r.date.startsWith('2026-11-10')).length,2,'同日两条超30天网站录音均保留且可选');
+});
