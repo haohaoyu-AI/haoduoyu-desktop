@@ -290,6 +290,7 @@ internal static class Program
                     File.Copy(tone,Path.Combine(earlierDir,RecordingFiles.Audio));
                     earlier.Save(earlierDir);
                     recorder.Resume();
+                    await freshPage.ExecuteScriptAsync("document.querySelector('[data-filter=diary]')?.click()");
                     await Wait(()=>library.Read(earlier.Id).Status==RecordingFolder.Earlier,70,"以前的录音没有停下来等主人");
                     var earlierRow="document.querySelector('[data-recording-id=\""+earlier.Id+"\"]')";
                     for(int i=0;i<100 && await freshPage.ExecuteScriptAsync("!!"+earlierRow)!="true";i++)await Task.Delay(100);
