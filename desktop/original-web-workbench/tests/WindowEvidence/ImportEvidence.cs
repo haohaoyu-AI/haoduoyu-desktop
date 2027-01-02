@@ -135,14 +135,14 @@ internal static class ImportEvidence
             const filter=all('#rail .tags-nav button').map(n=>n.textContent.replace(/\d+$/,'').trim()).filter(t=>t!=='全部'&&t!=='未标注').sort().join('|');
             q('#byDate').click();
             return JSON.stringify({imported,dedao,ours:ours.split('|').filter(id=>id.startsWith('site:')).length,
-              tags:[...card.querySelectorAll('.tags .tag')].map(n=>n.textContent).join('|'),status:card.querySelector('small:last-of-type').textContent,
+              tags:card.querySelector('em.row-tag')?.textContent||'',status:card.querySelector('small.row-dur')?.textContent||'',
               filter,badge:q('#transferBadge').hidden?'':q('#transferBadge').textContent,options});
             """.Replace("IMPORTED",Row(Imported))))!;
         capture.Mark("Recording page with the website's receipt: "+listed);
         using(var seen=JsonDocument.Parse(listed)){
             string Text(string name)=>seen.RootElement.GetProperty(name).GetString()!;
             if(Text("imported")!="site:"+Imported || Text("dedao")!="site:"+Archive || seen.RootElement.GetProperty("ours").GetInt32()<1 ||
-                Text("tags")!="上课" || !Text("status").StartsWith("导入 · ",StringComparison.Ordinal) ||
+                Text("tags")!="上课" || Text("status")!="25:00" ||
                 Text("filter")!=string.Join("|",new[]{"上课","采访"}.OrderBy(name=>name,StringComparer.Ordinal)) ||
                 Text("badge")!="" || Text("options")!="全部|好多鱼|得到大脑|导入")
                 throw new IOException("Unexpected sources or labels on the recording page: "+listed);

@@ -486,6 +486,7 @@ internal static class Program
                     await sitePage.ExecuteScriptAsync("document.querySelector('#historyTop').scrollIntoView()");
                     await PageShot(sitePage,"history-reading-end");
                     await Press(owner,"#historyTop",sitePage);
+                    await Press(owner,"#backToList",sitePage);
                     await Press(owner,"#list button:last-of-type",sitePage);
                     await Reach(sitePage,"q('#historyTranscript').textContent==='' && q('#historySummary').textContent==='' && q('#player').hidden && q('#historySave').hidden","换到缺件仍显示上一条的文字或原声");
                     if(archive.DetailReads!=1)throw new IOException("缺件也请求了详情");
