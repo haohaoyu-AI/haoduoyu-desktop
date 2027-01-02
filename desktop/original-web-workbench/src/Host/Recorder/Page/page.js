@@ -578,8 +578,7 @@ function render() {
   const row = items.find(r => r.id === selected) || (openRecovery && allRecovery.find(r => r.id === selected)) || items[0] || (openRecovery && allRecovery[0]) || null;
   const changedSelection = selected !== (row?.id || '');
   selected = row?.id || '';
-  if (changedSelection && row?.isHistory) selectHistoryDetail(row);
-  else if (changedSelection) clearHistoryText();
+  if (changedSelection) clearHistoryText();
   if (changedSelection && row) requestLabelSuggestions(row);
 
   const metadata = r => [r.listDate || r.date, r.duration].filter(Boolean).join(' · ');
@@ -610,8 +609,11 @@ function render() {
       selected = r.id;
       el('notice').textContent = '';
       el('content').classList.add('opened');
-      if (r.isHistory && prev !== r.id) selectHistoryDetail(r);
-      else if (!r.isHistory) clearHistoryText();
+      if (r.isHistory) {
+        if (prev !== r.id || (!historyPendingRow && el('historyText').hidden)) selectHistoryDetail(r);
+      } else {
+        clearHistoryText();
+      }
       render();
     };
     if (!r.canRetry && !r.setupHint && !r.needsFolder) return button;
