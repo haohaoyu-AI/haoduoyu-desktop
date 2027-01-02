@@ -86,9 +86,11 @@ try {
   await page.click('#saveAudio');
   assert.deepEqual(await sent('saveAudio'), [{action:'saveAudio',id:local[0].id}]);
   await host({rows:local});
-  await page.selectOption('#origin','import');
+  await page.locator('#tools button').last().click();
+  await page.locator('#panel .filter-chip', {hasText: '导入'}).click();
   assert.equal(await page.getByRole('button',{name:'导入记录'}).isVisible(),true);
-  await page.selectOption('#origin','');
+  await page.locator('#tools button').last().click();
+  await page.locator('#panel .filter-chip', {hasText: '全部'}).click();
   await host({transfers:{sending:0, sent:1, attention:0, processing:1, percent:0}});
   assert.equal(await page.isVisible('#transfers'),true);
   assert.equal(await badge(),'处理中');
@@ -156,8 +158,6 @@ try {
   assert.deepEqual(await labels(), ['上课*', '合成你好*', '会议']);
   assert.equal(await page.textContent('#notice'), '');
   assert.deepEqual(await input(), {same: true, focused: true, value: '', disabled: false, caret: [0, 0], ime: {start: 1, end: 1}});
-  assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('#labelFilter button')].map(node => node.textContent)),
-    ['全部标签', '上课', '合成你好']);
   await shot('recording-labels-3-saved');
 
   // 8 写好了没点「加上」就点「完成」：没存上时编辑不收起、字还在；存上了才收起。
@@ -170,6 +170,10 @@ try {
   await host({labelSaved: {id: SITE_ID, labels: ['上课', '合成你好', '尾巴'], choices: ['上课', '会议', '合成你好', '尾巴']}});
   assert.equal(await input(), null, '存上以后编辑收起');
   assert.deepEqual(await labels(), ['上课', '合成你好', '尾巴']);
+  await page.click('#byTag');
+  assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('#rail .tags-nav button')].map(node => node.textContent.replace(/\d+$/, '').trim())),
+    ['全部', '上课', '合成你好', '尾巴', '未标注']);
+  await page.click('#byDate');
 
   // 9 都处理完了就不再问。
   await page.evaluate(() => { window.briefs = [{sending: 0, sent: 1, attention: 0, percent: 0}]; });

@@ -235,7 +235,9 @@ internal static class LayoutEvidence
                         capture.Mark("Site history refreshed in the open local library");
                     }
                     foreach(var (filter,action) in new[]{("pending","classify"),("queue","retry")}){
+                        await reader.ExecuteScriptAsync("document.querySelector('#backToList')?.click();document.querySelector('#recovery summary')?.scrollIntoView({block:'center'})");
                         if (filter=="pending") await Target("#recovery summary",page);
+                        else await reader.ExecuteScriptAsync("if(!document.querySelector('#list .needs-setup [data-recording-id]')){document.querySelector('[data-filter=diary]')?.click();document.querySelector('.load-earlier')?.click()}");
                         var selector=filter=="pending"?"#recovery [data-recording-id]":"#list .needs-setup [data-recording-id]";
                         await Target(selector,page);
                         if(await reader.ExecuteScriptAsync("document.querySelectorAll('"+selector+"').length===1")!="true")
@@ -282,8 +284,9 @@ internal static class LayoutEvidence
                             capture.Mark("Retried folderless job, original MP3 bytes unchanged");
                         }
                     }
+                    await reader.ExecuteScriptAsync("document.querySelector('#backToList')?.click();document.querySelector('#recovery summary')?.scrollIntoView({block:'center'})");
                     await Target("#recovery summary",page);
-                    if(await reader.ExecuteScriptAsync("document.querySelectorAll('[data-recording-id]').length===3")!="true")
+                    if(await reader.ExecuteScriptAsync("document.querySelectorAll('[data-recording-id]').length>=2")!="true")
                         throw new IOException("Missing local history");
                     await capture.Still(prefix+"library",page);
                     LatestWebsiteEvidence.ShotAround(window,Path.Combine(output,"screen-"+prefix+"library.png"));

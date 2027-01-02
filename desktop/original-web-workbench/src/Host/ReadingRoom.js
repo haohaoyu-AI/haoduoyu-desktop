@@ -13,7 +13,8 @@
     if (!e.isTrusted || e.isComposing || e.repeat) return;
     if (e.key === 'BrowserBack' || e.key === 'ArrowLeft' && e.altKey && !e.ctrlKey && !e.shiftKey) {
       e.preventDefault();
-      if (!$('library') || $('library').hidden) history.back();
+      const lib = $('library');
+      if (!lib || lib.hidden || lib.dataset.view === 'shelf') history.back();
     } else zoomKeys(e);
   }, true);
 

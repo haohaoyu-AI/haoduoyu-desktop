@@ -345,14 +345,15 @@ internal static class RealMicrophone
                 throw new IOException("挂件日记没有算进录音当天");
             // 归类先落盘，WebView2 随后才刷新。另一条日记早已存在，不能用首个日记标签判断刷新完成。
             async Task SelectDiary(string recordingId){
+                await page.ExecuteScriptAsync("document.querySelector('[data-filter=diary]')?.click()");
                 var row=$"#list button[data-recording-id='{recordingId}']";
-                await Until($"document.querySelector(\"{row} .chip.diary\")?.textContent==='日记'");
+                await Until($"document.querySelector(\"{row}\")!==null");
                 await page.ExecuteScriptAsync($"document.querySelector(\"{row}\").click()");
                 await Until($$"""
                     (()=>{
                       const audio=document.querySelector('#player');
                       return document.querySelector("{{row}}[aria-current=true]")!==null &&
-                        document.getElementById('modeChip').textContent==='日记' &&
+                        document.getElementById('modeChip').textContent.includes('日记') &&
                         audio.src.includes('/{{recordingId}}/') && audio.currentSrc===audio.src && audio.duration>0;
                     })()
                     """);

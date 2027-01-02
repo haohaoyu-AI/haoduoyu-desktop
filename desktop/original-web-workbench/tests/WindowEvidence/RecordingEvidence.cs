@@ -131,11 +131,11 @@ internal static class RecordingEvidence
             await core.ExecuteScriptAsync("document.querySelector('[data-filter=long]').click()");
             await Check("document.querySelectorAll('#list button').length===1 && document.querySelector('#title').textContent==='植物观察册的第一页'");
             await Shot("long-filter");
-            await core.ExecuteScriptAsync("document.querySelector('[data-filter=long]').click()");
             await Shot("analysis");
             await core.ExecuteScriptAsync("document.querySelector('#full').click()");
             await Check("document.querySelector('article#body').offsetHeight>0 && document.querySelector('article#body').textContent.includes('放大镜')");
             await Shot("transcript");
+            await core.ExecuteScriptAsync("document.querySelector('[data-filter=diary]').click();document.querySelector('.load-earlier')?.click()");
             await core.ExecuteScriptAsync("document.querySelector('#search').value='展品';document.querySelector('#search').dispatchEvent(new Event('input'))");
             await Check("document.querySelectorAll('#list button').length===1 && document.querySelector('#title').textContent==='周末展台安排'");
             await Check("document.querySelector('#places').textContent.includes('算进 12月2日 的日记')");
@@ -217,11 +217,11 @@ internal static class RecordingEvidence
             CoreWebView2? reopened=null;
             for(int i=0;i<100;i++){
                 reopened=((IWebView2?)typeof(OriginalUiWindow).GetField("recordingPage",flags)!.GetValue(window))?.CoreWebView2;
-                if(reopened!=null && await reopened.ExecuteScriptAsync("document.querySelectorAll('#list button').length===2")=="true")break;
+                if(reopened!=null && await reopened.ExecuteScriptAsync("document.querySelectorAll('#list button').length===1")=="true")break;
                 await Task.Delay(100);
             }
             core=reopened??throw new IOException("Recording list did not reopen");
-            await Check("document.querySelectorAll('#list button').length===2 && !document.querySelector('#list').textContent.includes('12-03 15:00')");
+            await Check("document.querySelectorAll('#list button').length===1 && !document.querySelector('#list').textContent.includes('12-03 15:00')");
             await Shot("delete-5-reopened");
             await core.ExecuteScriptAsync("document.querySelector('#back').click()");
             for(int n=0;typeof(OriginalUiWindow).GetField("recordingPage",flags)!.GetValue(window)!=null;n++){

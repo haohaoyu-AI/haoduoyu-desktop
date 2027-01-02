@@ -26,6 +26,22 @@ export async function seedImportWebsite(db, owner, date) {
     VALUES(?,'recording','dedao',?,'星期一','合成得到访谈','03-长录音',1971000,'合成的访谈转写。','## 要点\n\n- 合成的整理稿',?,'[]',?)`)
     .bind(IMPORT_SEED.archive, date, '合成备份/03-长录音/合成得到访谈', createHash('sha256').update(IMPORT_SEED.archive).digest('hex')).run();
   await mark('archive:' + IMPORT_SEED.archive, ['采访']);
+
+  // 合成 52 条仅网站侧存在的日记录音（25 条近 30 天 + 25 条更早 + 2 条超 30 天同日），供真实 WebView2 + C# loadMoreSite 翻页实测。
+  const diary = (id, title, day, startedAt) => db.prepare(`INSERT INTO matrix_recordings
+    (id,user_id,mode,source,title,started_at,duration_ms,business_day,status,transcript,audio_store,drive_state,created_at,updated_at)
+    VALUES(?,?,'diary','app',?,?,120000,?,'done','合成日记录音转写。','none','none',?,?)`)
+    .bind(id, owner, title, startedAt, day, startedAt, startedAt).run();
+  const baseMs = Date.parse(date + 'T04:00:00Z');
+  for (let i = 1; i <= 50; i++) {
+    const ms = baseMs - (i <= 25 ? (i - 1) : (34 + i - 25)) * 86400000;
+    const day = new Date(ms + 28800000).toISOString().slice(0, 10);
+    await diary('28700000-0000-4000-8000-' + String(i).padStart(12, '0'), '合成翻页日记 ' + i, day, ms);
+  }
+  const sameDayMs = baseMs - 90 * 86400000;
+  const sameDay = new Date(sameDayMs + 28800000).toISOString().slice(0, 10);
+  await diary('28700000-0000-4000-8000-000000000051', '合成翻页同日早间 51', sameDay, sameDayMs);
+  await diary('28700000-0000-4000-8000-000000000052', '合成翻页同日晚间 52', sameDay, sameDayMs + 3600000);
 }
 
 /** 临时库里现在记着的标签和来源，给走查核对「真的存进网站了」。 */

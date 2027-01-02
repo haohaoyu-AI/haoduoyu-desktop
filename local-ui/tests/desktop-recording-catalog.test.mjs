@@ -137,3 +137,133 @@ test('历史月筛选使用完整日历月，列表精简后仍标明日期线�
   assert.match(conflict.listStatus,/解码异常/);
   assert.match(historyRow({...item,status:'missing_audio'},0,1).listStatus,/未取得原声/);
 });
+
+test('历史录音融入长录音：按原录制日期排序、无日期兜底且不产生名为历史的来源',async()=>{
+  const {mergeHistoryRows,archiveSummary,libraryRows}=catalogModule;
+  const {historyRow}=await import('../../desktop/original-web-workbench/src/Host/Recorder/Page/history.mjs');
+  const base=catalog([], [{id:'l1',source:'web',mode:'long',title:'2026年末长录音',started_at:Date.parse('2026-12-20T02:00Z')}]);
+  const hist=[
+    historyRow({title:'旧课录音',date:'2024-06-16',status:'normal',duration_ms:1800000,play:'p1'},0,1),
+    historyRow({title:'无日期旧录音',date:null,raw_date_hint:'某年夏天',status:'normal',duration_ms:600000,play:'p2'},1,1)
+  ];
+  const merged=mergeHistoryRows(base,hist);
+  assert.equal(merged.length,3);
+  assert.deepEqual(merged.map(r=>r.title),['2026年末长录音','旧课录音','无日期旧录音']);
+  assert.ok(merged.every(r=>r.mode==='long' && r.origin!=='history'));
+  const arch=archiveSummary(merged);
+  assert.deepEqual(arch.years.map(y=>[y.year,y.count]),[['2026',1],['2024',1]]);
+  assert.equal(arch.pendingCount,1);
+  assert.deepEqual(libraryRows(merged,'long','','','',{date:'pending'}).items.map(r=>r.title),['无日期旧录音']);
+  assert.deepEqual(libraryRows(merged,'long','','','',{date:'2024-06'}).items.map(r=>r.title),['旧课录音']);
+});
+
+test('长录音按标签统计含未标注，支持小鱼建议解析与未标注筛选',()=>{
+  const {tagCounts,libraryRows}=catalogModule;
+  const rows=catalog([], [
+    {id:'a',source:'web',mode:'long',title:'读书笔记',labels:['读书','复盘'],can_label:true},
+    {id:'b',source:'app',mode:'long',title:'未贴标签',labels:[],can_label:true,label_suggestion:'写作'},
+    {id:'c',source:'web',mode:'long',title:'另一条',labels:['读书'],can_label:true}
+  ], {c: '课程'});
+  const counts=tagCounts(rows);
+  assert.equal(counts.total,3);
+  assert.equal(counts.untagged,1);
+  assert.deepEqual(counts.tags,[{name:'读书',count:2},{name:'复盘',count:1}]);
+  assert.equal(rows.find(r=>r.remote==='b').suggestion,'写作');
+  assert.equal(rows.find(r=>r.remote==='c').suggestion,'课程');
+  assert.deepEqual(libraryRows(rows,'long','','','',{untagged:true}).items.map(r=>r.remote),['b']);
+  assert.deepEqual(libraryRows(rows,'long','复盘').items.map(r=>r.remote),['a']);
+});
+
+test('日记录音默认北京时间最近30天（含元旦与闰年），支持展开更早与按月日筛选',()=>{
+  const {beijingToday,recentDiaryCutoff,libraryRows}=catalogModule;
+  assert.equal(beijingToday(new Date('2027-01-01T00:30:00Z')),'2027-01-01');
+  assert.equal(recentDiaryCutoff(30,new Date('2027-01-01T00:30:00Z')),'2026-12-03');
+  assert.equal(recentDiaryCutoff(30,new Date('2024-03-01T00:30:00Z')),'2024-02-01');
+  const rows=catalog([], [
+    {id:'d1',source:'app',mode:'diary',title:'元旦日记',business_day:'2027-01-01'},
+    {id:'d2',source:'app',mode:'diary',title:'30天边界',business_day:'2026-12-03'},
+    {id:'d3',source:'app',mode:'diary',title:'更早日记',business_day:'2026-11-28'}
+  ]);
+  const cutoff=recentDiaryCutoff(30,new Date('2027-01-01T00:30:00Z'));
+  assert.deepEqual(libraryRows(rows,'diary','','','',{diaryCutoff:cutoff,earlier:false}).items.map(r=>r.remote),['d1','d2']);
+  assert.deepEqual(libraryRows(rows,'diary','','','',{diaryCutoff:cutoff,earlier:true}).items.map(r=>r.remote),['d1','d2','d3']);
+  assert.deepEqual(libraryRows(rows,'diary','','','',{date:'2026-11'}).items.map(r=>r.remote),['d3']);
+});
+
+test('小鱼建议兼容 F 对象数组与完整响应信封，支持忽略后顺延、重开过滤及 history:<playId> 标签',async()=>{
+  const {normalizeSuggestions,mergeHistoryRows}=catalogModule;
+  const {historyRow}=await import('../../desktop/original-web-workbench/src/Host/Recorder/Page/history.mjs');
+  const fEnvelope={
+    id:'history:11111111-1111-4111-8111-111111111111',
+    suggestions:[
+      {label:'读书',existing:true,reason:'匹配已有标签',score:0.95},
+      {label:'复盘',existing:false,reason:'标题提取',score:0.7},
+      {label:'读书',existing:true,reason:'重复去重',score:0.5}
+    ],
+    applied:[],
+    dismissed:['读书'],
+    basis:'organized'
+  };
+  assert.deepEqual(normalizeSuggestions(fEnvelope),['复盘'],'忽略的建议重开后不再推荐，并自动去重');
+  assert.deepEqual(normalizeSuggestions(fEnvelope.suggestions),['读书','复盘']);
+  assert.deepEqual(normalizeSuggestions('写作'),['写作']);
+  assert.deepEqual(normalizeSuggestions([{label:'  课程  '},null,{label:''}]),['课程']);
+
+  const h=historyRow({title:'旧课',date:'2024-06-16',status:'normal',duration_ms:1200000,play:'11111111-1111-4111-8111-111111111111'},0,1);
+  const merged=mergeHistoryRows([], [h], {[fEnvelope.id]: fEnvelope}, true);
+  assert.equal(merged[0].remote,fEnvelope.id);
+  assert.equal(merged[0].canLabel,true);
+  assert.deepEqual(merged[0].suggestions,['复盘']);
+  assert.equal(merged[0].suggestion,'复盘');
+  assert.equal(merged[0].play,'11111111-1111-4111-8111-111111111111','保留原件下载 play 标识');
+});
+
+test('历史录音全库搜索参数映射、清空还原与旧响应 serial 保护',()=>{
+  const {historyQueryParams,acceptHistoryResponse}=catalogModule;
+  assert.deepEqual(historyQueryParams('最早一节',''),{q:'最早一节',from:'',to:'',pending:false});
+  assert.deepEqual(historyQueryParams('',''),{q:'',from:'',to:'',pending:false},'清空搜索还原默认无过滤参数');
+  assert.deepEqual(historyQueryParams('','pending'),{q:'',from:'',to:'',pending:true});
+  assert.deepEqual(historyQueryParams('','2024'),{q:'',from:'2024-01-01',to:'2024-12-31',pending:false});
+  assert.deepEqual(historyQueryParams('','2024-02'),{q:'',from:'2024-02-01',to:'2024-02-29',pending:false});
+  assert.equal(acceptHistoryResponse(3,2),false,'旧搜索的慢响应不能覆盖新搜索');
+  assert.equal(acceptHistoryResponse(3,3),true,'当前 serial 响应正常接收');
+  assert.equal(acceptHistoryResponse(0,0),false);
+});
+
+test('首屏合并服务端 facets：未加载最老录音的年份、月份与标签仍可见且不随分页丢失',()=>{
+  const {archiveSummary,tagCounts}=catalogModule;
+  const page1=catalog([], [{id:'n1',source:'web',mode:'long',title:'最新长录音',started_at:Date.parse('2026-12-20T02:00Z'),labels:['读书']}]);
+  const facets={
+    total:520,
+    untagged:12,
+    undated:3,
+    years:[{year:'2026',count:519},{year:'2018',count:1}],
+    months:[{month:'2026-12',count:10},{month:'2018-04',count:1}],
+    tags:[{label:'读书',count:50},{label:'最老专属标签',count:1}]
+  };
+  const arch=archiveSummary(page1,facets);
+  assert.deepEqual(arch.years.map(y=>[y.year,y.count]),[['2026',519],['2018',1]]);
+  assert.deepEqual(arch.years[1].months,[{month:'2018-04',count:1}]);
+  assert.equal(arch.pendingCount,3);
+  const tc=tagCounts(page1,facets);
+  assert.equal(tc.total,520);
+  assert.equal(tc.untagged,12);
+  assert.ok(tc.tags.some(t=>t.name==='最老专属标签' && t.count===1));
+});
+
+test('网站独有超30天同日两条日记录音位于第3页：默认不预取，按需翻页后同日两条均可选且保留本机数据',()=>{
+  const {recentDiaryCutoff,libraryRows}=catalogModule;
+  const cutoff=recentDiaryCutoff(30,new Date('2027-01-02T01:00:00Z'));
+  const localOnly=[{id:'9'.repeat(32),title:'本机今日日记',date:'2027-01-02 09:00',mode:'diary',status:'已整理',archived:true}];
+  const page1=[{id:'site-p1',source:'app',mode:'diary',title:'近30天网站日记',business_day:'2026-12-28'}];
+  const page3=[
+    {id:'site-old-1',source:'app',mode:'diary',title:'第3页同日早间',business_day:'2026-11-10',started_at:Date.parse('2026-11-10T00:30:00Z')},
+    {id:'site-old-2',source:'app',mode:'diary',title:'第3页同日晚间',business_day:'2026-11-10',started_at:Date.parse('2026-11-10T13:15:00Z')}
+  ];
+  const initial=catalog(localOnly,page1);
+  assert.deepEqual(libraryRows(initial,'diary','','','',{diaryCutoff:cutoff,earlier:false}).items.map(r=>r.title),['本机今日日记','近30天网站日记']);
+  const afterPage3=catalog(localOnly,[...page1,...page3]);
+  const shown=libraryRows(afterPage3,'diary','','','',{diaryCutoff:cutoff,earlier:true}).items;
+  assert.deepEqual(shown.map(r=>r.title),['本机今日日记','近30天网站日记','第3页同日晚间','第3页同日早间']);
+  assert.equal(shown.filter(r=>r.date.startsWith('2026-11-10')).length,2,'同日两条超30天网站录音均保留且可选');
+});

@@ -298,23 +298,28 @@ internal sealed partial class OriginalUiWindow
         }catch(Exception) when(surfaceClosed || page!=recordingPage || generation!=websiteGeneration){}
     }
 
-    private async Task LoadSiteRecordings(CancellationToken cancel)
+    private async Task LoadSiteRecordings(CancellationToken cancel,object? query=null,bool append=false)
     {
         try{
             if(await Core.ExecuteScriptAsync("['recordingIndex','openRecording','openRecordingTools'].every(k=>typeof window.haoduoyuDesktop?.[k]==='function')")!="true")
                 throw new InvalidOperationException();
             cancel.ThrowIfCancellationRequested();
-            var result=await WebsiteCallAsync("recordingIndex",new {});
+            var result=await WebsiteCallAsync("recordingIndex",query ?? new {});
             cancel.ThrowIfCancellationRequested();
             var items=result.GetProperty("items");
-            siteRecordingIds=items.EnumerateArray().Select(item=>item.GetProperty("id").GetString()!).ToHashSet();
-            var site=new Dictionary<string,object?>{["cloud"]=items,["partial"]=result.TryGetProperty("partial",out var flag) && flag.ValueKind==JsonValueKind.True};
-            // 新版网站多给的几样：标签读没读出来、常用标签、能不能导入、导入进度。旧版网站没有，录音页就照旧不显示。
-            foreach(var name in new[]{"labels","label_choices","import","transfers"})
+            var ids=items.EnumerateArray().Select(item=>item.GetProperty("id").GetString()!).ToHashSet();
+            if(append && siteRecordingIds!=null)siteRecordingIds.UnionWith(ids);
+            else siteRecordingIds=ids;
+            var site=new Dictionary<string,object?>{["cloud"]=items,["append"]=append,["partial"]=result.TryGetProperty("partial",out var flag) && flag.ValueKind==JsonValueKind.True};
+            // 新版网站多给的几样：标签读没读出来、常用标签、小鱼建议、全量分面统计(facets)、分页游标(next)、能不能导入、导入进度。旧版网站没有，录音页就照旧不显示。
+            foreach(var name in new[]{"labels","label_choices","suggestions","facets","next","import","transfers"})
                 if(result.TryGetProperty(name,out var extra))site[name]=extra;
             PostRecording(site);
         }catch(Exception){
-            if(!cancel.IsCancellationRequested)PostRecording(new {catalogNotice="暂时只显示本机录音。可重新打开刷新，或从管理查看网站记录。"});
+            if(!cancel.IsCancellationRequested){
+                if(append)PostRecording(new {siteMoreFailed=true});
+                else PostRecording(new {catalogNotice="暂时只显示本机录音。可重新打开刷新，或从管理查看网站记录。"});
+            }
         }
     }
 
@@ -378,12 +383,43 @@ internal sealed partial class OriginalUiWindow
             if(siteRecordingIds!=null)await LoadSiteRecordings(cancel);
             return;
         }
+        if(action=="loadMoreSite"){
+            if(siteRecordingIds==null)return;
+            string mode=message.ValueKind==JsonValueKind.Object && message.TryGetProperty("mode",out var m) && m.ValueKind==JsonValueKind.String ? m.GetString()! : "diary";
+            bool earlier=message.ValueKind==JsonValueKind.Object && message.TryGetProperty("earlier",out var e) && e.ValueKind==JsonValueKind.True;
+            object? offset=message.ValueKind==JsonValueKind.Object && message.TryGetProperty("offset",out var o) ? (o.ValueKind==JsonValueKind.Number && o.TryGetInt32(out var n) ? n : o.ValueKind==JsonValueKind.String ? o.GetString() : null) : null;
+            await LoadSiteRecordings(cancel,new {mode,earlier,offset},append:true);
+            return;
+        }
+        if(action=="labelSuggestions"){
+            int serial=message.ValueKind==JsonValueKind.Object && message.TryGetProperty("serial",out var s) && s.TryGetInt32(out var n) ? n : 0;
+            bool knownId=siteRecordingIds?.Contains(id)==true || (id.StartsWith("history:",StringComparison.Ordinal) && historyFiles.ContainsKey(id["history:".Length..]));
+            try{
+                if(knownId && await SiteCan("recordingLabelSuggestions")){
+                    var result=await WebsiteCallAsync("recordingLabelSuggestions",new {id});
+                    cancel.ThrowIfCancellationRequested();
+                    PostRecording(new Dictionary<string,object?>{["labelSuggestions"]=result,["id"]=id,["serial"]=serial});
+                }
+            }catch(Exception) when(!cancel.IsCancellationRequested){}
+            return;
+        }
+        if(action=="dismissLabelSuggestion"){
+            string Field(string name)=>message.ValueKind==JsonValueKind.Object && message.TryGetProperty(name,out var value) && value.ValueKind==JsonValueKind.String ? value.GetString()! : "";
+            string label=Field("label").Trim();
+            bool knownId=siteRecordingIds?.Contains(id)==true || (id.StartsWith("history:",StringComparison.Ordinal) && historyFiles.ContainsKey(id["history:".Length..]));
+            try{
+                if(knownId && label.Length>0 && label.Length<=40 && await SiteCan("dismissRecordingLabelSuggestion"))
+                    await WebsiteCallAsync("dismissRecordingLabelSuggestion",new {id,label});
+            }catch(Exception) when(!cancel.IsCancellationRequested){}
+            return;
+        }
         if(action=="label"){
             // 贴上或撕掉一个标签：走网站自己那条保存（先读最新的再改），网站确认了录音页才改显示。
             string Field(string name)=>message.ValueKind==JsonValueKind.Object && message.TryGetProperty(name,out var value) && value.ValueKind==JsonValueKind.String ? value.GetString()! : "";
             string add=Field("add").Trim(),remove=Field("remove");
+            bool knownId=siteRecordingIds?.Contains(id)==true || (id.StartsWith("history:",StringComparison.Ordinal) && historyFiles.ContainsKey(id["history:".Length..]));
             try{
-                if(siteRecordingIds?.Contains(id)!=true || add.Length==0 && remove.Length==0 || add.Length>40 || remove.Length>40 ||
+                if(!knownId || add.Length==0 && remove.Length==0 || add.Length>40 || remove.Length>40 ||
                     !await SiteCan("recordingLabels"))throw new InvalidOperationException();
                 var saved=await WebsiteCallAsync("recordingLabels",new {id,add,remove});
                 cancel.ThrowIfCancellationRequested();
