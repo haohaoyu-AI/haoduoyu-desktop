@@ -999,7 +999,7 @@ chrome.webview.addEventListener('message', ({data}) => {
   }
   if (data.select) {
     const targetRow = rows.find(r => r.id === data.select);
-    if (targetRow?.mode === 'diary') mode = 'diary';
+    if (targetRow?.mode === 'diary') { mode = 'diary'; earlier = true; }
     else if (targetRow?.mode === 'long') mode = 'long';
     el('search').value = '';
     dateFilter = ''; label = ''; untagged = false; from = '';

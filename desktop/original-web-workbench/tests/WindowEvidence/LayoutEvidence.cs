@@ -236,6 +236,7 @@ internal static class LayoutEvidence
                     }
                     foreach(var (filter,action) in new[]{("pending","classify"),("queue","retry")}){
                         if (filter=="pending") await Target("#recovery summary",page);
+                        else await reader.ExecuteScriptAsync("document.querySelector('[data-filter=diary]')?.click();document.querySelector('.load-earlier')?.click()");
                         var selector=filter=="pending"?"#recovery [data-recording-id]":"#list .needs-setup [data-recording-id]";
                         await Target(selector,page);
                         if(await reader.ExecuteScriptAsync("document.querySelectorAll('"+selector+"').length===1")!="true")
