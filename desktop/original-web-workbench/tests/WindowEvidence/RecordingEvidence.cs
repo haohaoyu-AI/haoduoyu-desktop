@@ -217,11 +217,11 @@ internal static class RecordingEvidence
             CoreWebView2? reopened=null;
             for(int i=0;i<100;i++){
                 reopened=((IWebView2?)typeof(OriginalUiWindow).GetField("recordingPage",flags)!.GetValue(window))?.CoreWebView2;
-                if(reopened!=null && await reopened.ExecuteScriptAsync("document.querySelectorAll('#list button').length===2")=="true")break;
+                if(reopened!=null && await reopened.ExecuteScriptAsync("document.querySelectorAll('#list button').length===1")=="true")break;
                 await Task.Delay(100);
             }
             core=reopened??throw new IOException("Recording list did not reopen");
-            await Check("document.querySelectorAll('#list button').length===2 && !document.querySelector('#list').textContent.includes('12-03 15:00')");
+            await Check("document.querySelectorAll('#list button').length===1 && !document.querySelector('#list').textContent.includes('12-03 15:00')");
             await Shot("delete-5-reopened");
             await core.ExecuteScriptAsync("document.querySelector('#back').click()");
             for(int n=0;typeof(OriginalUiWindow).GetField("recordingPage",flags)!.GetValue(window)!=null;n++){

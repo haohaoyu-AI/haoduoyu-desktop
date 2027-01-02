@@ -538,7 +538,7 @@ function render() {
     ? libraryRows(rows, '', '', '', '').recovery
     : recovery;
   const requested = rows.find(item => item.id === managementId);
-  if (requested && !items.includes(requested) && !allRecovery.includes(requested)) allRecovery.push(requested);
+  if (requested && !query && !from && !label && !untagged && !dateFilter && !items.includes(requested) && !allRecovery.includes(requested)) allRecovery.push(requested);
 
   // 工具栏
   const tools = el('tools');
