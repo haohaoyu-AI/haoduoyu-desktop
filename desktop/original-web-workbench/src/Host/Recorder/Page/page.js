@@ -583,6 +583,7 @@ function render() {
   if (changedSelection) clearHistoryText();
   if (changedSelection && row) requestLabelSuggestions(row);
 
+const metadata = r => [r.listDate || r.date, r.duration].filter(Boolean).join(' · ');
 const shortRowDate = r => {
   const d = rowDay(r);
   if (d && d.length >= 10) return d.slice(5, 7) + '/' + d.slice(8, 10);
